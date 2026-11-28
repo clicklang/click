@@ -548,15 +548,7 @@ fn memory_erased_boolean_operand_key(
             Box::new(right.clone()),
         );
     }
-    // A native producer can retain its exact floating-point syntax on the root.
-    let condition = match condition {
-        crate::kernel::BooleanOperandView::Shared(root)
-            if let Some(native) = root.cached_condition_output() =>
-        {
-            crate::kernel::BooleanOperandView::Native(native)
-        }
-        other => other,
-    };
+    let condition = written_float_condition(condition);
     let (format, key) =
         if let Some((format, operator, [left, right])) = condition.float_comparison() {
             (
@@ -582,6 +574,32 @@ fn memory_erased_boolean_operand_key(
     match format {
         crate::kernel::KernelFloatType::Float32 => MemoryErasedConditionKey::Float32(key),
         crate::kernel::KernelFloatType::Float64 => MemoryErasedConditionKey::Float64(key),
+    }
+}
+
+pub(super) fn written_float_condition(
+    condition: crate::kernel::BooleanOperandView<'_>,
+) -> crate::kernel::BooleanOperandView<'_> {
+    // A native producer can retain its exact floating-point syntax on the root.
+    match condition {
+        crate::kernel::BooleanOperandView::Shared(root)
+            if let Some(native) = root.cached_condition_output() =>
+        {
+            crate::kernel::BooleanOperandView::Native(native)
+        }
+        other => other,
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct FiniteFloatKey(ProgramType, MemoryErasedBitvectorKey);
+
+impl FiniteFloatKey {
+    pub(super) fn new(operand: crate::kernel::FloatOperandView<'_>) -> Self {
+        Self(
+            operand.format().program_type(),
+            memory_erased_float_operand_key(operand),
+        )
     }
 }
 
