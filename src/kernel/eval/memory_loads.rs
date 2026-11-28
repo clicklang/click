@@ -4873,19 +4873,27 @@ pub(crate) fn is_store_fact(condition: &OldConditionTerm, value: bool) -> bool {
     )
 }
 
-/// Memory canonicalization treats these logical values as written, including
-/// any reads inside their operands.
+/// Logical values keep their written operands. Machine tests also keep their
+/// roots when neither operand can name a memory read.
 fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
     view.is_bool_value_form()
         || view.is_integer_comparison()
         || match view {
-            BooleanOperandView::Shared(root) => matches!(
-                root.node(),
+            BooleanOperandView::Shared(root) => match root.node() {
+                KernelTermNode::BoolCompare { arguments, .. }
+                | KernelTermNode::BoolOverflow { arguments, .. } => {
+                    arguments.iter().all(|operand| match operand.node() {
+                        KernelTermNode::MachineLiteral(_) => true,
+                        KernelTermNode::Variable(name) => !is_load_variable(name),
+                        _ => false,
+                    })
+                }
                 KernelTermNode::BoolLiteral(_)
-                    | KernelTermNode::Variable(_)
-                    | KernelTermNode::AlgebraicEqual { .. }
-                    | KernelTermNode::PointerEqual(_)
-            ),
+                | KernelTermNode::Variable(_)
+                | KernelTermNode::AlgebraicEqual { .. }
+                | KernelTermNode::PointerEqual(_) => true,
+                _ => false,
+            },
             BooleanOperandView::Native(condition) => matches!(
                 condition,
                 OldConditionTerm::Constant(_)
@@ -11097,7 +11105,20 @@ mod structural_read_connective_tests {
         let conditional =
             KernelTerm::boolean_if_raw([variable.clone(), equality.clone(), literal.clone()]);
         let call = OldConditionTerm::bool_application("canonical_fact_predicate", vec![]);
+        let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982215));
+        let limit = KernelTermImport::default()
+            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7));
         let roots = [
+            KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [word.clone(), limit.clone()],
+            ),
+            KernelTerm::boolean_overflow_raw(
+                MachineIntegerType::Int32,
+                crate::kernel::OverflowOperation::Add,
+                [limit, word],
+            ),
             variable,
             literal,
             equality,
@@ -11136,6 +11157,16 @@ mod structural_read_connective_tests {
         let name = load_variable_for_cell(&memory, &address, LoadKind::Int32);
         let read = registered_load_term_for_variable(&name).unwrap();
         let named = OldMachineTerm::Variable(name);
+        let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(
+            &named,
+            &OldMachineTerm::constant(3),
+        );
+        let canonical = canonical_condition_fact(&Proposition::condition_is(comparison, false));
+        let Some((OldConditionTerm::Compare { left, .. }, false)) = canonical.old_condition()
+        else {
+            panic!("expected a negative comparison");
+        };
+        assert_eq!(left.as_ref(), &read);
         assert!(terms_have_same_canonical_form(&read, &named));
         assert!(terms_have_same_canonical_form(&named, &read));
         let other = crate::kernel::OldMachineTerm::read_named(
