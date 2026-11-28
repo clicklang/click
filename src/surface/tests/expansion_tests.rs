@@ -6122,9 +6122,13 @@ theorem integer_fold_append(start: Integer, end: Integer) {
     ] {
         let expanded = expand_c_claim_source_by_label(law_source, &[], label)
             .unwrap_or_else(|error| panic!("{label} should expand: {}", error.message()));
-        verify_c_sources(&expanded, &[]).unwrap_or_else(|error| {
-            panic!("{label} expansion should recheck: {}", error.message())
-        });
+        without_implicit_solve_for_claim(label, || verify_c_sources(&expanded, &[]))
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{label} expansion should recheck without search: {}",
+                    error.message()
+                )
+            });
     }
 }
 
@@ -8070,7 +8074,7 @@ fn contract_refinement_expands_ordinary_helper_proofs() {
         "{expanded}"
     );
     let refinement = expanded.split_once("theorem lift(").unwrap().1;
-    assert_eq!(refinement.matches("close();").count(), 1, "{expanded}");
+    assert_eq!(refinement.matches("close();").count(), 2, "{expanded}");
     verify_c_sources(&expanded, &[]).expect("expanded refinement proof should verify");
 }
 

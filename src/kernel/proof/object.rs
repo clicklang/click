@@ -1071,11 +1071,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             } else {
                 match context {
                     PropositionKnownContext::Exact => {
-                        // Instantiation can expose an inner universal whose retained
-                        // binder differs from the goal's independently lowered binder.
-                        // Alpha-equivalence preserves the exact fact; use the indexed
-                        // quantified lookup without invoking a derivation search.
-                        facts.available(proposition) || facts.quantified_fact_available(proposition)
+                        // Re-lowering an Integer fold or inner universal can
+                        // freshen its binders. Consult their typed alpha indexes.
+                        facts.available(proposition)
+                            || facts.quantified_fact_available(proposition)
+                            || facts.integer_alpha_fact_available(proposition)
                     }
                     PropositionKnownContext::Pure => facts.pure_known_available(proposition),
                     PropositionKnownContext::Materialized => {

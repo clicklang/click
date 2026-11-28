@@ -1860,7 +1860,7 @@ impl PureFactStore {
             .then(|| required.clone())
     }
 
-    fn integer_alpha_fact_available(&self, required: &Proposition) -> bool {
+    pub(super) fn integer_alpha_fact_available(&self, required: &Proposition) -> bool {
         self.matching_integer_condition_alpha_fact(required)
             .is_some()
     }
