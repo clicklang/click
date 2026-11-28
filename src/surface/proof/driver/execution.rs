@@ -134,6 +134,126 @@ fn ends_after_split(continuation: &InternalProofNode) -> bool {
     }
 }
 
+/// A fact interface on an unchanged return state is a single proposition
+/// proof by cases. Proving it leaves the continuation on the incoming path
+/// and gives it only the interface facts, with the arm binders scoped away.
+fn return_interface_facts(assertions: &[ProofAssertion]) -> SyntaxProposition {
+    assertions
+        .iter()
+        .filter_map(|assertion| match assertion {
+            ProofAssertion::Fact(fact) => Some(fact.clone()),
+            ProofAssertion::Resource(_) => None,
+        })
+        .reduce(|left, right| SyntaxProposition::And(Box::new(left), Box::new(right)))
+        .unwrap_or_else(|| crate::surface::bool_truth(crate::surface::bool_literal(true)))
+}
+
+fn return_interface_resource_check(assertions: &[ProofAssertion]) -> Option<PostExecutionTactic> {
+    let resources: Vec<_> = assertions
+        .iter()
+        .filter(|assertion| matches!(assertion, ProofAssertion::Resource(_)))
+        .cloned()
+        .collect();
+    (!resources.is_empty()).then(|| PostExecutionTactic::Ensuring(Arc::from(resources)))
+}
+
+fn push_deferred_return_interface(
+    deferred: &mut Vec<DeferredPostExecutionTactic>,
+    index: usize,
+    source_index: usize,
+    join: PostExecutionTactic,
+    assertions: &[ProofAssertion],
+    bindings: &DeferredValueBindings,
+) {
+    deferred.push(DeferredPostExecutionTactic {
+        lexical_bindings: None,
+        reads_deferred_binding: join.reads_deferred_binding(bindings),
+        tactic_index: index,
+        source_index,
+        tactic: join,
+    });
+    if let Some(check) = return_interface_resource_check(assertions) {
+        deferred.push(DeferredPostExecutionTactic {
+            lexical_bindings: None,
+            reads_deferred_binding: false,
+            tactic_index: index,
+            source_index: usize::MAX,
+            tactic: check,
+        });
+    }
+}
+
+fn defer_return_interface_join<'a>(
+    proof: &Proof<'a>,
+    index: usize,
+    source_index: usize,
+    join: PostExecutionTactic,
+    assertions: &[ProofAssertion],
+    capture: Option<&mut ExpansionCapture>,
+) -> Result<Proof<'a>, ClickError> {
+    let proof = proof.defer_post_execution_source_tactic(index, source_index, join, capture)?;
+    // Only proposition proofs ran in the arms. Every arm has the same
+    // returned resource state, so check its interface once in the successor.
+    if let Some(check) = return_interface_resource_check(assertions) {
+        return proof.defer_post_execution_source_tactic(index, usize::MAX, check, None);
+    }
+    Ok(proof)
+}
+
+fn return_fact_interface_arm(body: &InternalProofNode) -> Option<Vec<ProofTactic>> {
+    let steps = linear_execution_tactics(body)?;
+    if steps.iter().any(|step| {
+        !matches!(
+            step.tactic,
+            ProofTactic::Have(_)
+                | ProofTactic::ApplyFact(_)
+                | ProofTactic::ApplyTheorem(_)
+                | ProofTactic::Close
+                | ProofTactic::Known
+        )
+    }) {
+        return None;
+    }
+    let mut body: Vec<_> = steps.iter().map(|step| step.tactic.clone()).collect();
+    body.push(ProofTactic::Known);
+    Some(body)
+}
+
+fn return_if_fact_join(
+    condition: &SyntaxProposition,
+    ensuring: &[ProofAssertion],
+    then_branch: &InternalProofNode,
+    else_branch: &InternalProofNode,
+) -> Option<PostExecutionTactic> {
+    let proposition = return_interface_facts(ensuring);
+    let split = ProofTactic::If(ProofIf {
+        condition: condition.clone(),
+        ensuring: None,
+        then_tactics: return_fact_interface_arm(then_branch)?,
+        else_tactics: return_fact_interface_arm(else_branch)?,
+    });
+    Some(PostExecutionTactic::Have(ProofHave {
+        proposition,
+        proof: SourceProof::Script(vec![split]),
+    }))
+}
+
+fn return_match_fact_join(
+    source: &ProofMatch,
+    arms: &[InternalProofNode],
+) -> Option<PostExecutionTactic> {
+    let proposition = return_interface_facts(source.ensuring.as_deref()?);
+    let mut split = source.clone();
+    split.ensuring = None;
+    for (arm, body) in split.arms.iter_mut().zip(arms) {
+        arm.tactics = return_fact_interface_arm(body)?;
+    }
+    Some(PostExecutionTactic::Have(ProofHave {
+        proposition,
+        proof: SourceProof::Script(vec![ProofTactic::Match(Arc::new(split))]),
+    }))
+}
+
 /// Defers a proof `if` or `cases` reached at function exit onto the outcome
 /// paths. Where its case is open on some path, the paths fork, one per arm;
 /// a fork with tactics written after the split is refused, since they would
@@ -195,15 +315,45 @@ fn defer_post_execution_case_split<'a>(
         source_index,
         tactic,
     };
-    if !deferred.reads_deferred_binding
+    let needs_split = !deferred.reads_deferred_binding
         && (nested
             || !explicit_cursor
-                && !proof.post_execution_if_is_path_decided(condition, disjunction)?)
+                && !proof.post_execution_if_is_path_decided(condition, disjunction)?);
+    let before = outcome_path_count(&proof);
+    let split = needs_split.then(|| proof.driver().split_outcome_paths(&deferred));
+    let forks_before_continuation =
+        |split: &Proof<'_>| outcome_path_count(split) > before && !ends_after_split(continuation);
+    let needs_join = deferred.reads_deferred_binding
+        || match &split {
+            Some(Ok(split)) => forks_before_continuation(split),
+            Some(Err(OutcomeSplitFailure::Partition(_))) => !disjunction,
+            _ => false,
+        };
+    if needs_join
+        && let Some(assertions) = ensuring
+        && let Some(join) = return_if_fact_join(condition, assertions, then_branch, else_branch)
     {
-        // The case is open on some outcome path: fork those paths, one per
-        // arm.
-        let before = outcome_path_count(&proof);
-        match proof.driver().split_outcome_paths(&deferred) {
+        return Ok(Ok(defer_return_interface_join(
+            &proof,
+            index,
+            source_index,
+            join,
+            assertions,
+            expansion_capture,
+        )?));
+    }
+    if let Some(split) = split {
+        match split {
+            Ok(split) if forks_before_continuation(&split) => {
+                let error = if disjunction {
+                    post_execution_cases_forks_the_proof()
+                } else {
+                    post_execution_if_forks_the_proof()
+                };
+                return Err(split
+                    .at_source_tactic(source_index)
+                    .attach_step_diagnostic(error));
+            }
             Ok(split) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
             Err(OutcomeSplitFailure::Partition(error)) if disjunction => return Err(error),
@@ -211,18 +361,6 @@ fn defer_post_execution_case_split<'a>(
                 check_verification_deadline()?;
                 return decline();
             }
-        }
-        // What follows a case split is checked once, after execution as
-        // before it: a split that forks paths would check it once per arm.
-        if outcome_path_count(&proof) > before && !ends_after_split(continuation) {
-            let error = if disjunction {
-                post_execution_cases_forks_the_proof()
-            } else {
-                post_execution_if_forks_the_proof()
-            };
-            return Err(proof
-                .at_source_tactic(source_index)
-                .attach_step_diagnostic(error));
         }
     }
     Ok(Ok(proof.defer_post_execution_source_tactic(
@@ -248,6 +386,30 @@ fn defer_post_execution_match<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    if let Some(assertions) = proof_match.ensuring.as_deref()
+        && let Some(join) = return_match_fact_join(proof_match, arms)
+    {
+        // Keep the execution match when exact constructor facts leave a
+        // single live arm. Its excluded arms can own written bridge proofs.
+        if proof.plan_execution_match(proof_match).is_ok_and(|plan| {
+            (0..arms.len())
+                .filter(|&index| !plan.arm_holds_false(index))
+                .take(2)
+                .count()
+                == 1
+        }) {
+            return decline();
+        }
+        check_verification_deadline()?;
+        return Ok(Ok(defer_return_interface_join(
+            &proof,
+            index,
+            source_index,
+            join,
+            assertions,
+            expansion_capture,
+        )?));
+    }
     let bindings = &proof
         .execution()
         .expect("the match is deferred on a terminal frontier")
@@ -261,7 +423,7 @@ fn defer_post_execution_match<'a>(
         bindings,
     )));
     let before = outcome_path_count(&proof);
-    let proof = match proof.driver().split_outcome_paths(&deferred) {
+    let split = match proof.driver().split_outcome_paths(&deferred) {
         Ok(split) => split,
         Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
         Err(OutcomeSplitFailure::Partition(_)) => {
@@ -269,10 +431,10 @@ fn defer_post_execution_match<'a>(
             return decline();
         }
     };
-    if outcome_path_count(&proof) > before && !ends_after_split(continuation) {
+    if outcome_path_count(&split) > before && !ends_after_split(continuation) {
         return Err(post_execution_match_forks_the_proof());
     }
-    Ok(Ok(proof.defer_post_execution_source_tactic(
+    Ok(Ok(split.defer_post_execution_source_tactic(
         index,
         source_index,
         deferred.tactic,
@@ -994,6 +1156,21 @@ fn deferred_region_with_bindings(
                 continuation,
                 ..
             } => {
+                if let Some(assertions) = ensuring.as_deref()
+                    && let Some(join) =
+                        return_if_fact_join(condition, assertions, then_branch, else_branch)
+                {
+                    push_deferred_return_interface(
+                        &mut deferred,
+                        *index,
+                        *source_index,
+                        join,
+                        assertions,
+                        &bindings,
+                    );
+                    node = continuation;
+                    continue;
+                }
                 let tactic = PostExecutionTactic::If {
                     condition: condition.clone(),
                     disjunction: false,
@@ -1046,6 +1223,20 @@ fn deferred_region_with_bindings(
                 arms,
                 continuation,
             } => {
+                if let Some(assertions) = proof_match.ensuring.as_deref()
+                    && let Some(join) = return_match_fact_join(proof_match, arms)
+                {
+                    push_deferred_return_interface(
+                        &mut deferred,
+                        *index,
+                        *source_index,
+                        join,
+                        assertions,
+                        &bindings,
+                    );
+                    node = continuation;
+                    continue;
+                }
                 deferred.push(deferred_post_execution_match(
                     *index,
                     *source_index,

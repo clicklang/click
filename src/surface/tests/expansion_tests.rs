@@ -29113,7 +29113,11 @@ fn match_arm_can_establish_false_in_its_bridge_at_function_exit() {
     assert!(expanded.contains("unfold(tag_code(Tag::A())"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     let reachable = source.replace("requires tag_code(r.model) != 0;", "");
-    assert!(verify_c_sources(&reachable, &sources).is_err());
+    verify_c_sources(&reachable, &sources).unwrap();
+
+    let unproved_interface = reachable.replace("fact result == x;", "fact tag_code(r.model) != 0;");
+    let error = verify_c_sources(&unproved_interface, &sources).unwrap_err();
+    assert!(error.report().contains("tag_code(r.model) != 0"), "{error}");
 }
 
 #[test]
