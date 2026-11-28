@@ -3475,14 +3475,19 @@ mod tests {
             }
         "#;
         let verified = crate::surface::verify_click_theorems(source).unwrap();
-        for theorem in &verified[1..] {
-            let certificate = theorem.proof_certificate().unwrap();
-            assert!(matches!(
-                certificate.steps().first(),
-                Some(ProofStep::Have { .. })
-            ));
-            assert!(theorem.kernel_authority.is_some());
-        }
+        assert!(matches!(
+            verified[1].proof_certificate().unwrap().steps().first(),
+            Some(ProofStep::ApplyTheorem(_))
+        ));
+        assert!(matches!(
+            verified[2].proof_certificate().unwrap().steps().first(),
+            Some(ProofStep::Have { .. })
+        ));
+        assert!(
+            verified[1..]
+                .iter()
+                .all(|theorem| theorem.kernel_authority.is_some())
+        );
         for label in ["application.ensures_0", "extraction.ensures_0"] {
             let expanded =
                 crate::surface::expand_c_claim_source_by_label(source, &[], label).unwrap();
