@@ -2620,6 +2620,24 @@ fn synthesize_surface_atomic_proposition(
         } else {
             ComparisonOperator::NotEqual
         };
+        // Native producers may already have supplied the written carriers.
+        // A signed overflow test can, for example, contain a uint32 literal.
+        let written = condition
+            .root()
+            .and_then(|root| root.cached_condition_output())
+            .map(crate::kernel::BooleanOperandView::Native)
+            .unwrap_or(operand);
+        if let Some((format, operation, arguments)) = written.overflow() {
+            return synthesize_overflow_proposition(
+                format,
+                operation,
+                arguments,
+                *value,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
         if let Some(pair) = condition.pointer_equality() {
             return synthesize_pointer_equality_proposition(
                 pair,
@@ -3111,41 +3129,6 @@ fn synthesize_surface_atomic_proposition(
             predicate
         } else {
             SyntaxProposition::Not(Box::new(predicate))
-        });
-    }
-    if let OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32 | MachineIntegerType::Int64,
-        op:
-            op @ (OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply),
-        left,
-        right,
-    } = condition.old_form()
-    {
-        // Definedness names this operation, not a local that already holds
-        // its result. `defined(result)` would lose the operation's domain.
-        let left = Box::new(synthesize_surface_bitvector(
-            left,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        let right = Box::new(synthesize_surface_bitvector(
-            right,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        let expression = match op {
-            OverflowOperation::Add => SyntaxTerm::Add(left, right),
-            OverflowOperation::Subtract => SyntaxTerm::Subtract(left, right),
-            OverflowOperation::Multiply => SyntaxTerm::Multiply(left, right),
-            _ => unreachable!("arithmetic overflow matched above"),
-        };
-        let defined = SyntaxProposition::Defined { expression };
-        return Some(if *value {
-            SyntaxProposition::Not(Box::new(defined))
-        } else {
-            defined
         });
     }
     if let Some(condition) = condition.operand_view().constant() {
@@ -4244,6 +4227,50 @@ fn raise_pointer_comparison(
 
 // Definedness names the written operation, even when a local holds its
 // result. Keep its children shared and preserve the supported overflow profile.
+fn synthesize_overflow_proposition(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    arguments: [crate::kernel::MachineOperandView<'_>; 2],
+    overflowed: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    if !matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::Int64
+    ) {
+        return None;
+    }
+    let operation = match operation {
+        OverflowOperation::Add => SyntaxTerm::Add,
+        OverflowOperation::Subtract => SyntaxTerm::Subtract,
+        OverflowOperation::Multiply => SyntaxTerm::Multiply,
+        _ => return None,
+    };
+    let raise = |operand| match operand {
+        crate::kernel::MachineOperandView::Shared(root) => {
+            raise_kernel_term(root, parameter_binding, state, bound_variables)
+        }
+        crate::kernel::MachineOperandView::Old(term) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+    };
+    let [left, right] = arguments;
+    let left = Box::new(raise(left)?);
+    let right = Box::new(raise(right)?);
+    let defined = SyntaxProposition::Defined {
+        expression: operation(left, right),
+    };
+    Some(if overflowed {
+        SyntaxProposition::Not(Box::new(defined))
+    } else {
+        defined
+    })
+}
+
+// Keep the temporary proposition out of unrelated recursive term frames.
+#[inline(never)]
 fn raise_shared_overflow(
     format: MachineIntegerType,
     operation: OverflowOperation,
@@ -4252,37 +4279,18 @@ fn raise_shared_overflow(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    if !matches!(
+    let proposition = synthesize_overflow_proposition(
         format,
-        MachineIntegerType::Int32 | MachineIntegerType::Int64
-    ) || !matches!(
         operation,
-        OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply
-    ) {
-        return None;
-    }
-    let left = Box::new(raise_kernel_term(
-        &arguments[0],
+        arguments
+            .each_ref()
+            .map(crate::kernel::MachineOperandView::Shared),
+        true,
         parameter_binding,
         state,
         bound_variables,
-    )?);
-    let right = Box::new(raise_kernel_term(
-        &arguments[1],
-        parameter_binding,
-        state,
-        bound_variables,
-    )?);
-    let expression = match operation {
-        OverflowOperation::Add => SyntaxTerm::Add(left, right),
-        OverflowOperation::Subtract => SyntaxTerm::Subtract(left, right),
-        OverflowOperation::Multiply => SyntaxTerm::Multiply(left, right),
-        _ => unreachable!("supported overflow operation"),
-    };
-    proposition_bool_value(SyntaxProposition::Not(Box::new(
-        SyntaxProposition::Defined { expression },
-    )))
-    .ok()
+    )?;
+    proposition_bool_value(proposition).ok()
 }
 
 // Read spelling keeps the native boundary's selection order and state
