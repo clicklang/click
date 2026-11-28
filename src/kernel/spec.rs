@@ -4479,6 +4479,60 @@ fn symbolic_algebraic_fields(
         .collect()
 }
 
+/// Field `index` of `term`, a value of a type of one variant whose
+/// constructor is not known, as a tuple's projection `t.index` is
+/// (`design/tuples.md`): the specification match
+/// `match term { (_0, .., _n) => _index }`, evaluated as a contract's
+/// `t.index` is, so a body's read of the component and a contract's are one
+/// value, which raises as `t.index`. `None` when the match has no single
+/// value on the path.
+pub(in crate::kernel) fn one_variant_field_match(
+    state: &ExecutionState,
+    term: &AlgebraicTerm,
+    index: usize,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<SpecValue>> {
+    let [variant] = term.algebraic_type.variants.as_ref() else {
+        return Ok(None);
+    };
+    if index >= variant.fields.len() {
+        return Ok(None);
+    }
+    let bindings = (0..variant.fields.len())
+        .map(|component| BindingName::from(format!("_{component}")))
+        .collect::<Vec<_>>();
+    let projection = SpecExpression::AlgebraicMatch {
+        scrutinee: Box::new(SpecAlgebraicExpression {
+            algebraic_type: term.algebraic_type.clone(),
+            node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::Value(
+                ProgramValue::Parameter(Box::new(term.clone())),
+            ))),
+        }),
+        arms: vec![SpecAlgebraicMatchArm {
+            variant: variant.name.clone(),
+            body: SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                bindings[index].clone(),
+            )),
+            bindings,
+            binding_types: variant.fields.clone(),
+        }],
+    };
+    let mut paths = evaluate_spec_expression_paths_with_bindings(
+        state,
+        &projection,
+        assumptions,
+        &BTreeMap::new(),
+        budget,
+    )?;
+    Ok(match (paths.pop(), paths.is_empty()) {
+        (Some(path), true) if path.facts.is_empty() && path.obligations.is_empty() => {
+            Some(path.value)
+        }
+        _ => None,
+    })
+}
+
 fn evaluate_spec_algebraic_value_at_state_in(
     scope: SpecScope<'_>,
     value: &SpecAlgebraicValue,

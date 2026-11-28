@@ -471,8 +471,10 @@ the same types.
 
 A pure function, predicate, theorem or contract may use Click's tuples,
 `(u32, u32)`, `(a, b)` and `t.0`
-([grammar](language/grammar.md#tuples)). A `fn` signature that takes or
-returns a tuple is refused: tuple program values are not supported yet.
+([grammar](language/grammar.md#tuples)). A `fn` signature takes and
+returns a tuple of integers and `bool`s, `fn swap(p: (u32, u32)) -> (u32,
+u32)`, which is the program's tuple value ([tuples](#tuples)); a tuple
+holding a reference, slice, struct, enum or tuple is refused there.
 
 A pure function may take a slice of scalars, `bytes: &[u8]`. The body reads
 `bytes[k]`, `bytes.len()` and `*bytes`. Each slice is one argument of a call:
@@ -1298,12 +1300,15 @@ their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
 
 ## Shared slice splitting
 
-The standard shared byte-slice method supports local destructuring:
-`let (left, right) = bytes.split_at(mid)`. The exporter checks the resolved
-core slice method and retains a `SliceSplit` operation. The receiver must be
-a local `&[u8]`; both tuple elements must be plain bindings. General tuple
-values, wildcard patterns, direct array receivers, mutable slice receivers,
-and `split_at_mut` remain unsupported.
+The standard shared byte-slice method returns the pair of halves as a
+tuple value, `(&[u8], &[u8])` ([tuples](#tuples)). The importer checks the
+resolved core slice method. Local destructuring, `let (left, right) =
+bytes.split_at(mid)`, binds the two halves directly (a `SliceSplit`
+operation); a retained pair, `let pair = bytes.split_at(mid)`, is a tuple
+local whose `pair.0` and `pair.1` are its halves, and it copies and
+reassigns whole. The receiver must be a local `&[u8]`. Wildcard patterns,
+direct array receivers, mutable slice receivers, `split_at_mut`, and a pair
+of slices passed to or returned from a function remain unsupported.
 
 The receiver's pointer and length are captured before evaluating the midpoint,
 which is evaluated once. Execution checks `mid <= bytes.len()` at the full
@@ -1689,9 +1694,12 @@ views, and so does moving `v` on, whose result must stay inside the input.
 No trusted chunk contract is involved.
 
 In a loop's clauses and phases a proof reads the iterator the loop advances
-through its fields: `iter.v`, `iter.v.len()`, `iter.rem`, `iter.rem.len()`
-and `iter.chunk_size`, and `iter.len()` is `iter.v.len() / iter.chunk_size`,
-Rust's `ExactSizeIterator::len`. `loop(i).iter` names them outside the loop.
+through its fields: the slices `iter.v` and `iter.rem`, each one wide value
+whose data pointer is `iter.v.as_ptr()` and count `iter.v.len()` (an index
+`iter.v[i]` reads through the data pointer), and `iter.chunk_size`; and
+`iter.len()` is `iter.v.len() / iter.chunk_size`, Rust's
+`ExactSizeIterator::len`. A pointer comparison writes `iter.v.as_ptr()`: a
+slice compared with a thin pointer is a type error. `loop(i).iter` names them outside the loop.
 Inside a loop, `iter` is the loop's iterator even where the function has a
 local of that name. A pass's `next()` splits on `iter.chunk_size <=
 iter.v.len()`, so a `maintain` script splits the same way with a proof `if`;
@@ -1706,7 +1714,7 @@ loop {
     views bytes[0..bytes.len()];
     invariant iter.chunk_size == 4u64;
     invariant iter.v.len() <= bytes.len() - bytes.len() % 4u64;
-    invariant iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+    invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
     ...
 }
 ```
@@ -2174,6 +2182,26 @@ needs the push contract's `forall` instantiated at that index, which `close()`
 does not do on its own. A `Vec` of anything but an integer or `bool`, a
 `Vec` field or `Vec` parameter taken by value and then borrowed, `&v` as a
 slice, iteration, and the other `Vec` methods remain later work.
+
+## Tuples
+
+A Rust tuple of 1 to 12 components is a value of Click's tuple datatype at
+its components' types ([grammar](language/grammar.md#tuples)): the program's
+`(x, y)` is the contract's `(x, y)`, and its `t.0` is the contract's `t.0`.
+A body builds a tuple, copies it whole, destructures it with `let (a, b) =
+t` and reads its fields; a component is an integer, a `bool` or a shared
+slice. A function takes and returns a tuple of integers and `bool`s, and
+its contract spells it in Rust syntax: `fn swap(p: (u32, u32)) -> (u32,
+u32)` with `ensures result == (p.1, p.0)`. A field of a parameter whose
+value is not known is its projection, so a body's `p.0` and the contract's
+`p.0` are one value, which diagnostics print as `p.0`. The `()` type is
+the unit. `design/charon-trial/tuples/` checks construction, copies,
+destructuring, parameters, results and `bool` components.
+
+A tuple component that is an enum, a tuple or a reference, and a tuple of
+slices at a function boundary, are refused. The pair an enumerated slice
+iterator yields and the pair of borrows `assert_eq!` builds are still read
+by their own iterator and panic forms, not as tuple values.
 
 ## Enums and `match`
 

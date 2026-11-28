@@ -2427,22 +2427,19 @@ pub struct RustLoopIterator {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) struct ChunkIteratorFields {
+    /// `v`, the chunks still to come, one wide slice value
+    /// (`design/rust-slice-values.md`, step 4c): `iter.v`, whose data
+    /// pointer is `iter.v.as_ptr()` and count `iter.v.len()`.
     pub(crate) remaining: crate::kernel::BindingName,
-    pub(crate) remaining_length: crate::kernel::BindingName,
+    /// `rem`, the elements the chunks leave over, one wide slice value:
+    /// `iter.rem`, `iter.rem.as_ptr()` and `iter.rem.len()`.
     pub(crate) remainder: crate::kernel::BindingName,
-    pub(crate) remainder_length: crate::kernel::BindingName,
     pub(crate) size: crate::kernel::BindingName,
 }
 
 impl ChunkIteratorFields {
-    pub(crate) fn bindings(&self) -> [&crate::kernel::BindingName; 5] {
-        [
-            &self.remaining,
-            &self.remaining_length,
-            &self.remainder,
-            &self.remainder_length,
-            &self.size,
-        ]
+    pub(crate) fn bindings(&self) -> [&crate::kernel::BindingName; 3] {
+        [&self.remaining, &self.remainder, &self.size]
     }
 }
 
@@ -2464,8 +2461,8 @@ pub enum RustIteratorKind {
     /// which a proof reads as `iter.count`.
     Enumerate,
     /// `ChunksExact<u8>`: the remaining slice, remainder slice, and chunk
-    /// size, which a proof reads as `iter.v`, `iter.v.len()`,
-    /// `iter.rem`, `iter.rem.len()` and `iter.chunk_size`.
+    /// size, which a proof reads as `iter.v`, `iter.rem` and
+    /// `iter.chunk_size`, each slice with its `.as_ptr()` and `.len()`.
     Chunks,
     /// `Range`: its start and end bounds.
     Range,

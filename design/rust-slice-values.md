@@ -16,7 +16,9 @@ wide value through three program operations, and a Rust `fn`'s slice
 parameters and locals are one wide value. Step 3c is done: slice returns are
 one wide value, and `s.as_bytes()` in imported Rust calls the library's
 `str::as_bytes`. Step 4b is done: a slice iterator holds the slice it still
-covers as one wide value. Steps 4 (the rest) and 5 remain.
+covers as one wide value. Step 4c is done: a `ChunksExact`'s `v` and `rem`
+and its chunk `Option`'s payload are each one wide value. Steps 4 (the
+rest) and 5 remain.
 
 ## Requirements
 
@@ -859,7 +861,9 @@ construct.
      counterpart (`slice_call_arguments`), and the length half of
      `LocalBindingKind::SliceComponent`. `MirLocalId::SliceComponent`
      stays: it names the two slices of a `split_at` pair (step 4), each now
-     one wide local, not a pointer and a length. The chunk iterator's own
+     one wide local, not a pointer and a length. (Tuples step T2,
+     `design/tuples.md`, later removed it: a retained pair is a local of
+     the tuple type `(&[u8], &[u8])`.) The chunk iterator's own
      fields stay pointer-shaped until step 4 (`iter.v == bytes.as_ptr() +
      k`). Tests: `slice_entry_bounds_allow_formation_without_read_authority`,
      `a_slice_argument_must_be_a_slice`; scaling test
@@ -1070,10 +1074,35 @@ construct.
      `charon_a_slice_compared_with_a_pointer_is_a_type_error`. The yielded element's `Option` payload stays a
      thin pointer (`&T`). Rust slice iteration stays an importer
      statement, a listed departure in `docs/concepts/library-interfaces.md`.
-   - **4c. Chunk iterators.** Remaining: `ChunksExact`'s `v` and `rem`
-     fields are still a pointer and a count each (`iter.v ==
-     bytes.as_ptr() + k`), and a chunk `Option`'s payload a pointer and a
-     length.
+   - **4c. Chunk iterators carry wide values.** Done. A `ChunksExact`
+     holds `v` and `rem` as one wide local of slice type each
+     (`ChunkIteratorFields::{remaining, remainder}`), and a chunk `Option`'s
+     payload is one wide local (`IteratorOptionField::Slice`), not a data
+     pointer and a separate count. `chunks_exact(n)` assigns `v` the
+     source's first `len - len % n` elements and `rem` the rest, each built
+     with `SliceFromRawParts`, `rem`'s data at `v`'s data plus
+     `SliceLength(v)`; `next` yields `SliceFromRawParts(SliceData(v), n)`
+     and moves on by assigning `SliceFromRawParts(SliceData(v) + n,
+     SliceLength(v) - n)`; its test is `n <= SliceLength(v)`, and
+     `remainder()` reads `rem`. In a sidecar `iter.v` and `iter.rem` are
+     the slices, `iter.v.as_ptr()` and `iter.v.len()` their components, and
+     `iter.v[i]` reads through the data pointer. A pointer comparison
+     writes `iter.v.as_ptr()`: every sidecar in the repository that wrote
+     `iter.v == bytes.as_ptr() + k` or `iter.rem == ...` (the seven chunk
+     fixtures under `design/charon-trial/`, `examples/rust-chunks-exact`,
+     the `design/adler32` compute sidecars and the importer tests'
+     mutations) is migrated, and the old form is the type error naming
+     `.as_ptr()`. Raising reuses 4b's routes: a slice at a loop's head is
+     named by the slice local that holds it, and a pointer into its data
+     as `iter.v.as_ptr() + k`. The diagnostic renderer named a recorded
+     slice's count `at(p, iter.v).len()`, which does not lower; it now
+     reads it at the point, `at(p, iter.v.len())`. On the eight chunk
+     fixtures the raise-lower audit reports the same failure counts, by
+     kind, as at `087a93366c`. The `design/adler32` compute sidecars
+     already failed to type-check at `087a93366c`, on `result.0` of the
+     `U32X4::from` helper contract (and, in the small batch, on `byte_vec +
+     4u64`, now `byte_vec.as_ptr() + 4u64`); they are migrated by spelling
+     and still stop at `result.0`.
 5. **Cleanup and docs.** `docs/reference/rust.md` (byte slices, string
    slices, pure-function slices, signatures), `docs/internals/kernel.md`,
    and `design/first-class-slices.md`, which this note supersedes.

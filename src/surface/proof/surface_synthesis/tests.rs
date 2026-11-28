@@ -7411,6 +7411,22 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
             });
         }
     }
+    let unsigned = OldMachineTerm::uint32_constant(7);
+    let mixed = Proposition::condition_is(
+        OldConditionTerm::Overflows {
+            format: MachineIntegerType::Int32,
+            op: OverflowOperation::Add,
+            left: Box::new(unsigned.clone()),
+            right: Box::new(OldMachineTerm::Variable(variable)),
+        },
+        false,
+    );
+    let expected =
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(unsigned)));
+    assert!(matches!(
+        synthesize_surface_atomic_proposition(&mixed, ParameterBinding::default(), &ExecutionState::new(), &names),
+        Some(SyntaxProposition::Defined { expression: SyntaxTerm::Add(left, _) }) if *left == expected
+    ));
     let mut constructor =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     constructor.node = AlgebraicTermNode::Constructor {
@@ -7423,9 +7439,25 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     ));
     for native in conditions {
         let state = ExecutionState::new();
+        let root = KernelTermImport::default().condition(&native);
+        if matches!(&native, OldConditionTerm::Overflows { .. }) {
+            let condition = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
+            let spell = |held| {
+                synthesize_surface_atomic_proposition(
+                    &Proposition::ConditionIs(condition.clone(), held),
+                    ParameterBinding::default(),
+                    &state,
+                    &names,
+                )
+                .unwrap()
+            };
+            let defined = spell(false);
+            assert!(matches!(defined, SyntaxProposition::Defined { .. }));
+            assert_eq!(spell(true), SyntaxProposition::Not(Box::new(defined)));
+            assert!(!root.has_cached_native_argument());
+        }
         let expected =
             synthesize_surface_bool(&native, ParameterBinding::default(), &state, &names).unwrap();
-        let root = KernelTermImport::default().condition(&native);
         let exports = (
             KernelTermExport::machine_export_count(),
             KernelTermExport::algebraic_export_count(),
@@ -7475,9 +7507,34 @@ fn shared_pointer_comparisons_preserve_native_spelling() {
             Box::new(right.address().clone()),
         ),
         OldConditionTerm::AddressEqual(Box::new(left.address().clone()), Box::new(Address::null())),
+        OldConditionTerm::AddressOffsetEqual(
+            Box::new(AddressOffset::scaled_int32_node(
+                OldMachineTerm::constant(1),
+                4,
+            )),
+            Box::new(AddressOffset::scaled_int32_node(
+                OldMachineTerm::constant(2),
+                4,
+            )),
+        ),
     ] {
-        let expected = synthesize_surface_bool(&native, binding, &state, &names).unwrap();
         let root = KernelTermImport::default().condition(&native);
+        for (held, expected_operator) in [
+            (true, ComparisonOperator::Equal),
+            (false, ComparisonOperator::NotEqual),
+        ] {
+            let stored = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
+            let surface = synthesize_surface_proposition(
+                &Proposition::ConditionIs(stored, held),
+                binding,
+                &state,
+            );
+            assert!(
+                matches!(surface, Some(SyntaxProposition::Comparison {operator, ..}) if operator == expected_operator)
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+        let expected = synthesize_surface_bool(&native, binding, &state, &names).unwrap();
         assert_eq!(
             raise_kernel_term(&root, binding, &state, &names),
             Some(expected)

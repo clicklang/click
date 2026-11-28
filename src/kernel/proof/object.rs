@@ -1015,20 +1015,6 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ))
     }
 
-    /// Closes the focused proposition goal when the step that produced this
-    /// state added it as a fact. A goal that was already available before
-    /// the step stays open; only `known` closes that. The match is
-    /// exact: a planned step sequence relies on the goal staying open after
-    /// a step that adds it under another spelling, and the written-script
-    /// runner closes that case with a recorded `known` instead.
-    pub(crate) fn closed_if_goal_was_added(&self) -> Option<Self> {
-        let (goal, _) = self.focused_proposition()?;
-        self.state
-            .added_facts
-            .contains(goal.proposition())
-            .then(|| self.closed_focused())
-    }
-
     fn focused_proposition(
         &self,
     ) -> Option<(
@@ -1085,11 +1071,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             } else {
                 match context {
                     PropositionKnownContext::Exact => {
-                        // Instantiation can expose an inner universal whose retained
-                        // binder differs from the goal's independently lowered binder.
-                        // Alpha-equivalence preserves the exact fact; use the indexed
-                        // quantified lookup without invoking a derivation search.
-                        facts.available(proposition) || facts.quantified_fact_available(proposition)
+                        // Re-lowering an Integer fold or inner universal can
+                        // freshen its binders. Consult their typed alpha indexes.
+                        facts.available(proposition)
+                            || facts.quantified_fact_available(proposition)
+                            || facts.integer_alpha_fact_available(proposition)
                     }
                     PropositionKnownContext::Pure => facts.pure_known_available(proposition),
                     PropositionKnownContext::Materialized => {
@@ -1704,20 +1690,15 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .into_iter()
             .collect::<Vec<_>>();
         let facts = facts.with_fact(conclusion.clone());
-        let complete = match &branch.obligation {
-            ProofObligation::Proposition(goal) => facts.contains(goal.proposition()),
-            _ => false,
-        };
         Ok(Self::new(
             ProofState {
                 termination: self.state.termination.clone(),
                 termination_root: self.state.termination_root,
                 locals: self.state.locals.clone(),
-                open_branches: self.state.open_branches.discharged_if_at(
-                    self.focused_branch,
-                    complete,
-                    facts,
-                ),
+                open_branches: self
+                    .state
+                    .open_branches
+                    .with_facts_at(self.focused_branch, facts),
                 checked_facts: Arc::new(added.clone()),
                 added_facts: Arc::new(added),
             },
@@ -3030,19 +3011,6 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
             unreachable!("a frontier transition requires the addressed frontier goal");
         };
         self.replace_execution_at(at, facts, execution)
-    }
-
-    pub(crate) fn discharged_if_at(
-        &self,
-        at: BranchId,
-        complete: bool,
-        facts: PureFactStore,
-    ) -> Self {
-        if complete {
-            self.close_at(at)
-        } else {
-            self.with_facts_at(at, facts)
-        }
     }
 
     pub(crate) fn is_discharged(&self) -> bool {

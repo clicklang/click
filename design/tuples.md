@@ -1,11 +1,12 @@
 # Tuples
 
-Status: T1 implemented (specification and contract tuples). T2 and T3 are
-planned below.
+Status: T1 implemented (specification and contract tuples). T2's first
+increment implemented (tuple program values, `split_at`, `fn` signatures);
+the rest of T2 and T3 are planned below.
 
 Click had no tuple type. A Rust program's tuples were read as special cases
 in the importer (`split_at` destructuring through `MirLocalId::SliceComponent`,
-`enumerate` pairs, checked-arithmetic pairs), and a contract could not name a
+`enumerate` pairs, `assert_eq!` borrow pairs), and a contract could not name a
 pair at all. This record adds tuples to Click with Rust's syntax and meaning,
 in three steps.
 
@@ -29,9 +30,9 @@ Design check
   the same match term whatever the facts; a known constructor scrutinee is
   selected structurally, as before.
 - Failure: a projection on a non-tuple, an out-of-range component, a
-  projection whose receiver's type is not known, a one-component tuple
-  without its trailing comma, and a tuple in a `fn` signature are refused
-  with the written form named.
+  projection whose receiver's type is not known, and a one-component tuple
+  without its trailing comma are refused with the written form named. (T1
+  also refused a tuple in a `fn` signature; T2 accepts one.)
 ```
 
 ## Syntax and meaning (T1)
@@ -156,14 +157,97 @@ tuple program values are T2.
 
 ### T2: tuple program values
 
+Status: the first increment is implemented: tuple program values, the
+`split_at` migration and `fn` signatures. The `enumerate` and `assert_eq!`
+pairs are not migrated yet (below).
+
 A Rust program value of a tuple type is the T1 datatype value. The Rust
 importer gives tuple locals, fields and results `ProgramType`s of the tuple
 datatype, lowers a tuple aggregate to the constructor and a field read
 `t.0` to the projection, and drops the special cases: `split_at`'s
 `MirLocalId::SliceComponent` and `slice_pairs` (`charon/split_slices.rs`),
-`enumerate`'s pairs (`charon/enumerate.rs`) and the checked-arithmetic pairs
-(`charon/panics.rs`). A `fn` signature then accepts a tuple, and the T1
-refusal is removed.
+`enumerate`'s pairs (`charon/enumerate.rs`) and the `assert_eq!` borrow
+pairs (`unpair_borrows` in `charon/panics.rs`). A `fn` signature then
+accepts a tuple, and the T1 refusal is removed.
+
+```text
+Design check
+- Part: frontends (fast) for the importer, the Rust `fn` signature parser
+  and typed method resolution; evaluation (fast) for one read.
+- Why this part: a tuple program value is a value of the T1 datatype, which
+  the kernel already carries in a program local, constructs, compares and
+  matches, as it does a Rust enum's value.
+- Fast: the importer maps a tuple type, aggregate and field read one to
+  one, in time linear in the written tuple. Evaluating a component read of
+  a tuple whose constructor is not known evaluates the contract projection
+  `match t { (_0, _1) => _i }` once, the spec match evaluation a contract's
+  `t.i` already performs; it reads no index and grows with the arity only.
+  No scaling test: no operation's work grows with anything but the tuple.
+- Slow: none.
+- Fact-stable: lowering reads no facts for tuples; a field read lowers to
+  the same `EnumField` term whatever the facts.
+- Failure: a tuple of other than integers, `bool`s and shared slices in a
+  body, and a tuple of other than integers and `bool`s at a function
+  boundary or in a sidecar `fn` signature, are refused with the reason.
+```
+
+What the increment does:
+
+- **Types.** The importer reads a builtin tuple of arity 1 to 12,
+  `(usize, &[u8])`, as `Type::Tuple`; the empty tuple stays `()`. Its kernel
+  type is the T1 datatype `(tuple)n` at the components' program types
+  (`surface::tuples::program_kernel_type`), the same type a contract's
+  `(u32, u32)` lowers to, so a program tuple and a specification tuple are
+  one type. A component is an integer, a `bool` or a shared slice.
+- **Values.** A tuple aggregate, `(x, y)`, is the constructor
+  (`Expression::TupleConstruct`), and a field read, `t.0`, is the
+  datatype's field (`Expression::TupleField`, the kernel's `EnumField`). A
+  tuple local is declared, assigned and copied whole as an enum local is;
+  one the source does not name has a `LocalBindingId::tuple_temporary`
+  identity, which replaces the slice-component identity.
+- **Projection of an unknown tuple.** Reading a field of a value of a type
+  of one variant whose constructor is not known, a tuple parameter's `p.0`,
+  evaluates the projection match, the value a contract's `p.0` is, which
+  raises as `p.0`. Before this, a field of a one-variant value was read
+  only once a variant test had split it, so a one-variant Rust enum read
+  without a `match` was refused; that read now succeeds the same way.
+- **`split_at`.** `bytes.split_at(mid)` is `SliceSplitTuple`, which assigns
+  its destination the tuple of the two halves. Where the source
+  destructures the pair at once, `let (left, right) = bytes.split_at(mid)`,
+  the halves are still bound directly (`SliceSplit`), as before, so those
+  proofs' states are unchanged. A retained pair, `let pair =
+  bytes.split_at(mid); pair.1.len()`, is a tuple local; `pair.1` is its
+  field.
+- **Signatures.** A sidecar `fn` takes and returns a tuple of integers and
+  `bool`s, `fn swap(p: (u32, u32)) -> (u32, u32)`, and its contract reads
+  `p.0` and builds `(p.1, p.0)`. A tuple holding a slice or another tuple
+  at a function boundary is refused in the importer and in the signature.
+  `design/charon-trial/tuples/` checks construction, copies, destructuring,
+  parameters, results and `bool` components.
+
+Known raise-lower findings on `design/charon-trial/tuples/tuples.click`: 2
+`unraised` and 12 `differs`, all facts the smart tactics derive over a
+retained projection of the symbolic parameter (`to_integer(p.0) >= ...`,
+raised as `(p.0 as u32) >= ...`, and a tuple equality of projections). The
+same `first` and `larger` written with a one-variant Rust enum, `enum Pair {
+P(u32, u32) }`, and contract matches report the same 12 `differs` and the
+`unraised` comparison (the base verifier refuses that program: it read a
+one-variant enum's field only after a variant test). They are the retained
+`match` raising defects T1 records, not tuple spellings. The existing
+`split_at`, `enumerate`, slice-iterator, panic and core-method fixtures
+report the same audit counts as before the change.
+
+Left for later increments:
+
+- `enumerate`'s `Option<(usize, &T)>`: its yielded pair is read as
+  `EnumerateOptionIndex` and the shared-element payload, not as a tuple.
+  Migrating it needs an `Option` whose payload is a tuple holding a
+  reference, which the iterator protocol's lowering builds.
+- `assert_eq!`'s `(&x, &y)`: `unpair_borrows` still removes the pair of
+  borrows. Migrating it needs tuple components that are references to
+  scalars.
+- Tuple components that are enums, tuples or references, and tuples of
+  slices at a function boundary.
 
 ### T3: `split_at` as a library contract
 

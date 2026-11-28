@@ -19,7 +19,7 @@ fn quad::walk(bytes: &[u8]) -> u32 {
         invariant bytes.len() == 16u64;
         invariant iter.chunk_size == 4u64;
         invariant iter.v.len() <= 16u64;
-        invariant iter.v == bytes.as_ptr() + (16u64 - iter.v.len());
+        invariant iter.v.as_ptr() == bytes.as_ptr() + (16u64 - iter.v.len());
         maintain by {
             if 4u64 <= iter.v.len() {
                 have to_integer(16u64 - iter.v.len()) + 4 <= 16;
@@ -102,7 +102,7 @@ fn quad::walk(bytes: &[u8]) -> u32 {
                 have 4u64 <= at(taken, iter.v.len());
                 have to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
                 have (16u64 - at(taken, iter.v.len())) + 4u64 == 16u64 - iter.v.len();
-                have iter.v == bytes.as_ptr() + (16u64 - iter.v.len());
+                have iter.v.as_ptr() == bytes.as_ptr() + (16u64 - iter.v.len());
             } else {
                 step(); step(); step();
             }

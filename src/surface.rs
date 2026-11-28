@@ -84,7 +84,7 @@ pub(crate) mod proof_diagnostics;
 mod source_registry;
 mod struct_values;
 mod structural_clauses;
-mod tuples;
+pub(crate) mod tuples;
 pub use structural_clauses::StructuralClauses;
 mod surface_propositions;
 mod typed_surface;
@@ -462,7 +462,7 @@ pub(crate) fn loop_iterations_spelling(index: usize) -> String {
 
 /// The Rust accessors a proof reads a loop's iterator through, as written
 /// after `iter.`: a call such as `len()` or a public field such as `start`.
-pub(crate) const RUST_ITERATOR_ACCESSORS: [&str; 14] = [
+pub(crate) const RUST_ITERATOR_ACCESSORS: [&str; 16] = [
     "len()",
     "count",
     "as_slice()",
@@ -474,8 +474,10 @@ pub(crate) const RUST_ITERATOR_ACCESSORS: [&str; 14] = [
     "is_empty()",
     "v",
     "v.len()",
+    "v.as_ptr()",
     "rem",
     "rem.len()",
+    "rem.as_ptr()",
     "chunk_size",
 ];
 
@@ -500,9 +502,16 @@ pub(crate) fn rust_iterator_accessors(
         // A crate's own iterator is a struct the program holds: a proof
         // reads its fields through the local, `iter.n`.
         crate::languages::interface::RustIteratorKind::User => &[],
-        crate::languages::interface::RustIteratorKind::Chunks => {
-            &["v", "v.len()", "rem", "rem.len()", "chunk_size", "len()"]
-        }
+        crate::languages::interface::RustIteratorKind::Chunks => &[
+            "v",
+            "v.len()",
+            "v.as_ptr()",
+            "rem",
+            "rem.len()",
+            "rem.as_ptr()",
+            "chunk_size",
+            "len()",
+        ],
     }
 }
 
@@ -557,27 +566,34 @@ pub(crate) fn rust_iterator_method(
                 }
             }
         }
-        // A slice field reads as a slice parameter does: `iter.v` is its
-        // data and `iter.v.len()` its length.
-        (K::Chunks, "v" | "v.len()" | "rem" | "rem.len()" | "chunk_size" | "len()") => {
+        // A slice field is one wide value, as a slice parameter is
+        // (`design/rust-slice-values.md`, step 4c): `iter.v` is the slice,
+        // `iter.v.as_ptr()` its data pointer and `iter.v.len()` its length.
+        (
+            K::Chunks,
+            "v" | "v.len()" | "v.as_ptr()" | "rem" | "rem.len()" | "rem.as_ptr()" | "chunk_size"
+            | "len()",
+        ) => {
             let fields = iterator
                 .chunk_fields
                 .as_ref()
                 .ok_or("missing chunk iterator fields")?;
-            let field = match accessor {
-                "v" => &fields.remaining,
-                "v.len()" => &fields.remaining_length,
+            let (field, component) = accessor.split_once('.').unwrap_or((accessor, ""));
+            let slice = match field {
+                "v" | "len()" => &fields.remaining,
                 "rem" => &fields.remainder,
-                "rem.len()" => &fields.remainder_length,
-                "chunk_size" => &fields.size,
-                _ => {
-                    return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Divide(
-                        Box::new(ProgramExpression::Variable(fields.remaining_length.clone())),
-                        Box::new(ProgramExpression::Variable(fields.size.clone())),
-                    )));
-                }
+                _ => &fields.size,
             };
-            ProgramExpression::Variable(field.clone())
+            let slice = ProgramExpression::Variable(slice.clone());
+            match (accessor, component) {
+                ("len()", _) => ProgramExpression::Divide(
+                    Box::new(ProgramExpression::SliceLength(Box::new(slice))),
+                    Box::new(ProgramExpression::Variable(fields.size.clone())),
+                ),
+                (_, "len()") => ProgramExpression::SliceLength(Box::new(slice)),
+                (_, "as_ptr()") => ProgramExpression::SliceData(Box::new(slice)),
+                _ => slice,
+            }
         }
         _ => {
             return Err(format!(

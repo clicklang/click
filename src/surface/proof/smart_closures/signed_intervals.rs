@@ -72,6 +72,18 @@ fn apply(name: &str, arguments: Vec<SyntaxTerm>, premises: Vec<SyntaxProposition
     }
 }
 
+fn have_applied(
+    proposition: SyntaxProposition,
+    name: &str,
+    arguments: Vec<SyntaxTerm>,
+    premises: Vec<SyntaxProposition>,
+) -> ProofStep {
+    super::super::wide_arithmetic::have(
+        proposition,
+        vec![apply(name, arguments, premises), ProofStep::Known],
+    )
+}
+
 /// History and memory reads keep the selected compatibility adapter while
 /// scalar arithmetic is migrated independently of read/state transport.
 pub(super) fn has_retained_read_source(proposition: &SyntaxProposition) -> bool {
@@ -259,9 +271,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let proof = input
                         .driver()
                         .apply_step(have(bound.clone(), vec![ProofStep::Known]))?;
-                    let proof = proof.driver().apply_step(have(
+                    let proof = proof.driver().apply_step(have_applied(
                         strict_bound,
-                        vec![apply("step_le_lt", vec![lower, upper], vec![bound])],
+                        "step_le_lt",
+                        vec![lower, upper],
+                        vec![bound],
                     ))?;
                     proof.driver().apply_step(ProofStep::Known)
                 })();
@@ -324,9 +338,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 } else {
                     observed
                 };
-                rewritten
-                    .driver()
-                    .apply_step(apply(law, vec![left, right], vec![granted]))
+                rewritten.driver().apply_step_then_close(apply(
+                    law,
+                    vec![left, right],
+                    vec![granted],
+                ))
             })();
             return attempt::candidate_outcome(proof);
         }
@@ -713,9 +729,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             (before.clone(), after.clone())
         };
-        let proof = input
-            .driver()
-            .apply_step(have(combined, vec![apply(law, vec![a, b, c, d], sources)]))?;
+        let proof =
+            input
+                .driver()
+                .apply_step(have_applied(combined, law, vec![a, b, c, d], sources))?;
         let proof = proof
             .driver()
             .apply_step(have(weakened, vec![ProofStep::Known]))?;
@@ -965,13 +982,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let proof = input
                 .driver()
                 .apply_step(have(positive.clone(), vec![ProofStep::Known]))?;
-            let proof = proof.driver().apply_step(have(
+            let proof = proof.driver().apply_step(have_applied(
                 step,
-                vec![apply(
-                    "lt_step_le",
-                    vec![zero.clone(), previous.clone()],
-                    vec![positive],
-                )],
+                "lt_step_le",
+                vec![zero.clone(), previous.clone()],
+                vec![positive],
             ))?;
             let proof = proof
                 .driver()
@@ -979,13 +994,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let proof = proof
                 .driver()
                 .apply_step(have(unit.clone(), vec![ProofStep::Known]))?;
-            let proof = proof.driver().apply_step(have(
+            let proof = proof.driver().apply_step(have_applied(
                 exact_bound,
-                vec![apply(
-                    "subtract_le",
-                    vec![one.clone(), previous, one, amount],
-                    vec![lower, unit],
-                )],
+                "subtract_le",
+                vec![one.clone(), previous, one, amount],
+                vec![lower, unit],
             ))?;
             let proof = proof
                 .driver()
@@ -1526,16 +1539,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                     ))?;
                         }
                         let identity = eq(observed(&native), mathematical);
-                        proof = proof
-                            .driver()
-                            .apply_step(super::super::wide_arithmetic::have(
-                                identity.clone(),
-                                vec![apply(
-                                    "int32_remainder_to_integer",
-                                    vec![dividend, d.clone()],
-                                    vec![dividend_domain, domain, nonzero.clone()],
-                                )],
-                            ))?;
+                        proof = proof.driver().apply_step(have_applied(
+                            identity.clone(),
+                            "int32_remainder_to_integer",
+                            vec![dividend, d.clone()],
+                            vec![dividend_domain, domain, nonzero.clone()],
+                        ))?;
                         observations.push(identity);
                     }
                     let Value::Interval {
@@ -1554,48 +1563,36 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         observed(&base),
                         add(mul(q.clone(), d.clone()), math_old.clone()),
                     );
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            original.clone(),
-                            vec![apply(
-                                "truncation_identity",
-                                vec![observed(&base), d.clone()],
-                                vec![nonzero.clone()],
-                            )],
-                        ))?;
+                    proof = proof.driver().apply_step(have_applied(
+                        original.clone(),
+                        "truncation_identity",
+                        vec![observed(&base), d.clone()],
+                        vec![nonzero.clone()],
+                    ))?;
                     let expanded_product = eq(
                         mul(translated_q.clone(), d.clone()),
                         add(mul(q.clone(), d.clone()), mul(number(shift), d.clone())),
                     );
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            expanded_product.clone(),
-                            vec![apply(
-                                "multiply_add",
-                                vec![q.clone(), number(shift), d.clone()],
-                                vec![nonzero.clone()],
-                            )],
-                        ))?;
+                    proof = proof.driver().apply_step(have_applied(
+                        expanded_product.clone(),
+                        "multiply_add",
+                        vec![q.clone(), number(shift), d.clone()],
+                        vec![nonzero.clone()],
+                    ))?;
                     let expanded_sum_rhs =
                         add(add(mul(q.clone(), d.clone()), math_old.clone()), k.clone());
                     let expanded_sum = eq(n.clone(), expanded_sum_rhs.clone());
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            expanded_sum,
-                            vec![apply(
-                                "equal_add",
-                                vec![
-                                    observed(&base),
-                                    add(mul(q.clone(), d.clone()), math_old.clone()),
-                                    k.clone(),
-                                    k,
-                                ],
-                                vec![original, nonzero.clone()],
-                            )],
-                        ))?;
+                    proof = proof.driver().apply_step(have_applied(
+                        expanded_sum,
+                        "equal_add",
+                        vec![
+                            observed(&base),
+                            add(mul(q.clone(), d.clone()), math_old.clone()),
+                            k.clone(),
+                            k,
+                        ],
+                        vec![original, nonzero.clone()],
+                    ))?;
                     let residue_algebra = eq(
                         add(
                             add(mul(q.clone(), d.clone()), mul(number(shift), d.clone())),
@@ -1647,16 +1644,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         truncating("truncating_remainder", n.clone(), d.clone()),
                         residue.clone(),
                     );
-                    proof = proof
-                        .driver()
-                        .apply_step(super::super::wide_arithmetic::have(
-                            mathematical,
-                            vec![apply(
-                                "nonnegative_remainder_from_reconstruction",
-                                vec![n, d, translated_q, residue.clone()],
-                                guards,
-                            )],
-                        ))?;
+                    proof = proof.driver().apply_step(have_applied(
+                        mathematical,
+                        "nonnegative_remainder_from_reconstruction",
+                        vec![n, d, translated_q, residue.clone()],
+                        guards,
+                    ))?;
                     let translated = eq(observed(&term), residue);
                     proof = proof
                         .driver()

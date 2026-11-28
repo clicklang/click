@@ -15,7 +15,7 @@ so the proof cites no chunk contract and names no generated local.
 
 - Where the loop's iterator stands: `v` is the bytes from offset
   `bytes.len() - bytes.len() % 4 - iter.v.len()` on,
-  `iter.v == bytes + (bytes.len() - bytes.len() % 4u64 - iter.v.len())`,
+  `iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len())`,
   with `iter.chunk_size == 4u64`. `decreases iter.v.len()` ranks the loop.
 - A pass's `next()` yields `v`'s first four bytes as `chunk` and moves `v`
   on by four. The `maintain` script splits on `4u64 <= iter.v.len()`, the

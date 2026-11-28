@@ -583,16 +583,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let _origin = super::timing::trace_origin(tactic);
             let nested_capture = proof.begin_nested_tactic_capture();
             if proof.focused_discharged() {
-                // A closer after a step that already discharged the goal (a
-                // `transport` whose target is the goal, an exact theorem
-                // conclusion, an `unfold` whose refreshed goal was already
-                // an available fact) asserts a closed judgment: a harmless
-                // no-op that emits no redundant certificate step. That is
-                // `known`, a bare `solve`, and the checked bound closer,
-                // in any position, so `unfold(f(x)); close();` means the
-                // same whether or not the unfold alone closed the goal. Any
-                // other suffix after closure is a declined shape, named with
-                // the tactic that closed the goal.
+                // A closer after a step that already discharged the goal
+                // asserts the completed judgment without emitting a step.
+                // Any other suffix names the tactic that closed the goal.
                 if matches!(
                     tactic,
                     ProofTactic::Known
@@ -623,34 +616,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     "`{name}` follows a goal-closing tactic: {closer} already closed this goal, so only `close()` may follow it",
                 )));
             }
-            // A step that adds a fact can close the goal before a written
-            // suffix. Retain that completed step as a checked have, keeping
-            // the outer goal open so every remaining explicit step is
-            // checked; only a final step, or one followed by a harmless
-            // closer, leaves the goal closed.
-            let retain_application = matches!(
-                tactic,
-                ProofTactic::ApplyFact(_)
-                    | ProofTactic::ApplyFactUsing { .. }
-                    | ProofTactic::ApplyTheoremUsing { .. }
-                    | ProofTactic::ApplyInduction { .. }
-                    | ProofTactic::Instantiate { .. }
-                    | ProofTactic::LetSatisfy(_)
-            ) && tactics.get(index + 1).is_some_and(|next| {
-                !matches!(
-                    next,
-                    ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
-                )
-            });
-            let retain_application = retain_application
-                || (matches!(tactic, ProofTactic::ApplyTheorem(_))
-                    && tactics.get(index + 1).is_some_and(|next| {
-                        !matches!(
-                            next,
-                            ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
-                        )
-                    }));
-            let before_application = retain_application.then(|| proof.clone());
             match tactic {
                 ProofTactic::IntroBlock { binder, body } => {
                     proof =
@@ -1044,43 +1009,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = proof.driver().apply_step(step)?;
                 }
             }
-            // A written step that checks the goal under another spelling of
-            // the same order claim (`0 <= e` for the goal `e >= 0`) has
-            // proved the goal. Close it with a recorded `known`, which
-            // accepts that spelling, so the certificate re-runs on its own;
-            // a planned step sequence never reaches this runner and keeps
-            // the goal open after such a step.
-            if matches!(
-                tactic,
-                ProofTactic::ApplyFact(_)
-                    | ProofTactic::ApplyFactUsing { .. }
-                    | ProofTactic::ApplyTheorem(_)
-                    | ProofTactic::ApplyTheoremUsing { .. }
-                    | ProofTactic::ApplyInduction { .. }
-                    | ProofTactic::Instantiate { .. }
-                    | ProofTactic::LetSatisfy(_)
-            ) && !proof.focused_discharged()
-                && checked_fact_spells_the_goal(&proof)
-            {
-                proof = proof.driver().apply_step(ProofStep::Known)?;
-            }
-            if let Some(before) = before_application
-                && proof.focused_discharged()
-            {
-                // An application guarantees every conclusion, including the
-                // parts that were not needed for the current goal.
-                let conclusions = match tactic {
-                    ProofTactic::ApplyTheorem(application)
-                    | ProofTactic::ApplyTheoremUsing { application, .. } => {
-                        before.theorem_application_surface_conclusions(application)
-                    }
-                    ProofTactic::ApplyFact(fact) | ProofTactic::ApplyFactUsing { fact, .. } => {
-                        vec![crate::surface::proof::driver::fact_application_parts(fact).1]
-                    }
-                    _ => Vec::new(),
-                };
-                proof = before.retain_completed_goal(&proof, &conclusions)?;
-            }
             if let Some(capture) = nested_capture {
                 capture.finish(&proof);
             }
@@ -1126,9 +1054,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 premises: vec![premise],
             })
             .ok()?;
-        // The lemma's conclusion is the goal, so applying it discharges the
-        // goal where it is stated exactly; the focus then leaves it, though
-        // sibling goals (other members of a loop bundle) may remain.
+        // Discharge the focused goal from the lemma's conclusion. Sibling
+        // goals in the same loop bundle can remain open.
         if applied.is_complete() || applied.goal() != driver_proof.goal() {
             return Some(applied);
         }

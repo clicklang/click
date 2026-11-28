@@ -154,6 +154,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                         | S::Assign { .. }
                         | S::Initialize { .. }
                         | S::SliceSplit { .. }
+                        | S::SliceSplitTuple { .. }
                 )
             } else if let T::BoxFree { local, .. } = &code.terminator {
                 reads.insert(local.clone(), 1);
@@ -760,9 +761,10 @@ fn fold_adjacent_slice_borrows(
                         value: E::ArrayToSlice { array, .. },
                     }),
                 ) if matches!(pointee.as_ref(), Type::Array { .. }) => Some(array.as_mut()),
-                (Type::ByteSlice { mutable: false }, Some(S::SliceSplit { slice, .. })) => {
-                    Some(slice)
-                }
+                (
+                    Type::ByteSlice { mutable: false },
+                    Some(S::SliceSplit { slice, .. } | S::SliceSplitTuple { slice, .. }),
+                ) => Some(slice),
                 (
                     Type::ByteSlice { mutable: false } | Type::ScalarSlice { mutable: false, .. },
                     Some(S::Assign {
@@ -841,9 +843,9 @@ fn fold_slice_coercion_operands(
                 target: E::Local { .. },
                 value: E::SliceLength { slice },
             } => Some(slice.as_mut()),
-            S::SharedArrayInitialize { source, .. } | S::SliceSplit { slice: source, .. } => {
-                Some(source)
-            }
+            S::SharedArrayInitialize { source, .. }
+            | S::SliceSplit { slice: source, .. }
+            | S::SliceSplitTuple { slice: source, .. } => Some(source),
             _ => None,
         };
         if let (Some(previous), Some(operand)) = (previous, operand) {
@@ -1615,7 +1617,9 @@ fn unchanged_parameters(
     fn written(target: &E) -> Option<&MirLocalId> {
         match target {
             E::Local { name } => Some(name),
-            E::Field { base, .. } | E::EnumField { base, .. } => written(base),
+            E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+                written(base)
+            }
             E::Index { slice, .. } => written(slice),
             _ => None,
         }
@@ -1854,6 +1858,10 @@ pub(super) fn fold_returned_slice_lengths(
             && match value {
                 E::Local { name: source } | E::ChunkRemainder { iterator: source } => {
                     source != name
+                }
+                // A slice component of a tuple local, `pair.1.len()`.
+                E::TupleField { base, .. } => {
+                    matches!(base.as_ref(), E::Local { name: source } if source != name)
                 }
                 E::ArrayToSlice {
                     array,
@@ -2513,15 +2521,21 @@ pub(super) fn bind_copied_slice_elements(
     locals.retain(|local| !removed.contains(&local.name));
 }
 
-/// Bind the two parts of a split directly when the only use of each
-/// anonymous component is a copy to its destination in the same source
-/// statement. Keep the tuple storage when either component also escapes.
+/// Bind the two halves of a split directly where the source destructures
+/// it at once, `let (left, right) = bytes.split_at(mid)`: when the tuple the
+/// split returns is a temporary whose only uses are the copies of its two
+/// components to their destinations in the same source statement. Keep the
+/// tuple when it is named or a component also escapes.
 pub(super) fn bind_split_slice_results(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
-    anonymous_components: &BTreeSet<MirLocalId>,
+    temporaries: &BTreeSet<MirLocalId>,
 ) {
-    if anonymous_components.is_empty() {
+    if !blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| matches!(statement, S::SliceSplitTuple { .. }))
+    {
         return;
     }
     let slices: BTreeSet<_> = locals
@@ -2535,18 +2549,15 @@ pub(super) fn bind_split_slice_results(
     let mut predecessors = vec![0; blocks.len()];
     for block in blocks.iter() {
         for statement in &block.statements {
-            if let S::SliceSplit {
+            if let S::SliceSplitTuple {
                 slice,
                 midpoint,
-                left,
-                right,
+                target,
             } = statement
             {
                 expression_uses(slice, &mut reads, &mut named);
                 expression_uses(midpoint, &mut reads, &mut named);
-                for output in [left, right] {
-                    *splits.entry(output.clone()).or_default() += 1;
-                }
+                *splits.entry(target.clone()).or_default() += 1;
             } else {
                 statement_uses(statement, &mut reads, &mut named);
                 if let S::Assign {
@@ -2558,7 +2569,7 @@ pub(super) fn bind_split_slice_results(
                 }
             }
         }
-        // Count other writes and uses separately from the split's outputs.
+        // Count other writes and uses separately from the split's output.
         terminator_uses(&block.terminator, &mut reads, &mut named);
         if let Some(destination) = call_destination(&block.terminator) {
             named.insert(destination.clone());
@@ -2597,19 +2608,17 @@ pub(super) fn bind_split_slice_results(
         {
             continue;
         }
-        let Some(S::SliceSplit { left, right, .. }) = definition.statements.last() else {
+        let Some(S::SliceSplitTuple { target: pair, .. }) = definition.statements.last() else {
             continue;
         };
-        if left == right
-            || [left, right].into_iter().any(|output| {
-                !anonymous_components.contains(output)
-                    || reads.get(output) != Some(&1)
-                    || splits.get(output) != Some(&1)
-                    || named.contains(output)
-            })
+        if !temporaries.contains(pair)
+            || reads.get(pair) != Some(&2)
+            || splits.get(pair) != Some(&1)
+            || named.contains(pair)
         {
             continue;
         }
+        let pair = pair.clone();
         let mut effects = consumer
             .statements
             .iter()
@@ -2618,24 +2627,25 @@ pub(super) fn bind_split_slice_results(
                 !matches!(statement, S::Site { site: next } if *next == site)
                     && !matches!(statement, S::BeginStorage { .. })
             });
-        let mut take_copy = |output: &MirLocalId| {
+        let mut take_copy = |component: usize| {
             let (
                 position,
                 S::Assign {
                     target: E::Local { name: destination },
-                    value: E::Local { name: source },
+                    value: E::TupleField { base, index, .. },
                 },
             ) = effects.next()?
             else {
                 return None;
             };
-            (source == output
+            (matches!(base.as_ref(), E::Local { name } if *name == pair)
+                && *index == component
                 && slices.contains(destination)
-                && !anonymous_components.contains(destination))
+                && !temporaries.contains(destination))
             .then_some((position, destination.clone()))
         };
         let (Some((first, left_destination)), Some((last, right_destination))) =
-            (take_copy(left), take_copy(right))
+            (take_copy(0), take_copy(1))
         else {
             continue;
         };
@@ -2647,7 +2657,7 @@ pub(super) fn bind_split_slice_results(
         {
             continue;
         }
-        removed.extend([left.clone(), right.clone()]);
+        removed.insert(pair);
         let mut starts = Vec::new();
         let mut position = 0;
         consumer.statements.retain(|statement| {
@@ -2662,15 +2672,19 @@ pub(super) fn bind_split_slice_results(
             position += 1;
             keep
         });
-        let Some(S::SliceSplit { left, right, .. }) = definition.statements.last_mut() else {
+        let Some(S::SliceSplitTuple {
+            slice, midpoint, ..
+        }) = definition.statements.pop()
+        else {
             unreachable!("split remains the last statement");
         };
-        *left = left_destination;
-        *right = right_destination;
-        let before_split = definition.statements.len() - 1;
-        definition
-            .statements
-            .splice(before_split..before_split, starts);
+        definition.statements.extend(starts);
+        definition.statements.push(S::SliceSplit {
+            slice,
+            midpoint,
+            left: left_destination,
+            right: right_destination,
+        });
     }
     if !removed.is_empty() {
         for block in blocks {
@@ -4127,8 +4141,12 @@ fn pure(value: &E) -> bool {
         | E::Cast { value, .. } => pure(value),
         E::Binary { left, right, .. } => pure(left) && pure(right),
         E::Deref { reference, .. } => pure(reference),
-        E::Field { base, .. } | E::EnumField { base, .. } => pure(base),
-        E::EnumConstruct { fields, .. } => fields.iter().all(pure),
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            pure(base)
+        }
+        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => {
+            fields.iter().all(pure)
+        }
         E::SliceLength { slice } => pure(slice),
         // A read of an element: the lowering checks its index where it
         // prepares the read (`checked`).
@@ -4161,6 +4179,9 @@ fn statement_expressions_mut(statement: &mut S) -> Vec<&mut E> {
         S::Assert { condition, .. } => vec![condition],
         S::SliceSplit {
             slice, midpoint, ..
+        }
+        | S::SliceSplitTuple {
+            slice, midpoint, ..
         } => vec![slice, midpoint],
         S::SharedArrayInitialize { source, .. } => vec![source],
         S::RangeInitialize { start, end, .. } => vec![start, end],
@@ -4189,7 +4210,8 @@ fn statement_expressions_mut(statement: &mut S) -> Vec<&mut E> {
 fn statement_named_locals(statement: &S) -> Vec<&MirLocalId> {
     match statement {
         S::SliceSplit { left, right, .. } => vec![left, right],
-        S::SharedArrayInitialize { target, .. }
+        S::SliceSplitTuple { target, .. }
+        | S::SharedArrayInitialize { target, .. }
         | S::EnumerateInitialize { target, .. }
         | S::RangeInitialize { target, .. }
         | S::ChunkInitialize { target, .. }
@@ -4316,12 +4338,14 @@ fn target_uses(
 ) {
     match target {
         E::Local { .. } => {}
-        E::Field { base, .. } | E::EnumField { base, .. } => match base.as_ref() {
-            E::Local { name } => {
-                named.insert(name.clone());
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            match base.as_ref() {
+                E::Local { name } => {
+                    named.insert(name.clone());
+                }
+                base => target_uses(base, reads, named),
             }
-            base => target_uses(base, reads, named),
-        },
+        }
         E::Deref { reference, .. } => expression_uses(reference, reads, named),
         E::Index { slice, index } => {
             target_uses(slice, reads, named);
@@ -4336,7 +4360,9 @@ fn target_uses(
 fn substitute_target(target: &mut E, pending: &mut Pending) {
     match target {
         E::Local { .. } => {}
-        E::Field { base, .. } | E::EnumField { base, .. } => substitute_target(base, pending),
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            substitute_target(base, pending)
+        }
         E::Deref { reference, .. } => substitute(reference, pending, false),
         E::Index { slice, index } => {
             substitute_target(slice, pending);
@@ -4410,8 +4436,11 @@ fn expression_uses(
         }
         E::Borrow { place, .. } => place_uses(place, reads, named),
         E::Field { base, .. } => place_uses(base, reads, named),
-        // An enum payload projected from a value reads the enum's value.
-        E::EnumField { base, .. } => expression_uses(base, reads, named),
+        // An enum payload or a tuple component projected from a value
+        // reads the enum's or the tuple's value.
+        E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            expression_uses(base, reads, named)
+        }
         E::Index { slice, index } => {
             place_uses(slice, reads, named);
             expression_uses(index, reads, named);
@@ -4463,7 +4492,9 @@ fn place_uses(
         E::Local { name } => {
             named.insert(name.clone());
         }
-        E::Field { base, .. } | E::EnumField { base, .. } => place_uses(base, reads, named),
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            place_uses(base, reads, named)
+        }
         E::Index { slice, index } => {
             place_uses(slice, reads, named);
             expression_uses(index, reads, named);
@@ -4487,10 +4518,14 @@ fn children(expression: &E) -> Vec<&E> {
         E::Binary { left, right, .. } => vec![left, right],
         E::Borrow { place, .. } => vec![place],
         E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            vec![base]
+        }
         E::VariantIs { value, .. } => vec![value],
         E::Call { arguments, .. } => arguments.iter().collect(),
-        E::EnumConstruct { fields, .. } => fields.iter().collect(),
+        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => {
+            fields.iter().collect()
+        }
         E::ClosureInstance { captures, .. } => captures.iter().collect(),
         E::Integer { .. }
         | E::UnsignedInteger { .. }
@@ -4527,10 +4562,14 @@ fn children_mut(expression: &mut E) -> Vec<&mut E> {
         E::Binary { left, right, .. } => vec![left, right],
         E::Borrow { place, .. } => vec![place],
         E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+            vec![base]
+        }
         E::VariantIs { value, .. } => vec![value],
         E::Call { arguments, .. } => arguments.iter_mut().collect(),
-        E::EnumConstruct { fields, .. } => fields.iter_mut().collect(),
+        E::EnumConstruct { fields, .. } | E::TupleConstruct { fields, .. } => {
+            fields.iter_mut().collect()
+        }
         E::ClosureInstance { captures, .. } => captures.iter_mut().collect(),
         _ => Vec::new(),
     }
@@ -5530,24 +5569,40 @@ mod tests {
 
     #[test]
     fn split_bindings_keep_storage_with_another_read_or_entry() {
+        let half = Type::ByteSlice { mutable: false };
+        let pair = vec![half.clone(), half.clone()];
+        let component = |index| E::TupleField {
+            base: Box::new(local("t1")),
+            components: pair.clone(),
+            index,
+        };
         for (another_read, another_entry) in [(false, false), (true, false), (false, true)] {
-            let mut locals = ["t1", "t2", "left", "right"]
-                .map(|name| Place {
-                    value_type: Type::ByteSlice { mutable: false },
-                    ..place(name)
-                })
-                .to_vec();
+            let mut locals = vec![
+                Place {
+                    value_type: Type::Tuple {
+                        components: pair.clone(),
+                    },
+                    ..place("t1")
+                },
+                Place {
+                    value_type: half.clone(),
+                    ..place("left")
+                },
+                Place {
+                    value_type: half.clone(),
+                    ..place("right")
+                },
+            ];
             let mut blocks = vec![
                 MirBlock {
                     terminator_site: Some(1),
                     ..block(
                         vec![
                             S::Site { site: 1 },
-                            S::SliceSplit {
+                            S::SliceSplitTuple {
                                 slice: local("bytes"),
                                 midpoint: E::UsizeInteger { value: 1 },
-                                left: "t1".into(),
-                                right: "t2".into(),
+                                target: "t1".into(),
                             },
                         ],
                         T::Goto { target: 1 },
@@ -5556,15 +5611,17 @@ mod tests {
                 block(
                     vec![
                         S::Site { site: 1 },
-                        assign("left", local("t1")),
+                        assign("left", component(0)),
                         S::BeginStorage {
                             local: "right".into(),
                         },
-                        assign("right", local("t2")),
-                        S::EndStorage { local: "t2".into() },
+                        assign("right", component(1)),
+                        S::EndStorage { local: "t1".into() },
                     ],
                     if another_read {
-                        T::ReturnValue { value: local("t1") }
+                        T::ReturnValue {
+                            value: component(0),
+                        }
                     } else {
                         T::Return
                     },
@@ -5577,14 +5634,14 @@ mod tests {
             super::bind_split_slice_results(
                 &mut locals,
                 &mut blocks,
-                &BTreeSet::from(["t1".into(), "t2".into()]),
+                &BTreeSet::from(["t1".into()]),
             );
 
             if another_read || another_entry {
-                assert_eq!(locals.len(), 4);
+                assert_eq!(locals.len(), 3);
                 assert!(matches!(
                     blocks[0].statements.last(),
-                    Some(S::SliceSplit { left, right, .. }) if left == "t1" && right == "t2"
+                    Some(S::SliceSplitTuple { target, .. }) if target == "t1"
                 ));
             } else {
                 assert_eq!(locals.len(), 2);

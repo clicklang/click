@@ -969,6 +969,7 @@ impl<'a> Proof<'a> {
     /// `have` over the same body. Nothing is checked again: a conclusion is
     /// published only when it is one of the facts the checked step reported
     /// adding, matched in one ordered pass.
+    #[cfg(test)]
     pub(in crate::surface::proof) fn retain_completed_goal(
         &self,
         completed: &Self,

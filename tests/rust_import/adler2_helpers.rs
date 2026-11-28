@@ -1405,8 +1405,8 @@ fn charon_adler2_four_byte_compute_rejects_false_stored_iterator_observations() 
     );
     reject_compute(
         FOUR_BYTE_COMPUTE,
-        "have loop(2).iter.v == old(bytes.as_ptr()) + 4u64 by",
-        "have loop(2).iter.v == old(bytes.as_ptr()) + 8u64 by",
+        "have loop(2).iter.v.as_ptr() == old(bytes.as_ptr()) + 4u64 by",
+        "have loop(2).iter.v.as_ptr() == old(bytes.as_ptr()) + 8u64 by",
     );
 }
 
@@ -1527,7 +1527,7 @@ fn charon_adler2_four_byte_cursor_have_keeps_its_pre_regression_work_bound() {
             .lines()
             .nth(position.line - 1)
             .unwrap()
-            .contains("have loop(2).iter.v == old(bytes.as_ptr()) + 4u64")
+            .contains("have loop(2).iter.v.as_ptr() == old(bytes.as_ptr()) + 4u64")
     );
     assert!(!target.failed, "{target:?}");
     assert!(target.work > 0 && target.work <= 192_075, "{target:?}");

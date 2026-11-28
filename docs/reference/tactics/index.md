@@ -1115,16 +1115,11 @@ establish the requested proposition; arm assumptions remain local.
 See [`have_disjunction_projection.md`](https://github.com/clicklang/click/blob/master/mdtests/have_disjunction_projection.md)
 and [`loop_exit_disjunction_projection.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_exit_disjunction_projection.md).
 
-A simple tactic that adds a fact (`instantiate(...)`,
-`apply` and `obtain`) also closes a
-proposition goal that it adds, when it is the last written step or only
-`close()` follows it. An added order fact closes
-the goal under either form of the same claim: `0 <= e` closes the goal
-`e >= 0`, and `a < b` closes `b > a`, for machine and `Integer` operands
-alike. A written theorem application also closes the mirrored goal when
-its checked conclusion was already stated in the context. When other written
-steps follow, the goal stays open with the added fact available, so every remaining
-step is still checked.
+An application publishes its conclusions and leaves the goal open. The
+ordinary implicit closer can use those facts at the end of the block.
+Expansion writes an explicit `close()` when the application supplies the
+goal. Closers recognize equivalent order spellings such as `0 <= e` and
+`e >= 0`, or `a < b` and `b > a`, for machine and `Integer` operands.
 
 | Form | Class | Audience | Purpose | Details |
 | --- | --- | --- | --- | --- |
@@ -1178,13 +1173,9 @@ the same proof state, followed like every script by the implicit tail. A
 with the frontier it stands at; the end of a body is one `step()` of its own
 (`mdtests/solve_before_exit_in_arm_names_the_frontier.md`).
 
-Inside a `have` body, a tactic that already closed the goal (an `unfold`
-whose refreshed goal is an available fact or a theorem application whose
-conclusion is the goal) may be followed only by `close()`, which asserts the closed judgment
-without emitting a step. So `unfold(f(x)); close();` means the same whether or not the
-unfold alone closed the goal
-(`mdtests/closer_after_unfold_closed_goal.md`); any other tactic after the
-closure is refused by naming the tactic that closed it
+Inside a `have` body, a tactic that has closed the goal may be followed by
+`close()`, which asserts the completed judgment without emitting a step.
+Any other tactic after closure names the tactic that discharged the goal
 (`mdtests/tactic_after_closed_goal_is_named.md`).
 
 Scalar `induct` is available only in a pure theorem and may follow earlier
@@ -2532,17 +2523,17 @@ statement. The next `step()` can use the fact.
 See [the checked loop example](https://github.com/clicklang/click/blob/master/mdtests/loop_decreases_index_ordered_walk.md).
 
 After function exit, a bare `instantiate` adds its facts to the current
-outcome, even while a resource claim is focused. An instance that adds the
-exact focused proposition closes that claim.
+outcome, even while a resource claim is focused. The same claim stays open
+when the instantiated fact matches it exactly.
 See [the checked outcome example](https://github.com/clicklang/click/blob/master/mdtests/instantiate_at_function_exit.md).
 
 **Failure, checking, and tools:**
 
 An unavailable source names the missing quantified fact. A non-universal or
 wrongly typed argument is refused locally. Missing guards do not cause an
-instantiation error: they remain in its resulting implication. After all
-arguments have checked, the step closes the goal if it added that exact
-fact. Use `close()` to close a consequence made available by propagation.
+instantiation error: they remain in its resulting implication. The focused
+goal stays open. Use `close()` or the block's implicit closer to discharge it
+from the instance or a consequence made available by propagation.
 Expansion retains the argument list and any needed guard proofs as ordinary
 `have` blocks. Checking does
 indexed source lookup and substitution over the selected body, without scans
@@ -2588,7 +2579,8 @@ evaluation, in pure proofs, at the execution frontier, and on returned
 outcomes. Available facts and direct checking close these obligations,
 including evaluation conditions that are already established in scope.
 Ordinary implicit `close()` proves any remaining obligations. You can
-establish a missing fact first with `have P by { ... }`.
+establish a missing fact first with `have P by { ... }`. The conclusions
+are available to subsequent steps and to the implicit closer.
 
 **Failure, checking, and tools:**
 
@@ -2630,8 +2622,9 @@ names are in scope, and:
   substitution exposed: a constant `if` condition selects its arm, and width
   conversions of constants fold, so `(uint64)` of an `int32` constant becomes
   a `uint64` constant. Nothing else is normalized.
-- Closes the goal when the refreshed goal is an available fact, such as the
-  equation just added. After that only `close()` may follow.
+- Leaves the refreshed goal open. A following tactic sees the goal even when
+  it is already an available fact. An explicit `close()` or the block's
+  implicit closer can discharge it.
 - At a C execution frontier, adds the equation and leaves the frontier.
 - With `at(point, ...)`, adds `at(point, function(args)) == at(point, body)`:
   the defining equation with the arguments' array contents read at `point`,
@@ -2656,8 +2649,6 @@ names are in scope, and:
 
 **Outside it**, with what to write instead:
 
-- A refreshed goal that became `true` or reflexive, such as `x + 1 == x + 1`:
-  it stays open; close it with `close()`.
 - A call whose arguments mention a quantifier's binder before it is
   introduced: `intro()` first.
 - More than one layer: `unfold` again at the exposed call.
@@ -2676,7 +2667,7 @@ count mismatch fails; an argument that does not lower at this point fails with
 replay needs no implicit solver. Profiling charges the arguments, one body
 layer, and any implicit guard proofs.
 
-**Checked examples:** [`library_field_accessors_unfold_after_a_constructor_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_unfold_after_a_constructor_rewrite.md), [`library_field_accessors_need_their_defining_equation.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_need_their_defining_equation.md), [`unfold_fold_integer_callback_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_integer_callback_uses_ordinary_obligations.md), [`unfold_fold_empty_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_empty_uses_ordinary_obligations.md), [`unfold_fold_int32_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_int32_uses_ordinary_obligations.md), [`pure_function_unfold.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_function_unfold.md), [`unfold_rewrites_each_occurrence_of_the_exact_call.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rewrites_each_occurrence_of_the_exact_call.md), [`normalize_evaluates_a_substituted_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/normalize_evaluates_a_substituted_conversion.md), [`a_step_after_an_unfold_that_closed_the_goal_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_step_after_an_unfold_that_closed_the_goal_is_refused.md), [`unfold_function_after_integer_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_after_integer_intro.md), [`unfold_function_integer_shadow.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_integer_shadow.md), [`unfold_rejects_using_list.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rejects_using_list.md)
+**Checked examples:** [`library_field_accessors_unfold_after_a_constructor_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_unfold_after_a_constructor_rewrite.md), [`library_field_accessors_need_their_defining_equation.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_need_their_defining_equation.md), [`unfold_fold_integer_callback_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_integer_callback_uses_ordinary_obligations.md), [`unfold_fold_empty_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_empty_uses_ordinary_obligations.md), [`unfold_fold_int32_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_int32_uses_ordinary_obligations.md), [`pure_function_unfold.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_function_unfold.md), [`unfold_rewrites_each_occurrence_of_the_exact_call.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rewrites_each_occurrence_of_the_exact_call.md), [`normalize_evaluates_a_substituted_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/normalize_evaluates_a_substituted_conversion.md), [`unfold_keeps_the_refreshed_goal_open.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_keeps_the_refreshed_goal_open.md), [`unfold_function_after_integer_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_after_integer_intro.md), [`unfold_function_integer_shadow.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_integer_shadow.md), [`unfold_rejects_using_list.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rejects_using_list.md)
 
 ### Constructor matches
 
@@ -2877,9 +2868,9 @@ range supplies those halves where they are available. The ordinary implicit
 solver tries any remaining premises, and a preceding `have` can supply a
 premise explicitly.
 
-The application adds the instantiated theorem conclusion and closes the
-focused goal if the conclusion proves it. Expansion retains the premise
-proofs as `have` steps followed by the bare application. A refusal names the
+The application adds the instantiated theorem conclusions and leaves the
+focused goal open. Expansion retains the premise proofs as `have` steps
+followed by the bare application and any needed closer. A refusal names the
 premise it could not prove.
 
 **Checked examples:** [`scalar_induction_after_helper_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/scalar_induction_after_helper_facts.md), [`pure_induction_countdown_explicit.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_induction_countdown_explicit.md), [`induction_hypothesis_cites_a_listed_range_with_its_span.md`](https://github.com/clicklang/click/blob/master/mdtests/induction_hypothesis_cites_a_listed_range_with_its_span.md), [`induction_hypothesis_owes_the_range_span.md`](https://github.com/clicklang/click/blob/master/mdtests/induction_hypothesis_owes_the_range_span.md).
@@ -3163,7 +3154,8 @@ and profiling charges one instantiation per value.
 The right side states the exact available proposition, up to its bound names.
 The left side names the outputs in quantifier order. Their types come from
 the existential. Each output and the instantiated body are available in
-subsequent tactics in the same proof block. After function exit, `obtain` can
+subsequent tactics in the same proof block. The focused goal stays open.
+After function exit, `obtain` can
 open an available fact while a resource claim is still focused. Its bindings
 remain in scope for later claims in the block.
 
@@ -3624,13 +3616,12 @@ For an explicitly selected memory range, `observe(p[lo..hi])` adds
 held as a unit owner or view. This form also works at function exit and
 inside a `have` proof with a concrete program state. It performs indexed
 permission lookups, without looking for a covering range or following
-history. The held resources do not change.
+history. The held resources and the focused goal stay as they were.
 
-For a fixed-size linked-pointer view, `close()` can emit this observation
-directly when the range already names held storage. When the base is a
-pointer read from an initializer, expansion cites its equality with the
-file-qualified object, rewrites the view to that object, and observes the
-exact held range.
+For a fixed-size linked-pointer view, expansion can emit an observation
+followed by `close()` when the range already names held storage. For a
+pointer read from an initializer, expansion first cites its equality with the
+file-qualified object and rewrites the view to that object.
 
 A saved range selects the pointer value at a recorded point; its bounds are
 evaluated in the surrounding state. `observe(at(point, p)[lo..hi])` establishes

@@ -1649,7 +1649,7 @@ fn register_call_result_name(
         // A slice result's data pointer is `<call>.result.as_ptr()`.
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             labels.fallback_pointer_name(pointer.address(), format!("{spelling}.as_ptr()"));
-            labels.fallback_slice_name(pointer, spelling.clone());
+            labels.fallback_slice_name(pointer, None, spelling.clone());
             labels.fallback_value_name(spelling, value.clone());
         }
         ProgramValue::Pointer(pointer) => {
@@ -1772,7 +1772,7 @@ fn register_state_names(
                         pointer.address(),
                         format!("at({point}, {name}.as_ptr())"),
                     );
-                    labels.fallback_slice_name(pointer, format!("at({point}, {name})"));
+                    labels.fallback_slice_name(pointer, Some(point.to_string()), name.clone());
                 }
                 ProgramValue::Pointer(pointer) => {
                     labels.fallback_pointer_name(pointer.address(), format!("at({point}, {name})"));

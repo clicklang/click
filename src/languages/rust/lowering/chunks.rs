@@ -1,40 +1,55 @@
 //! A `ChunksExact<'_, u8>` is held as its own fields, as `core` declares
 //! them: `v`, the chunks still to come, `rem`, the elements they leave over,
-//! and `chunk_size`. Each slice holds a pointer and a length. A proof reads
-//! these fields as `iter.v`, `iter.v.len()`, `iter.rem`, `iter.rem.len()`
-//! and `iter.chunk_size`.
+//! and `chunk_size`. Each slice is one wide value
+//! (`design/rust-slice-values.md`, step 4c). A proof reads these fields as
+//! `iter.v`, `iter.rem` and `iter.chunk_size`, and a slice's data pointer
+//! and count as `iter.v.as_ptr()` and `iter.v.len()`.
 use super::*;
 use crate::kernel::program_expression::variable;
 use crate::languages::interface::ChunkIteratorFields;
 
+/// The data pointer of the slice `slice` holds.
+fn data(slice: &BindingName) -> ProgramExpression {
+    ProgramExpression::SliceData(Box::new(variable(slice)))
+}
+
+/// The count of the slice `slice` holds.
+fn count(slice: &BindingName) -> ProgramExpression {
+    ProgramExpression::SliceLength(Box::new(variable(slice)))
+}
+
 impl ChunkIteratorFields {
+    /// `v = &v[chunk_size..]`, the back of `core`'s `v.split_at(chunk_size)`.
     fn advance(&self) -> ProgramStatement {
         use crate::kernel::program_expression::{add, subtract};
-        program_seq(
-            program_assign(
-                self.remaining.clone(),
-                add(variable(&self.remaining), variable(&self.size)),
-            ),
-            program_assign(
-                self.remaining_length.clone(),
-                subtract(variable(&self.remaining_length), variable(&self.size)),
-            ),
+        program_assign(
+            self.remaining.clone(),
+            ProgramExpression::SliceFromRawParts {
+                data: Box::new(add(data(&self.remaining), variable(&self.size))),
+                count: Box::new(subtract(count(&self.remaining), variable(&self.size))),
+            },
         )
+    }
+
+    /// The front of `core`'s `v.split_at(chunk_size)`, the chunk `next`
+    /// yields.
+    fn chunk(&self) -> ProgramExpression {
+        ProgramExpression::SliceFromRawParts {
+            data: Box::new(data(&self.remaining)),
+            count: Box::new(variable(&self.size)),
+        }
     }
 
     fn has_next(&self) -> ProgramExpression {
-        crate::kernel::program_expression::less_equal(
-            variable(&self.size),
-            variable(&self.remaining_length),
-        )
+        crate::kernel::program_expression::less_equal(variable(&self.size), count(&self.remaining))
     }
 }
 
-/// The tag and payload storage of `Option<&[u8]>` returned by `next`.
+/// The tag and payload storage of `Option<&[u8]>` returned by `next`; the
+/// payload is one wide slice value.
 pub(super) struct ChunkOptionFields {
     pub(super) tag: BindingName,
-    pub(super) pointer: BindingName,
-    pub(super) length: BindingName,
+    pub(super) slice: BindingName,
 }
 
 impl Context<'_> {
@@ -61,19 +76,12 @@ impl Context<'_> {
             return Err("chunk state identity collision".into());
         }
         if !option {
-            let [
-                remaining,
-                remaining_length,
-                remainder,
-                remainder_length,
-                size,
-            ] = LocalBindingId::chunk_iterator_fields(owner.clone(), ordinal)
-                .map(BindingName::from);
+            let [remaining, remainder, size] =
+                LocalBindingId::chunk_iterator_fields(owner.clone(), ordinal, BYTE_SLICE)
+                    .map(BindingName::from);
             let fields = ChunkIteratorFields {
                 remaining,
-                remaining_length,
                 remainder,
-                remainder_length,
                 size,
             };
             let mut result = program_skip();
@@ -87,7 +95,7 @@ impl Context<'_> {
                         false,
                         false,
                         false,
-                        ty.is_pointer(),
+                        ty.is_pointer() || ty.is_slice_pointer(),
                     ),
                 );
             }
@@ -95,12 +103,12 @@ impl Context<'_> {
             return Ok(result);
         }
 
-        let [tag, pointer] =
-            LocalBindingId::iterator_option_fields(owner, ordinal, ProgramType::UInt8Pointer)
-                .map(BindingName::from);
-        let length = LocalBindingId::iterator_option_length(owner, ordinal).into();
+        let tag = BindingName::from(LocalBindingId::iterator_option_tag(owner, ordinal));
+        let slice = BindingName::from(LocalBindingId::iterator_option_slice(
+            owner, ordinal, BYTE_SLICE,
+        ));
         let mut result = program_skip();
-        for binding in [&tag, &pointer, &length] {
+        for binding in [&tag, &slice] {
             let ty = binding.program_type().expect("chunk Option field type");
             result = program_seq(
                 result,
@@ -110,7 +118,7 @@ impl Context<'_> {
                     false,
                     false,
                     false,
-                    ty.is_pointer(),
+                    ty.is_pointer() || ty.is_slice_pointer(),
                 ),
             );
         }
@@ -121,20 +129,14 @@ impl Context<'_> {
                 crate::kernel::program_expression::int32_literal(0),
             ),
         );
-        self.chunk_options.insert(
-            name.clone(),
-            ChunkOptionFields {
-                tag,
-                pointer,
-                length,
-            },
-        );
+        self.chunk_options
+            .insert(name.clone(), ChunkOptionFields { tag, slice });
         Ok(result)
     }
 
     /// `slice.chunks_exact(size)`, as `core` builds it: it panics on a zero
     /// size, then `v` is the first `len - len % size` elements and `rem` the
-    /// rest.
+    /// rest, the two halves of `slice.split_at(len - len % size)`.
     pub(super) fn chunk_initialize_mir(
         &mut self,
         iterator: &MirLocalId,
@@ -160,17 +162,25 @@ impl Context<'_> {
                 "Rust chunks_exact panic check",
             ),
             program_assign(
-                fields.remainder_length.clone(),
-                remainder(length.clone(), variable(&fields.size)),
-            ),
-            program_assign(fields.remaining.clone(), pointer.clone()),
-            program_assign(
-                fields.remaining_length.clone(),
-                subtract(length, variable(&fields.remainder_length)),
+                fields.remaining.clone(),
+                slice_value(
+                    pointer.clone(),
+                    ProgramType::UInt8Pointer,
+                    subtract(
+                        length.clone(),
+                        remainder(length.clone(), variable(&fields.size)),
+                    ),
+                    true,
+                ),
             ),
             program_assign(
                 fields.remainder.clone(),
-                add(pointer, variable(&fields.remaining_length)),
+                slice_value(
+                    add(pointer, count(&fields.remaining)),
+                    ProgramType::UInt8Pointer,
+                    remainder(length, variable(&fields.size)),
+                    true,
+                ),
             ),
         ] {
             result = program_seq(result, statement);
@@ -231,8 +241,8 @@ impl Context<'_> {
                 };
                 some = program_assign(
                     self.binding(payload)?,
-                    super::slice_value(
-                        variable(&fields.remaining),
+                    slice_value(
+                        data(&fields.remaining),
                         ProgramType::UInt8Pointer,
                         variable(&fields.size),
                         constant,
@@ -249,8 +259,7 @@ impl Context<'_> {
         let fields = self.chunk_iterator(iterator)?;
         let mut some = program_assign(option.tag.clone(), int32_literal(1));
         for statement in [
-            program_assign(option.pointer.clone(), variable(&fields.remaining)),
-            program_assign(option.length.clone(), variable(&fields.size)),
+            program_assign(option.slice.clone(), fields.chunk()),
             fields.advance(),
         ] {
             some = program_seq(some, statement);
@@ -301,7 +310,7 @@ mod tests {
             .iter()
             .find(|local| local.value_type == Type::ChunkIterator)
             .unwrap();
-        let colliding = ["v", "v_len", "rem", "rem_len", "chunk_size"].map(|field| Place {
+        let colliding = ["v", "rem", "chunk_size"].map(|field| Place {
             name: format!("{}_{field}", iterator.name).into(),
             value_type: Type::Usize,
             span: iterator.span.clone(),

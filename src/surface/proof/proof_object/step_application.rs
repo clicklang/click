@@ -725,33 +725,6 @@ impl<'a> Proof<'a> {
         );
     }
 
-    /// Complete a proposition from an already published fact without a new
-    /// surface tactic. The enclosing outcome step supplies the certificate.
-    pub(in crate::surface::proof) fn complete_matching_instance(
-        &self,
-        instances: &[Proposition],
-    ) -> Result<Option<crate::kernel::proof::CheckedProposition>, ClickError> {
-        let Some(goal) = self.goal() else {
-            return Ok(None);
-        };
-        // Contract goals and instantiated facts can carry the same term in
-        // shared and native form. Compare their checked identities as well.
-        let identity = crate::kernel::proof::proposition_identity_key(goal);
-        if !instances.iter().any(|instance| {
-            instance == goal
-                || identity.as_ref().is_some_and(|identity| {
-                    crate::kernel::proof::proposition_identity_key(instance).as_ref()
-                        == Some(identity)
-                })
-        }) {
-            return Ok(None);
-        }
-        self.apply_known()?
-            .completed_proposition()
-            .map(Some)
-            .ok_or_else(|| self.step_error("completed proof is not a proposition judgment"))
-    }
-
     /// Apply exact facts and the selected live-partition separation rule.
     /// No ambient compositions or candidate resources are enumerated.
     pub(super) fn apply_known(&self) -> Result<KernelProofHandle, ClickError> {
@@ -1682,11 +1655,10 @@ impl<'a> Proof<'a> {
                 for fact in &added_facts {
                     facts = facts.with_kernel_checked_fact(fact.clone());
                 }
-                let complete = self.goal().is_some_and(|goal| facts.contains(goal));
                 self.checked_fact_transition(
                     self.state().locals().clone(),
                     facts,
-                    complete,
+                    false,
                     added_facts.clone(),
                     added_facts,
                 )
@@ -1897,11 +1869,6 @@ fn describe_known_goal(goal: &Proposition) -> &'static str {
         Proposition::Equal(..) => "an equality fact",
         _ => "a proposition fact",
     }
-}
-
-/// A step that adds a fact closes a proposition goal it added. A goal that was already available before the step stays open.
-fn close_goal_from_added_fact(state: KernelProofHandle) -> KernelProofHandle {
-    state.closed_if_goal_was_added().unwrap_or(state)
 }
 
 /// Recover one load's presentation from its accepted statement theorem.

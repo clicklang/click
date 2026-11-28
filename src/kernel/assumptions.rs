@@ -6453,18 +6453,6 @@ impl PureFactContext {
         }
     }
 
-    /// The memory effect facts with `memory` as their `before` or `after`.
-    pub(in crate::kernel) fn memory_effect_facts_naming(
-        &self,
-        memory: &SymbolicMemory,
-    ) -> impl Iterator<Item = &Proposition> {
-        self.memory_effect_facts
-            .get(memory)
-            .into_iter()
-            .flat_map(crate::persistent::PersistentSet::iter)
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-
     /// Every memory effect fact once, charged one unit per filed entry. A
     /// fact is filed under both of its memories; it is yielded from the
     /// bucket of its `before` memory.
@@ -7708,16 +7696,28 @@ impl PureFactContext {
         self.assume_condition_with_source(condition, value, None)
     }
 
+    fn assume_stored_condition(
+        self,
+        condition: crate::kernel::StoredConditionTerm,
+        value: bool,
+    ) -> Self {
+        let written = condition.old_form().clone();
+        let source = std::sync::Arc::new(Proposition::condition_is(condition, value));
+        self.assume_condition_with_source(written, value, Some(source))
+    }
+
     fn assume_condition_with_source(
         self,
         condition: OldConditionTerm,
         value: bool,
-        source: Option<std::sync::Arc<Proposition>>,
+        mut source: Option<std::sync::Arc<Proposition>>,
     ) -> Self {
         let (decided, reduced) = if self.condition_facts.get(&condition) == Some(&value) {
             (None, None)
         } else {
-            let proposition = Proposition::condition_is(condition.clone(), value);
+            let proposition = source.get_or_insert_with(|| {
+                std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
+            });
             let decided = match &condition {
                 OldConditionTerm::AlgebraicEqual(left, right) if value => {
                     decided_algebraic_if(&Proposition::Equal(
@@ -7727,7 +7727,7 @@ impl PureFactContext {
                 }
                 _ => None,
             };
-            (decided, self.reduce_by_decided_conditions(&proposition))
+            (decided, self.reduce_by_decided_conditions(proposition))
         };
         // An 8- or 16-bit signedness conversion's sign test, which names a
         // cast no plain comparison of its operand does, also files its
@@ -7843,12 +7843,12 @@ impl PureFactContext {
             return self;
         }
         crate::kernel::eval::check_canonical_at_creation(&condition, value);
+        let proposition = source.unwrap_or_else(|| {
+            std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
+        });
         #[cfg(test)]
         if crate::kernel::load_variable_fact_census::active() {
-            crate::kernel::load_variable_fact_census::observe(&Proposition::condition_is(
-                condition.clone(),
-                value,
-            ));
+            crate::kernel::load_variable_fact_census::observe(&proposition);
         }
         if cfg!(debug_assertions) {
             // A quantifier's bound variable has no meaning outside its
@@ -7931,10 +7931,7 @@ impl PureFactContext {
         // `eval::read_over_write_value`), as a narrowing above files its
         // carrier: one bounded rewrite of this fact, nothing else visited.
         if let Some(Proposition::ConditionIs(resolved, resolved_value)) =
-            crate::kernel::eval::comparison_form(&Proposition::condition_is(
-                condition.clone(),
-                value,
-            ))
+            crate::kernel::eval::comparison_form(&proposition)
             && resolved.old_form() != &condition
         {
             self = self.assume_condition_uncharged(resolved.old_form().clone(), resolved_value);
@@ -8014,20 +8011,18 @@ impl PureFactContext {
         self.condition_facts = self.condition_facts.with_inserted(condition.clone(), value);
         self.execution_fact_projection.insert(
             ContextFactKey::Condition(condition.clone()),
-            std::sync::Arc::new(ExecutionPureFact::from_shared(source.unwrap_or_else(
-                || std::sync::Arc::new(Proposition::condition_is(condition.clone(), value)),
-            ))),
+            std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
         );
-        self.adjust_pointer_class_fact(&Proposition::condition_is(condition.clone(), value));
+        self.adjust_pointer_class_fact(&proposition);
         self.adjust_memory_load_condition_index(&condition);
-        self.adjust_stated_proposition_index(&Proposition::condition_is(condition.clone(), value));
+        self.adjust_stated_proposition_index(&proposition);
         self.adjust_signed_order_bound(&condition, value);
         self.adjust_null_pointer_offset(&condition, value);
         self.adjust_address_base_alias(&condition, value);
         self.adjust_pointer_offset_alias(&condition, value);
         self.adjust_int32_graph_equality(&condition, value);
         self.adjust_uint64_graph_equality(&condition, value);
-        self.adjust_algebraic_graph_equality(&Proposition::condition_is(condition.clone(), value));
+        self.adjust_algebraic_graph_equality(&proposition);
         if value
             && matches!(
                 condition,
@@ -8053,8 +8048,8 @@ impl PureFactContext {
         if condition.is_bool_value_form() {
             self.admit_bool_binder_truths(&condition);
         }
-        self.content_fingerprint ^= Self::fingerprint(1, &(condition.clone(), value));
-        self.admit_exact_propagation(Proposition::condition_is(condition, value));
+        self.content_fingerprint ^= Self::fingerprint(1, &(condition, value));
+        self.admit_shared_exact_propagation(proposition);
         self
     }
 
@@ -8126,15 +8121,14 @@ impl PureFactContext {
         crate::instrumentation::record_deterministic_work(1);
         if let Proposition::ConditionIs(condition, value) = proposition.as_ref() {
             return self.assume_condition_with_source(
-                (condition.clone()).old_form().clone(),
+                condition.old_form().clone(),
                 *value,
-                Some(proposition.clone()),
+                Some(proposition),
             );
         }
         if let Proposition::Not(body) = proposition.as_ref() {
             if let Proposition::ConditionIs(condition, value) = body.as_ref() {
-                return self
-                    .assume_condition_uncharged((condition.clone()).old_form().clone(), !*value);
+                return self.assume_stored_condition(condition.clone(), !*value);
             }
             self.insert_shared_proposition_fact(proposition);
             return self;
@@ -8191,7 +8185,7 @@ impl PureFactContext {
     pub(crate) fn assume_proposition_uncharged(mut self, proposition: Proposition) -> Self {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self = self.assume_condition_uncharged(condition.old_form().clone(), value);
+                self = self.assume_stored_condition(condition, value);
             }
             Proposition::And(left, right) => {
                 self = self.assume_proposition_uncharged(*left);
@@ -8199,7 +8193,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match *body {
                 Proposition::ConditionIs(condition, value) => {
-                    self = self.assume_condition_uncharged(condition.old_form().clone(), !value);
+                    self = self.assume_stored_condition(condition, !value);
                 }
                 body => {
                     self.insert_proposition_fact(Proposition::Not(Box::new(body)));
@@ -8692,26 +8686,15 @@ impl PureFactContext {
         first: usize,
         last: usize,
     ) -> (Vec<Proposition>, usize) {
-        let first = first.min(crate::kernel::fact_collections::DIAGNOSTIC_FACT_LIMIT);
-        let last = last.min(crate::kernel::fact_collections::DIAGNOSTIC_FACT_LIMIT - first);
-        let (conditions, propositions) = self.fact_counts();
-        let first_conditions = first.min(conditions);
-        let first_propositions = (first - first_conditions).min(propositions);
-        let last_propositions = last.min(propositions - first_propositions);
-        let last_conditions = (last - last_propositions).min(conditions - first_conditions);
-        let facts = self
-            .condition_facts
-            .diagnostic_sample(first_conditions, last_conditions)
-            .into_iter()
-            .map(|(condition, value)| Proposition::condition_is(condition.clone(), *value))
-            .chain(
-                self.prop_facts
-                    .diagnostic_sample(first_propositions, last_propositions)
-                    .into_iter()
-                    .cloned(),
-            )
-            .collect();
-        (facts, conditions + propositions)
+        let facts = crate::kernel::fact_collections::diagnostic_sample(
+            self.execution_fact_projection.values(),
+            first,
+            last,
+        )
+        .into_iter()
+        .map(|fact| fact.proposition().clone())
+        .collect();
+        (facts, self.execution_fact_projection.len())
     }
 
     /// Answers whether a requirement is already stated in this context.
@@ -13791,6 +13774,23 @@ mod diagnostic_sample_tests {
     use super::*;
 
     #[test]
+    fn diagnostic_sample_retains_the_filed_comparison() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let condition = crate::kernel::StoredConditionTerm::signed_int32_at_least(
+            &OldMachineTerm::Variable(Variable(660_100)),
+            &OldMachineTerm::constant(5),
+        );
+        let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
+        let context = PureFactContext::new().assume_shared_proposition(source);
+        let (sample, count) = context.diagnostic_fact_sample(0, 1);
+        assert_eq!(count, 1);
+        let [Proposition::ConditionIs(sampled, false)] = sample.as_slice() else {
+            panic!("expected the filed negative comparison");
+        };
+        assert_eq!(sampled.root(), condition.root());
+    }
+
+    #[test]
     fn diagnostic_samples_preserve_order_counts_and_overlap_without_unbounded_limits() {
         for (conditions, propositions) in
             [(0, 0), (0, 40), (40, 0), (5, 40), (40, 5), (5, 5), (20, 20)]
@@ -13838,10 +13838,7 @@ mod diagnostic_sample_tests {
                     "{conditions}/{propositions}, {first}/{last}"
                 );
                 assert_eq!(count, all.len());
-                assert!(
-                    work <= 32,
-                    "unbounded diagnostic request visited {work} facts"
-                );
+                assert_eq!(work, sample.len(), "each sampled fact is charged once");
             }
         }
     }
@@ -13911,6 +13908,31 @@ fn mirrored_order32(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
 mod shared_load_atom_comparison_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    #[test]
+    fn admitted_comparisons_retain_the_producers_root_under_either_polarity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(
+            &OldMachineTerm::Variable(Variable(998_620)),
+            &OldMachineTerm::constant(3),
+        );
+        let positive = Proposition::condition_is(comparison.clone(), true);
+        for negated in [false, true] {
+            let input = if negated {
+                Proposition::Not(Box::new(positive.clone()))
+            } else {
+                positive.clone()
+            };
+            let context = PureFactContext::new().assume_proposition(input);
+            let expected = Proposition::condition_is(comparison.clone(), !negated);
+            let filed = context.shared_assumed_proposition(&expected).unwrap();
+            let Proposition::ConditionIs(condition, truth) = filed.as_ref() else {
+                panic!("expected the filed comparison");
+            };
+            assert_eq!(*truth, !negated);
+            assert_eq!(condition.root(), comparison.root());
+        }
+    }
 
     /// Two pointer loads of one cell are one address base, decided without
     /// the load-atom rule; loads of two cells reach the rule only through

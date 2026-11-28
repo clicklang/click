@@ -204,7 +204,7 @@ pub(in crate::kernel) use memory_loads::{
 };
 pub(crate) use memory_loads::{latest_pointer_read_observation, latest_wide_load_observation};
 pub(crate) use memory_loads::{
-    load_access_extent, load_access_width_at_address_or_widest, loaded_pointer_stored_address,
+    load_access_width_at_address_or_widest, loaded_pointer_stored_address,
 };
 #[cfg(test)]
 pub(super) use memory_loads::{load_substitution_term_visits, reset_load_substitution_term_visits};

@@ -199,11 +199,13 @@ mod tests {
             requires aligned(p, 8);
             ensures ((address(p) + word) & 7u64) == (word & 7u64) by {
                 apply(click::integer::uint64_mask_add_low(address(p), word, 7u64));
+                close();
             }
         }
         theorem offset(p: int32*, i: int32) {
             ensures address(p + i) == ((address(p) + (i as uint64) * 4u64) as uint64) by {
                 apply(click::integer::int32_pointer_add_address_int32(p, i));
+                close();
             }
         }
         "#;

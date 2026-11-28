@@ -2613,49 +2613,72 @@ fn synthesize_surface_atomic_proposition(
             right: bool_literal(!*zero),
         });
     }
-    if let Proposition::ConditionIs(condition, value) = proposition
-        && let Some(root) = condition.root()
-    {
-        use crate::kernel::KernelTermNode as Node;
-        let raise = |term| raise_kernel_term(term, parameter_binding, state, bound_variables);
+    if let Proposition::ConditionIs(condition, value) = proposition {
+        let operand = condition.operand_view();
         let equality = if *value {
             ComparisonOperator::Equal
         } else {
             ComparisonOperator::NotEqual
         };
-        match root.node() {
-            Node::AlgebraicEqual {
-                arguments: [left, right],
-            } => {
-                return Some(SyntaxProposition::Comparison {
-                    left: raise(left)?,
-                    operator: equality,
-                    right: raise(right)?,
-                });
-            }
-            Node::BoolEqual {
-                arguments: [left, right],
-            } if let (Node::BoolLiteral(left), Node::BoolLiteral(right)) =
-                (left.node(), right.node()) =>
-            {
-                return Some(SyntaxProposition::Comparison {
-                    left: bool_literal(*left),
-                    operator: equality,
-                    right: bool_literal(*right),
-                });
-            }
-            Node::Variable(_)
-            | Node::Call { .. }
-            | Node::BoolIf { .. }
-            | Node::BoolEqual { .. } => {
-                let claim = bool_truth(raise(root)?);
-                return Some(if *value {
-                    claim
-                } else {
-                    SyntaxProposition::Not(Box::new(claim))
-                });
-            }
-            _ => {}
+        // Native producers may already have supplied the written carriers.
+        // A signed overflow test can, for example, contain a uint32 literal.
+        let written = condition
+            .root()
+            .and_then(|root| root.cached_condition_output())
+            .map(crate::kernel::BooleanOperandView::Native)
+            .unwrap_or(operand);
+        if let Some((format, operation, arguments)) = written.overflow() {
+            return synthesize_overflow_proposition(
+                format,
+                operation,
+                arguments,
+                *value,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        if let Some(pair) = condition.pointer_equality() {
+            return synthesize_pointer_equality_proposition(
+                pair,
+                equality,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        if let Some([left, right]) = operand.algebraic_equality() {
+            return Some(SyntaxProposition::Comparison {
+                left: raise_kernel_term(&left, parameter_binding, state, bound_variables)?,
+                operator: equality,
+                right: raise_kernel_term(&right, parameter_binding, state, bound_variables)?,
+            });
+        }
+        // A comparison of Bool literals must lower to the written comparison.
+        if let Some([left, right]) = operand.equality()
+            && let (Some(left), Some(right)) = (left.constant(), right.constant())
+        {
+            return Some(SyntaxProposition::Comparison {
+                left: bool_literal(left),
+                operator: equality,
+                right: bool_literal(right),
+            });
+        }
+        if operand.variable().is_some() || operand.is_bool_value_form() {
+            let term = match operand {
+                crate::kernel::BooleanOperandView::Shared(root) => {
+                    raise_kernel_term(root, parameter_binding, state, bound_variables)?
+                }
+                crate::kernel::BooleanOperandView::Native(condition) => {
+                    synthesize_surface_bool(condition, parameter_binding, state, bound_variables)?
+                }
+            };
+            let claim = bool_truth(term);
+            return Some(if *value {
+                claim
+            } else {
+                SyntaxProposition::Not(Box::new(claim))
+            });
         }
     }
     if let Proposition::ConditionIs(condition, value) = proposition
@@ -3108,87 +3131,6 @@ fn synthesize_surface_atomic_proposition(
             SyntaxProposition::Not(Box::new(predicate))
         });
     }
-    if let OldConditionTerm::AlgebraicEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_surface_algebraic(left, parameter_binding, state, bound_variables)?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_surface_algebraic(right, parameter_binding, state, bound_variables)?,
-        });
-    }
-    // A closed `bool` comparison is spelled as written: `true == false`
-    // lowers back to exactly this retained comparison.
-    if let OldConditionTerm::BoolEqual(left, right) = condition.old_form()
-        && let (OldConditionTerm::Constant(left), OldConditionTerm::Constant(right)) =
-            (left.as_ref(), right.as_ref())
-    {
-        return Some(SyntaxProposition::Comparison {
-            left: crate::surface::bool_literal(*left),
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: crate::surface::bool_literal(*right),
-        });
-    }
-    if matches!(
-        condition.old_form(),
-        OldConditionTerm::Variable(_)
-            | OldConditionTerm::BoolApplication(_)
-            | OldConditionTerm::BoolIf { .. }
-            | OldConditionTerm::BoolEqual(..)
-    ) {
-        let claim = bool_truth(synthesize_surface_bool(
-            condition.old_form(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        return Some(if *value {
-            claim
-        } else {
-            SyntaxProposition::Not(Box::new(claim))
-        });
-    }
-    if let OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32 | MachineIntegerType::Int64,
-        op:
-            op @ (OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply),
-        left,
-        right,
-    } = condition.old_form()
-    {
-        // Definedness names this operation, not a local that already holds
-        // its result. `defined(result)` would lose the operation's domain.
-        let left = Box::new(synthesize_surface_bitvector(
-            left,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        let right = Box::new(synthesize_surface_bitvector(
-            right,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        let expression = match op {
-            OverflowOperation::Add => SyntaxTerm::Add(left, right),
-            OverflowOperation::Subtract => SyntaxTerm::Subtract(left, right),
-            OverflowOperation::Multiply => SyntaxTerm::Multiply(left, right),
-            _ => unreachable!("arithmetic overflow matched above"),
-        };
-        let defined = SyntaxProposition::Defined { expression };
-        return Some(if *value {
-            SyntaxProposition::Not(Box::new(defined))
-        } else {
-            defined
-        });
-    }
     if let Some(condition) = condition.operand_view().constant() {
         // The `bool` literal lowers to exactly this constant condition. A
         // closed comparison such as `0 == 1` does not: lowering retains it.
@@ -3197,63 +3139,6 @@ fn synthesize_surface_atomic_proposition(
             literal
         } else {
             SyntaxProposition::Not(Box::new(literal))
-        });
-    }
-    if let OldConditionTerm::AddressOffsetEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_surface_pointer_offset(
-                left,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_surface_pointer_offset(
-                right,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        });
-    }
-    if let OldConditionTerm::PointerEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_pointer_equality_operand(
-                left,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_pointer_equality_operand(
-                right,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        });
-    }
-    // A pointer equality raises as contract `p == q`, which lowers to it; the
-    // weaker `address(p) == address(q)` is the address-word equality a C
-    // comparison states (`design/pointer-subobject-bounds.md`, Phase B).
-    if let OldConditionTerm::AddressEqual(left, right) = condition.old_form() {
-        let pointer = synthesize_surface_pointer_expression;
-        return Some(SyntaxProposition::Comparison {
-            left: pointer(left, parameter_binding, state, bound_variables)?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: pointer(right, parameter_binding, state, bound_variables)?,
         });
     }
     if let Some([left, right]) =
@@ -4227,6 +4112,55 @@ pub(super) fn raise_kernel_term(
 
 // Pointer-value equality can name full pointers even when their addresses
 // coincide. Address and offset comparisons retain their own operand types.
+fn synthesize_pointer_equality_proposition(
+    pair: crate::kernel::PointerEquality<'_>,
+    operator: ComparisonOperator,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    use crate::kernel::PointerEquality;
+
+    fn operands<T>(
+        [left, right]: &[T; 2],
+        raise: impl Fn(&T) -> Option<SyntaxTerm>,
+    ) -> Option<[SyntaxTerm; 2]> {
+        Some([raise(left)?, raise(right)?])
+    }
+
+    let [left, right] = match pair {
+        PointerEquality::Address(pair) => operands(pair, |address| {
+            synthesize_surface_pointer_expression(
+                &address.export().ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+        PointerEquality::Offset(pair) => operands(pair, |offset| {
+            synthesize_surface_pointer_offset(
+                AddressOffset::try_from_ref(offset).ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+        PointerEquality::Pointer(pair) => operands(pair, |pointer| {
+            synthesize_pointer_equality_operand(
+                &pointer.export().ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+    }?;
+    Some(SyntaxProposition::Comparison {
+        left,
+        operator,
+        right,
+    })
+}
+
 fn raise_pointer_comparison(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -4234,7 +4168,7 @@ fn raise_pointer_comparison(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::KernelTermNode as Node;
-    let (left, right) = match term.node() {
+    let pair = match term.node() {
         Node::PointerEqual(pair) => {
             let [left, right] = pair.arguments();
             let shared_address =
@@ -4270,44 +4204,73 @@ fn raise_pointer_comparison(
                 });
                 return None;
             }
-            (left, right)
+            return proposition_bool_value(SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            })
+            .ok();
         }
-        Node::AddressEqual { arguments, .. } => {
-            let left = arguments[0].export().ok()?;
-            let right = arguments[1].export().ok()?;
-            // As the condition form above: a pointer equality is `p == q`.
-            let pointer = synthesize_surface_pointer_expression;
-            (
-                pointer(&left, parameter_binding, state, bound_variables)?,
-                pointer(&right, parameter_binding, state, bound_variables)?,
-            )
-        }
-        Node::AddressOffsetEqual { arguments } => (
-            synthesize_surface_pointer_offset(
-                &AddressOffset::try_from_shared(arguments[0].clone()).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            synthesize_surface_pointer_offset(
-                &AddressOffset::try_from_shared(arguments[1].clone()).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        ),
+        Node::AddressEqual { arguments, .. } => crate::kernel::PointerEquality::Address(arguments),
+        Node::AddressOffsetEqual { arguments } => crate::kernel::PointerEquality::Offset(arguments),
         _ => return None,
     };
-    proposition_bool_value(SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    })
+    proposition_bool_value(synthesize_pointer_equality_proposition(
+        pair,
+        ComparisonOperator::Equal,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)
     .ok()
 }
 
 // Definedness names the written operation, even when a local holds its
 // result. Keep its children shared and preserve the supported overflow profile.
+fn synthesize_overflow_proposition(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    arguments: [crate::kernel::MachineOperandView<'_>; 2],
+    overflowed: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    if !matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::Int64
+    ) {
+        return None;
+    }
+    let operation = match operation {
+        OverflowOperation::Add => SyntaxTerm::Add,
+        OverflowOperation::Subtract => SyntaxTerm::Subtract,
+        OverflowOperation::Multiply => SyntaxTerm::Multiply,
+        _ => return None,
+    };
+    let raise = |operand| match operand {
+        crate::kernel::MachineOperandView::Shared(root) => {
+            raise_kernel_term(root, parameter_binding, state, bound_variables)
+        }
+        crate::kernel::MachineOperandView::Old(term) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+    };
+    let [left, right] = arguments;
+    let left = Box::new(raise(left)?);
+    let right = Box::new(raise(right)?);
+    let defined = SyntaxProposition::Defined {
+        expression: operation(left, right),
+    };
+    Some(if overflowed {
+        SyntaxProposition::Not(Box::new(defined))
+    } else {
+        defined
+    })
+}
+
+// Keep the temporary proposition out of unrelated recursive term frames.
+#[inline(never)]
 fn raise_shared_overflow(
     format: MachineIntegerType,
     operation: OverflowOperation,
@@ -4316,37 +4279,18 @@ fn raise_shared_overflow(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    if !matches!(
+    let proposition = synthesize_overflow_proposition(
         format,
-        MachineIntegerType::Int32 | MachineIntegerType::Int64
-    ) || !matches!(
         operation,
-        OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply
-    ) {
-        return None;
-    }
-    let left = Box::new(raise_kernel_term(
-        &arguments[0],
+        arguments
+            .each_ref()
+            .map(crate::kernel::MachineOperandView::Shared),
+        true,
         parameter_binding,
         state,
         bound_variables,
-    )?);
-    let right = Box::new(raise_kernel_term(
-        &arguments[1],
-        parameter_binding,
-        state,
-        bound_variables,
-    )?);
-    let expression = match operation {
-        OverflowOperation::Add => SyntaxTerm::Add(left, right),
-        OverflowOperation::Subtract => SyntaxTerm::Subtract(left, right),
-        OverflowOperation::Multiply => SyntaxTerm::Multiply(left, right),
-        _ => unreachable!("supported overflow operation"),
-    };
-    proposition_bool_value(SyntaxProposition::Not(Box::new(
-        SyntaxProposition::Defined { expression },
-    )))
-    .ok()
+    )?;
+    proposition_bool_value(proposition).ok()
 }
 
 // Read spelling keeps the native boundary's selection order and state
