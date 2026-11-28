@@ -5309,18 +5309,6 @@ fn without_repeated_cast(argument: &ProgramExpression) -> &ProgramExpression {
     current
 }
 
-/// Whether a fact the last step checked is the focused goal under another
-/// spelling of the same order claim. A theorem may check an already-stated
-/// conclusion, so this uses its checked conclusions rather than only its new
-/// facts. One comparison per conclusion of that explicit step.
-fn checked_fact_spells_the_goal(proof: &Proof<'_>) -> bool {
-    proof.goal().is_some_and(|goal| {
-        proof.checked_facts().iter().any(|fact| {
-            fact != goal && crate::kernel::proof::fact_reasoning::order_claim_equivalent(fact, goal)
-        })
-    })
-}
-
 // Probe with the already-lowered goal: its bound variables retain their
 // identities even when the surface goal uses an internal alpha-renamed binder.
 // Re-lowering that surface spelling outside its binder scope is not valid.

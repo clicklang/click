@@ -1507,6 +1507,7 @@ impl PureFactStore {
 
     /// Implicit closure after introducing facts preserves the structural
     /// proof script. New graph consequences are consumed by explicit closers.
+    #[cfg(test)]
     pub(crate) fn introduced_goal_available(&self, required: &Proposition) -> bool {
         self.contains(required)
             || self.integer_alpha_fact_available(required)

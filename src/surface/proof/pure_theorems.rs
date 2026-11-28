@@ -4170,7 +4170,10 @@ mod tests {
                 _ => panic!("the checked certificate must retain both branches"),
             };
             for arm in arms {
-                assert!(matches!(arm.steps(), [ProofStep::Instantiate { .. }]));
+                assert!(matches!(
+                    arm.steps(),
+                    [ProofStep::Instantiate { .. }, ProofStep::Known]
+                ));
             }
             let prefix = source.split_once(" by {").unwrap().0;
             let expanded = format!(

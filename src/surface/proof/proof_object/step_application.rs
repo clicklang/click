@@ -1655,11 +1655,10 @@ impl<'a> Proof<'a> {
                 for fact in &added_facts {
                     facts = facts.with_kernel_checked_fact(fact.clone());
                 }
-                let complete = self.goal().is_some_and(|goal| facts.contains(goal));
                 self.checked_fact_transition(
                     self.state().locals().clone(),
                     facts,
-                    complete,
+                    false,
                     added_facts.clone(),
                     added_facts,
                 )
@@ -1870,11 +1869,6 @@ fn describe_known_goal(goal: &Proposition) -> &'static str {
         Proposition::Equal(..) => "an equality fact",
         _ => "a proposition fact",
     }
-}
-
-/// A step that adds a fact closes a proposition goal it added. A goal that was already available before the step stays open.
-fn close_goal_from_added_fact(state: KernelProofHandle) -> KernelProofHandle {
-    state.closed_if_goal_was_added().unwrap_or(state)
 }
 
 /// Recover one load's presentation from its accepted statement theorem.
