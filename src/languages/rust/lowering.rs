@@ -17,6 +17,7 @@ mod record_pointer_fields_tests;
 #[cfg(test)]
 mod return_call_tests;
 mod shared_arrays;
+mod tuples;
 use crate::kernel::*;
 use crate::languages::c::syntax::LongRank;
 use crate::languages::interface::{
@@ -725,6 +726,7 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         },
         Type::Array { .. } => Err("Rust array values require whole-array lowering".into()),
         Type::FnPointer { .. } => Ok(fn_pointer_signature(t)?.pointer_type()),
+        Type::Tuple { components } => Ok(InterfaceType::Parameter(tuples::tuple_type(components)?)),
         _ => Err("Rust value type outside direct scalar/reference lowering".into()),
     }
 }
@@ -1020,6 +1022,7 @@ fn lower_function(
                 | Type::ByteSlice { .. }
                 | Type::ScalarSlice { .. }
                 | Type::StrSlice
+                | Type::Tuple { .. }
         ))
     {
         return Err("Rust reference/aggregate returns are not supported".into());
@@ -1266,9 +1269,14 @@ fn lower_function(
                         id
                     } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
                         LocalBindingId::temporary(owner.clone(), ordinal)
-                    } else if matches!(local.name, MirLocalId::SliceComponent { .. }) {
+                    } else if matches!(local.name, MirLocalId::Compiler(_))
+                        && matches!(local.value_type, Type::Tuple { .. })
+                        && !mir.spellings.contains_key(&local.name)
+                    {
+                        // A tuple the source does not name, as the pair a
+                        // `split_at` returns before it is taken apart.
                         let ordinal = u32::try_from(ordinal).ok()?;
-                        LocalBindingId::slice_component(owner.clone(), ordinal)
+                        LocalBindingId::tuple_temporary(owner.clone(), ordinal)
                     } else {
                         let spelling = mir.spellings.get(&local.name).cloned();
                         // A compiler flag can be assigned and tested in
@@ -1825,6 +1833,53 @@ impl Context<'_> {
         if left.name == right.name {
             return Err("split_at results require distinct slice slots".into());
         }
+        let (mut result, halves) = self.split_halves(slice, midpoint)?;
+        for (place, half) in [left, right].into_iter().zip(halves) {
+            if place.value_type != (Type::ByteSlice { mutable: false }) {
+                return Err("split_at results must be shared byte slices".into());
+            }
+            if declare {
+                if !self.locals.insert(place.name.clone()) {
+                    return Err("duplicate split_at local identity".into());
+                }
+                self.slices.insert(place.name.clone(), true);
+                result = program_seq(result, self.declare_slice(&place.name, BYTE_SLICE, true)?);
+            } else if self.slices.get(&place.name) != Some(&true) {
+                return Err("split_at requires declared shared slice results".into());
+            }
+            result = program_seq(result, program_assign(self.binding(&place.name)?, half));
+        }
+        Ok(result)
+    }
+    /// `target = slice.split_at(midpoint)`: the pair of halves, one value of
+    /// the tuple `(&[u8], &[u8])`.
+    pub(super) fn slice_split_tuple(
+        &mut self,
+        slice: &E,
+        midpoint: &E,
+        target: &MirLocalId,
+    ) -> Result<ProgramStatement, String> {
+        if !self.locals.contains(target) {
+            return Err("split_at requires a declared tuple result".into());
+        }
+        let half = Type::ByteSlice { mutable: false };
+        let tuple_type = tuples::tuple_type(&[half.clone(), half])?;
+        let (checks, halves) = self.split_halves(slice, midpoint)?;
+        Ok(program_seq(
+            checks,
+            program_assign(
+                self.binding(target)?,
+                tuples::tuple_value(tuple_type, 2, halves.into()),
+            ),
+        ))
+    }
+    /// The checks `slice.split_at(midpoint)` owes and the two halves it
+    /// gives, each one wide shared byte slice.
+    fn split_halves(
+        &mut self,
+        slice: &E,
+        midpoint: &E,
+    ) -> Result<(ProgramStatement, [ProgramExpression; 2]), String> {
         let shared_reborrow = matches!(slice, E::Borrow { .. })
             && shared_slice_local(slice).is_some_and(|name| self.slices.contains_key(name));
         if !self.shared_byte_slice(slice) && !shared_reborrow {
@@ -1844,15 +1899,14 @@ impl Context<'_> {
         let (midpoint_prefix, midpoint_value) = self.prepared_expr(midpoint)?;
         let (midpoint_capture, saved_midpoint) =
             self.capture_operand(midpoint_value, &Type::Usize)?;
-        let mut result = program_seq(
-            pointer_capture,
+        let checks = program_seq(
             program_seq(
-                length_capture,
-                program_seq(midpoint_prefix, midpoint_capture),
+                pointer_capture,
+                program_seq(
+                    length_capture,
+                    program_seq(midpoint_prefix, midpoint_capture),
+                ),
             ),
-        );
-        result = program_seq(
-            result,
             program_labeled_assert(
                 crate::kernel::program_expression::less_equal(
                     observe_operand(saved_midpoint.clone()),
@@ -1861,44 +1915,24 @@ impl Context<'_> {
                 "Rust split_at panic check",
             ),
         );
-        for (place, pointer, length) in [
-            (
-                left,
-                observe_operand(saved_pointer.clone()),
+        let left = slice_value(
+            observe_operand(saved_pointer.clone()),
+            ProgramType::UInt8Pointer,
+            observe_operand(saved_midpoint.clone()),
+            true,
+        );
+        // The right half starts at the midpoint in its own type, as the
+        // contract's `bytes[mid]` does.
+        let right = slice_value(
+            crate::kernel::program_expression::add(
+                saved_pointer,
                 observe_operand(saved_midpoint.clone()),
             ),
-            (
-                right,
-                // The right half starts at the midpoint in its own type, as
-                // the contract's `bytes[mid]` does.
-                crate::kernel::program_expression::add(
-                    saved_pointer,
-                    observe_operand(saved_midpoint.clone()),
-                ),
-                crate::kernel::program_expression::subtract(saved_length, saved_midpoint),
-            ),
-        ] {
-            if place.value_type != (Type::ByteSlice { mutable: false }) {
-                return Err("split_at results must be shared byte slices".into());
-            }
-            if declare {
-                if !self.locals.insert(place.name.clone()) {
-                    return Err("duplicate split_at local identity".into());
-                }
-                self.slices.insert(place.name.clone(), true);
-                result = program_seq(result, self.declare_slice(&place.name, BYTE_SLICE, true)?);
-            } else if self.slices.get(&place.name) != Some(&true) {
-                return Err("split_at requires declared shared slice results".into());
-            }
-            result = program_seq(
-                result,
-                program_assign(
-                    self.binding(&place.name)?,
-                    slice_value(pointer, ProgramType::UInt8Pointer, length, true),
-                ),
-            );
-        }
-        Ok(result)
+            ProgramType::UInt8Pointer,
+            crate::kernel::program_expression::subtract(saved_length, saved_midpoint),
+            true,
+        );
+        Ok((checks, [left, right]))
     }
     fn assign(&mut self, name: &MirLocalId, e: &E) -> Result<ProgramStatement, String> {
         if !self.locals.contains(name) {
@@ -2299,6 +2333,7 @@ impl Context<'_> {
                 captures,
                 value_type,
             } => self.prepared_closure(function, site, captures, value_type),
+            E::TupleConstruct { components, fields } => self.prepared_tuple(components, fields),
             E::Call {
                 function,
                 arguments,
@@ -2463,6 +2498,7 @@ impl Context<'_> {
     pub(super) fn shared_byte_slice(&self, slice: &E) -> bool {
         match slice {
             E::ArrayToSlice { mutable: false, .. } => true,
+            slice if tuples::shared_slice_component(slice) => true,
             slice => shared_slice_local(slice)
                 .is_some_and(|name| self.slices.get(name).is_some_and(|constant| *constant)),
         }
@@ -2505,6 +2541,10 @@ impl Context<'_> {
                 return Err("mutable array coercion requires a mutable source".into());
             }
             return Ok((pointer, length));
+        }
+        // A tuple's slice component is read in place, as a slice local is.
+        if tuples::shared_slice_component(e) {
+            return Ok(slice_components(self.expr(e)?));
         }
         let E::Local { name } = e else {
             return Err("slice values must be local slice references".into());
@@ -2838,6 +2878,12 @@ impl Context<'_> {
                 variant: variant.clone(),
                 index: *index,
             }),
+            E::TupleConstruct { .. } => Err("Rust tuple values require checked preparation".into()),
+            E::TupleField {
+                base,
+                components,
+                index,
+            } => self.tuple_field(base, components, *index),
             E::SliceLength { slice } => Ok(self.indexed_parts(slice)?.1),
             E::Index { .. } => Err("indexed Rust places require checked preparation".into()),
             E::UnsignedInteger { value, value_type } => match value_type {

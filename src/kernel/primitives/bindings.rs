@@ -94,7 +94,7 @@ enum LocalBindingKind {
     RangeStart,
     RangeEnd,
     CompoundLiteral,
-    SliceComponent,
+    TupleTemporary,
     ReturnPlace,
 }
 
@@ -183,10 +183,11 @@ impl LocalBindingId {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::CompoundLiteral)
     }
 
-    /// Runtime storage for one slice of a Rust pair of slices, as
-    /// `split_at` returns: one wide value (`design/rust-slice-values.md`).
-    pub(crate) fn slice_component(owner: LocalFunctionId, ordinal: u32) -> Self {
-        Self::new_unnamed(owner, ordinal, LocalBindingKind::SliceComponent)
+    /// Runtime storage for a tuple the source does not name, as the pair
+    /// `split_at` returns before it is destructured: one value of the
+    /// tuple datatype (`design/tuples.md`, step T2).
+    pub(crate) fn tuple_temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
+        Self::new_unnamed(owner, ordinal, LocalBindingKind::TupleTemporary)
     }
 
     pub(crate) fn return_place(owner: LocalFunctionId) -> Self {
@@ -347,7 +348,7 @@ impl LocalBindingId {
             self.0.kind,
             LocalBindingKind::Temporary
                 | LocalBindingKind::PreparedArgument
-                | LocalBindingKind::SliceComponent
+                | LocalBindingKind::TupleTemporary
         )
     }
 
@@ -464,9 +465,9 @@ impl Hash for LocalBindingId {
             LocalBindingKind::RangeStart => (&self.0.owner, 11u8, self.0.ordinal).hash(state),
             LocalBindingKind::RangeEnd => (&self.0.owner, 12u8, self.0.ordinal).hash(state),
             LocalBindingKind::CompoundLiteral => (&self.0.owner, 13u8, self.0.ordinal).hash(state),
-            // Hashed as the slice half of the retired pointer and length
-            // pair was, so every other hash stays as it was.
-            LocalBindingKind::SliceComponent => {
+            // Hashed as the retired slice-pair component storage was, so
+            // every other hash stays as it was.
+            LocalBindingKind::TupleTemporary => {
                 (&self.0.owner, 14u8, self.0.ordinal, false).hash(state)
             }
             LocalBindingKind::ReturnPlace => (&self.0.owner, 15u8).hash(state),

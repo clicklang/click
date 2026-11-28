@@ -2321,6 +2321,23 @@ pub(crate) fn program_expression_has_bool_type(
         ProgramExpression::Value(value) => value.program_type() == ProgramType::Bool,
         // A variant test is a claim on the enum value, never a number.
         ProgramExpression::EnumIs { .. } => true,
+        // A `bool` field of an enum or a tuple, `t.1`, by its declared type.
+        ProgramExpression::EnumField {
+            value,
+            variant,
+            index,
+        } => super::eval::program_expression_lvalue_type(state, value).is_some_and(|value_type| {
+            let ProgramType::Parameter(value_type) = value_type else {
+                return false;
+            };
+            value_type
+                .algebraic_type()
+                .variants
+                .iter()
+                .find(|declared| declared.name == *variant)
+                .and_then(|declared| declared.fields.get(*index))
+                == Some(&AlgebraicValueType::Program(ProgramType::Bool))
+        }),
         ProgramExpression::StepResult { step, .. } => state
             .step_result(*step)
             .is_some_and(|value| value.program_type() == ProgramType::Bool),

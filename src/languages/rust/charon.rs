@@ -880,6 +880,26 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if self.chunk_type(t) => Type::ChunkIterator,
             a::TyKind::Adt(_) if self.chunk_option_type(t) => Type::ChunkOption,
             a::TyKind::Adt(r) if r.id == a::TypeDeclId::UNIT => Type::Unit,
+            // A tuple is the value of Click's tuple datatype of its arity
+            // (`design/tuples.md`, step T2).
+            a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Tuple) => {
+                if !r.generics.regions.is_empty() || !r.generics.const_generics.is_empty() {
+                    return Err(unsupported("tuple with region or const arguments"));
+                }
+                let components = r
+                    .generics
+                    .types
+                    .iter()
+                    .map(|component| self.ty(component))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if components.is_empty() {
+                    Type::Unit
+                } else if components.len() > crate::surface::tuples::MAX_ARITY {
+                    return Err(unsupported("tuple of more than 12 components"));
+                } else {
+                    Type::Tuple { components }
+                }
+            }
             // A closure that captures nothing has no state to carry.
             a::TyKind::Adt(r) if self.empty_closure_state(r.id) => Type::Unit,
             a::TyKind::FnPtr(binder) => {
@@ -1418,6 +1438,19 @@ impl Adapter<'_> {
     }
 }
 
+/// Refuses a tuple a function takes or returns unless its components are
+/// integers and `bool`s, which a contract's `fn` signature spells
+/// (`design/tuples.md`, step T2). A tuple holding a borrow, as the pair of
+/// slices `split_at` returns, stays inside a body.
+fn boundary_tuple(ty: &Type) -> Result<(), String> {
+    match ty {
+        Type::Tuple { components } if !components.iter().all(Type::is_scalar) => Err(unsupported(
+            "a tuple of other than integers and `bool`s at a function boundary",
+        )),
+        _ => Ok(()),
+    }
+}
+
 struct BodyAdapter<'a, 'b> {
     adapter: &'a Adapter<'b>,
     body: &'a u::ExprBody,
@@ -1426,7 +1459,6 @@ struct BodyAdapter<'a, 'b> {
     /// The locals whose source name is bound more than once: each one's
     /// storage starts where rustc's does, so its declaration does too.
     spelled: BTreeSet<a::LocalId>,
-    slice_pairs: BTreeMap<a::LocalId, [MirLocalId; 2]>,
     iterator_refs: BTreeMap<a::LocalId, a::LocalId>,
     iterator_discriminants: BTreeMap<a::LocalId, a::LocalId>,
     /// The locals that hold a crate enum's discriminant, `_2 = @discriminant(s)`,
@@ -1660,9 +1692,6 @@ impl BodyAdapter<'_, '_> {
             .ok_or_else(|| unsupported("unknown local identity"))
     }
     fn place(&self, p: &a::Place) -> Result<E, String> {
-        if let Some(value) = self.slice_pair_projection(p)? {
-            return Ok(value);
-        }
         // `(o as Some).0` of an `Option<Box<R>>` is the box's address.
         if let a::PlaceKind::Projection(base, a::ProjectionElem::Field(Some(variant), field)) =
             &p.kind
@@ -1680,11 +1709,6 @@ impl BodyAdapter<'_, '_> {
             return Ok(value);
         }
         Ok(match &p.kind {
-            a::PlaceKind::Local(id) if self.slice_pairs.contains_key(id) => {
-                return Err(unsupported(
-                    "shared slice pair outside component projection/copy",
-                ));
-            }
             a::PlaceKind::Local(id) => E::Local {
                 name: self.local(*id)?,
             },
@@ -1737,6 +1761,19 @@ impl BodyAdapter<'_, '_> {
                     base: Box::new(self.place(base)?),
                     name,
                     variant: declared.name.clone(),
+                    index: field.index(),
+                }
+            }
+            // A tuple's component, `t.0`, is its datatype's field.
+            a::PlaceKind::Projection(base, a::ProjectionElem::Field(None, field))
+                if let Type::Tuple { components } = self.adapter.ty(&base.ty)? =>
+            {
+                if components.get(field.index()) != Some(&self.adapter.ty(&p.ty)?) {
+                    return Err(unsupported("tuple component projection type mismatch"));
+                }
+                E::TupleField {
+                    base: Box::new(self.place(base)?),
+                    components,
                     index: field.index(),
                 }
             }
@@ -1980,6 +2017,22 @@ impl BodyAdapter<'_, '_> {
                 E::EnumConstruct {
                     name,
                     variant: declared.name.clone(),
+                    fields: fields
+                        .iter()
+                        .map(|field| self.operand(field))
+                        .collect::<Result<_, _>>()?,
+                }
+            }
+            // A tuple, `(i, x)`, is its datatype's one constructor.
+            a::Rvalue::Aggregate(a::AggregateKind::Adt(r, None, None), fields)
+                if r.builtin == Some(a::BuiltinAdt::Tuple)
+                    && let Type::Tuple { components } = self.adapter.ty(ty)? =>
+            {
+                if components.len() != fields.len() {
+                    return Err(unsupported("tuple constructor arity"));
+                }
+                E::TupleConstruct {
+                    components,
                     fields: fields
                         .iter()
                         .map(|field| self.operand(field))
@@ -3677,8 +3730,6 @@ pub(super) fn decode_crate(
         let enum_discriminants = adapter.enum_discriminants(body);
         let plumbing = adapter.closure_plumbing(body)?;
         let mut names = BTreeMap::new();
-        let mut slice_pairs = BTreeMap::new();
-        let mut anonymous_slice_components = BTreeSet::new();
         let mut parameters = Vec::new();
         let mut locals = Vec::new();
         let mut local_names = BTreeSet::new();
@@ -3739,30 +3790,6 @@ pub(super) fn decode_crate(
                 return Err(unsupported("local identity collision"));
             }
             names.insert(local.index, n.clone());
-            if adapter.shared_slice_pair(&local.ty, false) {
-                if param || local.index.index() == 0 {
-                    return Err(unsupported("shared slice pair function boundary"));
-                }
-                let mut components = Vec::new();
-                for component in 0..2 {
-                    let component = MirLocalId::SliceComponent {
-                        slot: u32::try_from(local.index.index())
-                            .map_err(|_| unsupported("local index exceeds u32"))?,
-                        component,
-                    };
-                    if local.name.is_none() {
-                        anonymous_slice_components.insert(component.clone());
-                    }
-                    locals.push(out::Place {
-                        name: component.clone(),
-                        value_type: Type::ByteSlice { mutable: false },
-                        span: span(local.span),
-                    });
-                    components.push(component);
-                }
-                slice_pairs.insert(local.index, components.try_into().unwrap());
-                continue;
-            }
             let place = out::Place {
                 name: n,
                 value_type: if iterator_discriminants.contains_key(&local.index) {
@@ -3782,6 +3809,12 @@ pub(super) fn decode_crate(
                     // Preserve the schema-3 value boundary and its existing diagnostic.
                     return Err("Rust value type outside direct scalar/reference lowering".into());
                 }
+                boundary_tuple(&place.value_type).map_err(|error| {
+                    format!(
+                        "{} in {name}: {error}",
+                        refusal_location(&krate, source, local.span, f.item_meta.span)
+                    )
+                })?;
                 // A `&str` parameter is a string slice, not the bytes the
                 // body reads it as.
                 let place = match local.ty.kind() {
@@ -3804,7 +3837,6 @@ pub(super) fn decode_crate(
             plumbing,
             names,
             spelled,
-            slice_pairs,
             iterator_refs,
             iterator_discriminants,
             enum_discriminants,
@@ -3915,18 +3947,14 @@ pub(super) fn decode_crate(
                         local: b.local(*local)?,
                     }]
                 } else {
-                    match b.slice_pair_statement(s)? {
-                        Some(statements) => statements,
-                        None => b
-                            .statement(s)
-                            .map(|s| s.into_iter().collect::<Vec<_>>())
-                            .map_err(|e| {
-                                format!(
-                                    "{} in {name}: {e}",
-                                    refusal_location(&krate, source, s.span, f.item_meta.span)
-                                )
-                            })?,
-                    }
+                    b.statement(s)
+                        .map(|s| s.into_iter().collect::<Vec<_>>())
+                        .map_err(|e| {
+                            format!(
+                                "{} in {name}: {e}",
+                                refusal_location(&krate, source, s.span, f.item_meta.span)
+                            )
+                        })?
                 };
                 if converted.is_empty() {
                     continue;
@@ -4035,11 +4063,7 @@ pub(super) fn decode_crate(
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::bind_split_slice_results(
-            &mut locals,
-            &mut blocks,
-            &anonymous_slice_components,
-        );
+        temporaries::bind_split_slice_results(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::return_values(&mut locals, &mut blocks, &return_place);
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
@@ -4082,12 +4106,15 @@ pub(super) fn decode_crate(
                 a::TyKind::Ref(_, pointee, a::RefKind::Shared) if str_type(pointee) => {
                     Type::StrSlice
                 }
-                _ => adapter.ty(&f.signature.output).map_err(|error| {
-                    format!(
-                        "{} in {name}: {error}",
-                        refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
-                    )
-                })?,
+                _ => adapter
+                    .ty(&f.signature.output)
+                    .and_then(|ty| boundary_tuple(&ty).map(|()| ty))
+                    .map_err(|error| {
+                        format!(
+                            "{} in {name}: {error}",
+                            refusal_location(&krate, source, f.item_meta.span, f.item_meta.span)
+                        )
+                    })?,
             },
             parameters,
             body: vec![],

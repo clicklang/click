@@ -252,14 +252,10 @@ impl ConstructorTypes {
             // A tuple projection, `t.1`, has its component's type.
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 let index = crate::surface::tuples::projected_index(arms)?;
-                match self.known_type(scrutinee)? {
-                    ClickType::Algebraic(application)
-                        if crate::surface::tuples::arity(&application.name).is_some() =>
-                    {
-                        application.arguments.get(index).cloned()
-                    }
-                    _ => None,
-                }
+                crate::surface::tuples::application(&self.known_type(scrutinee)?)?
+                    .arguments
+                    .get(index)
+                    .cloned()
             }
             SyntaxTerm::Call { name, arguments } => {
                 let signature = self.functions.get(name)?;
@@ -498,12 +494,10 @@ impl ConstructorTypes {
         // A tuple projection, `t.1` (`design/tuples.md`).
         if let Some(index) = crate::surface::tuples::projection_method_index(method) {
             let written = crate::surface::diagnostics::describe_contract_expression(&receiver);
-            let arity = match &receiver_type {
-                Some(ClickType::Algebraic(application)) => {
-                    crate::surface::tuples::arity(&application.name)
-                }
-                _ => None,
-            };
+            let arity = receiver_type
+                .as_ref()
+                .and_then(crate::surface::tuples::application)
+                .and_then(|application| crate::surface::tuples::arity(&application.name));
             return match &receiver_type {
                 Some(click_type) if arity.is_some() => {
                     let arity = arity.expect("checked above");

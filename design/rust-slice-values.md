@@ -859,7 +859,9 @@ construct.
      counterpart (`slice_call_arguments`), and the length half of
      `LocalBindingKind::SliceComponent`. `MirLocalId::SliceComponent`
      stays: it names the two slices of a `split_at` pair (step 4), each now
-     one wide local, not a pointer and a length. The chunk iterator's own
+     one wide local, not a pointer and a length. (Tuples step T2,
+     `design/tuples.md`, later removed it: a retained pair is a local of
+     the tuple type `(&[u8], &[u8])`.) The chunk iterator's own
      fields stay pointer-shaped until step 4 (`iter.v == bytes.as_ptr() +
      k`). Tests: `slice_entry_bounds_allow_formation_without_read_authority`,
      `a_slice_argument_must_be_a_slice`; scaling test

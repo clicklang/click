@@ -1,4 +1,5 @@
-//! Compiler-resolved shared byte split_at, with explicit tuple component storage.
+//! Compiler-resolved shared byte `split_at`, whose result is the tuple of
+//! its two halves (`design/tuples.md`, step T2).
 use super::protocol::{local, variable};
 use super::*;
 
@@ -31,83 +32,6 @@ impl Adapter<'_> {
     }
 }
 impl BodyAdapter<'_, '_> {
-    pub(super) fn slice_pair_statement(&self, s: &u::Statement) -> Result<Option<Vec<S>>, String> {
-        if let u::StatementKind::StorageDead(id) = &s.kind
-            && let Some(pair) = self.slice_pairs.get(id)
-        {
-            return Ok(Some(
-                pair.iter()
-                    .map(|local| S::EndStorage {
-                        local: local.clone(),
-                    })
-                    .collect(),
-            ));
-        }
-        let u::StatementKind::Assign(target, value) = &s.kind else {
-            return Ok(None);
-        };
-        if !self.adapter.shared_slice_pair(&target.ty, false) {
-            return Ok(None);
-        }
-        let a::Rvalue::Use(a::Operand::Copy(source) | a::Operand::Move(source), _) = value else {
-            return Err(unsupported(
-                "shared slice pair assignment outside complete copy/move",
-            ));
-        };
-        if !self.adapter.shared_slice_pair(&source.ty, false) {
-            return Err(unsupported("shared slice pair copy type"));
-        }
-        let target = self
-            .slice_pairs
-            .get(&local(target)?)
-            .ok_or_else(|| unsupported("shared slice pair destination"))?;
-        let source = self
-            .slice_pairs
-            .get(&local(source)?)
-            .ok_or_else(|| unsupported("shared slice pair source"))?;
-        // Complete copies preserve component order. The disjoint component
-        // slots mean sequential assignments also handle a self-copy safely.
-        Ok(Some(
-            target
-                .iter()
-                .zip(source)
-                .map(|(target, source)| S::Assign {
-                    target: E::Local {
-                        name: target.clone(),
-                    },
-                    value: E::Local {
-                        name: source.clone(),
-                    },
-                })
-                .collect(),
-        ))
-    }
-    pub(super) fn slice_pair_projection(&self, p: &a::Place) -> Result<Option<E>, String> {
-        let a::PlaceKind::Projection(base, a::ProjectionElem::Field(variant, field)) = &p.kind
-        else {
-            return Ok(None);
-        };
-        if !self.adapter.shared_slice_pair(&base.ty, false) {
-            return Ok(None);
-        }
-        let id = local(base)?;
-        let pair = self
-            .slice_pairs
-            .get(&id)
-            .ok_or_else(|| unsupported("shared slice pair storage"))?;
-        if variant.is_some()
-            || field.index() >= 2
-            || !shared_slice(&p.ty, false)
-            || !self
-                .adapter
-                .shared_slice_pair(&self.body.locals.locals[id].ty, false)
-        {
-            return Err(unsupported("shared slice pair projection type/index"));
-        }
-        Ok(Some(E::Local {
-            name: pair[field.index()].clone(),
-        }))
-    }
     pub(super) fn split_slice_call(&self, t: &u::Terminator) -> Result<Option<S>, String> {
         let u::TerminatorKind::Call { call, .. } = &t.kind else {
             return Ok(None);
@@ -162,15 +86,10 @@ impl BodyAdapter<'_, '_> {
         {
             return Err(unsupported("split_at destination storage type"));
         }
-        let [left, right] = self
-            .slice_pairs
-            .get(&id)
-            .ok_or_else(|| unsupported("split_at destination storage"))?;
-        Ok(Some(S::SliceSplit {
+        Ok(Some(S::SliceSplitTuple {
             slice: self.operand(slice)?,
             midpoint: self.operand(midpoint)?,
-            left: left.clone(),
-            right: right.clone(),
+            target: self.local(id)?,
         }))
     }
 }

@@ -2622,24 +2622,32 @@ pub(super) fn evaluate_program_enum_field_paths(
             .map_value(crate::kernel::execution_value::ExecutionValue::into_native)
         {
             ExpressionOutcome::Value(ProgramValue::Parameter(term)) => {
-                match &known_enum_constructor(&term, &facts, assumptions)
-                    .unwrap_or_else(|| term.as_ref().clone())
-                    .node
+                let known = known_enum_constructor(&term, &facts, assumptions);
+                // A value of a type of one variant, as a tuple is, is always
+                // that variant: its field is the projection match, as a
+                // contract's `t.0` is.
+                if known.is_none()
+                    && !term.algebraic_type.rigid
+                    && matches!(term.algebraic_type.variants.as_ref(), [only] if only.name == variant)
+                    && let Some(field) = crate::kernel::spec::one_variant_field_match(
+                        state,
+                        &term,
+                        index,
+                        assumptions,
+                        budget,
+                    )?
                 {
-                    AlgebraicTermNode::Constructor {
-                        variant: actual,
-                        fields,
-                    } if actual == variant => match fields.get(index) {
-                        Some(AlgebraicValue::Program(field)) => {
-                            ExpressionOutcome::Value(field.clone())
-                        }
-                        // A nested enum field is the value a C local of that
-                        // enum holds.
-                        Some(AlgebraicValue::Algebraic(field)) => ExpressionOutcome::Value(
-                            ProgramValue::Parameter(Box::new(field.clone())),
-                        ),
-                        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                    },
+                    paths.push(ExpressionPath {
+                        outcome: ExpressionOutcome::Value(field),
+                        facts,
+                        obligations,
+                    });
+                    continue;
+                }
+                match &known.unwrap_or_else(|| term.as_ref().clone()).node {
+                    node @ AlgebraicTermNode::Constructor {
+                        variant: actual, ..
+                    } if actual == variant => enum_constructor_field(node, variant, index),
                     _ => ExpressionOutcome::RuntimeError(RuntimeError::EnumVariant(format!(
                         "a field of `{}::{variant}` is read from a value not known to be that variant",
                         term.algebraic_type.name
@@ -2660,6 +2668,28 @@ pub(super) fn evaluate_program_enum_field_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// Field `index` of `node`, a constructor of `variant`: a program value, or
+/// the value a C local of a nested enum holds.
+fn enum_constructor_field(
+    node: &AlgebraicTermNode,
+    variant: &str,
+    index: usize,
+) -> ExpressionOutcome<ProgramValue> {
+    match node {
+        AlgebraicTermNode::Constructor {
+            variant: actual,
+            fields,
+        } if actual == variant => match fields.get(index) {
+            Some(AlgebraicValue::Program(field)) => ExpressionOutcome::Value(field.clone()),
+            Some(AlgebraicValue::Algebraic(field)) => {
+                ExpressionOutcome::Value(ProgramValue::Parameter(Box::new(field.clone())))
+            }
+            _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+        },
+        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+    }
 }
 
 /// The constructor `term` is known to be: itself, or one the facts equate
