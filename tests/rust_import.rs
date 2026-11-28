@@ -4357,14 +4357,15 @@ fn charon_slice_returns_are_one_slice() {
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(function), "{rendered}");
         // The slice local a recorded state held spells its data pointer as
-        // `view.as_ptr()`, which lowers, and its count as `view.len()`.
+        // `view.as_ptr()` and its count as `view.len()`, each read at the
+        // point, which lowers; `at(p, view).len()` does not.
         if function == "slice_returns::first" {
             assert!(
                 rendered.contains("at(statement(0).exit, view.as_ptr()) == bytes.as_ptr()"),
                 "{rendered}"
             );
             assert!(
-                rendered.contains("at(statement(0).exit, view).len() == bytes.len()"),
+                rendered.contains("at(statement(0).exit, view.len()) == bytes.len()"),
                 "{rendered}"
             );
         }

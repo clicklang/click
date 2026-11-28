@@ -91,8 +91,10 @@ pub(crate) struct MemoryStateLabels {
     /// local or call result that held them at a recorded state:
     /// `at(statement(0).exit, view)`. Its data pointer is in
     /// `recorded_pointers` as `at(statement(0).exit, view.as_ptr())`.
+    /// Each holds the recorded point, when there is one, apart from the
+    /// name, so the count is spelled at that point, `at(p, view.len())`.
     /// The flag is whether the slice is a string slice.
-    recorded_slices: Vec<(OldMachineTerm, String, bool)>,
+    recorded_slices: Vec<(OldMachineTerm, Option<String>, String, bool)>,
     /// Typed values a recorded state names that the current state no
     /// longer holds: a call's result, `<region>.result`. A range over one is
     /// spelled from that name.
@@ -699,9 +701,15 @@ impl MemoryStateLabels {
         }
     }
 
-    /// Spells the slice whose count is `count` as `name`, when nothing named
-    /// it that way yet.
-    pub(crate) fn fallback_slice_name(&mut self, slice: &crate::kernel::Pointer, name: String) {
+    /// Spells the slice whose count is `count` as `name`, read at the
+    /// recorded point `point` when there is one, `at(point, name)`, when
+    /// nothing named it that way yet.
+    pub(crate) fn fallback_slice_name(
+        &mut self,
+        slice: &crate::kernel::Pointer,
+        point: Option<String>,
+        name: String,
+    ) {
         let Some(count) = slice.len() else {
             return;
         };
@@ -711,19 +719,38 @@ impl MemoryStateLabels {
             && !self
                 .recorded_slices
                 .iter()
-                .any(|(known, _, _)| known == count)
+                .any(|(known, _, _, _)| known == count)
         {
-            self.recorded_slices.push((count.clone(), name, string));
+            self.recorded_slices
+                .push((count.clone(), point, name, string));
         }
     }
 
-    /// The name [`Self::fallback_slice_name`] gave the slice counted by
-    /// `count`, and whether that slice is a string slice.
-    pub(crate) fn recorded_slice_name(&self, count: &OldMachineTerm) -> Option<(&str, bool)> {
+    /// The recorded point and name [`Self::fallback_slice_name`] gave the
+    /// slice counted by `count`, and whether that slice is a string slice.
+    pub(crate) fn recorded_slice(
+        &self,
+        count: &OldMachineTerm,
+    ) -> Option<(Option<&str>, &str, bool)> {
         self.recorded_slices
             .iter()
-            .find(|(known, _, _)| known == count)
-            .map(|(_, name, string)| (name.as_str(), *string))
+            .find(|(known, _, _, _)| known == count)
+            .map(|(_, point, name, string)| (point.as_deref(), name.as_str(), *string))
+    }
+
+    /// The spelling [`Self::fallback_slice_name`] gave the slice counted by
+    /// `count`, `at(point, name)` or `name`, and whether that slice is a
+    /// string slice.
+    pub(crate) fn recorded_slice_name(&self, count: &OldMachineTerm) -> Option<(String, bool)> {
+        self.recorded_slice(count).map(|(point, name, string)| {
+            (
+                match point {
+                    Some(point) => format!("at({point}, {name})"),
+                    None => name.to_owned(),
+                },
+                string,
+            )
+        })
     }
 
     /// Records `value` under `name` for spellings that need a typed value,

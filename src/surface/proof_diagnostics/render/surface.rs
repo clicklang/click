@@ -2908,7 +2908,7 @@ impl Printer<'_> {
                     // A slice a recorded state held is that local, not its
                     // data pointer's spelling.
                     if let Some((name, _)) = self.labels.recorded_slice_name(count) {
-                        return Some((atom(name.to_owned()), named));
+                        return Some((atom(name), named));
                     }
                     return Some((self.pointer(address, depth)?, named));
                 }
@@ -2979,11 +2979,16 @@ impl Printer<'_> {
             {
                 (name, element == crate::kernel::SliceElement::Str)
             }
-            // A slice a recorded state's local or call result held.
+            // A slice a recorded state's local or call result held: its
+            // count is read at that point, `at(p, view.len())`.
             OldMachineTerm::Variable(_)
-                if let Some((name, string)) = self.labels.recorded_slice_name(count) =>
+                if let Some((point, name, string)) = self.labels.recorded_slice(count) =>
             {
-                (name.to_owned(), string)
+                let count = slice_component("len", name, string);
+                return Some(atom(match point {
+                    Some(point) => format!("at({point}, {count})"),
+                    None => count,
+                }));
             }
             OldMachineTerm::Variable(counted) => {
                 let variable = counted.counted_slice()?;
