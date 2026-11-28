@@ -318,6 +318,21 @@ struct NativeConditionInput {
     value: OldConditionTerm,
     connective_key: std::sync::OnceLock<ConditionStorageKey>,
 }
+impl FloatCondition {
+    fn has_only_literals_and_variables(&self) -> bool {
+        let is_atom = |term: &OldMachineTerm| {
+            matches!(
+                term,
+                OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
+            )
+        };
+        match self {
+            Self::Comparison { left, right, .. } => is_atom(left) && is_atom(right),
+            Self::Classification { value, .. } => is_atom(value),
+        }
+    }
+}
+
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
@@ -333,16 +348,12 @@ impl From<OldConditionTerm> for StoredConditionTerm {
             OldConditionTerm::BoolApplication(application) => {
                 KernelTermImport::for_exact_field_inputs().boolean_call(application)
             }
-            // Variables and reads have fixed-size roots. Importing either keeps
-            // the native comparison's original type, read version, and address.
-            OldConditionTerm::AlgebraicEqual(left, right)
-                if [left, right].iter().all(|term| {
-                    matches!(
-                        term.node,
-                        AlgebraicTermNode::Variable(_) | AlgebraicTermNode::MemoryLoad { .. }
-                    )
-                }) =>
+            OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate)
+                if predicate.has_only_literals_and_variables() =>
             {
+                KernelTermImport::for_exact_field_inputs().condition(&value)
+            }
+            OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
             OldConditionTerm::Overflows {
