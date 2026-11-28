@@ -2613,49 +2613,45 @@ fn synthesize_surface_atomic_proposition(
             right: bool_literal(!*zero),
         });
     }
-    if let Proposition::ConditionIs(condition, value) = proposition
-        && let Some(root) = condition.root()
-    {
-        use crate::kernel::KernelTermNode as Node;
-        let raise = |term| raise_kernel_term(term, parameter_binding, state, bound_variables);
+    if let Proposition::ConditionIs(condition, value) = proposition {
+        let operand = condition.operand_view();
         let equality = if *value {
             ComparisonOperator::Equal
         } else {
             ComparisonOperator::NotEqual
         };
-        match root.node() {
-            Node::AlgebraicEqual {
-                arguments: [left, right],
-            } => {
-                return Some(SyntaxProposition::Comparison {
-                    left: raise(left)?,
-                    operator: equality,
-                    right: raise(right)?,
-                });
-            }
-            Node::BoolEqual {
-                arguments: [left, right],
-            } if let (Node::BoolLiteral(left), Node::BoolLiteral(right)) =
-                (left.node(), right.node()) =>
-            {
-                return Some(SyntaxProposition::Comparison {
-                    left: bool_literal(*left),
-                    operator: equality,
-                    right: bool_literal(*right),
-                });
-            }
-            Node::Variable(_)
-            | Node::Call { .. }
-            | Node::BoolIf { .. }
-            | Node::BoolEqual { .. } => {
-                let claim = bool_truth(raise(root)?);
-                return Some(if *value {
-                    claim
-                } else {
-                    SyntaxProposition::Not(Box::new(claim))
-                });
-            }
-            _ => {}
+        if let Some([left, right]) = operand.algebraic_equality() {
+            return Some(SyntaxProposition::Comparison {
+                left: raise_kernel_term(&left, parameter_binding, state, bound_variables)?,
+                operator: equality,
+                right: raise_kernel_term(&right, parameter_binding, state, bound_variables)?,
+            });
+        }
+        // A comparison of Bool literals must lower to the written comparison.
+        if let Some([left, right]) = operand.equality()
+            && let (Some(left), Some(right)) = (left.constant(), right.constant())
+        {
+            return Some(SyntaxProposition::Comparison {
+                left: bool_literal(left),
+                operator: equality,
+                right: bool_literal(right),
+            });
+        }
+        if operand.variable().is_some() || operand.is_bool_value_form() {
+            let term = match operand {
+                crate::kernel::BooleanOperandView::Shared(root) => {
+                    raise_kernel_term(root, parameter_binding, state, bound_variables)?
+                }
+                crate::kernel::BooleanOperandView::Native(condition) => {
+                    synthesize_surface_bool(condition, parameter_binding, state, bound_variables)?
+                }
+            };
+            let claim = bool_truth(term);
+            return Some(if *value {
+                claim
+            } else {
+                SyntaxProposition::Not(Box::new(claim))
+            });
         }
     }
     if let Proposition::ConditionIs(condition, value) = proposition
@@ -3106,52 +3102,6 @@ fn synthesize_surface_atomic_proposition(
             predicate
         } else {
             SyntaxProposition::Not(Box::new(predicate))
-        });
-    }
-    if let OldConditionTerm::AlgebraicEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_surface_algebraic(left, parameter_binding, state, bound_variables)?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_surface_algebraic(right, parameter_binding, state, bound_variables)?,
-        });
-    }
-    // A closed `bool` comparison is spelled as written: `true == false`
-    // lowers back to exactly this retained comparison.
-    if let OldConditionTerm::BoolEqual(left, right) = condition.old_form()
-        && let (OldConditionTerm::Constant(left), OldConditionTerm::Constant(right)) =
-            (left.as_ref(), right.as_ref())
-    {
-        return Some(SyntaxProposition::Comparison {
-            left: crate::surface::bool_literal(*left),
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: crate::surface::bool_literal(*right),
-        });
-    }
-    if matches!(
-        condition.old_form(),
-        OldConditionTerm::Variable(_)
-            | OldConditionTerm::BoolApplication(_)
-            | OldConditionTerm::BoolIf { .. }
-            | OldConditionTerm::BoolEqual(..)
-    ) {
-        let claim = bool_truth(synthesize_surface_bool(
-            condition.old_form(),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?);
-        return Some(if *value {
-            claim
-        } else {
-            SyntaxProposition::Not(Box::new(claim))
         });
     }
     if let OldConditionTerm::Overflows {
