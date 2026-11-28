@@ -1694,9 +1694,12 @@ views, and so does moving `v` on, whose result must stay inside the input.
 No trusted chunk contract is involved.
 
 In a loop's clauses and phases a proof reads the iterator the loop advances
-through its fields: `iter.v`, `iter.v.len()`, `iter.rem`, `iter.rem.len()`
-and `iter.chunk_size`, and `iter.len()` is `iter.v.len() / iter.chunk_size`,
-Rust's `ExactSizeIterator::len`. `loop(i).iter` names them outside the loop.
+through its fields: the slices `iter.v` and `iter.rem`, each one wide value
+whose data pointer is `iter.v.as_ptr()` and count `iter.v.len()` (an index
+`iter.v[i]` reads through the data pointer), and `iter.chunk_size`; and
+`iter.len()` is `iter.v.len() / iter.chunk_size`, Rust's
+`ExactSizeIterator::len`. A pointer comparison writes `iter.v.as_ptr()`: a
+slice compared with a thin pointer is a type error. `loop(i).iter` names them outside the loop.
 Inside a loop, `iter` is the loop's iterator even where the function has a
 local of that name. A pass's `next()` splits on `iter.chunk_size <=
 iter.v.len()`, so a `maintain` script splits the same way with a proof `if`;
@@ -1711,7 +1714,7 @@ loop {
     views bytes[0..bytes.len()];
     invariant iter.chunk_size == 4u64;
     invariant iter.v.len() <= bytes.len() - bytes.len() % 4u64;
-    invariant iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+    invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
     ...
 }
 ```

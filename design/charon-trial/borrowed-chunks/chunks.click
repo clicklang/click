@@ -15,7 +15,7 @@ fn cover(bytes: &[u8]) -> usize {
         invariant tail.len() == bytes.len() % 4u64;
         invariant iter.chunk_size == 4u64;
         invariant iter.v.len() <= bytes.len() - bytes.len() % 4u64;
-        invariant iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+        invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
         initialize by {
             have bytes.len() % 4u64 <= bytes.len();
             close();
@@ -31,7 +31,7 @@ fn cover(bytes: &[u8]) -> usize {
                 mark head;
                 step_until(loop(0).back_edge);
                 have (bytes.len() - bytes.len() % 4u64 - at(head, iter.v.len())) + 4u64 == bytes.len() - bytes.len() % 4u64 - iter.v.len();
-                have iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+                have iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
             } else {
                 step(); step(); step();
             }

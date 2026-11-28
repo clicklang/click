@@ -2506,9 +2506,9 @@ impl Context<'_> {
 
     fn slice_parts(&mut self, e: &E) -> Result<(ProgramExpression, ProgramExpression), String> {
         if let E::ChunkOptionSlice { option } = e {
-            use crate::kernel::program_expression::variable;
-            let fields = self.chunk_option(option)?;
-            return Ok((variable(&fields.pointer), variable(&fields.length)));
+            return Ok(slice_components(
+                crate::kernel::program_expression::variable(&self.chunk_option(option)?.slice),
+            ));
         }
         if let E::Borrow {
             place,
@@ -2524,11 +2524,10 @@ impl Context<'_> {
             return self.slice_parts(place);
         }
         if let E::ChunkRemainder { iterator } = e {
-            use crate::kernel::program_expression::variable;
-            let fields = self.chunk_iterator(iterator)?;
-            return Ok((
-                variable(fields.remainder.clone()),
-                variable(fields.remainder_length.clone()),
+            return Ok(slice_components(
+                crate::kernel::program_expression::variable(
+                    &self.chunk_iterator(iterator)?.remainder,
+                ),
             ));
         }
         if let E::ArrayToSlice { array, mutable } = e {

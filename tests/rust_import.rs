@@ -1334,7 +1334,7 @@ fn charon_chunk_iterator_fields_expand_and_replay() {
     let claim = "walk.contract";
     let sidecar = CHARON_CHUNK_SIDECAR.replacen(
         "    step_until(loop(0).entry);\n    loop {",
-        "    step_until(loop(0).entry);\n    have bytes.len() % 4u64 <= bytes.len();\n    have loop(0).iter.rem.len() == bytes.len() % 4u64;\n    have loop(0).iter.rem == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64);\n    loop {",
+        "    step_until(loop(0).entry);\n    have bytes.len() % 4u64 <= bytes.len();\n    have loop(0).iter.rem.len() == bytes.len() % 4u64;\n    have loop(0).iter.rem.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64);\n    loop {",
         1,
     );
     assert_ne!(sidecar, CHARON_CHUNK_SIDECAR);
@@ -1834,8 +1834,8 @@ fn charon_chunk_view_loop_reborrows_shared_subslices_at_symbolic_heads() {
         // The chunk iterator's `v` stands where its length says, not a
         // chunk further on.
         (
-            "invariant iter.v == bytes.as_ptr() + (16u64 - iter.v.len());",
-            "invariant iter.v == bytes.as_ptr() + ((16u64 - iter.v.len()) + 4u64);",
+            "invariant iter.v.as_ptr() == bytes.as_ptr() + (16u64 - iter.v.len());",
+            "invariant iter.v.as_ptr() == bytes.as_ptr() + ((16u64 - iter.v.len()) + 4u64);",
         ),
         ("ensures result == 0u32;", "ensures result == 1u32;"),
     ] {
@@ -4357,14 +4357,15 @@ fn charon_slice_returns_are_one_slice() {
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(function), "{rendered}");
         // The slice local a recorded state held spells its data pointer as
-        // `view.as_ptr()`, which lowers, and its count as `view.len()`.
+        // `view.as_ptr()` and its count as `view.len()`, each read at the
+        // point, which lowers; `at(p, view).len()` does not.
         if function == "slice_returns::first" {
             assert!(
                 rendered.contains("at(statement(0).exit, view.as_ptr()) == bytes.as_ptr()"),
                 "{rendered}"
             );
             assert!(
-                rendered.contains("at(statement(0).exit, view).len() == bytes.len()"),
+                rendered.contains("at(statement(0).exit, view.len()) == bytes.len()"),
                 "{rendered}"
             );
         }
@@ -7116,7 +7117,7 @@ fn chunks_exact_is_proved_from_its_fields() {
             views bytes[0..bytes.len()];
             invariant iter.chunk_size == 4u64;
             invariant iter.v.len() <= bytes.len() - bytes.len() % 4u64;
-            invariant iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+            invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
             invariant to_integer(n) * 4 + to_integer(iter.v.len()) == to_integer(bytes.len()) - to_integer(bytes.len() % 4u64);
             initialize by {
                 have bytes.len() % 4u64 <= bytes.len();
@@ -7125,7 +7126,7 @@ fn chunks_exact_is_proved_from_its_fields() {
                     rewrite(bytes.len() - bytes.len() % 4u64, iter.v.len());
                     close();
                 }
-                have iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len()) by {
+                have iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len()) by {
                     rewrite(bytes.len() - bytes.len() % 4u64 - iter.v.len(), 0u64);
                     close();
                 }
@@ -7144,7 +7145,7 @@ fn chunks_exact_is_proved_from_its_fields() {
                     step_until(loop(0).back_edge);
                     have to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
                     have (bytes.len() - bytes.len() % 4u64 - at(taken, iter.v.len())) + 4u64 == bytes.len() - bytes.len() % 4u64 - iter.v.len();
-                    have iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
+                    have iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());
                     have to_integer(n) == to_integer(at(taken, n)) + 1;
                     have iter.v.len() < at(taken, iter.v.len());
                 } else {
@@ -7213,8 +7214,8 @@ fn check_chunks_loop_claims(by_reference: bool) {
         ),
         sidecar.replace("views bytes[0..bytes.len()];", "views bytes[0..0];"),
         sidecar.replace(
-            "invariant iter.v == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());",
-            "invariant iter.v == bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64);",
+            "invariant iter.v.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64 - iter.v.len());",
+            "invariant iter.v.as_ptr() == bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64 - iter.v.len()) + 4u64);",
         ),
         sidecar.replace("bytes[k] == old(bytes[k])", "bytes[k] != old(bytes[k])"),
         // `next` moves `v` on by a chunk: that sum's bound is owed.
