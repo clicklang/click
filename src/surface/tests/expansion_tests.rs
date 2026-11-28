@@ -6122,13 +6122,10 @@ theorem integer_fold_append(start: Integer, end: Integer) {
     ] {
         let expanded = expand_c_claim_source_by_label(law_source, &[], label)
             .unwrap_or_else(|error| panic!("{label} should expand: {}", error.message()));
-        without_implicit_solve_for_claim(label, || verify_c_sources(&expanded, &[]))
-            .unwrap_or_else(|error| {
-                panic!(
-                    "{label} expansion should recheck without search: {}",
-                    error.message()
-                )
-            });
+        without_implicit_solve_for_claim(label, || {
+            verify_c_sources(&expanded, &[]).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{label} expansion should recheck without search: {error}"));
     }
 }
 
