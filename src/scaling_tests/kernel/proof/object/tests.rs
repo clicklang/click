@@ -1222,7 +1222,13 @@ fn apply_fact_uses_only_selected_implication_and_evidence() {
                 ] {
                     let applied = applied.unwrap();
                     assert!(!applied.is_complete());
-                    assert!(applied.focused_proposition().unwrap().1.contains(&conclusion));
+                    assert!(
+                        applied
+                            .focused_proposition()
+                            .unwrap()
+                            .1
+                            .contains(&conclusion)
+                    );
                 }
                 assert!(root.apply_fact(&implication, &[]).is_err());
                 assert!(
