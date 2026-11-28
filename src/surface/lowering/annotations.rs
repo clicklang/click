@@ -2612,7 +2612,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         }
     }
     match elaborated {
-        Some(clause) => lowerer.lower_elaborated_proof_clause(clause, proposition, &context),
+        Some(clause) => lowerer.lower_elaborated_proof_clause(clause, &context),
         None => lowerer.click_proposition_to_spec_proposition(proposition, &context),
     }
 }

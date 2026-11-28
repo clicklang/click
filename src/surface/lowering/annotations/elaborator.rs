@@ -1368,9 +1368,10 @@ pub(in crate::surface) struct ElaboratedProofClause<'s> {
 
 /// Elaborate a proof clause at its position in `function`: the C names in
 /// scope there are `scope`, and the proof binds the Click names in
-/// `integer_values` and `algebraic_values`. `None` for a function whose
-/// front end records no declarations for them, whose clauses lowering still
-/// elaborates itself.
+/// `integer_values` and `algebraic_values`. Every function records the
+/// declarations its clauses' names resolve to: the C front end's scopes at
+/// each position, and for a function made from a signature the locals it
+/// binds by spelling, none for a bare signature.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_proof_clause<'s>(
     proposition: &'s SyntaxProposition,
@@ -1381,13 +1382,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     result_in_scope: bool,
     retained_states: &RecordedStates,
     definitions: SpecDefinitions<'_>,
-) -> Option<ElaboratedProofClause<'s>> {
-    // A front end records the declarations a clause's names resolve to:
-    // C's scopes at each position, or the types of the locals Rust's and
-    // C++'s bind by spelling.
-    if function.body_end_scope().is_none() && function.spelled_local_types().is_none() {
-        return None;
-    }
+) -> ElaboratedProofClause<'s> {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     let algebraic_values = algebraic_values.clone().into_iter().collect();
@@ -1414,10 +1409,10 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         type_inference_failure: std::cell::RefCell::new(None),
     };
     let surface = elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&declared));
-    Some(ElaboratedProofClause {
+    ElaboratedProofClause {
         surface,
         failure: elaborator.type_inference_failure.take(),
-    })
+    }
 }
 
 impl AnnotationLowerer<'_> {
@@ -1426,25 +1421,8 @@ impl AnnotationLowerer<'_> {
     pub(super) fn lower_elaborated_proof_clause(
         &mut self,
         clause: &ElaboratedProofClause<'_>,
-        proposition: &SyntaxProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        // Debug builds, until lowering stops elaborating proof clauses: the
-        // driver's elaboration is the one lowering would have made.
-        #[cfg(debug_assertions)]
-        crate::instrumentation::uncharged_debug_check(|| {
-            let elaborator = self.elaborator();
-            assert_eq!(
-                (
-                    &elaborator.elaborate_clause(proposition, &TypingEnvironment::of(environment)),
-                    &elaborator.type_inference_failure.take()
-                ),
-                (&clause.surface, &clause.failure),
-                "proof clause `{proposition:?}` elaborates differently from the front end's declarations at its position"
-            );
-        });
-        #[cfg(not(debug_assertions))]
-        let _ = proposition;
         if let Some(failure) = &clause.failure {
             self.type_inference_failure = Some(failure.clone());
         }
