@@ -5,7 +5,9 @@ use presentation::FactPresentation;
 mod selected_atoms;
 pub(in crate::kernel) use selected_atoms::clear_selected_atom_cache;
 
-use super::fact_keys::{IntegerConditionAlphaKey, integer_condition_alpha_key};
+use super::fact_keys::{
+    FiniteFloatKey, IntegerConditionAlphaKey, integer_condition_alpha_key, written_float_condition,
+};
 use super::fact_reasoning::*;
 use super::{
     MemoryErasedPropositionKey, PersistentSequence, QuantifiedEquivalenceKey,
@@ -262,7 +264,7 @@ pub(crate) struct PureFactStore {
     /// True finite-float classifications retain their shared fact identity so
     /// a reflexive comparison does not publish the same premise twice.
     finite_classifications_by_key:
-        PersistentMap<MemoryErasedPropositionKey, PersistentSequence<Arc<Proposition>>>,
+        PersistentMap<FiniteFloatKey, PersistentSequence<Arc<Proposition>>>,
     /// Exact algebraic equalities keyed by their root terms.  Goal-local
     /// constructor disequality rewrites need the variable-to-constructor
     /// premise without scanning unrelated proposition facts.
@@ -2140,37 +2142,12 @@ impl PureFactStore {
                 candidates.push(candidate);
             }
         }
-        if let Proposition::ConditionIs(condition, _) = proposition {
-            let finite: Vec<_> = match condition.old_form() {
-                OldConditionTerm::Float32(FloatCondition::Comparison { left, right, .. }) => {
-                    vec![(32, left), (32, right)]
-                }
-                OldConditionTerm::Float64(FloatCondition::Comparison { left, right, .. }) => {
-                    vec![(64, left), (64, right)]
-                }
-                _ => Vec::new(),
-            };
-            for (width, value) in finite {
-                let classification = match width {
-                    32 => Proposition::condition_is(
-                        OldConditionTerm::Float32(FloatCondition::Classification {
-                            classification: FloatClassification::Finite,
-                            value: value.clone(),
-                        }),
-                        true,
-                    ),
-                    64 => Proposition::condition_is(
-                        OldConditionTerm::Float64(FloatCondition::Classification {
-                            classification: FloatClassification::Finite,
-                            value: value.clone(),
-                        }),
-                        true,
-                    ),
-                    _ => continue,
-                };
-                if let Some(candidate) =
-                    self.matching_indexed_finite_classification(&classification)
-                {
+        if let Proposition::ConditionIs(condition, _) = proposition
+            && let Some((_, _, operands)) =
+                written_float_condition(condition.operand_view()).float_comparison()
+        {
+            for operand in operands {
+                if let Some(candidate) = self.matching_indexed_finite_classification(operand) {
                     // Classification facts are not stored in the bitvector
                     // relation index; the dedicated index preserves their
                     // identity across both operands.
@@ -2317,9 +2294,9 @@ impl PureFactStore {
 
     fn matching_indexed_finite_classification(
         &self,
-        required: &Proposition,
+        operand: FloatOperandView<'_>,
     ) -> Option<Arc<Proposition>> {
-        let key = memory_erased_proposition_key(required);
+        let key = FiniteFloatKey::new(operand);
         self.finite_classifications_by_key
             .get(&key)
             .and_then(|bucket| {
@@ -2815,18 +2792,18 @@ fn index_guarded_implication_fact(
 }
 
 fn index_finite_classification_fact(
-    mut index: PersistentMap<MemoryErasedPropositionKey, PersistentSequence<Arc<Proposition>>>,
+    mut index: PersistentMap<FiniteFloatKey, PersistentSequence<Arc<Proposition>>>,
     fact: &Arc<Proposition>,
-) -> PersistentMap<MemoryErasedPropositionKey, PersistentSequence<Arc<Proposition>>> {
-    if !matches!(&fact.as_ref(), condition_source_0 @ Proposition::ConditionIs(
-            _,
-            true,
-        ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Float32(FloatCondition::Classification { .. })
-                | OldConditionTerm::Float64(FloatCondition::Classification { .. }), _))))
-    {
+) -> PersistentMap<FiniteFloatKey, PersistentSequence<Arc<Proposition>>> {
+    let Proposition::ConditionIs(condition, true) = fact.as_ref() else {
         return index;
-    }
-    let key = memory_erased_proposition_key(fact.as_ref());
+    };
+    let Some((_, FloatClassification::Finite, operand)) =
+        written_float_condition(condition.operand_view()).float_classification()
+    else {
+        return index;
+    };
+    let key = FiniteFloatKey::new(operand);
     let mut bucket = index.get(&key).cloned().unwrap_or_default();
     if !bucket.iter().any(|candidate| Arc::ptr_eq(candidate, fact)) {
         bucket.push(fact.clone());
@@ -4564,6 +4541,44 @@ mod integer_equality_fact_index_tests {
 #[cfg(test)]
 mod retained_root_context_tests {
     use super::*;
+
+    #[test]
+    fn finite_float_candidates_keep_width_truth_and_operand_order() {
+        let _session = VerificationSession::enter();
+        let (a, b) = (Variable(970_701), Variable(970_702));
+        let classify = |format: KernelFloatType, variable, classification, truth| {
+            let operand =
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            let root = KernelTerm::float_classify(format, classification, operand).unwrap();
+            Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), truth)
+        };
+        let narrow = KernelFloatType::Float32;
+        let finite = FloatClassification::Finite;
+        let left = classify(narrow, a, finite, true);
+        let right = classify(narrow, b, finite, true);
+        let store = PureFactStore::from_ordered(&[
+            classify(KernelFloatType::Float64, a, finite, true),
+            classify(narrow, a, FloatClassification::Nan, true),
+            classify(narrow, b, finite, false),
+            right.clone(),
+            left.clone(),
+        ]);
+        let compare = |rhs| {
+            let root = KernelTerm::float_compare(
+                narrow,
+                ComparisonOperator::LessThan,
+                [a, rhs]
+                    .map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Float32), v)),
+            )
+            .unwrap();
+            Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), false)
+        };
+        assert_eq!(
+            store.special_candidates_mentioning(&compare(b)),
+            [left.clone(), right]
+        );
+        assert_eq!(store.special_candidates_mentioning(&compare(a)), [left]);
+    }
 
     #[test]
     fn cached_root_sources_share_the_graph_without_readmitting_history() {
