@@ -4492,117 +4492,16 @@ thread_local! {
     pub(crate) static CARRIED_LOADABLE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The effect facts `memory_load_is_directly_unchanged` examined.
-    static DIRECT_UNCHANGED_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn memory_load_is_directly_unchanged(
     before: &SymbolicMemory,
     after: &SymbolicMemory,
     pointer: &Address,
-    kind: LoadKind,
     assumptions: &PureFactContext,
 ) -> bool {
     if crate::kernel::assumptions::reasoning_interrupted() {
         return false;
     }
-    if memories_directly_match_for_pointer_load(before, after, pointer, assumptions) {
-        return true;
-    }
-    // An effect that starts at `before` itself: those filed under it, not
-    // every proposition fact. Its other end may still be any state that
-    // directly matches `after` for this load.
-    assumptions
-        .memory_effect_facts_naming(before)
-        .any(|proposition| {
-            if crate::kernel::assumptions::reasoning_interrupted() {
-                return false;
-            }
-            #[cfg(test)]
-            DIRECT_UNCHANGED_VISITS.with(|visits| visits.set(visits.get() + 1));
-            let proved = match proposition {
-                Proposition::MemoryMutatesOnly {
-                    before: effect_before,
-                    after: effect_after,
-                    writes,
-                    ..
-                } => {
-                    effect_before == before
-                        && (effect_after == after
-                            || directly_matched_effect_endpoint(
-                                effect_after,
-                                after,
-                                pointer,
-                                assumptions,
-                            ))
-                        && writes.iter().all(|(write, bytes)| {
-                            write_access_is_disjoint_from_load(
-                                write,
-                                *bytes,
-                                pointer,
-                                crate::kernel::eval::load_access_extent(pointer, kind),
-                                assumptions,
-                            )
-                        })
-                }
-                Proposition::MemoryEffectSummary {
-                    before: effect_before,
-                    after: effect_after,
-                    mutable_ranges,
-                    ..
-                } => {
-                    // The direct check decides most disjointness
-                    // structurally; the remaining route reads indexed
-                    // separation facts and exposed composition members.
-                    effect_before == before
-                        && memories_directly_match_for_pointer_load(
-                            effect_after,
-                            after,
-                            pointer,
-                            assumptions,
-                        )
-                        && (assumptions
-                            .ranges_directly_disjoint_from_pointer(mutable_ranges, pointer)
-                            || assumptions
-                                .ranges_proven_disjoint_from_pointer(mutable_ranges, pointer))
-                }
-                Proposition::HeapAllocationFreed {
-                    before: effect_before,
-                    after: effect_after,
-                    blocks,
-                    mutable_ranges,
-                    ..
-                } => {
-                    effect_before == before
-                        && memories_directly_match_for_pointer_load(
-                            effect_after,
-                            after,
-                            pointer,
-                            assumptions,
-                        )
-                        && blocks.iter().all(|(base, bytes)| {
-                            heap_allocation_proven_separate_from_pointer(
-                                base,
-                                bytes,
-                                pointer,
-                                assumptions,
-                            )
-                        })
-                        && (mutable_ranges.is_empty()
-                            || assumptions
-                                .ranges_directly_disjoint_from_pointer(mutable_ranges, pointer)
-                            || assumptions
-                                .ranges_proven_disjoint_from_pointer(mutable_ranges, pointer))
-                }
-                _ => false,
-            };
-            if proved {
-                crate::kernel::record_implicit_consulted_premises(assumptions, proposition);
-            }
-            proved
-        })
+    memories_directly_match_for_pointer_load(before, after, pointer, assumptions)
 }
 
 pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
@@ -6937,7 +6836,6 @@ fn transport_framed_atomic_bitvector(
                             memory.memory(),
                             after.memory(),
                             pointer,
-                            *kind,
                             assumptions,
                         )
                     } else {
@@ -7698,22 +7596,6 @@ pub(super) fn condition_with_canonicalized_loads(
         }
         _ => return None,
     })
-}
-
-/// Never-inlined endpoint matcher for the effect arms: the direct-unchanged
-/// check participates in transport recursion where added frame bytes
-/// overflow the stack. The fact's state handles may differ from the
-/// effect's endpoints by bookkeeping (materialized cells, recorded locals);
-/// what the chain needs is agreement on the loaded cell, which the
-/// directly-match check decides per pointer with havoc-marker parity.
-#[inline(never)]
-fn directly_matched_effect_endpoint(
-    effect_side: &SymbolicMemory,
-    side: &SymbolicMemory,
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> bool {
-    memories_directly_match_for_pointer_load(effect_side, side, pointer, assumptions)
 }
 
 #[cfg(test)]
@@ -8933,77 +8815,6 @@ mod direct_unchanged_scaling_tests {
         assert!(
             samples.iter().all(|(_, visits)| *visits == smallest),
             "carried loadability read unrelated loadable facts (size, facts read): {samples:?}"
-        );
-    }
-
-    /// `memory_load_is_directly_unchanged` reads the effect facts filed
-    /// under its `before` memory. It once scanned every proposition fact, so
-    /// each load check after a long run of calls paid for every earlier
-    /// call's effect summary. Its work must not grow with unrelated effects.
-    #[test]
-    fn a_direct_unchanged_check_ignores_unrelated_effect_facts() {
-        let mut samples = Vec::new();
-        for size in [16, 64, 256] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let target = cell("target");
-            // A call stands between the states: the direct check cannot
-            // match its havoc away, and only the call's effect summary, whose
-            // one mutable range is in another object, shows the target cell
-            // unchanged.
-            let before = SymbolicMemory::new()
-                .store(target.clone(), value(1))
-                .with_block("call-havoc:0", 0);
-            let after = before.clone().with_block("call-havoc:1", 0);
-            let written = cell("written");
-            assert!(!memories_directly_match_for_pointer_load(
-                &before,
-                &after,
-                &target,
-                &PureFactContext::new()
-            ));
-            let facts = (0..size).fold(PureFactContext::new(), |facts, index| {
-                let base =
-                    SymbolicMemory::new().store(cell(&format!("unrelated-{index}")), value(index));
-                facts.assume_proposition(Proposition::MemoryEffectSummary {
-                    before_point: Default::default(),
-                    after_point: Default::default(),
-                    before: base.clone(),
-                    after: base
-                        .clone()
-                        .store(cell(&format!("unrelated-{index}")), value(index + 1)),
-                    mutable_ranges: Vec::new(),
-                })
-            });
-            let facts = facts.assume_proposition(Proposition::MemoryEffectSummary {
-                before_point: Default::default(),
-                after_point: Default::default(),
-                before: before.clone(),
-                after: after.clone(),
-                mutable_ranges: vec![MemoryRange::new(
-                    written.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                )],
-            });
-            DIRECT_UNCHANGED_VISITS.with(|visits| visits.set(0));
-            let (unchanged, work) = crate::instrumentation::measure_deterministic_work(|| {
-                memory_load_is_directly_unchanged(&before, &after, &target, LoadKind::Int32, &facts)
-            });
-            assert!(unchanged, "the summary's write misses the target cell");
-            samples.push((
-                size,
-                work,
-                DIRECT_UNCHANGED_VISITS.with(std::cell::Cell::get),
-            ));
-        }
-        let (_, work, visits) = samples[0];
-        assert!(visits > 0, "the check read no effect fact: {samples:?}");
-        assert!(
-            samples
-                .iter()
-                .all(|sample| (sample.1, sample.2) == (work, visits)),
-            "a direct unchanged check grew with unrelated effect facts \
-             (size, work, effect facts visited): {samples:?}"
         );
     }
 }

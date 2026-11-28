@@ -1003,7 +1003,6 @@ mod tests {
                 "decoded at its own type"
             );
             assert_eq!(kind.algebraic_type(), Some(parameter));
-            assert_eq!(kind.extent(), AccessExtent::of_algebraic(algebraic_type));
             let again = AlgebraicTermNode::memory_load_carrier(&point, &slot, algebraic_type);
             assert_eq!(
                 read, again,

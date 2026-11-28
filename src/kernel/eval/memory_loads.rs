@@ -4315,18 +4315,6 @@ pub(crate) fn load_term_access_width(
 /// type at the address is the whole answer anyway: every framing comparison
 /// runs at a state later than the load it is carrying, so the exact key
 /// would miss and fall through to this table regardless.
-/// The bytes a `kind` read at `pointer` reaches for a framing check: a
-/// value of abstract type's whole object, else the widest access recorded
-/// at the address, never narrower than the read.
-pub(crate) fn load_access_extent(pointer: &Address, kind: LoadKind) -> crate::kernel::AccessExtent {
-    match kind.extent() {
-        object @ crate::kernel::AccessExtent::Object(_) => object,
-        crate::kernel::AccessExtent::Bytes(bytes) => crate::kernel::AccessExtent::Bytes(
-            load_access_width_at_address_or_widest(pointer).max(bytes),
-        ),
-    }
-}
-
 pub(crate) fn load_access_width_at_address_or_widest(pointer: &Address) -> u32 {
     recorded_load_access_width_at_address(pointer)
         .unwrap_or_else(crate::kernel::resource_tracker::widest_scalar_access_bytes)
