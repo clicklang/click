@@ -37,7 +37,7 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
         assert!(
             mir.locals
                 .iter()
-                .all(|p| !matches!(p.name, MirLocalId::SliceComponent { .. })),
+                .all(|p| !matches!(p.value_type, Type::Tuple { .. })),
             "{} retained split tuple storage",
             f.name
         );

@@ -133,6 +133,12 @@ pub enum Type {
         parameters: Vec<Type>,
         result: Box<Type>,
     },
+    /// A tuple of one or more components, `(usize, &[u8])`: the value of
+    /// Click's built-in tuple datatype of that arity at the components'
+    /// types (`design/tuples.md`, step T2). The empty tuple is `Unit`.
+    Tuple {
+        components: Vec<Type>,
+    },
 }
 
 impl Type {
@@ -256,10 +262,6 @@ pub struct Field {
 pub enum MirLocalId {
     Source(String),
     Compiler(u32),
-    SliceComponent {
-        slot: u32,
-        component: u8,
-    },
     /// A declaration without a body supplies only a parameter's position.
     PositionalParameter {
         position: usize,
@@ -270,9 +272,7 @@ impl MirLocalId {
     pub fn source_name(&self) -> Option<&str> {
         match self {
             Self::Source(name) => Some(name),
-            Self::Compiler(_) | Self::SliceComponent { .. } | Self::PositionalParameter { .. } => {
-                None
-            }
+            Self::Compiler(_) | Self::PositionalParameter { .. } => None,
         }
     }
 }
@@ -306,9 +306,6 @@ impl std::fmt::Display for MirLocalId {
         match self {
             Self::Source(name) => f.write_str(name),
             Self::Compiler(slot) => write!(f, "MIR local {slot}"),
-            Self::SliceComponent { slot, component } => {
-                write!(f, "MIR local {slot}, component {component}")
-            }
             Self::PositionalParameter { position } => write!(f, "parameter at position {position}"),
         }
     }
@@ -513,6 +510,19 @@ pub enum Expression {
         variant: String,
         index: usize,
     },
+    /// The tuple of `fields`, whose types are `components`, in order:
+    /// `(i, x)`.
+    TupleConstruct {
+        components: Vec<Type>,
+        fields: Vec<Self>,
+    },
+    /// Component `index` of `base`, a tuple whose components have types
+    /// `components`: `t.0`.
+    TupleField {
+        base: Box<Self>,
+        components: Vec<Type>,
+        index: usize,
+    },
     /// A new instance of a closure that captures `captures`, as a callable
     /// value of `value_type`: `&|y| y + k as &dyn Fn(i32) -> i32`.
     ClosureInstance {
@@ -674,11 +684,20 @@ pub enum MirStatement {
         condition: Expression,
         message: String,
     },
+    /// `let (left, right) = slice.split_at(midpoint)`: the two halves
+    /// bound directly where the source destructures the pair at once.
     SliceSplit {
         slice: Expression,
         midpoint: Expression,
         left: MirLocalId,
         right: MirLocalId,
+    },
+    /// `target = slice.split_at(midpoint)`: the pair of halves as one tuple
+    /// value, `(&[u8], &[u8])`.
+    SliceSplitTuple {
+        slice: Expression,
+        midpoint: Expression,
+        target: MirLocalId,
     },
     SharedArrayInitialize {
         target: MirLocalId,

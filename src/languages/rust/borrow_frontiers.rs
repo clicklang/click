@@ -290,7 +290,9 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
         let children: Vec<&E> = match expr {
             E::Borrow { place, .. } => vec![place],
             E::Deref { reference, .. } => vec![reference],
-            E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+            E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+                vec![base]
+            }
             E::Index { slice, index } => vec![slice, index],
             E::IntegerFrom { value, .. }
             | E::Not { value }
@@ -305,6 +307,9 @@ pub(super) fn mir_expression_nodes(statement: &S) -> BTreeMap<usize, usize> {
                 ..
             }
             | E::EnumConstruct {
+                fields: arguments, ..
+            }
+            | E::TupleConstruct {
                 fields: arguments, ..
             } => arguments.iter().collect(),
             _ => vec![],
@@ -492,7 +497,9 @@ fn alias_effect(
         | E::Repeat { value, .. } => vec![value],
         E::Borrow { place, .. } => vec![place],
         E::Deref { reference, .. } => vec![reference],
-        E::Field { base, .. } | E::EnumField { base, .. } => vec![base],
+        E::Field { base, .. } | E::EnumField { base, .. } | E::TupleField { base, .. } => {
+                vec![base]
+            }
         E::SliceLength { slice } | E::ArrayToSlice { array: slice, .. } => vec![slice],
         E::Index { slice, index } => vec![slice, index],
         E::Binary { left, right, .. } => vec![left, right],
@@ -506,6 +513,9 @@ fn alias_effect(
             ..
         }
         | E::EnumConstruct {
+            fields: arguments, ..
+        }
+        | E::TupleConstruct {
             fields: arguments, ..
         } => arguments.iter().collect(),
         E::FunctionAddress { .. }
@@ -544,6 +554,7 @@ fn alias_effect(
             expr,
             E::Call { .. }
                 | E::Array { .. }
+                | E::TupleConstruct { .. }
                 | E::Repeat { .. }
                 | E::Cast { .. }
                 | E::IntegerFrom { .. }

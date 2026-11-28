@@ -11,10 +11,11 @@ midpoint, evaluates the midpoint once, and checks `mid <= bytes.len()` at full
 the current memory model. Lengths remain 64-bit. Endpoint and empty splits
 are legal; an indexed read still requires a nonempty result.
 
-This increment supports two plain tuple bindings from a local `&[u8]`.
-General tuples, discarded tuple elements, direct array receivers, mutable
-receivers, and `split_at_mut` remain outside the subset. It does not verify
-the pinned checksum libraries.
+This example destructures the pair into two plain bindings from a local
+`&[u8]`; a retained pair is a tuple value (`design/charon-trial/split-slices/copies.rs`).
+Discarded tuple elements, direct array receivers, mutable receivers, and
+`split_at_mut` remain outside the subset. It does not verify the pinned
+checksum libraries.
 
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 

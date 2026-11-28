@@ -892,6 +892,11 @@ pub(super) fn lower(
                     };
                     cx.slice_split_slots(slice, midpoint, &slot(left), &slot(right), false)?
                 }
+                S::SliceSplitTuple {
+                    slice,
+                    midpoint,
+                    target,
+                } => cx.slice_split_tuple(slice, midpoint, target)?,
                 S::SharedArrayInitialize { target, source } => {
                     cx.shared_array_initialize(target, source)?
                 }

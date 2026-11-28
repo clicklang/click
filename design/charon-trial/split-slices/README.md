@@ -12,11 +12,12 @@ split, and exercises source names that collide with component storage names.
 Its three contracts verify without compiler-local observations.
 
 The adapter recognizes the resolved shared byte `core::slice::split_at`
-method and builtin two-element tuple. It stores each tuple field as a shared
-pointer plus full-width usize length, preserving component order for copies
-and ordinary field projections. Both results reuse the existing checked split
-operation. General tuple construction/boundaries, borrowed tuples, mutable
-splits, and non-byte splits remain unsupported.
+method. Its result is a tuple value of two shared slices (`design/tuples.md`,
+step T2): a retained pair is a tuple local, copied and reassigned whole, and
+`pair.0`/`pair.1` are its fields; a pair destructured at once binds its two
+halves directly. Both forms reuse the existing checked split operation.
+Pairs of slices at function boundaries, borrowed tuples, mutable splits, and
+non-byte splits remain unsupported.
 
 To refresh and verify from the repository root, with the pinned tools active:
 

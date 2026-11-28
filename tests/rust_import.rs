@@ -7627,6 +7627,8 @@ mod signed_arithmetic;
 mod trait_methods;
 #[path = "rust_import/trait_objects.rs"]
 mod trait_objects;
+#[path = "rust_import/tuples.rs"]
+mod tuples;
 #[path = "rust_import/user_iterators.rs"]
 mod user_iterators;
 
