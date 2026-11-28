@@ -8686,26 +8686,15 @@ impl PureFactContext {
         first: usize,
         last: usize,
     ) -> (Vec<Proposition>, usize) {
-        let first = first.min(crate::kernel::fact_collections::DIAGNOSTIC_FACT_LIMIT);
-        let last = last.min(crate::kernel::fact_collections::DIAGNOSTIC_FACT_LIMIT - first);
-        let (conditions, propositions) = self.fact_counts();
-        let first_conditions = first.min(conditions);
-        let first_propositions = (first - first_conditions).min(propositions);
-        let last_propositions = last.min(propositions - first_propositions);
-        let last_conditions = (last - last_propositions).min(conditions - first_conditions);
-        let facts = self
-            .condition_facts
-            .diagnostic_sample(first_conditions, last_conditions)
-            .into_iter()
-            .map(|(condition, value)| Proposition::condition_is(condition.clone(), *value))
-            .chain(
-                self.prop_facts
-                    .diagnostic_sample(first_propositions, last_propositions)
-                    .into_iter()
-                    .cloned(),
-            )
-            .collect();
-        (facts, conditions + propositions)
+        let facts = crate::kernel::fact_collections::diagnostic_sample(
+            self.execution_fact_projection.values(),
+            first,
+            last,
+        )
+        .into_iter()
+        .map(|fact| fact.proposition().clone())
+        .collect();
+        (facts, self.execution_fact_projection.len())
     }
 
     /// Answers whether a requirement is already stated in this context.
@@ -13785,6 +13774,23 @@ mod diagnostic_sample_tests {
     use super::*;
 
     #[test]
+    fn diagnostic_sample_retains_the_filed_comparison() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let condition = crate::kernel::StoredConditionTerm::signed_int32_at_least(
+            &OldMachineTerm::Variable(Variable(660_100)),
+            &OldMachineTerm::constant(5),
+        );
+        let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
+        let context = PureFactContext::new().assume_shared_proposition(source);
+        let (sample, count) = context.diagnostic_fact_sample(0, 1);
+        assert_eq!(count, 1);
+        let [Proposition::ConditionIs(sampled, false)] = sample.as_slice() else {
+            panic!("expected the filed negative comparison");
+        };
+        assert_eq!(sampled.root(), condition.root());
+    }
+
+    #[test]
     fn diagnostic_samples_preserve_order_counts_and_overlap_without_unbounded_limits() {
         for (conditions, propositions) in
             [(0, 0), (0, 40), (40, 0), (5, 40), (40, 5), (5, 5), (20, 20)]
@@ -13832,10 +13838,7 @@ mod diagnostic_sample_tests {
                     "{conditions}/{propositions}, {first}/{last}"
                 );
                 assert_eq!(count, all.len());
-                assert!(
-                    work <= 32,
-                    "unbounded diagnostic request visited {work} facts"
-                );
+                assert_eq!(work, sample.len(), "each sampled fact is charged once");
             }
         }
     }
