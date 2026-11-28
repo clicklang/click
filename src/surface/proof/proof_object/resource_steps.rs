@@ -1708,15 +1708,12 @@ impl<'a> Proof<'a> {
                             &lower,
                         )
                     });
-                    let complete = facts.contains(&kernel);
-                    (!complete).then(|| {
-                        self.refined_proposition(
-                            self.refined_branch_state(facts.clone()),
-                            kernel,
-                            surface,
-                            false,
-                        )
-                    })
+                    Some(self.refined_proposition(
+                        self.refined_branch_state(facts.clone()),
+                        kernel,
+                        surface,
+                        false,
+                    ))
                 }
                 Some(Obligation::Frontier(_) | Obligation::FunctionOutcome(_)) => Some(
                     self.focused_branch()
@@ -1865,15 +1862,12 @@ impl<'a> Proof<'a> {
                         Err(_) => goal.kernel().clone(),
                     }
                 };
-                let complete = facts.contains(&kernel);
-                (!complete).then(|| {
-                    self.refined_proposition(
-                        self.refined_branch_state(facts.clone()),
-                        kernel,
-                        surface.or(original_surface),
-                        false,
-                    )
-                })
+                Some(self.refined_proposition(
+                    self.refined_branch_state(facts.clone()),
+                    kernel,
+                    surface.or(original_surface),
+                    false,
+                ))
             }
             Some(Obligation::Frontier(_) | Obligation::FunctionOutcome(_)) => Some(
                 self.focused_branch()
@@ -2505,10 +2499,7 @@ impl<'a> Proof<'a> {
             .into_iter()
             .collect();
         let facts = self.facts().with_kernel_checked_fact(proposition.clone());
-        let complete = self
-            .goal()
-            .is_some_and(|goal| facts.introduced_goal_available(goal));
-        Ok(self.checked_fact_transition(locals, facts, complete, added, vec![proposition]))
+        Ok(self.checked_fact_transition(locals, facts, false, added, vec![proposition]))
     }
 
     fn apply_named_observation(

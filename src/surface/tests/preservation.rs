@@ -426,6 +426,7 @@ fn preserve_named_resource_is_a_theorem_argument() {
         r#"
         have separate(memory(*p), m) by {
             apply(keep_separation(memory(*p), m));
+            close();
         }
         step();"#,
         1,

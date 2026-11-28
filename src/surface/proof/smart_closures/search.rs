@@ -471,7 +471,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             surface_signed_integer_literal(&hi_y),
             surface_signed_integer_literal(target),
         ];
-        Ok(Some(proof.driver().apply_step(
+        Ok(Some(proof.driver().apply_step_then_close(
             ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: format!(
@@ -4207,7 +4207,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             premises: vec![source],
         };
         let Some(proof) = attempt::candidate_outcome(input.driver().apply_step(
-            super::super::wide_arithmetic::have(bound.clone(), vec![weakening]),
+            super::super::wide_arithmetic::have(bound.clone(), vec![weakening, ProofStep::Known]),
         ))?
         else {
             return Ok(None);
@@ -4269,7 +4269,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             premises: vec![first, second, finite(a), finite(b)],
         };
         let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(intermediate.clone(), vec![application]),
+            super::super::wide_arithmetic::have(
+                intermediate.clone(),
+                vec![application, ProofStep::Known],
+            ),
         ))?
         else {
             return Ok(None);
@@ -4364,7 +4367,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             premises: vec![source_bound, finite, sign],
         };
         let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(intermediate.clone(), vec![application]),
+            super::super::wide_arithmetic::have(
+                intermediate.clone(),
+                vec![application, ProofStep::Known],
+            ),
         ))?
         else {
             return Ok(None);
@@ -6569,11 +6575,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             proof = unfolded;
             unfolded_any = true;
-            // The unfold can close the goal itself: the refreshed goal may
-            // already be an available fact, which leaves no goal to search.
-            if proof.is_complete() {
-                return Ok(Some(proof));
-            }
             if let Some(closed) =
                 crate::kernel::search::ProofSearch::try_direct_logical_closure(&(proof))?
             {
@@ -9269,7 +9270,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     } else if indexed_read
                         && let Some(step) = Self::indexed_containment_step(premise)
                         && let Some(closed) =
-                            attempt::candidate_outcome(scope.driver().apply_step(step))?
+                            attempt::candidate_outcome(scope.driver().apply_step_then_close(step))?
                     {
                         Some(closed)
                     } else {
@@ -12594,8 +12595,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
 
     /// Tries available universal facts when the atomic decision cannot name
     /// an instantiated premise. Candidate
-    /// discovery is read-only; a specialization is retained only after the
-    /// ordinary `Instantiate` operation advances and closes this Proof.
+    /// discovery is read-only; retain a specialization when the checked
+    /// instantiation and subsequent closer prove the goal.
     #[cfg(test)]
     pub(in crate::surface::proof) fn try_indexed_forall_instantiation(
         search_input: &Proof<'a>,
@@ -13662,10 +13663,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let prepared = (|| {
                 let scope = search_input.driver().open_have(source.clone())?;
-                let scope = scope.driver().apply_step(ProofStep::Known).or_else(|_| {
-                    scope.driver().apply_step(ProofStep::ObserveResource(
+                let close = |scope: &ProofScope<'a>| scope.driver().apply_step(ProofStep::Known);
+                let scope = close(&scope).or_else(|_| {
+                    let observed = scope.driver().apply_step(ProofStep::ObserveResource(
                         ResourceClause::ViewMemory(segment),
-                    ))
+                    ))?;
+                    close(&observed)
                 })?;
                 scope.join()
             })();
@@ -13867,7 +13870,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
                 scope
                     .driver()
-                    .apply_step(ProofStep::ApplyPlannedTheorem {
+                    .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                         application: TheoremApplication {
                             name: law.into(),
                             arguments: arguments.into_iter().cloned().collect(),
@@ -13883,7 +13886,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let proof = prepared
                 .driver()
-                .apply_step(ProofStep::ApplyPlannedTheorem {
+                .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: "click::separation::viewable_restrict".into(),
                         arguments: [parent, child.clone()]

@@ -625,7 +625,7 @@ mod certificate_tests {
         );
         assert!(matches!(
             verified[2].proof_tactics().as_deref(),
-            Some([ProofTactic::ApplyTheorem(_)])
+            Some([ProofTactic::ApplyTheorem(_), ProofTactic::Known])
         ));
         assert!(matches!(
             verified[3].proof_tactics().as_deref(),
