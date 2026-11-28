@@ -1005,22 +1005,6 @@ impl LoadKind {
         }
     }
 
-    /// The bytes a read of this kind reaches: its width, or the whole
-    /// object of an abstract type, `sizeof(T)`.
-    pub(crate) fn extent(self) -> crate::kernel::AccessExtent {
-        match self {
-            // `AccessExtent::of_algebraic` of the read's type.
-            Self::Algebraic(parameter) => {
-                crate::kernel::AccessExtent::of_type(ProgramType::Parameter(parameter))
-            }
-            // A count reads the slice's whole cell, never one word of it.
-            Self::SliceCount => {
-                crate::kernel::AccessExtent::Bytes(crate::kernel::WIDE_POINTER_BYTE_WIDTH)
-            }
-            other => crate::kernel::AccessExtent::Bytes(other.byte_width()),
-        }
-    }
-
     /// The kind of the stand-in load an algebraic read of `algebraic_type`
     /// takes: the decoding at that type, [`Self::Algebraic`].
     pub(crate) fn of_algebraic(algebraic_type: &AlgebraicType) -> Self {

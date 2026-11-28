@@ -6453,18 +6453,6 @@ impl PureFactContext {
         }
     }
 
-    /// The memory effect facts with `memory` as their `before` or `after`.
-    pub(in crate::kernel) fn memory_effect_facts_naming(
-        &self,
-        memory: &SymbolicMemory,
-    ) -> impl Iterator<Item = &Proposition> {
-        self.memory_effect_facts
-            .get(memory)
-            .into_iter()
-            .flat_map(crate::persistent::PersistentSet::iter)
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-
     /// Every memory effect fact once, charged one unit per filed entry. A
     /// fact is filed under both of its memories; it is yielded from the
     /// bucket of its `before` memory.
