@@ -1310,9 +1310,10 @@ impl Parser {
         let at = self.position;
         let accessor = accessor_at(self, at).map(|(accessor, width)| {
             // `iter.as_slice().len()` is `iter.len()`, its data pointer is
-            // `iter.as_slice().as_ptr()`, and a slice field's length is
-            // `iter.v.len()`. An index `iter.as_slice()[i]` reads through
-            // the data pointer, as a slice parameter's does.
+            // `iter.as_slice().as_ptr()`, and a slice field's length and
+            // data pointer are `iter.v.len()` and `iter.v.as_ptr()`. An
+            // index `iter.as_slice()[i]` or `iter.v[i]` reads through the
+            // data pointer, as a slice parameter's does.
             match accessor_at(self, at + width) {
                 Some((next, more)) if accessor == "as_slice()" && next == "len()" => {
                     (next, width + more)
@@ -1326,9 +1327,15 @@ impl Parser {
                     ("as_slice().as_ptr()".to_string(), width)
                 }
                 Some((next, more))
-                    if matches!(accessor.as_str(), "v" | "rem") && next == "len()" =>
+                    if matches!(accessor.as_str(), "v" | "rem")
+                        && matches!(next.as_str(), "len()" | "as_ptr()") =>
                 {
-                    (format!("{accessor}.len()"), width + more)
+                    (format!("{accessor}.{next}"), width + more)
+                }
+                None if matches!(accessor.as_str(), "v" | "rem")
+                    && self.tokens.get(at + width) == Some(&Token::LBracket) =>
+                {
+                    (format!("{accessor}.as_ptr()"), width)
                 }
                 _ => (accessor, width),
             }

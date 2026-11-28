@@ -100,18 +100,20 @@ enum LocalBindingKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 enum ChunkIteratorField {
-    Remaining,
-    RemainingLength,
-    Remainder,
-    RemainderLength,
-    Size,
+    // Each slice field is one wide value (`design/rust-slice-values.md`,
+    // step 4c); the discriminants keep the hashes of the fields that stay.
+    Remaining = 0,
+    Remainder = 2,
+    Size = 4,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 enum IteratorOptionField {
     Tag,
     Pointer,
-    Length,
+    /// A chunk `Option`'s payload, one wide slice value
+    /// (`design/rust-slice-values.md`, step 4c).
+    Slice,
     Index,
 }
 
@@ -242,13 +244,18 @@ impl LocalBindingId {
         }))
     }
 
-    pub(crate) fn chunk_iterator_fields(owner: LocalFunctionId, ordinal: u32) -> [Self; 5] {
+    /// A `ChunksExact`'s fields `v`, `rem` and `chunk_size`, each slice
+    /// one wide value of `slice_type` (`design/rust-slice-values.md`, step
+    /// 4c).
+    pub(crate) fn chunk_iterator_fields(
+        owner: LocalFunctionId,
+        ordinal: u32,
+        slice_type: ProgramType,
+    ) -> [Self; 3] {
         use ChunkIteratorField::*;
         [
-            (Remaining, ProgramType::UInt8Pointer),
-            (RemainingLength, ProgramType::UInt64),
-            (Remainder, ProgramType::UInt8Pointer),
-            (RemainderLength, ProgramType::UInt64),
+            (Remaining, slice_type),
+            (Remainder, slice_type),
             (Size, ProgramType::UInt64),
         ]
         .map(|(field, ty)| {
@@ -270,12 +277,28 @@ impl LocalBindingId {
         })
     }
 
-    pub(crate) fn iterator_option_length(owner: &LocalFunctionId, ordinal: u32) -> Self {
+    /// The tag of an iterator's `Option`.
+    pub(crate) fn iterator_option_tag(owner: &LocalFunctionId, ordinal: u32) -> Self {
         Self::iterator_field(
             owner,
             ordinal,
-            LocalBindingKind::IteratorOption(IteratorOptionField::Length),
-            ProgramType::UInt64,
+            LocalBindingKind::IteratorOption(IteratorOptionField::Tag),
+            ProgramType::Int32,
+        )
+    }
+
+    /// The payload of an iterator's `Option` that yields a slice, one wide
+    /// value of `slice_type`.
+    pub(crate) fn iterator_option_slice(
+        owner: &LocalFunctionId,
+        ordinal: u32,
+        slice_type: ProgramType,
+    ) -> Self {
+        Self::iterator_field(
+            owner,
+            ordinal,
+            LocalBindingKind::IteratorOption(IteratorOptionField::Slice),
+            slice_type,
         )
     }
 
@@ -539,10 +562,8 @@ impl std::fmt::Display for CanonicalLocalBinding<'_> {
         }
         if let LocalBindingKind::ChunkIterator(field) = id.0.kind {
             let field = match field {
-                ChunkIteratorField::Remaining => "remaining pointer",
-                ChunkIteratorField::RemainingLength => "remaining length",
-                ChunkIteratorField::Remainder => "remainder pointer",
-                ChunkIteratorField::RemainderLength => "remainder length",
+                ChunkIteratorField::Remaining => "remaining slice",
+                ChunkIteratorField::Remainder => "remainder slice",
                 ChunkIteratorField::Size => "chunk size",
             };
             return write!(
@@ -557,7 +578,7 @@ impl std::fmt::Display for CanonicalLocalBinding<'_> {
             let field = match field {
                 IteratorOptionField::Tag => "tag",
                 IteratorOptionField::Pointer => "pointer",
-                IteratorOptionField::Length => "length",
+                IteratorOptionField::Slice => "slice",
                 IteratorOptionField::Index => "index",
             };
             return write!(
