@@ -335,6 +335,12 @@ impl FloatCondition {
 
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
+        let is_atom = |operand: &OldConditionTerm| {
+            matches!(
+                operand,
+                OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_)
+            )
+        };
         let root = match &value {
             OldConditionTerm::Constant(value) => {
                 return Self::constant(*value);
@@ -344,6 +350,20 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     KernelType::Bool,
                     *variable,
                 )));
+            }
+            OldConditionTerm::BoolEqual(left, right) if is_atom(left) && is_atom(right) => {
+                return Self(StoredCondition::Shared(
+                    KernelTermImport::default().condition(&value),
+                ));
+            }
+            OldConditionTerm::BoolIf {
+                condition,
+                then_condition,
+                else_condition,
+            } if is_atom(condition) && is_atom(then_condition) && is_atom(else_condition) => {
+                return Self(StoredCondition::Shared(
+                    KernelTermImport::default().condition(&value),
+                ));
             }
             OldConditionTerm::BoolApplication(application) => {
                 KernelTermImport::for_exact_field_inputs().boolean_call(application)
@@ -1297,10 +1317,37 @@ mod protocol_value_tests {
     }
 
     #[test]
+    fn stored_boolean_connectives_preserve_written_literals_without_eager_legacy_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldConditionTerm::Variable(Variable(10993744));
+        for written in [
+            OldConditionTerm::BoolEqual(Box::new(variable.clone()), Box::new(variable.clone())),
+            OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::Constant(false)),
+                Box::new(OldConditionTerm::Constant(true)),
+            ),
+            OldConditionTerm::BoolIf {
+                condition: Box::new(OldConditionTerm::Constant(true)),
+                then_condition: Box::new(variable.clone()),
+                else_condition: Box::new(variable),
+            },
+        ] {
+            let stored = StoredConditionTerm::from(written.clone());
+            let root = stored.root().expect("shared connective");
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+            assert_eq!(stored.old_form(), &written);
+        }
+    }
+
+    #[test]
     fn retained_condition_ordering_keeps_connectives_unboxed() {
         let _session = crate::kernel::VerificationSession::enter();
         let input = |variable| OldConditionTerm::BoolIf {
-            condition: Box::new(OldConditionTerm::Variable(variable)),
+            condition: Box::new(OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::Variable(variable)),
+                Box::new(OldConditionTerm::Constant(true)),
+            )),
             then_condition: Box::new(OldConditionTerm::Constant(true)),
             else_condition: Box::new(OldConditionTerm::Constant(false)),
         };
@@ -1314,6 +1361,7 @@ mod protocol_value_tests {
         assert_ne!(left, right);
         assert_eq!(left.cmp(&right), values[0].cmp(&values[1]));
         let native = StoredConditionTerm::from(values[0].clone());
+        assert!(native.root().is_none());
         assert_eq!(left, native);
         assert_eq!(hash(&left), hash(&native));
         assert!(roots.iter().all(|root| !root.has_cached_native_argument()));
