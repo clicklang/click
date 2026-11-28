@@ -16576,8 +16576,12 @@ impl Parser {
                     // A tuple projection, `t.0`: no C field starts with a
                     // digit, so the receiver's type resolves it as it does
                     // a method (`design/tuples.md`).
+                    // A Rust tuple struct's `s.0` is its field `_0`, read below.
                     if self.peek() == Some(&Token::Dot)
                         && let Some(Token::Number(index)) = self.tokens.get(self.position + 1)
+                        && !struct_name
+                            .as_ref()
+                            .is_some_and(|name| self.struct_layouts.contains_key(name))
                     {
                         let method = crate::surface::tuples::projection_method(*index);
                         self.position += 2;
