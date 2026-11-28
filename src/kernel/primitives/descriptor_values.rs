@@ -373,6 +373,12 @@ impl From<OldConditionTerm> for StoredConditionTerm {
             {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
+            OldConditionTerm::Compare { left, right, .. }
+                if left.as_machine_constant().is_some()
+                    && right.as_machine_constant().is_some() =>
+            {
+                KernelTermImport::for_exact_field_inputs().condition(&value)
+            }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
@@ -1365,6 +1371,57 @@ mod protocol_value_tests {
         assert_eq!(left, native);
         assert_eq!(hash(&left), hash(&native));
         assert!(roots.iter().all(|root| !root.has_cached_native_argument()));
+    }
+
+    #[test]
+    fn stored_literal_comparisons_preserve_written_format_relation_and_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let signed = OldMachineTerm::constant(1);
+        let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
+        let wide = OldMachineTerm::uint64_constant(u64::MAX);
+        for (format, relation, left, right) in [
+            (
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                wide.clone(),
+                wide,
+            ),
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterThan,
+                unsigned.clone(),
+                signed.clone(),
+            ),
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                signed,
+                unsigned,
+            ),
+        ] {
+            let written = OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            };
+            let stored = StoredConditionTerm::from(written.clone());
+            let root = stored.root().expect("shared machine comparison");
+            let exported = KernelTermExport::condition(root).unwrap();
+            for condition in [&exported, stored.old_form()] {
+                let OldConditionTerm::Compare {
+                    format: actual_format,
+                    relation: actual_relation,
+                    left: a,
+                    right: b,
+                } = condition
+                else {
+                    panic!("expected written machine comparison");
+                };
+                assert_eq!((*actual_format, *actual_relation), (format, relation));
+                assert_eq!((a.as_ref(), b.as_ref()), (&left, &right));
+            }
+        }
     }
 
     #[test]
