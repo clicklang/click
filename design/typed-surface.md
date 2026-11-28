@@ -345,11 +345,11 @@ clause is elaborated inside lowering. The type-inference failure the
 elaboration recorded is handed to lowering where in-place elaboration would
 have left it. Debug builds check, at each clause and each binder body, that
 the stored Surface is what elaborating that Syntax where it is lowered gives
-(`check_stored_elaboration`). A requirement checked at a call site or as a
-contract guard (`elaborate_requirement_proposition`) is elaborated the same
-way, once and before it is lowered, from the callee's parameters; its
-elaborator still reads a global from the entry state when the call site has
-no global declarations, since call sites do not yet carry the callee's.
+(`check_stored_elaboration`). A function's requirement, lowered at its entry
+or as a contract guard (`elaborate_requirement_proposition`), is elaborated
+the same way: once, before it is lowered, from the function's declarations
+alone. Those are the parameters and global declarations its own
+`ParameterBinding` carries (`ParameterBinding::globals`), with no state.
 
 Every other clause lowered from Syntax, proof clauses, loop invariants and
 statement annotations among them, is elaborated whole before any of it is

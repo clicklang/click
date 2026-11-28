@@ -1917,6 +1917,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
         initial_call_state(
             function_block.requires(),
             parsed_function.parameters(),
+            &parsed_function.global_declarations(),
             &declared,
             &authority_definitions,
             spec_definitions,
@@ -1925,8 +1926,10 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // The entry lowers its requirements one at a time; the index lets each
     // read only the parameters it names.
     let parameter_index = crate::surface::ParameterIndex::new(parsed_function.parameters());
+    let globals = parsed_function.global_declarations();
     let parameter_binding = ParameterBinding::new(parsed_function.parameters(), &arguments)
-        .with_index(&parameter_index);
+        .with_index(&parameter_index)
+        .with_globals(&globals);
     crate::surface::proof_diagnostics::render::enter_ambient_naming(
         ParameterBinding::new(parsed_function.parameters(), &arguments),
         &state,
@@ -2602,10 +2605,11 @@ fn explicit_entry_loadability_facts(
     // Every requirement is lowered at `state` with these arguments, so one
     // lowering state serves them all; a set keeps each fact once.
     let lowering_state = crate::surface::lowering::RequirementLoweringState::default();
+    let globals = parsed_function.global_declarations();
     let lower_one = |requirement: &Requirement| {
         crate::surface::lowering::requirement_propositions_sharing_lowering_state(
             std::slice::from_ref(requirement),
-            ParameterBinding::new(parsed_function.parameters(), arguments),
+            ParameterBinding::new(parsed_function.parameters(), arguments).with_globals(&globals),
             state,
             spec_definitions,
             &PureFactContext::new(),

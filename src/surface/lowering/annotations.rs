@@ -2946,7 +2946,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     entry_state: &ExecutionState,
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
-    global_declarations: Option<crate::languages::interface::GlobalDeclarations>,
+    global_declarations: crate::languages::interface::GlobalDeclarations,
 ) -> Result<SpecProposition, String> {
     // A requirement reads only the parameters it names: with the binding's
     // index, the parameter tables hold those alone.
@@ -2989,7 +2989,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
             .collect::<BTreeMap<_, _>>()
             .into(),
         local_type_state: None,
-        global_declarations,
+        global_declarations: Some(global_declarations),
         type_inference_failure: None,
         pointer_element_types: parameters
             .iter()
@@ -3017,12 +3017,18 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         loop_records: None,
     };
     // The requirement is elaborated once, binder bodies included, before
-    // it is lowered. Its elaborator reads the callee's parameters, and a
-    // global from the entry state when the call site has no declarations.
+    // it is lowered, from the function's declarations alone, as its
+    // contract is: its parameters and its global declarations, with no
+    // state.
     let context = SpecElaborationContext::for_function_contract();
-    let (surface, _elaboration_failure) = lowerer
-        .elaborator()
-        .elaborate_contract_clause(proposition, &context);
+    let declared = Elaborator {
+        declarations: Declarations {
+            entry_state: None,
+            ..lowerer.declarations()
+        },
+        ..lowerer.elaborator()
+    };
+    let (surface, _elaboration_failure) = declared.elaborate_contract_clause(proposition, &context);
     #[cfg(debug_assertions)]
     elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &context);
     lowerer.lower_surface_proposition(&surface, &context)
