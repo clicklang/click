@@ -1881,8 +1881,7 @@ fn verify_contract_refinement_theorem(
         contract_signature.return_type(),
         contract_signature.name().to_string(),
         parameters.clone(),
-    )
-    .with_spelled_local_types(BTreeMap::new());
+    );
     let proof_goal = obligations.proposition().clone();
     let mut presentation =
         super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(

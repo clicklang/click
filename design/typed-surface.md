@@ -382,9 +382,9 @@ At a position, a C declaration has the type its value has in an expression:
 - A struct-valued parameter or result is the pointer to its storage.
 - A struct-valued local has none.
 
-A binder the clause declares hides a C name of the same spelling. Debug
-builds check that the driver's Surface is what lowering's own elaboration
-gives (`lower_elaborated_proof_clause`).
+A binder the clause declares hides a C name of the same spelling. Lowering
+lowers the driver's Surface (`lower_elaborated_proof_clause`) and does not
+elaborate the clause again.
 
 The Rust and C++ front ends bind a local by its spelling alone, except
 Rust's repeated names, which get one binding each. For each such local the
@@ -400,11 +400,12 @@ enough for these front ends' clauses at each of the positions above.
 A contract refinement's clauses are written in the contract's scope: its
 parameters and result, with no locals. The refinement proof's
 `ClauseScope` is the contract's signature as an `ImportedFunction`, whose
-empty spelled-locals table records that it has no locals.
+spelled-locals table is empty: a function made from its signature alone,
+as a contract, a theorem or a user tactic's is, binds no locals.
 
-Every proof clause of a function is now elaborated by the proof driver.
-Lowering's own elaboration of proof clauses remains only behind the debug
-check that the two agree.
+Every proof clause of a function is elaborated by the proof driver. Only a
+fixed-state proof built with no position, as unit tests build one, has its
+clauses elaborated in lowering.
 
 `Declarations` reads names' C types from kernel states (the entry state, the
 entry values, and the state that declares the clause's locals) for names that

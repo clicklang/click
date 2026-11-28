@@ -230,7 +230,7 @@ impl<'a> Proof<'a> {
         view: &FixedStateOperationView<'_>,
         surface: &'s SyntaxProposition,
         algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
-    ) -> Option<crate::surface::lowering::ElaboratedProofClause<'s>> {
+    ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
             context.parsed_function,
@@ -251,8 +251,10 @@ impl<'a> Proof<'a> {
         surface: &'s SyntaxProposition,
         algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
     ) -> Option<crate::surface::lowering::ElaboratedProofClause<'s>> {
+        // A fixed-state proof built with no position, as a unit test builds
+        // one, lowers its clauses in place.
         let scope = context.clause_scope?;
-        crate::surface::lowering::elaborate_proof_clause(
+        Some(crate::surface::lowering::elaborate_proof_clause(
             surface,
             scope.function,
             scope.bindings,
@@ -261,7 +263,7 @@ impl<'a> Proof<'a> {
             context.fixed_state.result.is_some(),
             context.fixed_state.recorded_states,
             context.spec_definitions,
-        )
+        ))
     }
 
     /// A proof clause elaborated at the frontier of this execution proof
@@ -278,7 +280,7 @@ impl<'a> Proof<'a> {
         result_in_scope: bool,
         recorded_states: &RecordedStates,
         spec_definitions: SpecDefinitions<'_>,
-    ) -> Option<crate::surface::lowering::ElaboratedProofClause<'s>> {
+    ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
             context.parsed_function,
@@ -438,7 +440,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     &self.local_integer_values(),
                     view.spec_definitions,
-                    elaborated.as_ref(),
+                    Some(&elaborated),
                 )
                 .map_err(|message| {
                     self.step_error(format!("could not lower {description}: {message}"))
@@ -479,7 +481,7 @@ impl<'a> Proof<'a> {
                     &algebraic_values,
                     &self.local_integer_values(),
                     context.spec_definitions,
-                    elaborated.as_ref(),
+                    Some(&elaborated),
                 )
                 .map_err(|message| {
                     if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
@@ -619,7 +621,7 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     view.spec_definitions,
                     is_conjunct_label,
-                    elaborated.as_ref(),
+                    Some(&elaborated),
                 )
                 .map_err(|message| {
                     self.step_error(format!("could not lower {description}: {message}"))
@@ -661,7 +663,7 @@ impl<'a> Proof<'a> {
                     &self.local_integer_values(),
                     context.spec_definitions,
                     is_conjunct_label,
-                    elaborated.as_ref(),
+                    Some(&elaborated),
                 )
                 .map_err(|message| {
                     if let Some(local) = unassigned_local_read_by(&surface, &execution.core.state) {
@@ -826,7 +828,7 @@ impl<'a> Proof<'a> {
                     view.spec_definitions,
                     &algebraic_values,
                     &self.local_integer_values(),
-                    elaborated.as_ref(),
+                    Some(&elaborated),
                 )
                 .map(|(proposition, introductions)| (proposition, Some(introductions)))
                 .map_err(|message| {

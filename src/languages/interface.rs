@@ -137,8 +137,9 @@ pub struct ImportedFunction {
     /// its parameters, the C names a clause about a returned outcome is
     /// written in, since the body's locals have left scope.
     pub(super) parameter_scope: Option<crate::languages::c::syntax::CSourceBindings>,
-    /// For a front end that binds a local by its spelling alone, as Rust's
-    /// does a name bound once, the declared type of each such local.
+    /// For a function made from its signature, the declared type of each
+    /// local it binds by its spelling alone: none for a bare signature, and a
+    /// local of Rust's or C++'s body that its front end records.
     pub(super) spelled_local_types:
         Option<std::sync::Arc<BTreeMap<String, crate::kernel::ProgramType>>>,
     /// For a front end that lowers its own body, the statements as written
@@ -884,7 +885,9 @@ impl ImportedFunction {
             loop_iterators: Vec::new(),
             body_end_scope: None,
             parameter_scope: None,
-            spelled_local_types: None,
+            // A function made from its signature binds no locals; a front end
+            // that lowers a body records the ones it binds by spelling.
+            spelled_local_types: Some(Default::default()),
             source_sites: None,
         }
     }
