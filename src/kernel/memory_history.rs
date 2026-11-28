@@ -927,16 +927,6 @@ enum CheckedLoadEqualityEvidence {
         right: OriginLoadEndpoint,
         equality: AtomicMemoryLoadEqualityEvidence,
     },
-    /// One exact effect-summary fact connects the two original states,
-    /// and each mutable range carries its selected local proof of
-    /// disjointness from the loaded pointer.
-    OriginEffectSummary {
-        left: OriginLoadEndpoint,
-        right: OriginLoadEndpoint,
-        summary: Box<Proposition>,
-        reversed: bool,
-        ranges: Vec<RangeDisjointFromPointerEvidence>,
-    },
     /// Both DAG walks stop at registered result views of one opaque call
     /// occurrence owned by the current execution proof.
     SameCheckedCallEvent(CheckedCallLoadEqualityEvidence),
@@ -1542,39 +1532,6 @@ impl CheckedLoadEquality {
                         }
                     }
             }
-            CheckedLoadEqualityEvidence::OriginEffectSummary {
-                left,
-                right,
-                summary,
-                reversed,
-                ranges,
-            } => {
-                let Proposition::MemoryEffectSummary {
-                    before,
-                    after,
-                    mutable_ranges,
-                    ..
-                } = summary.as_ref()
-                else {
-                    return false;
-                };
-                let (expected_left, expected_right) = if *reversed {
-                    (after, before)
-                } else {
-                    (before, after)
-                };
-                left.matches_observed_term(&self.left)
-                    && right.matches_observed_term(&self.right)
-                    && left.pointer == right.pointer
-                    && left.kind == right.kind
-                    && left.memory().memory() == expected_left
-                    && right.memory().memory() == expected_right
-                    && assumptions.contains_assumed_exact(summary)
-                    && ranges.len() == mutable_ranges.len()
-                    && ranges.iter().zip(mutable_ranges).all(|(evidence, range)| {
-                        evidence.checks(range, &left.pointer, left.bytes(), assumptions)
-                    })
-            }
             CheckedLoadEqualityEvidence::SameCheckedCallEvent(evidence) => {
                 let (
                     OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
@@ -1630,7 +1587,6 @@ impl CheckedLoadEquality {
             | CheckedLoadEqualityEvidence::OriginDirectState { .. }
             | CheckedLoadEqualityEvidence::OriginAliasedState { .. }
             | CheckedLoadEqualityEvidence::OriginMemoryDag { .. }
-            | CheckedLoadEqualityEvidence::OriginEffectSummary { .. }
             | CheckedLoadEqualityEvidence::SameCheckedCallEvent(_) => None,
         }
     }
@@ -1974,56 +1930,7 @@ pub(crate) fn checked_origin_load_equality(
         })
     });
 
-    let effect_summary = (direct.is_none() && dag.as_ref().is_none_or(Option::is_none))
-        .then(|| {
-            assumptions
-                .memory_effect_facts_naming(left_endpoint.memory().memory())
-                .find_map(|summary| {
-                    let Proposition::MemoryEffectSummary {
-                        before,
-                        after,
-                        mutable_ranges,
-                        ..
-                    } = summary
-                    else {
-                        return None;
-                    };
-                    let reversed = if before == left_endpoint.memory().memory()
-                        && after == right_endpoint.memory().memory()
-                    {
-                        false
-                    } else if after == left_endpoint.memory().memory()
-                        && before == right_endpoint.memory().memory()
-                    {
-                        true
-                    } else {
-                        return None;
-                    };
-                    (left_endpoint.pointer == right_endpoint.pointer)
-                        .then(|| {
-                            typed_ranges_disjoint_from_pointer_evidence(
-                                mutable_ranges,
-                                &left_endpoint.pointer,
-                                crate::kernel::load_access_width_or_widest(
-                                    left_endpoint.memory(),
-                                    &left_endpoint.pointer,
-                                ),
-                                assumptions,
-                            )
-                        })
-                        .flatten()
-                        .map(|ranges| CheckedLoadEqualityEvidence::OriginEffectSummary {
-                            left: left_endpoint.clone(),
-                            right: right_endpoint.clone(),
-                            summary: Box::new(summary.clone()),
-                            reversed,
-                            ranges,
-                        })
-                })
-        })
-        .flatten();
-
-    let Some(evidence) = direct.or_else(|| dag.flatten()).or(effect_summary) else {
+    let Some(evidence) = direct.or_else(|| dag.flatten()) else {
         return false;
     };
     retain_checked_load_equality(CheckedLoadEquality {
