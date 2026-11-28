@@ -392,3 +392,13 @@ fn charon_whole_array_copy_live_refresh_checks_full_authority() {
         assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
     }
 }
+
+/// A Rust tuple struct's `s.0` names its field `_0`, not a tuple
+/// projection: the copy fixture's contracts read `words.0[0]` and
+/// `other.0[0]` through a reference and by value.
+#[test]
+fn charon_tuple_struct_field_is_not_a_tuple_projection() {
+    let p = copy_source_after_call_project();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(COPY_SOURCE_AFTER_CALL, &prepared).unwrap();
+}
