@@ -2620,6 +2620,15 @@ fn synthesize_surface_atomic_proposition(
         } else {
             ComparisonOperator::NotEqual
         };
+        if let Some(pair) = condition.pointer_equality() {
+            return synthesize_pointer_equality_proposition(
+                pair,
+                equality,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
         if let Some([left, right]) = operand.algebraic_equality() {
             return Some(SyntaxProposition::Comparison {
                 left: raise_kernel_term(&left, parameter_binding, state, bound_variables)?,
@@ -3147,63 +3156,6 @@ fn synthesize_surface_atomic_proposition(
             literal
         } else {
             SyntaxProposition::Not(Box::new(literal))
-        });
-    }
-    if let OldConditionTerm::AddressOffsetEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_surface_pointer_offset(
-                left,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_surface_pointer_offset(
-                right,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        });
-    }
-    if let OldConditionTerm::PointerEqual(left, right) = condition.old_form() {
-        return Some(SyntaxProposition::Comparison {
-            left: synthesize_pointer_equality_operand(
-                left,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: synthesize_pointer_equality_operand(
-                right,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        });
-    }
-    // A pointer equality raises as contract `p == q`, which lowers to it; the
-    // weaker `address(p) == address(q)` is the address-word equality a C
-    // comparison states (`design/pointer-subobject-bounds.md`, Phase B).
-    if let OldConditionTerm::AddressEqual(left, right) = condition.old_form() {
-        let pointer = synthesize_surface_pointer_expression;
-        return Some(SyntaxProposition::Comparison {
-            left: pointer(left, parameter_binding, state, bound_variables)?,
-            operator: if *value {
-                ComparisonOperator::Equal
-            } else {
-                ComparisonOperator::NotEqual
-            },
-            right: pointer(right, parameter_binding, state, bound_variables)?,
         });
     }
     if let Some([left, right]) =
@@ -4177,6 +4129,55 @@ pub(super) fn raise_kernel_term(
 
 // Pointer-value equality can name full pointers even when their addresses
 // coincide. Address and offset comparisons retain their own operand types.
+fn synthesize_pointer_equality_proposition(
+    pair: crate::kernel::PointerEquality<'_>,
+    operator: ComparisonOperator,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    use crate::kernel::PointerEquality;
+
+    fn operands<T>(
+        [left, right]: &[T; 2],
+        raise: impl Fn(&T) -> Option<SyntaxTerm>,
+    ) -> Option<[SyntaxTerm; 2]> {
+        Some([raise(left)?, raise(right)?])
+    }
+
+    let [left, right] = match pair {
+        PointerEquality::Address(pair) => operands(pair, |address| {
+            synthesize_surface_pointer_expression(
+                &address.export().ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+        PointerEquality::Offset(pair) => operands(pair, |offset| {
+            synthesize_surface_pointer_offset(
+                AddressOffset::try_from_ref(offset).ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+        PointerEquality::Pointer(pair) => operands(pair, |pointer| {
+            synthesize_pointer_equality_operand(
+                &pointer.export().ok()?,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        }),
+    }?;
+    Some(SyntaxProposition::Comparison {
+        left,
+        operator,
+        right,
+    })
+}
+
 fn raise_pointer_comparison(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -4184,7 +4185,7 @@ fn raise_pointer_comparison(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::KernelTermNode as Node;
-    let (left, right) = match term.node() {
+    let pair = match term.node() {
         Node::PointerEqual(pair) => {
             let [left, right] = pair.arguments();
             let shared_address =
@@ -4220,39 +4221,24 @@ fn raise_pointer_comparison(
                 });
                 return None;
             }
-            (left, right)
+            return proposition_bool_value(SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            })
+            .ok();
         }
-        Node::AddressEqual { arguments, .. } => {
-            let left = arguments[0].export().ok()?;
-            let right = arguments[1].export().ok()?;
-            // As the condition form above: a pointer equality is `p == q`.
-            let pointer = synthesize_surface_pointer_expression;
-            (
-                pointer(&left, parameter_binding, state, bound_variables)?,
-                pointer(&right, parameter_binding, state, bound_variables)?,
-            )
-        }
-        Node::AddressOffsetEqual { arguments } => (
-            synthesize_surface_pointer_offset(
-                &AddressOffset::try_from_shared(arguments[0].clone()).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-            synthesize_surface_pointer_offset(
-                &AddressOffset::try_from_shared(arguments[1].clone()).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        ),
+        Node::AddressEqual { arguments, .. } => crate::kernel::PointerEquality::Address(arguments),
+        Node::AddressOffsetEqual { arguments } => crate::kernel::PointerEquality::Offset(arguments),
         _ => return None,
     };
-    proposition_bool_value(SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    })
+    proposition_bool_value(synthesize_pointer_equality_proposition(
+        pair,
+        ComparisonOperator::Equal,
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)
     .ok()
 }
 
