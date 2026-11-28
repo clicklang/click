@@ -86,15 +86,17 @@ impl<I: ExactSizeIterator> ExactSizeIterator for ChargedIter<I> {}
 
 /// Diagnostic collection access cannot expose an unbounded iterator, even if
 /// a caller accidentally supplies a context-sized limit.
-pub(crate) const DIAGNOSTIC_FACT_LIMIT: usize = 32;
+const DIAGNOSTIC_FACT_LIMIT: usize = 32;
 
-fn diagnostic_sample<I: DoubleEndedIterator>(
-    mut entries: I,
+#[track_caller]
+pub(super) fn diagnostic_sample<I: DoubleEndedIterator>(
+    entries: I,
     first: usize,
     last: usize,
 ) -> Vec<I::Item> {
     let first = first.min(DIAGNOSTIC_FACT_LIMIT);
     let last = last.min(DIAGNOSTIC_FACT_LIMIT - first);
+    let mut entries = ChargedIter::new(entries);
     let mut sample: Vec<_> = entries.by_ref().take(first).collect();
     let mut tail: Vec<_> = entries.rev().take(last).collect();
     tail.reverse();
@@ -150,12 +152,6 @@ impl<K: Ord, V> FactMap<K, V> {
     #[track_caller]
     fn scan(&self) -> ChargedIter<crate::persistent::PersistentMapIter<'_, K, V>> {
         ChargedIter::new(self.0.iter())
-    }
-
-    /// At most 32 entries from the two ends, in index order, charged per visit.
-    #[track_caller]
-    pub(crate) fn diagnostic_sample(&self, first: usize, last: usize) -> Vec<(&K, &V)> {
-        diagnostic_sample(self.scan(), first, last)
     }
 
     /// Every entry, for maintaining this context itself: rebuilding an
@@ -246,12 +242,6 @@ impl<T: Clone + Ord> FactSet<T> {
     #[track_caller]
     fn scan(&self) -> ChargedIter<imbl::ordset::Iter<'_, T, imbl::shared_ptr::DefaultSharedPtr>> {
         ChargedIter::new(self.0.iter())
-    }
-
-    /// At most 32 entries from the two ends, in index order, charged per visit.
-    #[track_caller]
-    pub(crate) fn diagnostic_sample(&self, first: usize, last: usize) -> Vec<&T> {
-        diagnostic_sample(self.scan(), first, last)
     }
 
     /// Every fact, for maintaining this context itself; see
