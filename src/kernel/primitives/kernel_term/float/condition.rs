@@ -381,6 +381,7 @@ mod tests {
                 ],
             }
             .to_vec();
+            values.push(OldMachineTerm::Variable(Variable(999978)));
             values.push(OldMachineTerm::opaque_conversion(
                 match format {
                     KernelFloatType::Float32 => "c_int32_to_float32",
@@ -422,6 +423,14 @@ mod tests {
                         KernelFloatType::Float64 => OldConditionTerm::Float64(predicate),
                     };
                     let root = KernelTermImport::default().condition(&native);
+                    if matches!(
+                        value,
+                        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
+                    ) {
+                        let stored = StoredConditionTerm::from(native.clone());
+                        assert_eq!(stored.root(), Some(&root));
+                        assert_eq!(stored.old_form(), &native);
+                    }
                     let before = KernelTermExport::machine_export_count();
                     assert!(
                         BooleanOperandView::Shared(&root)
