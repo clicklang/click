@@ -318,6 +318,87 @@ mod tests {
     }
 
     #[test]
+    fn nested_algebraic_equalities_keep_each_operands_schema() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = KernelMatch::test_scrutinee(vec![]);
+        let mut other = variable.clone();
+        other.algebraic_type.schemas = Arc::new(AlgebraicSchemas::new(Default::default()));
+        assert_eq!(variable, other);
+        let call = AlgebraicTerm {
+            algebraic_type: variable.algebraic_type.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "pair".into(),
+                arguments: vec![
+                    PureFunctionArgument::Algebraic(variable.clone()),
+                    PureFunctionArgument::Algebraic(other.clone()),
+                ],
+            },
+        };
+        for node in [
+            AlgebraicTermNode::Constructor {
+                variant: "Wrap".into(),
+                fields: vec![AlgebraicValue::Algebraic(call)],
+            },
+            variable.node.clone(),
+            AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![],
+            },
+            AlgebraicTermNode::PureFunctionApplication {
+                name: "unit_value".into(),
+                arguments: vec![],
+            },
+        ] {
+            let operand = |model: &AlgebraicTerm| AlgebraicTerm {
+                node: node.clone(),
+                algebraic_type: model.algebraic_type.clone(),
+            };
+            let written = OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::AlgebraicEqual(
+                    Box::new(operand(&variable)),
+                    Box::new(operand(&other)),
+                )),
+                Box::new(OldConditionTerm::Constant(false)),
+            );
+            let stored = StoredConditionTerm::from(written);
+            let root = stored.root().expect("shared nested algebraic equality");
+            assert!(!root.has_cached_native_argument());
+            let OldConditionTerm::BoolEqual(condition, _) =
+                KernelTermExport::condition(root).unwrap()
+            else {
+                panic!("expected Boolean equality");
+            };
+            let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
+                panic!("expected algebraic equality");
+            };
+            if let AlgebraicTermNode::Constructor { fields, .. } = &left.node
+                && let [AlgebraicValue::Algebraic(call)] = fields.as_slice()
+            {
+                let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = &call.node
+                else {
+                    panic!("expected nested call");
+                };
+                let [
+                    PureFunctionArgument::Algebraic(first),
+                    PureFunctionArgument::Algebraic(second),
+                ] = arguments.as_slice()
+                else {
+                    panic!("expected two algebraic arguments");
+                };
+                assert_eq!(
+                    first.algebraic_type.schemas,
+                    variable.algebraic_type.schemas
+                );
+                assert_eq!(second.algebraic_type.schemas, other.algebraic_type.schemas);
+            }
+            assert_eq!(left.node, node);
+            assert_eq!(right.node, node);
+            assert_eq!(left.algebraic_type.schemas, variable.algebraic_type.schemas);
+            assert_eq!(right.algebraic_type.schemas, other.algebraic_type.schemas);
+        }
+    }
+
+    #[test]
     fn stored_algebraic_equalities_preserve_top_level_calls_matches_and_conditionals() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = KernelMatch::test_scrutinee(vec![]);

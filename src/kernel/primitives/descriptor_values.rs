@@ -501,6 +501,36 @@ impl FloatCondition {
     }
 }
 
+/// Constructor fields and call arguments in this fragment all use the algebraic
+/// importer, which retains each child's own type and schema.
+fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match &term.node {
+            AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::Constructor { fields, .. } => {
+                for field in fields {
+                    let AlgebraicValue::Algebraic(child) = field else {
+                        return false;
+                    };
+                    pending.push(child);
+                }
+            }
+            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
+                for argument in arguments {
+                    let PureFunctionArgument::Algebraic(child) = argument else {
+                        return false;
+                    };
+                    pending.push(child);
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn written_predicate_root(
     value: &OldConditionTerm,
     import: &mut KernelTermImport,
@@ -512,6 +542,7 @@ fn written_predicate_root(
         {
             Some(import.condition(value))
         }
+        crate::kernel::integer_comparison_condition!(_, _) => Some(import.condition(value)),
         OldConditionTerm::Overflows {
             format,
             op,
@@ -553,6 +584,12 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressEqual(..)
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
+                        OldConditionTerm::AlgebraicEqual(left, right)
+                            if is_algebraic_constructor_or_call_tree(left)
+                                && is_algebraic_constructor_or_call_tree(right) =>
+                        {
+                            Some(import.condition(leaf))
+                        }
                         _ => written_predicate_root(leaf, &mut import),
                     },
                     KernelTerm::boolean_if_raw,
@@ -565,9 +602,6 @@ impl From<OldConditionTerm> for StoredConditionTerm {
             }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
-            crate::kernel::integer_comparison_condition!(_, _) => {
-                KernelTermImport::default().condition(&value)
             }
             OldConditionTerm::PointerEqual(left, right) => {
                 KernelTerm::pointer_equal_raw([left.shared().clone(), right.shared().clone()])
