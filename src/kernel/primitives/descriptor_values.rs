@@ -766,6 +766,13 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
 }
 
 impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
+    pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
+        if let Some(offsets) = condition.written_offset_operands() {
+            return WrittenPointerEquality::Offset(offsets).exact_value(self);
+        }
+        self.get(condition.old_form()).copied()
+    }
+
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get(&ConditionIdentity::Constant(literal) as &dyn BorrowedConditionKey)
             .copied()
@@ -924,6 +931,34 @@ impl StoredConditionTerm {
             value,
             connective_key: std::sync::OnceLock::new(),
         })))
+    }
+
+    pub(in crate::kernel) fn address_offset_equal(
+        left: &AddressOffset,
+        right: &AddressOffset,
+    ) -> Self {
+        let pair = WrittenPointerEquality::Offset([left, right]);
+        pair.written_constant()
+            .map_or_else(|| pair.stored(), Self::constant)
+    }
+
+    fn written_offset_operands(&self) -> Option<[&AddressOffset; 2]> {
+        let PointerEquality::Offset(pair) = self.pointer_equality()? else {
+            return None;
+        };
+        Some(
+            pair.each_ref()
+                .map(|offset| AddressOffset::try_from_ref(offset).expect("written offset")),
+        )
+    }
+
+    pub(in crate::kernel) fn pointer_offset_sides(
+        &self,
+    ) -> Option<(&AddressOffset, &AddressOffset)> {
+        if let Some([left, right]) = self.written_offset_operands() {
+            return Some((left, right));
+        }
+        self.old_form().pointer_offset_sides()
     }
 
     pub(crate) fn pointer_equality(&self) -> Option<PointerEquality<'_>> {

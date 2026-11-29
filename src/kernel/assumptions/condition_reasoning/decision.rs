@@ -1943,23 +1943,14 @@ impl PureFactContext {
         if left == right {
             return Some(PointerOffsetCongruenceEvidence::Exact);
         }
-        let exact_premise = Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            true,
-        );
-        if self.contains_assumed_exact(&exact_premise) {
-            return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
-                exact_premise,
-            )));
-        }
-        let mirrored_premise = Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(right.clone(), left.clone()),
-            true,
-        );
-        if self.contains_assumed_exact(&mirrored_premise) {
-            return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
-                mirrored_premise,
-            )));
+        for (a, b) in [(left, right), (right, left)] {
+            let premise =
+                Proposition::condition_is(StoredConditionTerm::address_offset_equal(a, b), true);
+            if self.contains_assumed_exact(&premise) {
+                return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
+                    premise,
+                )));
+            }
         }
         if let Some(premise) = self
             .equality_graph
@@ -3831,6 +3822,25 @@ mod shared_offset_evidence_tests {
                 .is_empty()
         );
         assert!(facts.equality_graph.admitted.scalar_dependencies.is_empty());
+    }
+
+    #[test]
+    fn mirrored_offset_premise_replays_without_exporting_the_query() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = AddressOffset::variable(Variable(1008152));
+        let right = AddressOffset::variable(Variable(1008153));
+        let source = OldConditionTerm::address_offset_equal(right.clone(), left.clone());
+        let facts = PureFactContext::new().assume_condition(source.clone(), true);
+        let query = StoredConditionTerm::address_offset_equal(&left, &right);
+        let evidence = facts
+            .pointer_offset_congruence_evidence(&left, &right)
+            .unwrap();
+        let PointerOffsetCongruenceEvidence::ExactPremise(ref premise) = evidence else {
+            panic!("expected the mirrored premise");
+        };
+        assert_eq!(premise.as_ref(), &Proposition::condition_is(source, true));
+        assert!(evidence.checks(&left, &right, &facts));
+        assert!(query.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

@@ -3375,9 +3375,7 @@ fn load_variable_bridge(
     exceeds_budget: fn(usize) -> bool,
 ) -> bool {
     match premise {
-        Proposition::ConditionIs(condition, true)
-            if condition.old_form().pointer_offset_sides().is_some() =>
-        {
+        Proposition::ConditionIs(condition, true) if condition.pointer_offset_sides().is_some() => {
             bridged_by_load_variable_edges::<AddressOffset>(premise, facts, exceeds_budget)
                 || bridged_with_origins::<AddressOffset>(
                     premise,
