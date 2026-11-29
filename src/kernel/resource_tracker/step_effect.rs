@@ -854,10 +854,7 @@ pub(in crate::kernel) fn write_is_at_read_address(
                 assumptions,
             )
         || write.base == pointer.base
-            && assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-                write.offset.clone(),
-                pointer.offset.clone(),
-            )) == Some(true)
+            && assumptions.exact_address_offset_equality_value(&write.offset, &pointer.offset) == Some(true)
 }
 
 /// What a `CellsSeeded` edge does to one cell.

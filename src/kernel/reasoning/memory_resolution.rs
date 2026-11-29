@@ -1557,10 +1557,7 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
     }
     let _query =
         ResolutionQueryGuard::enter(ResolutionQuery::OffsetEqual(left.clone(), right.clone()))?;
-    if let Some(value) = assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-        left.clone(),
-        right.clone(),
-    )) {
+    if let Some(value) = assumptions.exact_address_offset_equality_value(left, right) {
         return Some(value);
     }
     // These classes denote exact byte offsets, unlike the wrapping scalar
@@ -2238,10 +2235,10 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // equalities to select. Ordinary word equalities were queried above.
     if assumptions.has_recorded_address_offset_equalities()
         && [1, 4].into_iter().any(|byte_width| {
-            assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-                AddressOffset::scale_int32(left.clone(), byte_width),
-                AddressOffset::scale_int32(right.clone(), byte_width),
-            )) == Some(true)
+            assumptions.exact_address_offset_equality_value(
+                &AddressOffset::scale_int32(left.clone(), byte_width),
+                &AddressOffset::scale_int32(right.clone(), byte_width),
+            ) == Some(true)
         })
     {
         return true;
@@ -2419,10 +2416,8 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
                             AddressOffset::int32_scaled(v.retain(T::Int32), byte_width)
                         })
                 };
-                assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-                    offset(left),
-                    offset(right),
-                )) == Some(true)
+                assumptions.exact_address_offset_equality_value(&offset(left), &offset(right))
+                    == Some(true)
             })
         {
             return true;

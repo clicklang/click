@@ -805,6 +805,17 @@ impl<'a> WrittenPointerEquality<'a> {
             _ => None,
         }
     }
+    pub(in crate::kernel) fn stored(self) -> StoredConditionTerm {
+        let root = match self {
+            Self::Address(pair) => KernelTerm::address_equal_raw(pair.map(|a| a.shared().clone())),
+            Self::Offset(pair) => {
+                KernelTerm::address_offset_equal_raw(pair.map(|a| a.shared().clone()))
+            }
+            Self::Pointer(pair) => KernelTerm::pointer_equal_raw(pair.map(|p| p.shared().clone())),
+        };
+        StoredConditionTerm(StoredCondition::Shared(root))
+    }
+
     fn identity(self) -> ConditionIdentity<'a> {
         match self {
             Self::Address([a, b]) => ConditionIdentity::AddressEqual(a, b),
@@ -964,10 +975,7 @@ impl StoredConditionTerm {
 
     /// Keep both address operands as evidence, including reflexive equalities.
     pub(crate) fn written_address_equal(left: &Address, right: &Address) -> Self {
-        Self(StoredCondition::Shared(KernelTerm::address_equal_raw([
-            left.shared().clone(),
-            right.shared().clone(),
-        ])))
+        WrittenPointerEquality::Address([left, right]).stored()
     }
 
     /// Construct an address comparison from written operands, preserving the
