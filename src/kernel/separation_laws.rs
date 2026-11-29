@@ -84,7 +84,7 @@ pub(crate) fn prove_separation_distinct_elements(
             false,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::address_equal(address(i), address(j)),
+            StoredConditionTerm::address_equal(&address(i), &address(j)),
             false,
         )),
     ))
