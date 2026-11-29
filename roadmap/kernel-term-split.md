@@ -102,13 +102,36 @@ record the exact dependency and bring that part of step 9 forward before
 starting the other Boolean families. Apply the same test to `ThreadHandle`
 at step 11 before repeating the machine-family work.
 
+The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
+`cargo check --all-targets --features fast-gate`. The compiler reported the
+missing arm at 70 distinct lines across 38 files, including tests. Two
+interfaces require it even for a call already built as a typed Boolean root:
+
+- `StoredConditionTerm::old_form` promises an old condition for every stored
+  root. `KernelTermExport::condition` also returns an old tree, including
+  calls nested inside `BoolIf`, `BoolEqual`, machine conditionals and casts.
+- At the spec call boundary, `SpecCallArgument::into_payload` (the descriptor
+  conversion) exports a shared Boolean through `old_boolean_argument`.
+  A value argument stores it as `ProgramValue::Bool(OldMachineTerm)`, and a
+  Boolean cast in that machine tree requires a boxed old condition.
+
+Bring the Boolean argument-storage part of step 9 forward under **9a**.
+Its first acceptance case is a Boolean call used as an argument to another
+pure call alongside an opaque array-reference argument. That combination
+forces the descriptor path today. Preserve the inner root and the array
+reference's state and element type through
+spec evaluation, argument storage and substitution, with successful raising
+and certificate replay. Then migrate the callers of the total old-condition
+accessor and rerun the step 4a deletion check. Step 4a stays open until the
+enum arm disappears and all targets compile.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
 | 2 | Close the map's search and upkeep scans. | Both scans return stored handles. Rebuilding indexes and selecting search premises preserve the original producer. Remove their old-returning methods and update test enumeration. Merged in [PR 4694](https://github.com/clicklang/click/pull/4694). |
 | 3 | Separate fact-key ordering from access to the written condition. | Remove the map's dependency on whole-condition export for comparison and lookup. Check old ordering, fingerprints, and original premises on equal keys. |
 | 3a | Compare Boolean connective keys in written field order during fact insertion and lookup. | Retained `BoolIf` and `BoolEqual` roots can be inserted and found in either operand representation without materializing their whole condition. A nested atom uses the spelling the enclosing connective would export. Merged in [PR 4696](https://github.com/clicklang/click/pull/4696). |
-| 3b | Remove the remaining standalone atomic export from fact-key comparison. | Inspect `written_order_view` and the atomic identity fallbacks, preserve producer-specific standalone spelling, and verify ordering, fingerprints and equal-key premise retention against the written reference. |
+| 3b | Remove the remaining standalone atomic export from fact-key comparison. | Inspect `written_order_view` and the atomic identity fallbacks, preserve producer-specific standalone spelling, and verify ordering, fingerprints and equal-key premise retention against the written reference. Merged in [PR 4701](https://github.com/clicklang/click/pull/4701). |
 | 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. |
 | 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. |
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. Delete the six-way old comparison dispatch there. Test complement, reversal and reflexivity. |
