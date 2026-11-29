@@ -366,7 +366,10 @@ typed in that point's scope, keeping the clause's binders. Where the point
 has no scope of its own, the operand is typed in the current one, since its
 names' types do not depend on the point. Lowering resolves the point
 (`native_point_scope`, `integer_point_scope`) and lowers the operand's
-Surface there.
+Surface there. An `at(p, P)` proposition elaborates to `SurfaceProposition::At`,
+its body elaborated by `elaborate_clause` in that point's scope by the same
+rule, and lowering lowers the body's Surface in the point's context
+(`proposition_point_scope`) instead of elaborating it again there.
 A proof clause of a C function written at a position the front end
 records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface

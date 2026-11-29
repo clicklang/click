@@ -169,6 +169,13 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'s>>,
         syntax: &'s super::SyntaxProposition,
     },
+    /// `at(selector, body)`: the body read at the state `selector` names,
+    /// elaborated in that point's scope. `syntax` is the form as written.
+    At {
+        selector: super::ProgramPointSelector,
+        body: Box<SurfaceProposition<'s>>,
+        syntax: &'s super::SyntaxProposition,
+    },
     Untyped(&'s super::SyntaxProposition),
 }
 
@@ -210,7 +217,8 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(
                     SurfaceProposition::Quantified { syntax, .. }
-                    | SurfaceProposition::Range { syntax, .. },
+                    | SurfaceProposition::Range { syntax, .. }
+                    | SurfaceProposition::At { syntax, .. },
                 ) => built.push(SurfaceProposition::Untyped(syntax)),
                 Frame::Visit(other) => built.push(other.clone()),
                 Frame::BuildNot => {

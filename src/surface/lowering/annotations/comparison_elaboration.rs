@@ -286,6 +286,12 @@ impl AnnotationLowerer<'_> {
                     lowered
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
+                // The body is lowered in the context of the state it is read
+                // at, as elaborated there.
+                SurfaceProposition::At { selector, body, .. } => {
+                    let scope = self.proposition_point_scope(selector, environment)?;
+                    lowered.push(self.lower_surface_proposition(body, &scope)?);
+                }
                 // A binder form binds as written and lowers the body
                 // elaboration gave it.
                 SurfaceProposition::Quantified { syntax, body, .. }

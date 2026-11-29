@@ -5185,23 +5185,8 @@ impl AnnotationLowerer<'_> {
                 selector,
                 proposition,
             } => {
-                if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self
-                        .click_proposition_to_spec_proposition(proposition, &retained_state);
-                }
-                match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => {
-                        self.click_proposition_to_spec_proposition(proposition, environment)
-                    }
-                    ResolvedProgramPoint::FunctionEntry => {
-                        let old_environment = environment.old_state(
-                            &self.entry_values,
-                            Some(&self.entry_state.program_point()),
-                        )?;
-                        self.click_proposition_to_spec_proposition(proposition, &old_environment)
-                    }
-                    _ => Err("`at(...)` propositions are proof-script states".to_string()),
-                }
+                let scope = self.proposition_point_scope(selector, environment)?;
+                self.click_proposition_to_spec_proposition(proposition, &scope)
             }
             _ => unreachable!("proposition dispatched to the wrong lowering helper"),
         }
@@ -9114,6 +9099,26 @@ impl AnnotationLowerer<'_> {
             ResolvedProgramPoint::LoopEntry(_) => {
                 Err("Integer values require a recorded program point".to_string())
             }
+        }
+    }
+
+    /// Where an `at(selector, ..)` proposition reads its body: a recorded
+    /// state's context, this one, or the function entry's. A loop's entry is
+    /// none of a proof script's states.
+    fn proposition_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<std::borrow::Cow<'e, SpecElaborationContext>, String> {
+        if let Some(retained_state) = self.point_environment(selector, environment)? {
+            return Ok(std::borrow::Cow::Owned(retained_state));
+        }
+        match self.resolve_visit_selector(selector, environment)? {
+            ResolvedProgramPoint::Current => Ok(std::borrow::Cow::Borrowed(environment)),
+            ResolvedProgramPoint::FunctionEntry => {
+                Ok(std::borrow::Cow::Owned(self.entry_scope(environment)?))
+            }
+            _ => Err("`at(...)` propositions are proof-script states".to_string()),
         }
     }
 
