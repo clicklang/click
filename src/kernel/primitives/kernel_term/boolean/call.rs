@@ -185,6 +185,39 @@ mod tests {
     }
 
     #[test]
+    fn exporting_a_call_argument_retains_its_boolean_connective() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "nested_guard".into(), vec![]);
+        let variable = KernelTerm::variable(KernelType::Bool, Variable(994021));
+        let equal = KernelTerm::boolean_equal_raw([call.clone(), variable.clone()]);
+        let conditional = KernelTerm::boolean_if_raw([call, equal.clone(), variable]);
+        for guard in [equal, conditional] {
+            let outer = KernelTerm::checked_call(
+                KernelType::Bool,
+                "outer_guard".into(),
+                vec![guard.clone()],
+            );
+            let application = outer.boolean_call_application().unwrap();
+            let [
+                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+                    to,
+                    value,
+                })),
+            ] = application.arguments()
+            else {
+                panic!("expected a Boolean word argument");
+            };
+            assert_eq!(*to, MachineIntegerType::UInt8);
+            assert_eq!(value.root(), Some(&guard));
+            assert!(guard.cached_condition_output().is_none());
+            assert_eq!(
+                value.old_form(),
+                &KernelTermExport::condition(&guard).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn written_boolean_call_order_matches_exported_numeric_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(994019));
@@ -369,6 +402,9 @@ mod tests {
                 root.written_boolean_application().unwrap().payload_id(),
                 application.payload_id()
             );
+            let exported = KernelTermExport::condition(root).unwrap();
+            let reimported = KernelTermImport::for_exact_field_inputs().condition(&exported);
+            assert_eq!(&reimported, root);
             assert!(root.0.machine_leaf.0.get().is_none());
             assert!(root.cached_condition_output().is_none());
         }

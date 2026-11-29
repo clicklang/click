@@ -791,13 +791,19 @@ impl KernelTermExport {
                 then_condition: Box::new(Self::condition(&arguments[1])?),
                 else_condition: Box::new(Self::condition(&arguments[2])?),
             },
-            Node::Call { name, arguments } => Old::BoolApplication(SharedPureApplication::intern(
-                name.clone(),
-                arguments
-                    .iter()
-                    .map(|arg| Self::default().argument(arg))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )),
+            Node::Call { name, arguments } => {
+                let application = match term.written_boolean_application() {
+                    Some(source) => source.clone(),
+                    None => SharedPureApplication::intern(
+                        name.clone(),
+                        arguments
+                            .iter()
+                            .map(|arg| Self::default().argument(arg))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                };
+                Old::BoolApplication(application)
+            }
             _ => return Err("expected Bool kernel node"),
         })
     }
