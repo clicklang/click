@@ -40,7 +40,34 @@ mod tests {
             IntegerTerm::var(Variable(999722)),
             IntegerTerm::constant_i64(0),
         );
+        let call = OldConditionTerm::BoolApplication(SharedPureApplication::intern(
+            "algebraic_guard".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::Variable(Variable(999723)),
+            ))],
+        ));
+        let word = OldMachineTerm::Variable(Variable(999724));
+        let limit = OldMachineTerm::uint32_constant(0x8000_0000);
         for (condition, right) in [
+            (call, right.clone()),
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(word.clone()),
+                    right: Box::new(limit.clone()),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int32,
+                    op: OverflowOperation::Subtract,
+                    left: Box::new(limit),
+                    right: Box::new(word),
+                },
+                right.clone(),
+            ),
             (guard.clone(), right),
             (guard, left.clone()),
             (OldConditionTerm::Constant(true), left.clone()),
@@ -67,6 +94,12 @@ mod tests {
             let stored_root = stored
                 .root()
                 .expect("shared equality over an algebraic conditional");
+            let exact_guard = KernelTermImport::for_exact_field_inputs().condition(&condition);
+            let conditional = &stored_root.children()[0].children()[0];
+            let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                panic!("expected written conditional");
+            };
+            assert_eq!(arguments[0], exact_guard);
             assert!(!stored_root.has_cached_native_argument());
             assert_eq!(KernelTermExport::condition(stored_root).unwrap(), nested);
             let arguments = [
