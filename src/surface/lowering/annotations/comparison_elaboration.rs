@@ -389,7 +389,8 @@ impl AnnotationLowerer<'_> {
                 ..
             }
             | SurfaceTerm::ToInteger { .. }
-            | SurfaceTerm::Truncating { .. } => {
+            | SurfaceTerm::Truncating { .. }
+            | SurfaceTerm::Apply { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -489,7 +490,7 @@ impl AnnotationLowerer<'_> {
     /// `lower_contract_integer_to_spec` lowers it: one unit of integer work,
     /// then the operands, combined over Integer terms when both are terms.
     /// An `Untyped` term is lowered by that Syntax lowering.
-    fn lower_surface_integer(
+    pub(super) fn lower_surface_integer(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -506,6 +507,29 @@ impl AnnotationLowerer<'_> {
             // integer it reads.
             // As the Syntax lowering reaches a truncating division: one unit
             // of integer work, then its Integer operands.
+            // As the Syntax lowering reaches an application: one unit of
+            // integer work, then its arguments at their parameters' types.
+            SurfaceTerm::Apply {
+                function,
+                arguments,
+            } => {
+                check_integer_lowering_work(1)?;
+                let definition = self
+                    .spec_definitions
+                    .functions
+                    .get(function)
+                    .expect("elaborated from the function's definition")
+                    .clone();
+                let arguments = self.lower_click_function_surface_arguments(
+                    &definition,
+                    arguments,
+                    environment,
+                )?;
+                Ok(super::integer_function_application(
+                    definition.name(),
+                    arguments,
+                ))
+            }
             SurfaceTerm::Truncating {
                 remainder,
                 left,
@@ -729,6 +753,33 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // An application of a Click function that returns an Integer,
+            // as lowering reads it: an Integer parameter's argument is an
+            // Integer, any other's is read at its parameter's type.
+            SyntaxTerm::Call { name, arguments }
+                if self.is_plain_integer_application(&name, &arguments) =>
+            {
+                let definition = self
+                    .definitions
+                    .functions
+                    .get(&name)
+                    .expect("checked above");
+                let arguments = definition
+                    .parameters()
+                    .iter()
+                    .zip(arguments)
+                    .map(|(parameter, argument)| match parameter.click_type() {
+                        ClickType::Integer => crate::surface::SurfaceArgument::Integer(
+                            self.integer_surface_term(argument, typing),
+                        ),
+                        _ => crate::surface::SurfaceArgument::Untyped(argument),
+                    })
+                    .collect();
+                SurfaceTerm::Apply {
+                    function: name,
+                    arguments,
+                }
+            }
             // A truncating division's operands are Integers.
             SyntaxTerm::Call { name, arguments }
                 if is_integer_truncation(&name) && arguments.len() == 2 =>
@@ -1109,6 +1160,25 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type(base, typing),
                 Some(ClickType::Program(interface_type)) if !interface_type.is_pointer()
             )
+    }
+
+    /// Whether `name(arguments)` applies a Click function lowering reads
+    /// as a plain Integer application: a declared function, not a generic
+    /// one, returning an Integer, with no callback parameter, applied to
+    /// one argument per parameter. Any other call stays `Untyped`.
+    fn is_plain_integer_application(&self, name: &str, arguments: &[SyntaxTerm]) -> bool {
+        if name == "to_integer" || is_integer_truncation(name) {
+            return false;
+        }
+        self.definitions
+            .functions
+            .get(name)
+            .is_some_and(|definition| {
+                definition.type_parameters().is_empty()
+                    && definition.return_type() == &ClickType::Integer
+                    && !lambdas::has_function_parameters(definition)
+                    && definition.parameters().len() == arguments.len()
+            })
     }
 
     /// The native Surface form of an operand on its own, as a native

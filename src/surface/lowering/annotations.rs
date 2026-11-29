@@ -6319,24 +6319,7 @@ impl AnnotationLowerer<'_> {
                     arguments,
                     environment,
                 )?;
-                if let Some(arguments) = arguments
-                    .iter()
-                    .map(spec_argument_to_pure_term)
-                    .collect::<Option<Vec<_>>>()
-                {
-                    return Ok(SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::PureFunctionApplication(
-                            crate::kernel::SharedPureApplication::intern(
-                                definition.name().to_string(),
-                                arguments,
-                            ),
-                        ),
-                    ));
-                }
-                Ok(SpecIntegerExpression::PureFunctionApplication {
-                    name: definition.name().to_string(),
-                    arguments,
-                })
+                Ok(integer_function_application(definition.name(), arguments))
             }
             SyntaxTerm::Binding(name) => {
                 let value = environment
@@ -8160,15 +8143,66 @@ impl AnnotationLowerer<'_> {
         arguments: &[SyntaxTerm],
         environment: &SpecElaborationContext,
     ) -> Result<Vec<crate::kernel::SpecPureFunctionArgument>, String> {
-        let memory_independent = self
-            .spec_definitions
-            .functions
-            .is_memory_independent(definition.name());
         definition
             .parameters()
             .iter()
             .zip(arguments)
             .map(|(parameter, argument)| {
+                self.lower_click_function_argument_to_spec(
+                    definition,
+                    parameter,
+                    argument,
+                    environment,
+                )
+            })
+            .collect()
+    }
+
+    /// Lower the arguments of an application elaboration typed: an Integer
+    /// argument from its Surface, any other as its parameter's type reads
+    /// its Syntax.
+    pub(super) fn lower_click_function_surface_arguments(
+        &mut self,
+        definition: &ClickFunctionDefinition,
+        arguments: &[crate::surface::SurfaceArgument],
+        environment: &SpecElaborationContext,
+    ) -> Result<Vec<crate::kernel::SpecPureFunctionArgument>, String> {
+        definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| match argument {
+                crate::surface::SurfaceArgument::Integer(argument) => Ok(object_pointer_argument(
+                    parameter,
+                    crate::kernel::SpecPureFunctionArgument::Integer(
+                        self.lower_surface_integer(argument, environment)?,
+                    ),
+                )),
+                crate::surface::SurfaceArgument::Untyped(argument) => self
+                    .lower_click_function_argument_to_spec(
+                        definition,
+                        parameter,
+                        argument,
+                        environment,
+                    ),
+            })
+            .collect()
+    }
+
+    /// Lower one argument at its parameter's type.
+    fn lower_click_function_argument_to_spec(
+        &mut self,
+        definition: &ClickFunctionDefinition,
+        parameter: &FunctionParameter,
+        argument: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecPureFunctionArgument, String> {
+        let memory_independent = self
+            .spec_definitions
+            .functions
+            .is_memory_independent(definition.name());
+        {
+            {
                 let lowered = match parameter.click_type() {
                     ClickType::Proposition | ClickType::Function { .. } => {
                         Err("specification function parameters are not supported yet".into())
@@ -8284,15 +8318,9 @@ impl AnnotationLowerer<'_> {
                         Ok(crate::kernel::SpecPureFunctionArgument::Value(value))
                     }
                 }?;
-                Ok(match parameter.pointer_object_class() {
-                    Some(object_class) => crate::kernel::SpecPureFunctionArgument::ObjectPointer {
-                        argument: Box::new(lowered),
-                        object_class,
-                    },
-                    None => lowered,
-                })
-            })
-            .collect()
+                Ok(object_pointer_argument(parameter, lowered))
+            }
+        }
     }
 
     /// Lower a binder form's body: from its Syntax, elaborating it in the
@@ -11196,6 +11224,43 @@ fn copied_parameter_pointer_width(
 
 /// The call region, parameter and accesses of `expression` when it reads
 /// through `R.parameter(v)`: a chain of fields and indexes rooted there.
+/// A lowered argument as its parameter takes it: an object pointer's with
+/// its object class.
+fn object_pointer_argument(
+    parameter: &FunctionParameter,
+    lowered: crate::kernel::SpecPureFunctionArgument,
+) -> crate::kernel::SpecPureFunctionArgument {
+    match parameter.pointer_object_class() {
+        Some(object_class) => crate::kernel::SpecPureFunctionArgument::ObjectPointer {
+            argument: Box::new(lowered),
+            object_class,
+        },
+        None => lowered,
+    }
+}
+
+/// The Integer application of the pure function `name` to lowered
+/// arguments: a shared term when every argument is one.
+pub(super) fn integer_function_application(
+    name: &str,
+    arguments: Vec<crate::kernel::SpecPureFunctionArgument>,
+) -> crate::kernel::SpecIntegerExpression {
+    use crate::kernel::SpecIntegerExpression;
+    if let Some(arguments) = arguments
+        .iter()
+        .map(spec_argument_to_pure_term)
+        .collect::<Option<Vec<_>>>()
+    {
+        return SpecIntegerExpression::Term(crate::kernel::IntegerTerm::PureFunctionApplication(
+            crate::kernel::SharedPureApplication::intern(name.to_string(), arguments),
+        ));
+    }
+    SpecIntegerExpression::PureFunctionApplication {
+        name: name.to_string(),
+        arguments,
+    }
+}
+
 /// `truncating_quotient(left, right)`, or `truncating_remainder` when
 /// `remainder`, of lowered Integer operands.
 pub(super) fn integer_truncation(

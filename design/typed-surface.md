@@ -384,6 +384,15 @@ such as a natural number, stays `Untyped`, so lowering converts it.
 `truncating_quotient(a, b)` and `truncating_remainder(a, b)` elaborate to
 `SurfaceTerm::Truncating` over Integer operands; lowering folds a constant
 nonzero divisor as the Syntax lowering does (`integer_truncation`).
+An Integer application of a Click function, one declared, not generic,
+returning an Integer, with no callback parameter and one argument per
+parameter, elaborates to `SurfaceTerm::Apply`. Each argument is a
+`SurfaceArgument`: typed at an Integer parameter, and at any other kept as
+written, which lowering reads at its parameter's type. Lowering lowers
+each argument as the Syntax lowering does
+(`lower_click_function_argument_to_spec`) and builds the application
+(`integer_function_application`). A generic or callback-taking function's
+application stays `Untyped`.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made
