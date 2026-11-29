@@ -2533,8 +2533,8 @@ impl KernelTermExport {
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);
         }
-        if let Some(value) = term.boolean_argument() {
-            return Ok(value);
+        if let Some(value) = term.boolean_value() {
+            return Ok(PureFunctionArgument::Value(value));
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.

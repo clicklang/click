@@ -150,12 +150,13 @@ Step 4a, proof search: connected atomic premise selection carries the admitted
 condition through deduplication, exact-goal exclusion, disjunction trial
 caching and restriction to the selected facts. A regression checks the owning
 handle in the restricted context for both a native and a shared Boolean call.
+This merged in [PR 4711](https://github.com/clicklang/click/pull/4711).
 Explicit output, decision procedures and other readers of the total
 old-condition accessor still require the old variant.
 
 Step 9a, Boolean cast ownership: `OldMachineTerm::BoolCast` holds a
-`StoredConditionTerm`. A C Boolean argument built from a shared call can
-own its original logical root. Import, integer recast and bitvector
+`StoredConditionTerm`. A C Boolean argument or return value built from a shared call
+can own its original logical root. Import, integer recast and bitvector
 substitution can follow that root. An explicit native producer keeps its
 written condition and cast width. Legacy readers that require an old
 condition still request it through the stored handle.

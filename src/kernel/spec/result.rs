@@ -529,8 +529,8 @@ impl SpecCallArgument {
                 if let Some(descriptor) = value.old_pointer_argument() {
                     return descriptor.clone();
                 }
-                if let Some(descriptor) = value.boolean_argument() {
-                    return descriptor;
+                if let Some(value) = value.boolean_value() {
+                    return PureFunctionArgument::Value(value);
                 }
                 let KernelType::Program(ty) = value.ty() else {
                     unreachable!("machine argument");
@@ -591,6 +591,10 @@ mod pointer_observation_tests {
             panic!("expected a C Boolean argument");
         };
         assert_eq!(word.bool_cast_operand().unwrap().root(), Some(&call));
+        let ProgramValue::Bool(returned) = SpecValue::Shared(call.clone()).into_native() else {
+            panic!("expected a C Boolean result");
+        };
+        assert_eq!(returned.bool_cast_operand().unwrap().root(), Some(&call));
         let mut import = KernelTermImport::default();
         assert_eq!(import.argument(&argument), call);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {

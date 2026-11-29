@@ -109,21 +109,19 @@ impl KernelTerm {
         Some(value)
     }
 
-    pub(crate) fn boolean_argument(&self) -> Option<PureFunctionArgument> {
-        // The descriptor can outlive this call. Caching it on the call itself
-        // would make the node own itself.
+    pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
+        // This owned value may outlive its producer. Caching it on the call
+        // itself would make the node own itself.
         if self.ty() == &KernelType::Bool
             && matches!(self.node(), KernelTermNode::Call { .. })
             && self.cached_condition_output().is_none()
         {
-            return Some(PureFunctionArgument::Value(ProgramValue::Bool(
-                OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::UInt8,
-                    value: StoredConditionTerm::from_root(self.clone()).expect("logical call"),
-                },
-            )));
+            return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: StoredConditionTerm::from_root(self.clone()).expect("logical call"),
+            }));
         }
-        self.old_boolean_argument().cloned()
+        self.old_boolean_value().cloned()
     }
 
     pub(crate) fn old_boolean_argument(&self) -> Option<&PureFunctionArgument> {
