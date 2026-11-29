@@ -255,6 +255,12 @@ Otherwise rewrite the selected producer's written arguments in the exact
 substitution scope, keeping the guard on refusal or when the call is unchanged.
 Compound guards and other predicate families still use written substitution.
 
+Step 4a, resource diagnostics: resource reads for a proposition, a condition
+term or a guard within a machine or Integer conditional use the same Boolean
+operand visitor. It traverses connective leaves in order, treats calls as
+opaque, and keeps any existing written producer for a stored condition.
+The separate recursive old-condition resource reader is gone.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |

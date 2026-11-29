@@ -1535,9 +1535,7 @@ fn a_cell_version_point_is_the_same_whichever_point_is_asked_first() {
 
 #[test]
 fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
-    use crate::kernel::{
-        BooleanOperandView, KernelTermImport, PureFunctionArgument, SharedPureApplication,
-    };
+    use crate::kernel::{BooleanOperandView, KernelTermImport, PureFunctionArgument};
     let memory = intern_memory(entry_memory());
     let read = |name| {
         OldMachineTerm::read_named(
@@ -1558,23 +1556,28 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
             }),
             right: Box::new(OldMachineTerm::constant(0)),
         }),
-        then_condition: Box::new(OldConditionTerm::BoolApplication(
-            SharedPureApplication::intern(
-                "opaque_dependency".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
-                    "local:f:i",
-                )))],
-            ),
+        then_condition: Box::new(OldConditionTerm::bool_application(
+            "opaque_dependency",
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+                "local:f:i",
+            )))],
         )),
         else_condition: Box::new(OldConditionTerm::Constant(false)),
     };
     let root = KernelTermImport::default().condition(&source);
     let mut native = Vec::new();
-    let mut shared = Vec::new();
-    collect_condition_reads(&source, &mut native);
-    collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut shared);
-    assert_eq!(native.len(), 2);
-    assert_eq!(shared, native);
+    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
+    let fact =
+        Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+    let shared = reads_of_proposition(&fact);
+    let mut expected = Vec::new();
+    for name in ["global:g", "global:h"] {
+        collect_bitvector_reads(&read(name), &mut expected);
+    }
+    assert_eq!(expected.len(), 2);
+    assert_eq!(native, expected);
+    assert_eq!(shared, expected);
+    assert!(root.cached_condition_output().is_none());
 }
 
 #[test]
@@ -1601,9 +1604,16 @@ fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
     let root = KernelTermImport::default().condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_reads(&source, &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 3);
+    let OldConditionTerm::AddressOffsetEqual(left, right) = &source else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    collect_offset_reads(left, &mut ordered);
+    collect_offset_reads(right, &mut ordered);
+    assert_eq!(expected, ordered);
     assert_eq!(actual, expected);
 }
 
@@ -1632,9 +1642,16 @@ fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
     let root = KernelTermImport::default().condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_reads(&source, &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 5);
+    let OldConditionTerm::AddressEqual(left, right) = &source else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    collect_pointer_reads(left, &mut ordered);
+    collect_pointer_reads(right, &mut ordered);
+    assert_eq!(expected, ordered);
     assert_eq!(actual, expected);
 }
 
@@ -1674,9 +1691,20 @@ fn complete_pointer_conditions_keep_read_order() {
     let root = KernelTermImport::default().condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_reads(&source, &mut expected);
+    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 6);
+    let OldConditionTerm::PointerEqual(left, right) = &source else {
+        unreachable!()
+    };
+    let mut ordered = Vec::new();
+    for pointer in left.pointers().chain(right.pointers()) {
+        collect_pointer_reads(pointer, &mut ordered);
+    }
+    for count in left.metadata_terms().chain(right.metadata_terms()) {
+        collect_bitvector_reads(count, &mut ordered);
+    }
+    assert_eq!(expected, ordered);
     assert_eq!(actual, expected);
 }
 
@@ -1703,7 +1731,7 @@ fn boolean_reads_report_only_the_one_byte_cell() {
     let root = KernelTermImport::default().condition(&source);
     let mut native = Vec::new();
     let mut shared = Vec::new();
-    collect_condition_reads(&source, &mut native);
+    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut shared);
     assert_eq!(
         native[0].resource,

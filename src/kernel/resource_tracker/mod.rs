@@ -1477,9 +1477,7 @@ pub(crate) fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
 
 fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) {
     match fact {
-        Proposition::ConditionIs(condition, _) => {
-            collect_condition_reads(condition.old_form(), reads)
-        }
+        Proposition::ConditionIs(condition, _) => collect_stored_condition_reads(condition, reads),
         Proposition::Equal(left, right) => {
             collect_term_reads(left, reads);
             collect_term_reads(right, reads);
@@ -1500,7 +1498,7 @@ fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) 
 
 fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
     match term {
-        Term::Condition(condition) => collect_condition_reads(condition.old_form(), reads),
+        Term::Condition(condition) => collect_stored_condition_reads(condition, reads),
         Term::Bitvector32(term) => collect_bitvector_reads(term.old_form(), reads),
         Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
         Term::PointerOffset(offset) => {
@@ -1578,19 +1576,22 @@ fn push_read(reads: &mut Vec<ResourceRead>, resource: OwnedResource, point: Prog
     }
 }
 
+fn collect_stored_condition_reads(condition: &StoredConditionTerm, reads: &mut Vec<ResourceRead>) {
+    let view = condition
+        .available_written()
+        .map(BooleanOperandView::Native)
+        .unwrap_or_else(|| condition.operand_view());
+    collect_condition_operand_reads(view, reads);
+}
+
 fn collect_condition_operand_reads(
-    condition: crate::kernel::BooleanOperandView<'_>,
+    condition: BooleanOperandView<'_>,
     reads: &mut Vec<ResourceRead>,
 ) {
     condition.for_each_dependency_leaf(|leaf| {
-        if let crate::kernel::BooleanOperandView::Shared(root) = leaf
-            && matches!(
-                root.node(),
-                crate::kernel::KernelTermNode::BoolLiteral(_)
-                    | crate::kernel::KernelTermNode::Variable(_)
-                    | crate::kernel::KernelTermNode::Call { .. }
-            )
-        {
+        // Connectives were opened by the walk. Calls are opaque to resource
+        // diagnostics even when an argument contains a read.
+        if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
             return;
         }
 
@@ -1620,56 +1621,24 @@ fn collect_condition_operand_reads(
                 }
             });
         } else {
-            // Integer comparison leaves retain their existing integer reader;
-            // calls and opaque conditions retain the native admission rules.
-            collect_condition_reads(&leaf.native(), reads);
+            // Integer, algebraic and floating-point atoms retain their
+            // selected operand readers. Other diagnostic shapes add no read.
+            match leaf.native().as_ref() {
+                OldConditionTerm::AlgebraicEqual(left, right) => {
+                    left.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+                    right.for_each_machine_operand(|term| collect_operand_reads(term, reads));
+                }
+                crate::kernel::integer_comparison_condition!(left, right) => {
+                    collect_integer_reads(left, reads);
+                    collect_integer_reads(right, reads);
+                }
+                OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
+                    float.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
+                }
+                _ => {}
+            }
         }
     });
-}
-
-fn collect_condition_reads(condition: &OldConditionTerm, reads: &mut Vec<ResourceRead>) {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                collect_pointer_reads(pointer, reads);
-            }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                collect_bitvector_reads(count, reads);
-            }
-        }
-
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|term| collect_operand_reads(term, reads));
-            right.for_each_machine_operand(|term| collect_operand_reads(term, reads));
-        }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_reads(left, reads);
-            collect_integer_reads(right, reads);
-        }
-        OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
-            float.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));
-        }
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            collect_offset_reads(left, reads);
-            collect_offset_reads(right, reads);
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            collect_pointer_reads(left, reads);
-            collect_pointer_reads(right, reads);
-        }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        crate::kernel::binary_bitvector_condition!(left, right) => {
-            collect_bitvector_reads(left, reads);
-            collect_bitvector_reads(right, reads);
-        }
-        // As a word-valued Click application: not entered.
-        OldConditionTerm::BoolApplication(_) => {}
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            for child in condition.bool_children() {
-                collect_condition_reads(child, reads);
-            }
-        }
-    }
 }
 
 /// A loaded pointer reads the complete pointer cell its name was defined at,
@@ -1833,7 +1802,7 @@ fn collect_integer_node_reads(
             then_term,
             else_term,
         } => {
-            collect_condition_reads(condition, reads);
+            collect_condition_operand_reads(BooleanOperandView::Native(condition), reads);
             collect_shared_integer_reads(then_term, reads, seen);
             collect_shared_integer_reads(else_term, reads, seen);
         }
@@ -1906,7 +1875,7 @@ fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>)
             then_term,
             else_term,
         } => {
-            collect_condition_reads(condition, reads);
+            collect_condition_operand_reads(BooleanOperandView::Native(condition), reads);
             collect_bitvector_reads(then_term, reads);
             collect_bitvector_reads(else_term, reads);
         }
