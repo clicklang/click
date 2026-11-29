@@ -5916,6 +5916,40 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
     truth == Some(*value)
 }
 
+impl StoredConditionTerm {
+    /// Reverse an exact shared equality without normalizing its written format.
+    pub(in crate::kernel) fn mirrored_shared_equality(&self) -> Option<Self> {
+        if let Some(pair) = self.pointer_equality() {
+            return Some(pair.mirrored());
+        }
+        let root = self.root()?;
+        let KernelTermNode::BoolCompare {
+            format:
+                format @ (MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::Int64),
+            relation: CompareRelation::Equal,
+            arguments: [left, right],
+        } = root.node()
+        else {
+            return None;
+        };
+        // A native producer can attach a different written spelling to its root.
+        if root.cached_condition_output().is_some() {
+            return None;
+        }
+        let reversed = KernelTerm::boolean_comparison_raw(
+            *format,
+            CompareRelation::Equal,
+            [right.clone(), left.clone()],
+        );
+        if reversed.cached_condition_output().is_some() {
+            return None;
+        }
+        Self::from_root(reversed)
+    }
+}
+
 /// An equality or disequality with its sides swapped. `have a == b` and
 /// `have b == a` establish one fact, so a `using` premise may name either spelling of the
 /// fact the proof holds.
@@ -5923,8 +5957,8 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
-    if let Some(pair) = condition.pointer_equality() {
-        return Some(Proposition::condition_is(pair.mirrored(), *value));
+    if let Some(mirrored) = condition.mirrored_shared_equality() {
+        return Some(Proposition::condition_is(mirrored, *value));
     }
     let mirrored = match condition.old_form() {
         OldConditionTerm::IntegerEqual(left, right) => {
@@ -5937,23 +5971,15 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
             OldConditionTerm::AlgebraicEqual(right.clone(), left.clone())
         }
         OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            format:
+                format @ (MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::Int64),
             relation: CompareRelation::Equal,
             left,
             right,
         } => OldConditionTerm::Compare {
             format: *format,
-            relation: CompareRelation::Equal,
-            left: right.clone(),
-            right: left.clone(),
-        },
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
             left: right.clone(),
             right: left.clone(),

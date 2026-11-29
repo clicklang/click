@@ -1102,9 +1102,8 @@ fn polarity_forms_by(
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition)
-        && let Some(pair) = source.pointer_equality()
+        && let Some(mirrored) = source.mirrored_shared_equality()
     {
-        let mirrored = pair.mirrored();
         let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
         if &mirrored != source {
             forms.extend(explicit_polarity_forms(mirrored, value));
@@ -2187,6 +2186,42 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mirrored_word_equality_forms_preserve_the_written_format() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let [left, right] = [895041, 895042].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [left.clone(), right.clone()],
+            );
+            let expected =
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, [right, left]);
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let source = Proposition::condition_is(stored, false);
+            let forms = condition_polarity_forms(&source);
+            if format == MachineIntegerType::UInt64 {
+                assert_eq!(forms.len(), 2);
+                continue;
+            }
+            let [_, _, Proposition::ConditionIs(mirrored, false), _] = forms.as_slice() else {
+                panic!("expected both orientations")
+            };
+            assert_eq!(mirrored.root(), Some(&expected));
+            assert!(expected.cached_condition_output().is_none());
+            assert!(root.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn mirrored_float_order_forms_keep_shared_operands_and_truth() {
