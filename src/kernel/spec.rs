@@ -8578,7 +8578,9 @@ fn evaluate_spec_pure_function_application_paths_in(
                 .into_iter()
                 .map(|argument| match argument {
                     SpecCallArgument::Shared(root) => root,
-                    SpecCallArgument::Native(descriptor) => importer.boolean_call_operand(descriptor),
+                    SpecCallArgument::Native(descriptor) => {
+                        importer.boolean_call_operand(descriptor)
+                    }
                 })
                 .collect();
             results.push(SpecExpressionPath {
