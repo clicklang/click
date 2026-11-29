@@ -175,6 +175,12 @@ admitted handle from the condition map. A regression queries one Boolean call
 through an equal call with a different written pointer and checks the recorded
 producer and both output caches.
 
+Step 4a, stored written calls: when a typed call's complete argument list
+retains the original application slots, storing it leaves its old output
+empty. An explicit read borrows that producer through the slots and reuses
+its exact application payload. A zero-argument call has no slot from which
+to recover a written producer and keeps its supplied output.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
