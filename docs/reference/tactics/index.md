@@ -2008,11 +2008,12 @@ After that, a pointer disequality between two element addresses of one
 base, `&q[j] != &q[0]`, whose indices have one width and format (`int32`, or
 64-bit of one signedness), is reduced to its indices: `close()` states
 `have j != 0` (written from the index words, as the store search writes its
-fact: `((m - 1) as int32) != 0`, `j != 0u64`), proves it by `close()`, and
-closes the goal with
-`apply(click::separation::distinct_elements(q, j, 0))`.
-Expansion writes that `have` and the `apply`. Where the indices may be equal
-the nested `close()` misses and the goal's ordinary refusal stands
+fact: `((m - 1) as int32) != 0`, `j != 0u64`) and proves it by `close()`.
+Then `apply(click::separation::distinct_elements(q, j, 0))` adds the address
+disequality as a fact, and `close()` discharges the goal from it.
+Expansion writes the `have`, the `apply`, and the final `close()`. Where the
+indices may be equal, the nested `close()` misses and the goal's ordinary
+refusal stands
 ([`solve_proves_element_addresses_distinct_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_from_their_indices.md),
 [`solve_proves_element_addresses_distinct_at_each_index_type.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_at_each_index_type.md),
 [`solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md)).
