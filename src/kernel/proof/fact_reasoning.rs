@@ -1005,38 +1005,47 @@ pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposi
 /// other spelling) probe an exact index for these; the planners and
 /// availability paths keep [`condition_polarity_forms`].
 pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
-    let mut forms = polarity_forms_by(proposition, canonical_order_claim);
-    if let Some((wide, operator, left, right, value)) = float_comparison_parts(proposition) {
-        crate::instrumentation::record_deterministic_work(1);
-        let comparison = FloatCondition::Comparison {
-            operator: mirrored_float_operator(operator),
-            left: Box::new(right.clone()),
-            right: Box::new(left.clone()),
-        };
-        let condition = if wide {
-            OldConditionTerm::Float64(comparison)
-        } else {
-            OldConditionTerm::Float32(comparison)
-        };
-        forms.push(Proposition::condition_is(condition.clone(), value));
-        forms.push(Proposition::Not(Box::new(Proposition::condition_is(
-            condition, !value,
-        ))));
-    }
-    forms
+    let Some((source, value)) = condition_claim(proposition) else {
+        return polarity_forms_by(proposition, canonical_order_claim);
+    };
+    let view = super::fact_keys::written_float_condition(source.operand_view());
+    let Some((format, operator, [left, right])) = view.float_comparison() else {
+        return polarity_forms_by(proposition, canonical_order_claim);
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    let operator = mirrored_float_operator(operator);
+    let mirrored = match (left, right) {
+        (FloatOperandView::Shared(left), FloatOperandView::Shared(right)) => {
+            let root = KernelTerm::float_compare(format, operator, [right.clone(), left.clone()])
+                .expect("reversing a float comparison preserves operand types");
+            StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
+        }
+        (FloatOperandView::Native(_, left), FloatOperandView::Native(_, right)) => {
+            let comparison = FloatCondition::Comparison {
+                operator,
+                left: Box::new(right.clone()),
+                right: Box::new(left.clone()),
+            };
+            match format {
+                KernelFloatType::Float32 => OldConditionTerm::Float32(comparison),
+                KernelFloatType::Float64 => OldConditionTerm::Float64(comparison),
+            }
+            .into()
+        }
+        _ => unreachable!("one comparison supplies both operands"),
+    };
+    [source.clone(), mirrored]
+        .into_iter()
+        .flat_map(|condition| {
+            [
+                Proposition::condition_is(condition.clone(), value),
+                Proposition::Not(Box::new(Proposition::condition_is(condition, !value))),
+            ]
+        })
+        .collect()
 }
 
-/// Float orders have mirrored spellings, but NaNs forbid complementing an
-/// order when its truth polarity changes. Keep width and polarity exact.
-fn float_comparison_parts(
-    mut proposition: &Proposition,
-) -> Option<(
-    bool,
-    ComparisonOperator,
-    &OldMachineTerm,
-    &OldMachineTerm,
-    bool,
-)> {
+fn condition_claim(mut proposition: &Proposition) -> Option<(&StoredConditionTerm, bool)> {
     let mut negated = false;
     while let Proposition::Not(body) = proposition {
         proposition = body;
@@ -1045,6 +1054,21 @@ fn float_comparison_parts(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
+    Some((condition, *value ^ negated))
+}
+
+/// Float orders have mirrored spellings, but NaNs forbid complementing an
+/// order when its truth polarity changes. Keep width and polarity exact.
+fn float_comparison_parts(
+    proposition: &Proposition,
+) -> Option<(
+    bool,
+    ComparisonOperator,
+    &OldMachineTerm,
+    &OldMachineTerm,
+    bool,
+)> {
+    let (condition, value) = condition_claim(proposition)?;
     let (wide, comparison) = match condition.old_form() {
         OldConditionTerm::Float32(comparison) => (false, comparison),
         OldConditionTerm::Float64(comparison) => (true, comparison),
@@ -1058,7 +1082,7 @@ fn float_comparison_parts(
     else {
         return None;
     };
-    Some((wide, *operator, left, right, *value ^ negated))
+    Some((wide, *operator, left, right, value))
 }
 
 fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
@@ -1451,15 +1475,8 @@ pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) ->
 /// Matching shared children certify the same written operands. A separately
 /// supplied written output is checked by the existing written comparison.
 fn shared_machine_orders_match(left: &Proposition, right: &Proposition, word32_only: bool) -> bool {
-    let key = |mut claim: &Proposition| {
-        let mut negated = false;
-        while let Proposition::Not(body) = claim {
-            negated = !negated;
-            claim = body;
-        }
-        let Proposition::ConditionIs(condition, value) = claim else {
-            return None;
-        };
+    let key = |claim: &Proposition| {
+        let (condition, value) = condition_claim(claim)?;
         let root = condition.root()?;
         let KernelTermNode::BoolCompare {
             format,
@@ -1475,8 +1492,7 @@ fn shared_machine_orders_match(left: &Proposition, right: &Proposition, word32_o
         {
             return None;
         }
-        let (reverse, strict) =
-            OrderOperator::from_relation(*relation)?.direction(*value ^ negated);
+        let (reverse, strict) = OrderOperator::from_relation(*relation)?.direction(value);
         let mut operands = arguments.each_ref().map(KernelTerm::id);
         if reverse {
             operands.swap(0, 1);
@@ -2169,6 +2185,46 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn mirrored_float_order_forms_keep_shared_operands_and_truth() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let [a, b] = [895011, 895012].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let root = KernelTerm::float_compare(
+                format,
+                ComparisonOperator::LessThan,
+                [a.clone(), b.clone()],
+            )
+            .unwrap();
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let expected =
+                KernelTerm::float_compare(format, ComparisonOperator::GreaterThan, [b, a]).unwrap();
+            for value in [false, true] {
+                let forms = order_claim_forms(&Proposition::Not(Box::new(
+                    Proposition::condition_is(stored.clone(), !value),
+                )));
+                let [direct, not_direct, mirrored, not_mirrored] = forms.as_slice() else {
+                    panic!("four float spellings")
+                };
+                for (actual, target) in [
+                    (direct, &root),
+                    (not_direct, &root),
+                    (mirrored, &expected),
+                    (not_mirrored, &expected),
+                ] {
+                    let (condition, truth) = condition_claim(actual).unwrap();
+                    assert_eq!(condition.root(), Some(target));
+                    assert_eq!(truth, value);
+                }
+            }
+            assert!(root.cached_condition_output().is_none());
+            assert!(expected.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn shared_order_mirrors_respect_format_and_polarity_without_written_outputs() {
