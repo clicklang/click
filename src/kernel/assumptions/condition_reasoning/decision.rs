@@ -1041,11 +1041,23 @@ impl PureFactContext {
     /// truth `t` and `b` is decided, `a` is `b`'s truth if `t` and its
     /// negation otherwise. One lookup of the operand's partners.
     fn decide_by_bool_equation_partners(&self, condition: &OldConditionTerm) -> Option<bool> {
-        let partners = self.bool_equation_partners.get(condition)?;
+        use crate::kernel::BooleanOperandView;
+        let query = BooleanOperandView::Native(condition);
+        let partners = self
+            .bool_equation_partners
+            .get_by(|key| query.cmp_written(key.view()))?;
         partners.iter().find_map(|(partner, equal)| {
-            let truth = match partner.written() {
-                OldConditionTerm::Constant(value) => *value,
-                partner => self.decide(partner)?,
+            let view = partner.view();
+            let truth = if let Some(value) = view.constant() {
+                value
+            } else {
+                match view {
+                    BooleanOperandView::Native(written) => self.decide(written)?,
+                    BooleanOperandView::Shared(root) => self.decide(
+                        &crate::kernel::KernelTermExport::condition(root)
+                            .expect("written equality operand"),
+                    )?,
+                }
             };
             Some(truth == *equal)
         })

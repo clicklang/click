@@ -95,39 +95,49 @@ pub(crate) mod proposition_reasoning;
 
 pub(crate) use proposition_reasoning::finite_forall_goal_instances;
 
-/// An index key borrows one operand from the admitted equality's written
-/// output. A child exported on its own can have a different spelling.
+/// Prefer a supplied written equality. Otherwise retain its typed children,
+/// whose nested spelling is the spelling used when exporting the equality.
 #[derive(Clone, Debug)]
 pub(super) enum BoolEquationOperand {
+    Shared(KernelTerm),
     Left(StoredConditionTerm),
     Right(StoredConditionTerm),
 }
 
 impl BoolEquationOperand {
-    fn written(&self) -> &OldConditionTerm {
+    fn pair(source: &StoredConditionTerm) -> Option<[Self; 2]> {
+        if let Some(written) = source.available_written() {
+            return matches!(written, OldConditionTerm::BoolEqual(..))
+                .then(|| [Self::Left(source.clone()), Self::Right(source.clone())]);
+        }
+        let KernelTermNode::BoolEqual { arguments } = source.root()?.node() else {
+            return None;
+        };
+        Some(arguments.clone().map(Self::Shared))
+    }
+
+    fn view(&self) -> crate::kernel::BooleanOperandView<'_> {
+        use crate::kernel::BooleanOperandView as B;
         match self {
-            Self::Left(source) if let OldConditionTerm::BoolEqual(left, _) = source.old_form() => {
-                left
+            Self::Shared(child) => B::Shared(child),
+            Self::Left(source)
+                if let Some(OldConditionTerm::BoolEqual(left, _)) = source.available_written() =>
+            {
+                B::Native(left)
             }
             Self::Right(source)
-                if let OldConditionTerm::BoolEqual(_, right) = source.old_form() =>
+                if let Some(OldConditionTerm::BoolEqual(_, right)) = source.available_written() =>
             {
-                right
+                B::Native(right)
             }
-            _ => unreachable!("Boolean equation operand requires an equality"),
+            _ => unreachable!("written Boolean equality operand"),
         }
-    }
-}
-
-impl std::borrow::Borrow<OldConditionTerm> for BoolEquationOperand {
-    fn borrow(&self) -> &OldConditionTerm {
-        self.written()
     }
 }
 
 impl Ord for BoolEquationOperand {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.written().cmp(other.written())
+        self.view().cmp_written(other.view())
     }
 }
 impl PartialOrd for BoolEquationOperand {
@@ -5192,9 +5202,7 @@ impl PureFactContext {
                     .with_inserted(shape, filed);
             }
         }
-        if matches!(condition, OldConditionTerm::BoolEqual(..)) {
-            let left = BoolEquationOperand::Left(stored.clone());
-            let right = BoolEquationOperand::Right(stored.clone());
+        if let Some([left, right]) = BoolEquationOperand::pair(stored) {
             for (operand, partner) in [(left.clone(), right.clone()), (right, left)] {
                 let partners = self
                     .bool_equation_partners

@@ -193,7 +193,16 @@ stored lookup. The execution-variable ceiling queue now shares the admitted
 proposition with execution publication, including when a program point makes
 the variable check deferred. Its separate old condition payload is gone.
 Equality-graph admission and rebuilding also drop the write-only
-`congruence_conditions` map while still adding the same facts to closure.
+`congruence_conditions` map while still adding the same facts to closure. This merged in
+[PR 4716](https://github.com/clicklang/click/pull/4716).
+
+Step 4a, Boolean equation partners: the equality index compares its selected
+operands in written order. An equality with typed children can file and find
+its partners without producing a written equality. An already-written
+equality keeps its own operands, including when its index is rebuilt. The
+legacy decision path can still request the selected nonconstant partner.
+The native rewrite boundary also shares its call-argument mapper with
+substitution, removing the parallel old application constructor there.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

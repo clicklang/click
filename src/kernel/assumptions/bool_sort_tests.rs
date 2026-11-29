@@ -180,9 +180,15 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
                 .assume_proposition(Proposition::condition_is(stored.clone(), polarity));
             let check = |context: &PureFactContext| {
                 for (query, other) in [(left, right), (right, left)] {
-                    let partners = context.bool_equation_partners.get(query.as_ref()).unwrap();
-                    let (partner, value) = partners.get_key_value(other.as_ref()).unwrap();
-                    assert!(std::ptr::eq(partner.written(), other.as_ref()));
+                    use crate::kernel::BooleanOperandView as B;
+                    let partners = context
+                        .bool_equation_partners
+                        .get_by(|operand| B::Native(query).cmp_written(operand.view()))
+                        .unwrap();
+                    let (partner, value) = partners.iter().next().unwrap();
+                    assert!(
+                        matches!(partner.view(), B::Native(written) if std::ptr::eq(written, other.as_ref()))
+                    );
                     assert_eq!(*value, polarity);
                 }
             };
@@ -190,6 +196,41 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
             context.rebuild_condition_match_indexes();
             check(&context);
         }
+    }
+}
+
+#[test]
+fn cold_equation_partner_lookup_keeps_call_roots() {
+    use crate::kernel::{BooleanOperandView, KernelTerm, KernelType};
+    let _session = VerificationSession::enter();
+    let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(39));
+    let call = KernelTerm::checked_call(KernelType::Bool, "indexed".into(), vec![argument]);
+    let literal = KernelTerm::boolean_literal(true);
+    let written_call = applied("indexed", 39);
+    for polarity in [true, false] {
+        let equation = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
+        let stored = StoredConditionTerm::from_root(equation.clone()).unwrap();
+        let source = Proposition::condition_is(stored.clone(), polarity);
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(written_call.clone()),
+            Box::new(OldConditionTerm::Constant(true)),
+        );
+        let mut context = PureFactContext::new();
+        context.condition_facts = context.condition_facts.with_inserted(stored, polarity);
+        context.adjust_condition_side_indexes(&written, polarity, &source);
+        let partners = context
+            .bool_equation_partners
+            .get_by(|operand| {
+                BooleanOperandView::Native(&OldConditionTerm::Constant(true))
+                    .cmp_written(operand.view())
+            })
+            .unwrap();
+        assert!(
+            matches!(partners.iter().next().unwrap().0.view(), BooleanOperandView::Shared(root) if root == &call)
+        );
+        assert_eq!(context.decide(&written_call), Some(polarity));
+        assert!(equation.cached_condition_output().is_none());
+        assert!(call.cached_condition_output().is_none());
     }
 }
 
