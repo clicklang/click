@@ -16528,7 +16528,7 @@ pub struct PureFactContext {
     /// (`offset_state_shape`), the candidates
     /// `has_pointer_offset_state_fact` checks.
     pub(super) address_offset_equalities_by_shape:
-        crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<OldConditionTerm>>,
+        crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<[AddressOffset; 2]>>,
     pub(super) observation_comparisons:
         super::assumptions::observation_comparisons::ObservationComparisons,
     pub(super) checked_scalar_facts: super::assumptions::checked_scalar_facts::CheckedScalarFacts,

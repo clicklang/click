@@ -5161,20 +5161,22 @@ impl PureFactContext {
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
         self.contradictions.adjust(condition, value);
-        if let (OldConditionTerm::AddressOffsetEqual(left, right), true) = (condition, value) {
-            for shape in [offset_state_shape(left), offset_state_shape(right)] {
+        if let Proposition::ConditionIs(stored, true) = source
+            && let Some(offsets) = stored.operand_view().pointer_offsets()
+        {
+            let offsets = offsets.map(|offset| {
+                AddressOffset::try_from_shared(offset).expect("condition fact has written offsets")
+            });
+            for shape in offsets.each_ref().map(offset_state_shape) {
                 let filed = self
                     .address_offset_equalities_by_shape
                     .get(&shape)
                     .cloned()
-                    .unwrap_or_default();
-                let filed = filed.with_value(condition.clone());
-                self.address_offset_equalities_by_shape = if filed.is_empty() {
-                    self.address_offset_equalities_by_shape.without_key(&shape)
-                } else {
-                    self.address_offset_equalities_by_shape
-                        .with_inserted(shape, filed)
-                };
+                    .unwrap_or_default()
+                    .with_value(offsets.clone());
+                self.address_offset_equalities_by_shape = self
+                    .address_offset_equalities_by_shape
+                    .with_inserted(shape, filed);
             }
         }
         if let OldConditionTerm::BoolEqual(left, right) = condition {

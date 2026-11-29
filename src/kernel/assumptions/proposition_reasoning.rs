@@ -4912,10 +4912,7 @@ impl PureFactContext {
         // Keep this deliberately structural and one-hop. Callers use it only
         // to move an already-certified address equality between framed memory
         // states, never to synthesize a new alias relationship.
-        let matches = |condition: &OldConditionTerm| {
-            let OldConditionTerm::AddressOffsetEqual(fact_left, fact_right) = condition else {
-                return false;
-            };
+        let matches = |fact_left: &AddressOffset, fact_right: &AddressOffset| {
             self.address_offsets_state_equivalent(fact_left, left)
                 && self.address_offsets_state_equivalent(fact_right, right)
                 || self.address_offsets_state_equivalent(fact_left, right)
@@ -4929,13 +4926,15 @@ impl PureFactContext {
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-            .any(&matches);
+            .any(|[a, b]| matches(a, b));
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
             let scanned = self
                 .condition_facts
                 .scan_for_upkeep()
-                .any(|(condition, value)| *value && matches(condition));
+                .any(|(condition, value)| {
+                    *value && matches!(condition, OldConditionTerm::AddressOffsetEqual(a, b) if matches(a, b))
+                });
             assert_eq!(
                 indexed, scanned,
                 "the offset-shape index disagrees with the scan for {left:?} == {right:?}"
