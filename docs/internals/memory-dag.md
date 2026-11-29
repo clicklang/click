@@ -163,6 +163,20 @@ the premise, or another branch, does not hold that authority.
 A state includes its known cells, the state it was forgotten from, and
 the incoming identities of its most recent branch join.
 
+Each known cell, and each cell run, is labelled as written or observed
+(`StoredMemoryValue::is_observed`, `CellRun::is_observed`), and the label is
+part of the state's identity. A store, a constant or copied run, and a run
+whose source is another state's bytes write their cells. A named cell
+(`materialize_named_cell`), a run of the state's own reads
+(`run_names_existing_cells`), and the stable cells a loop head restores from
+its entry are observations: what reading the cell gives, recorded without a
+write. Writing an observed cell's value relabels it as written. Where loop
+exits agree on a cell's value, one by a write and another by an observation,
+each exit holds it as an observation (`hold_cell_as_observed`), so the exits
+still reach one state. No consumer reads the label yet: it marks which cells
+are knowledge, which are to move out of the memory state into facts at a
+point.
+
 Interning by content is what lets one node stand for every execution that
 reaches it, and a load reads its name from the state it happens at. Both
 rely on the content deciding the state. Known cells alone don't: dropping a

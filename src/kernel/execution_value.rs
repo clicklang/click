@@ -362,6 +362,9 @@ pub struct StoredMemoryValue(std::sync::Arc<StoredMemoryData>);
 struct StoredMemoryData {
     value: ExecutionValue,
     key: std::sync::OnceLock<ProgramStorageKey>,
+    /// Whether the cell records a value the verifier observed rather than
+    /// one a write left. Part of the cell's identity.
+    observed: bool,
 }
 impl std::fmt::Debug for StoredMemoryValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -376,7 +379,24 @@ impl StoredMemoryValue {
     }
     fn same_retained_value(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
-            || matches!((self.value().shared(), other.value().shared()), (Some(a), Some(b)) if a == b)
+            || (self.0.observed == other.0.observed
+                && matches!((self.value().shared(), other.value().shared()), (Some(a), Some(b)) if a == b))
+    }
+    /// A cell holding `value` as an observation: what reading the cell gives,
+    /// recorded without a write.
+    pub(crate) fn observed(value: impl Into<ExecutionValue>) -> Self {
+        Self::labeled(value.into(), true)
+    }
+    /// Whether the cell records an observation rather than a write.
+    pub(crate) fn is_observed(&self) -> bool {
+        self.0.observed
+    }
+    /// This value with `observed` as its label.
+    pub(crate) fn with_observed(self, observed: bool) -> Self {
+        if self.0.observed == observed {
+            return self;
+        }
+        Self::labeled(self.into_value(), observed)
     }
     pub fn native(&self) -> &ProgramValue {
         match &self.0.value {
@@ -390,11 +410,12 @@ impl StoredMemoryValue {
         &self.0.value
     }
     pub(crate) fn with_native_value(&self, value: ProgramValue) -> Self {
-        if self.value().shared().is_some() {
+        let stored: Self = if self.value().shared().is_some() {
             self.value().retain_checked_pointer(value).into()
         } else {
             value.into()
-        }
+        };
+        stored.with_observed(self.is_observed())
     }
     pub(crate) fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
@@ -419,6 +440,11 @@ impl From<ProgramValue> for StoredMemoryValue {
 }
 impl From<ExecutionValue> for StoredMemoryValue {
     fn from(value: ExecutionValue) -> Self {
+        Self::labeled(value, false)
+    }
+}
+impl StoredMemoryValue {
+    fn labeled(value: ExecutionValue, observed: bool) -> Self {
         let value = if value.shared().is_some_and(|root| {
             root.pointer_payload().is_none()
                 && !root.is_shared_machine_operand()
@@ -433,6 +459,7 @@ impl From<ExecutionValue> for StoredMemoryValue {
         Self(std::sync::Arc::new(StoredMemoryData {
             value,
             key: Default::default(),
+            observed,
         }))
     }
 }
@@ -444,6 +471,9 @@ impl PartialEq for StoredMemoryValue {
 impl Eq for StoredMemoryValue {}
 impl std::hash::Hash for StoredMemoryValue {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        if self.0.observed {
+            std::hash::Hash::hash(&true, state);
+        }
         // Native scalar cells can be visited for the first time while a
         // memory view is hashed. Keep their existing one-word identity.
         if let ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(word))) =
@@ -481,12 +511,14 @@ impl Ord for StoredMemoryValue {
         if self.same_retained_value(other) {
             return std::cmp::Ordering::Equal;
         }
-        if let (ExecutionValue::Native(left), ExecutionValue::Native(right)) =
-            (self.value(), other.value())
-        {
-            return left.cmp(right);
-        }
-        self.identity().cmp(other.identity())
+        self.0.observed.cmp(&other.0.observed).then_with(|| {
+            if let (ExecutionValue::Native(left), ExecutionValue::Native(right)) =
+                (self.value(), other.value())
+            {
+                return left.cmp(right);
+            }
+            self.identity().cmp(other.identity())
+        })
     }
 }
 impl PartialEq<ProgramValue> for StoredMemoryValue {
