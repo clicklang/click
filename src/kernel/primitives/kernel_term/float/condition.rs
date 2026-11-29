@@ -453,7 +453,7 @@ mod tests {
                     let query = StoredConditionTerm::from_root(root.clone()).unwrap();
                     let facts = [(native.clone(), false)]
                         .into_iter()
-                        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+                        .collect::<crate::kernel::ConditionFacts>();
                     assert_eq!(facts.stored_value(&query), Some(false));
                     assert!(root.cached_condition_output().is_none());
                     let nested = OldConditionTerm::BoolEqual(

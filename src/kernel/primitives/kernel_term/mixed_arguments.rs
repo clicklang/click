@@ -378,7 +378,7 @@ fn literal_integer_comparison_reads_a_written_integer_argument() {
         false,
     )]
     .into_iter()
-    .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+    .collect::<crate::kernel::ConditionFacts>();
     let query = StoredConditionTerm::from_root(root.clone()).unwrap();
     assert_eq!(facts.stored_value(&query), Some(false));
     assert!(!root.has_cached_native_argument());

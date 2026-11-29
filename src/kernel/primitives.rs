@@ -183,6 +183,7 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
+pub(in crate::kernel) use descriptor_values::ConditionFacts;
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
@@ -15825,7 +15826,7 @@ pub struct Theorem {
 
 struct DeferredTheoremPremises {
     propositions: super::fact_collections::FactSet<Proposition>,
-    conditions: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    conditions: ConditionFacts,
     standalone: OnceLock<Proposition>,
 }
 
@@ -16406,7 +16407,7 @@ pub struct PureFactContext {
         crate::kernel::proof::PropositionIdentityKey,
         (std::sync::Arc<Proposition>, bool),
     >,
-    pub(super) condition_facts: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    pub(super) condition_facts: ConditionFacts,
     pub(super) signed_variable_chains: super::assumptions::variable_chains::VariableChains,
     /// Incremental adjacency for conditions whose variables can be read
     /// without inspecting a state.

@@ -2,8 +2,10 @@
 //! Native input and selected native output retain their exact syntax; shared
 //! producers own their common root and reuse its existing compatibility reader.
 use super::*;
+mod condition_facts;
 use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
 use crate::kernel::{ExecutionValue, RetainedProgramValue};
+pub(in crate::kernel) use condition_facts::ConditionFacts;
 
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);
@@ -765,7 +767,7 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
     }
 }
 
-impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
+impl ConditionFacts {
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
         let Some(root) = condition.root() else {
             return self.get(condition.old_form()).copied();
@@ -776,7 +778,7 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
                     return self.get(written).copied();
                 }
                 let mut leaves = std::collections::HashMap::new();
-                self.get_by(|written| root.cmp_written_connective(written, &mut leaves))
+                self.get_by_written(|written| root.cmp_written_connective(written, &mut leaves))
                     .copied()
             }
             _ => condition
@@ -861,10 +863,7 @@ impl<'a> WrittenPointerEquality<'a> {
         }
     }
 
-    pub(in crate::kernel) fn exact_value(
-        self,
-        facts: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
+    pub(in crate::kernel) fn exact_value(self, facts: &ConditionFacts) -> Option<bool> {
         facts
             .get(&self.identity() as &dyn BorrowedConditionKey)
             .copied()
@@ -872,10 +871,7 @@ impl<'a> WrittenPointerEquality<'a> {
 
     /// Exact fact lookup uses the same constant folding as the reversed
     /// address and offset constructors. Full pointer equality stays as written.
-    pub(crate) fn reversed_exact_value(
-        self,
-        facts: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
+    pub(in crate::kernel) fn reversed_exact_value(self, facts: &ConditionFacts) -> Option<bool> {
         let reversed = self.reversed();
         let constant = reversed.written_constant();
         let key = constant.map_or_else(|| reversed.identity(), ConditionIdentity::Constant);
@@ -1736,7 +1732,7 @@ mod protocol_value_tests {
             false,
         )]
         .into_iter()
-        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        .collect::<ConditionFacts>();
         for (pair, expected) in [([&p, &q], Some(false)), ([&q, &p], None)] {
             let query = WrittenPointerEquality::Pointer(pair).stored();
             assert_eq!(facts.stored_value(&query), expected);
@@ -1794,9 +1790,7 @@ mod protocol_value_tests {
             variable.clone(),
             OldMachineTerm::constant(u32::MAX),
         );
-        let facts = [(stated, false)]
-            .into_iter()
-            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        let facts = [(stated, false)].into_iter().collect::<ConditionFacts>();
         let bits = OldMachineTerm::uint32_constant(u32::MAX);
         for (left, right, expected) in [
             (variable.clone(), bits.clone(), Some(false)),
@@ -1829,7 +1823,7 @@ mod protocol_value_tests {
         };
         let facts = [(written.clone(), false)]
             .into_iter()
-            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+            .collect::<ConditionFacts>();
         let root = KernelTermImport::for_exact_field_inputs().condition(&written);
         let stored = StoredConditionTerm::from_root(root).unwrap();
         for (condition, expected) in [
@@ -1914,7 +1908,7 @@ mod protocol_value_tests {
             .enumerate()
             .map(|(index, condition)| (condition, index == 1))
             .chain([(OldConditionTerm::Constant(false), true)])
-            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+            .collect::<ConditionFacts>();
         for (index, written) in written.into_iter().enumerate() {
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared connective");
@@ -1988,7 +1982,7 @@ mod protocol_value_tests {
         );
         let facts = [(written.clone(), false)]
             .into_iter()
-            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+            .collect::<ConditionFacts>();
         assert_eq!(facts.stored_value(&stored), Some(false));
         let other = StoredConditionTerm::from(nested(compare(value.clone())));
         assert_eq!(facts.stored_value(&other), None);

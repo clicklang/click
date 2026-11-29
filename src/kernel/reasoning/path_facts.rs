@@ -76,7 +76,7 @@ pub(in crate::kernel) fn wrap_local_proof_facts(
 pub(in crate::kernel) fn wrap_ambient_proof_facts(
     proposition: Proposition,
     propositions: &crate::kernel::fact_collections::FactSet<Proposition>,
-    conditions: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
+    conditions: &crate::kernel::ConditionFacts,
 ) -> Proposition {
     let proposition = propositions
         .scan_for_upkeep()
@@ -86,7 +86,7 @@ pub(in crate::kernel) fn wrap_ambient_proof_facts(
         });
 
     conditions
-        .scan_for_upkeep()
+        .scan_stored_for_upkeep()
         .rev()
         .fold(proposition, |body, (condition, value)| {
             Proposition::Implies(

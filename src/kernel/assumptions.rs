@@ -7964,7 +7964,10 @@ impl PureFactContext {
             return self;
         }
         self.execution_variable_ceiling.file_condition(&condition);
-        self.condition_facts = self.condition_facts.with_inserted(condition.clone(), value);
+        let Proposition::ConditionIs(stored, _) = proposition.as_ref() else {
+            unreachable!("condition fact source");
+        };
+        self.condition_facts = self.condition_facts.with_inserted(stored.clone(), value);
         self.execution_fact_projection.insert(
             ContextFactKey::for_proposition(&proposition),
             std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
@@ -8294,7 +8297,7 @@ impl PureFactContext {
     pub fn pure_facts(&self) -> Vec<Proposition> {
         let mut facts = self
             .condition_facts
-            .scan_for_upkeep()
+            .scan_stored_for_upkeep()
             .map(|(condition, value)| Proposition::condition_is(condition.clone(), *value))
             .collect::<Vec<_>>();
         facts.extend(self.prop_facts.scan_for_upkeep().cloned());
@@ -8727,20 +8730,17 @@ impl PureFactContext {
                 .execution_variable_ceiling
                 .file_condition(condition);
         }
-        restricted.condition_facts = conditions.iter().fold(
-            crate::kernel::fact_collections::FactMap::default(),
-            |facts, (condition, value)| facts.with_inserted(condition.clone(), *value),
-        );
-        restricted.execution_fact_projection = conditions
-            .iter()
-            .map(|(condition, value)| {
-                let proposition = Proposition::condition_is(condition.clone(), *value);
-                (
-                    ContextFactKey::for_proposition(&proposition),
-                    std::sync::Arc::new(ExecutionPureFact::new(proposition)),
-                )
-            })
-            .collect();
+        for (condition, value) in conditions {
+            let stored = crate::kernel::StoredConditionTerm::from(condition.clone());
+            restricted.condition_facts = restricted
+                .condition_facts
+                .with_inserted(stored.clone(), *value);
+            let proposition = Proposition::condition_is(stored, *value);
+            restricted.execution_fact_projection.insert(
+                ContextFactKey::for_proposition(&proposition),
+                std::sync::Arc::new(ExecutionPureFact::new(proposition)),
+            );
+        }
         // Condition support is replaced next. Reconstructing the inherited
         // graph here would reconstruct unselected ambient edges, then discard it.
         restricted.clear_proposition_facts();

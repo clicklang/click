@@ -1081,7 +1081,7 @@ mod tests {
             assert!(distinct.insert(term.clone()));
             let facts = [(source.clone(), false)]
                 .into_iter()
-                .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+                .collect::<crate::kernel::ConditionFacts>();
             let query = StoredConditionTerm::from_root(term.clone()).unwrap();
             assert_eq!(facts.stored_value(&query), Some(false));
             assert!(term.cached_condition_output().is_none());
