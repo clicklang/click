@@ -324,7 +324,21 @@ mod tests {
         let mut other = variable.clone();
         other.algebraic_type.schemas = Arc::new(AlgebraicSchemas::new(Default::default()));
         assert_eq!(variable, other);
+        let call = AlgebraicTerm {
+            algebraic_type: variable.algebraic_type.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "pair".into(),
+                arguments: vec![
+                    PureFunctionArgument::Algebraic(variable.clone()),
+                    PureFunctionArgument::Algebraic(other.clone()),
+                ],
+            },
+        };
         for node in [
+            AlgebraicTermNode::Constructor {
+                variant: "Wrap".into(),
+                fields: vec![AlgebraicValue::Algebraic(call)],
+            },
             variable.node.clone(),
             AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
@@ -357,6 +371,26 @@ mod tests {
             let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
                 panic!("expected algebraic equality");
             };
+            if let AlgebraicTermNode::Constructor { fields, .. } = &left.node
+                && let [AlgebraicValue::Algebraic(call)] = fields.as_slice()
+            {
+                let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = &call.node
+                else {
+                    panic!("expected nested call");
+                };
+                let [
+                    PureFunctionArgument::Algebraic(first),
+                    PureFunctionArgument::Algebraic(second),
+                ] = arguments.as_slice()
+                else {
+                    panic!("expected two algebraic arguments");
+                };
+                assert_eq!(
+                    first.algebraic_type.schemas,
+                    variable.algebraic_type.schemas
+                );
+                assert_eq!(second.algebraic_type.schemas, other.algebraic_type.schemas);
+            }
             assert_eq!(left.node, node);
             assert_eq!(right.node, node);
             assert_eq!(left.algebraic_type.schemas, variable.algebraic_type.schemas);

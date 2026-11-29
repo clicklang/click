@@ -501,13 +501,34 @@ impl FloatCondition {
     }
 }
 
-fn is_algebraic_atom(term: &AlgebraicTerm) -> bool {
-    match &term.node {
-        AlgebraicTermNode::Variable(_) => true,
-        AlgebraicTermNode::Constructor { fields, .. } => fields.is_empty(),
-        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => arguments.is_empty(),
-        _ => false,
+/// Constructor fields and call arguments in this fragment all use the algebraic
+/// importer, which retains each child's own type and schema.
+fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match &term.node {
+            AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::Constructor { fields, .. } => {
+                for field in fields {
+                    let AlgebraicValue::Algebraic(child) = field else {
+                        return false;
+                    };
+                    pending.push(child);
+                }
+            }
+            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
+                for argument in arguments {
+                    let PureFunctionArgument::Algebraic(child) = argument else {
+                        return false;
+                    };
+                    pending.push(child);
+                }
+            }
+            _ => return false,
+        }
     }
+    true
 }
 
 fn written_predicate_root(
@@ -564,7 +585,8 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
                         OldConditionTerm::AlgebraicEqual(left, right)
-                            if is_algebraic_atom(left) && is_algebraic_atom(right) =>
+                            if is_algebraic_constructor_or_call_tree(left)
+                                && is_algebraic_constructor_or_call_tree(right) =>
                         {
                             Some(import.condition(leaf))
                         }
