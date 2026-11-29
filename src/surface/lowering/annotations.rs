@@ -4971,8 +4971,23 @@ impl AnnotationLowerer<'_> {
         proposition: &SyntaxProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
+        // The clause is elaborated from declarations and the Click names the
+        // context binds, never from the values lowering bound to its names.
+        let declarations = self.declarations();
+        let scope = declared_scope::DeclaredScope::of_context(&declarations, environment);
         let surface = self.with_elaborator(|elaborator| {
-            elaborator.elaborate_clause(proposition, &TypingEnvironment::of(environment))
+            elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope))
+        });
+        // Debug builds, while lowering still answers typing queries from the
+        // lowering context: elaborating there gives the same Surface.
+        #[cfg(debug_assertions)]
+        crate::instrumentation::uncharged_debug_check(|| {
+            assert_eq!(
+                self.elaborator()
+                    .elaborate_clause(proposition, &TypingEnvironment::of(environment)),
+                surface,
+                "clause `{proposition:?}` elaborates differently from its declarations"
+            );
         });
         self.lower_surface_proposition(&surface, environment)
     }

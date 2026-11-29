@@ -1352,7 +1352,8 @@ impl Elaborator<'_> {
         proposition: &'s SyntaxProposition,
         context: &SpecElaborationContext,
     ) -> (SurfaceProposition<'s>, Option<String>) {
-        let surface = self.elaborate_clause(proposition, &TypingEnvironment::of(context));
+        let scope = super::declared_scope::DeclaredScope::of_context(&self.declarations, context);
+        let surface = self.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope));
         (surface, self.type_inference_failure.take())
     }
 }

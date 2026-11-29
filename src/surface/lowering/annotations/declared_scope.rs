@@ -17,6 +17,22 @@ pub(super) struct DeclaredScope<'a> {
     pub(super) contract_result_in_scope: bool,
 }
 
+impl<'a> DeclaredScope<'a> {
+    /// The scope a clause lowered in `context` is written in: `declarations`
+    /// for its C names, and the Click names the context binds.
+    pub(super) fn of_context(
+        declarations: &'a Declarations<'a>,
+        context: &'a SpecElaborationContext,
+    ) -> Self {
+        Self {
+            declarations,
+            integer_values: &context.integer_values,
+            algebraic_values: &context.algebraic_values,
+            contract_result_in_scope: context.contract_result_in_scope,
+        }
+    }
+}
+
 impl DeclaredScope<'_> {
     /// The C declaration `name` spells here, resolved through the bindings
     /// in scope, unless the proof binds the spelling itself.
