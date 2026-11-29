@@ -1,6 +1,6 @@
 //! Ordered execution evidence with persistent storage across path forks.
 use super::equality_graph::MachineAtom;
-use super::{ExecutionPureFact, OldConditionTerm, Proposition};
+use super::{ExecutionPureFact, Proposition, StoredConditionTerm};
 use super::{MachineIntegerType, MachineOperandView};
 use std::sync::Arc;
 
@@ -49,8 +49,16 @@ type BorrowedFacts<'a> = Box<dyn DoubleEndedIterator<Item = &'a ExecutionPureFac
 /// The order used by PureFactContext::pure_facts: conditions, then propositions.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ContextFactKey {
-    Condition(OldConditionTerm),
+    Condition(StoredConditionTerm),
     Proposition(Proposition),
+}
+impl ContextFactKey {
+    pub(super) fn for_proposition(proposition: &Proposition) -> Self {
+        match proposition {
+            Proposition::ConditionIs(condition, _) => Self::Condition(condition.clone()),
+            _ => Self::Proposition(proposition.clone()),
+        }
+    }
 }
 pub(super) type ContextFacts = imbl::OrdMap<ContextFactKey, Arc<ExecutionPureFact>>;
 
@@ -959,7 +967,7 @@ impl<const N: usize> From<[ExecutionPureFact; N]> for ExecutionFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldMachineTerm, PureFactContext, Variable};
+    use crate::kernel::{OldConditionTerm, OldMachineTerm, PureFactContext, Variable};
 
     fn guard(index: u32, value: bool) -> Proposition {
         Proposition::condition_is(

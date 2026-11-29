@@ -3166,9 +3166,11 @@ impl PureFactContext {
         };
         candidates.into_iter().find_map(|(condition, truth)| {
             crate::instrumentation::record_deterministic_work(1);
+            // This temporary query already has its exact written operands.
+            let key = crate::kernel::StoredConditionTerm::from_native_input(condition);
             let fact = self
                 .execution_fact_projection
-                .get(&ContextFactKey::Condition(condition))?;
+                .get(&ContextFactKey::Condition(key))?;
             let premise = fact.proposition();
             let Proposition::ConditionIs(_, polarity) = premise else {
                 return None;
