@@ -279,6 +279,26 @@ must preserve the producing call's argument descriptors. Step 7 has the same
 requirement for an address guard's declaration name and type when a previous
 query had the same logical key.
 
+### Step 4a cutover
+
+On master after PR 4729, deleting the enum arm produces 58 distinct missing-arm
+locations. The production-library build reports 37. The test build adds 21.
+The counts below describe direct matches and constructors. A caller of a
+total output accessor can force export without mentioning the variant.
+
+| Batch | Known sites | Exit check |
+| --- | ---: | --- |
+| 4a.1, primitive and storage boundary | 14 in the primitive modules | Trace both ways a typed call becomes an old call, through `KernelTermExport::condition` and `old_boolean_argument`. With both disabled in a disposable checkout, exercise the mixed array-call handoff, the two-polarity surface round trip, and `a_bool_pure_function_states_a_claim.md`. Use the first production caller on each failing path to identify the owner that needs a typed input. |
+| 4a.2, kernel consumers | 16 outside the primitive modules | Move the affected identity, indexing, variable collection and proof readers as groups sharing the same input. Run each group's identity, substitution or proof tests. Reuse the original premise and producer when equal keys meet. |
+| 4a.3, surface consumers | 7 | Port Boolean lowering, normalization, raising and diagnostic call readers together where they share a descriptor. Check the source fixture, emitted call arguments and refusal diagnostics. |
+| 4a.4, deletion | 21 test-only sites plus the remaining bridge implementations | Convert fixtures alongside the owner they exercise. Remove the old constructors, both call-output arms and the enum variant. Compile all targets and run the integration gate. |
+
+Keep the deletion experiment on one cutover branch. Batch equivalent edits,
+run focused checks during each batch, and run broad checks on the combined
+diff before merging. Report the last passing end-to-end case, the outstanding
+export boundary and the remaining direct-use counts. Site counts alone do
+not measure work remaining.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
