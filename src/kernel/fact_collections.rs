@@ -136,6 +136,10 @@ impl<K: Ord, V> FactMap<K, V> {
         self.0.get(key)
     }
 
+    pub(crate) fn get_by(&self, compare: impl FnMut(&K) -> std::cmp::Ordering) -> Option<&V> {
+        self.0.get_by(compare)
+    }
+
     pub(crate) fn with_inserted(&self, key: K, value: V) -> Self
     where
         K: Clone,

@@ -174,6 +174,11 @@ impl<K: Ord, V> PersistentMap<K, V> {
     where
         K: Borrow<Q>,
     {
+        self.get_by(|stored| key.cmp(stored.borrow()))
+    }
+
+    /// The comparator orders the query relative to a stored key, using K's ordering.
+    pub(crate) fn get_by(&self, mut compare: impl FnMut(&K) -> Ordering) -> Option<&V> {
         // The visited nodes are counted here and recorded once: the counter is
         // a thread-local the test build cannot inline, and a lookup is the
         // most frequent operation.
@@ -184,7 +189,7 @@ impl<K: Ord, V> PersistentMap<K, V> {
                 break None;
             };
             visited += 1;
-            match key.cmp(current.key.as_ref().borrow()) {
+            match compare(current.key.as_ref()) {
                 Ordering::Less => node = current.left.as_ref(),
                 Ordering::Equal => break Some(current.value.as_ref()),
                 Ordering::Greater => node = current.right.as_ref(),
