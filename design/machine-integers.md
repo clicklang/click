@@ -1027,8 +1027,7 @@ Progress:
   itself decided (`PureFactContext::decide_bool_value`); a true equality
   merges its operands' classes, which then share their truth, and a false
   one contradicts the merge; applications of one function to equal
-  arguments are congruent; an unfolding files `application == body`
-  (`OldConditionTerm::bool_unfold_equation`). A binder's truth reaches its
+  arguments are congruent; an unfolding files `application == body`. A binder's truth reaches its
   class whichever was filed first (`bool_binder_truth`). Nothing outside
   the kernel's tests builds the new forms yet, so no verdict, output or
   work unit changed: every mdtest and example gives the same `click

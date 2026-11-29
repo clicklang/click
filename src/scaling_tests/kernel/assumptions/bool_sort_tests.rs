@@ -63,13 +63,9 @@ fn bool_equality_merges_cost_constant_work_per_link() {
                     bool_equal(binder(510_000 + link), binder(510_000 + link + 1)),
                     true,
                 );
-                let OldConditionTerm::BoolApplication(application) =
-                    applied("level", 511_000 + link)
-                else {
-                    unreachable!("an application")
-                };
-                context = context.assume_proposition(OldConditionTerm::bool_unfold_equation(
-                    application,
+                context = context.assume_proposition(unfolding_equation(
+                    "level",
+                    511_000 + link,
                     binder(510_000 + link),
                 ));
             }

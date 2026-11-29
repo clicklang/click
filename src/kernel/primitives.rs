@@ -1488,7 +1488,7 @@ pub enum OldConditionTerm {
     /// order of the conditions before them is unchanged.
     ///
     /// The application of a `-> Bool` pure function. Rule L-Unfold relates
-    /// it to the function's body ([`OldConditionTerm::bool_unfold_equation`]).
+    /// it to the function's body with a Boolean equality.
     BoolApplication(SharedPureApplication),
     /// `if condition { then } else { else }` over `Bool`. Rule L-If reads
     /// it as the case split ([`OldConditionTerm::open_bool_if`]), opened only

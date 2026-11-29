@@ -17,7 +17,7 @@
 //!   holds exactly when `a` and `b` have the same truth. A true one merges
 //!   the two values' classes in the e-graph, which then share their truth;
 //!   a false one contradicts the merge.
-//! - **L-Unfold** ([`OldConditionTerm::bool_unfold_equation`]): unfolding a
+//! - **L-Unfold**: unfolding a
 //!   `-> Bool` function's application files `application == body`.
 //!
 //! Soundness: these are the two-valued meaning of `if` and of logical
@@ -113,21 +113,6 @@ impl OldConditionTerm {
             Box::new(arm(true, then_condition)),
             Box::new(arm(false, else_condition)),
         ))
-    }
-
-    /// Rule L-Unfold: the defining equation `application == body` of a
-    /// `-> Bool` pure function's application, as the fact unfolding files.
-    // Built by the kernel's tests until a front end reads `bool` cells
-    // (Stage 5, PR5) or a proof step asks for them.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn bool_unfold_equation(
-        application: SharedPureApplication,
-        body: Self,
-    ) -> Proposition {
-        Proposition::condition_is(
-            Self::BoolEqual(Box::new(Self::BoolApplication(application)), Box::new(body)),
-            true,
-        )
     }
 
     /// Fold a written Boolean tree bottom-up in operand order. A reader can

@@ -173,13 +173,16 @@ Step 4a, consulted premises: the written fact key no longer implements
 key. When certificate planning records an exact condition fact, it takes the
 admitted handle from the condition map. A regression queries one Boolean call
 through an equal call with a different written pointer and checks the recorded
-producer and both output caches.
+producer and both output caches. This merged in
+[PR 4714](https://github.com/clicklang/click/pull/4714).
 
 Step 4a, stored written calls: when a typed call's complete argument list
 retains the original application slots, storing it leaves its old output
 empty. An explicit read borrows that producer through the slots and reuses
 its exact application payload. A zero-argument call has no slot from which
-to recover a written producer and keeps its supplied output.
+to recover a written producer and keeps its supplied output. The old
+`bool_unfold_equation` constructor is deleted. The rule and scaling tests
+build the unfolding equation with a typed call and Boolean equality.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
