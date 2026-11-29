@@ -144,8 +144,14 @@ Step 4a, Boolean call identity: fact hashing, condition storage keys and
 Boolean syntax equality now read the application identity directly. Nested
 Boolean calls share that identity across repeated argument slots. A written
 Boolean word keeps its original width, and explicit export still reads the
-producer's own argument descriptors. The old call variant remains necessary
-for that export and for callers of the total old-condition accessor.
+producer's own argument descriptors. This merged in [PR 4708](https://github.com/clicklang/click/pull/4708).
+
+Step 4a, proof search: connected atomic premise selection carries the admitted
+condition through deduplication, exact-goal exclusion, disjunction trial
+caching and restriction to the selected facts. A regression checks the owning
+handle in the restricted context for both a native and a shared Boolean call.
+Explicit output, decision procedures and other readers of the total
+old-condition accessor still require the old variant.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
