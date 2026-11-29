@@ -7616,6 +7616,102 @@ fn closed_machine_orders_round_trip_after_checked_rewrite() {
     }
 }
 
+/// A checked rewrite folds a comparison that its operands' type range decides
+/// exactly as lowering folds the Surface text it raises to. The `split_at`
+/// precondition `mid <= bytes.len()` rewritten by `mid == 0u64` leaves
+/// `0u64 <= bytes.len()`, which lowers to `true`
+/// (`design/charon-trial/split-slices/empty.click`); the rewrite states
+/// `true`. A comparison lowering keeps, `0u32 <= y`, stays a comparison.
+#[test]
+fn range_decided_machine_orders_fold_after_checked_rewrite() {
+    use crate::kernel::proof::PureFactStore;
+    let x = Variable(999711);
+    let y = Variable(999712);
+    const U64_MAX: &str = "18446744073709551615";
+    const U32_MAX: &str = "4294967295";
+    for (unsigned64, source, goal, folded) in [
+        (true, "0", "x <= y", Some(true)),
+        (true, "0", "y >= x", Some(true)),
+        (true, "0", "x > y", Some(false)),
+        (true, "0", "y < x", Some(false)),
+        (true, U64_MAX, "y <= x", Some(true)),
+        (true, U64_MAX, "x < y", Some(false)),
+        (false, U32_MAX, "y <= x", Some(true)),
+        (false, U32_MAX, "y > x", Some(false)),
+        (false, "0", "x <= y", None),
+        (true, "0", "x == y", None),
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (spelling, suffix, value): (_, _, fn(_) -> _) = if unsigned64 {
+            ("uint64", "u64", ProgramValue::UInt64)
+        } else {
+            ("uint32", "u32", ProgramValue::UInt32)
+        };
+        let (x_value, y_value) = (
+            value(OldMachineTerm::Variable(x)),
+            value(OldMachineTerm::Variable(y)),
+        );
+        let state = ExecutionState::new()
+            .with_local("x", x_value.clone())
+            .with_local("y", y_value.clone());
+        let values =
+            ProgramValueBindings::from([("x".to_string(), x_value), ("y".to_string(), y_value)]);
+        let empty = BTreeMap::new();
+        let lower = |surface: &SyntaxProposition| {
+            crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
+                surface, &PureFactContext::new(), ContractEnvironment::new(&values, &empty),
+                FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+                SpecDefinitions::new(&PredicateEnvironment::new(&[]), &ClickFunctionEnvironment::new(&[])),
+                FixedStateLoweringOptions::default(),
+            ).unwrap().0
+        };
+        let parameters = format!("x: {spelling}, y: {spelling}");
+        let file = parser::parse(&format!(
+            "theorem probe({parameters}) {{ requires x == {source}{suffix}; ensures {goal}; }}"
+        ))
+        .unwrap();
+        let theorem = &file.theorem_definitions()[0];
+        let Requirement::Proposition(equality) = &theorem.requires()[0] else {
+            panic!("requirement")
+        };
+        let Ensure::Proposition(goal_syntax) = theorem.ensures()[0].ensure() else {
+            panic!("ensure")
+        };
+        let equality = lower(equality);
+        let produced = PureFactStore::from_ordered(std::slice::from_ref(&equality))
+            .check_equality_rewrite(&lower(goal_syntax), &equality)
+            .unwrap()
+            .proposition()
+            .clone();
+        let case = format!("{spelling} {goal} with x == {source}");
+        match folded {
+            Some(value) => assert_eq!(
+                produced,
+                Proposition::condition_is(OldConditionTerm::Constant(value), true),
+                "{case}"
+            ),
+            None => assert!(
+                matches!(
+                    produced.old_condition(),
+                    Some((OldConditionTerm::Compare { .. }, true))
+                ),
+                "{case}: {produced:?}"
+            ),
+        }
+        let raised =
+            synthesize_surface_proposition(&produced, ParameterBinding::default(), &state).unwrap();
+        let text = crate::surface::printing::source_click_proposition(&raised);
+        let file = parser::parse(&format!(
+            "theorem probe({parameters}) {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0] else {
+            panic!("requirement")
+        };
+        assert_eq!(lower(written), produced, "{case}: {text}");
+    }
+}
+
 #[test]
 fn closed_machine_order_keeps_a_defined_right_disjunct() {
     let file = parser::parse(

@@ -46,6 +46,39 @@ pub(super) fn rebuild_machine_comparison(
     operator.build_raw(left, right)
 }
 
+/// Rebuild a rewritten top-level goal comparison as specification lowering
+/// builds its Surface form: the word-encoded comparison above, folded to its
+/// truth value exactly when lowering decides it
+/// ([`logical_comparison_decision`](crate::kernel::machine_integer::comparison::logical_comparison_decision)).
+/// Substituting `mid == 0` into `mid <= len` leaves `0u64 <= len`, which
+/// lowers to `true`. Literal and identical operands stay retained, as
+/// lowering retains them. Nested guards keep [`rebuild_machine_comparison`].
+fn rebuild_goal_machine_comparison(
+    operator: BitvectorComparisonOp,
+    left: OldMachineTerm,
+    right: OldMachineTerm,
+) -> OldConditionTerm {
+    let rebuilt = rebuild_machine_comparison(operator, left, right);
+    if let OldConditionTerm::Compare {
+        format,
+        relation,
+        left,
+        right,
+    } = &rebuilt
+        && let Some(value) = crate::kernel::machine_integer::comparison::logical_comparison_decision(
+            *format,
+            *relation,
+            [
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            ],
+        )
+    {
+        return OldConditionTerm::Constant(value);
+    }
+    rebuilt
+}
+
 pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
 pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_node;
 
@@ -2647,7 +2680,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             let rewritten_condition = if let Some((operator, goal_left, goal_right)) =
                 condition.old_form().as_bitvector_comparison()
             {
-                rebuild_machine_comparison(
+                rebuild_goal_machine_comparison(
                     operator,
                     rewrite_term(goal_left, left, right),
                     rewrite_term(goal_right, left, right),

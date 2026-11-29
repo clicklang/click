@@ -667,6 +667,15 @@ Checked rewriting reconstructs native 32-bit comparisons with word-form literal
 operands, matching logical lowering even when selecting a conditional's unsigned
 literal arm. This touches only operand roots, preserves nested arithmetic and the
 comparison node, and leaves truth evaluation to checking.
+A rewritten top-level goal comparison is then folded to `true` or `false`
+exactly when specification lowering would decide the same comparison: the
+rewrite asks `machine_integer::comparison::logical_comparison_decision`, which
+is `stored_logical_comparison` itself. So `mid <= len` rewritten by
+`mid == 0u64` states `true`, as lowering its Surface form `0u64 <= len` does,
+while two literals, identical operands and `0u32 <= y` keep their comparison
+because lowering keeps them. Nested guards are not folded. Regression:
+`range_decided_machine_orders_fold_after_checked_rewrite` in
+`surface::proof::surface_synthesis`.
 
 Generated comparison operands that are negative `int64` literals keep an explicit
 `as int64` cast, including under `old` and `at`. Their printed unary minus would
