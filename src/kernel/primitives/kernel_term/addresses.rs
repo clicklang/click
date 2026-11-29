@@ -844,6 +844,31 @@ mod tests {
                 let stored = StoredConditionTerm::address_equal(&local, &other);
                 let root = stored.root().unwrap();
                 assert!(!root.has_cached_native_argument());
+                let claim = crate::kernel::Proposition::condition_is(stored.clone(), false);
+                let forms = crate::kernel::proof::fact_reasoning::condition_polarity_forms(&claim);
+                let [
+                    _,
+                    _,
+                    crate::kernel::Proposition::ConditionIs(mirrored, false),
+                    _,
+                ] = forms.as_slice()
+                else {
+                    panic!("expected both orientations and polarities")
+                };
+                let Some(crate::kernel::PointerEquality::Address([left, right])) =
+                    mirrored.pointer_equality()
+                else {
+                    panic!("expected a mirrored address equality")
+                };
+                assert_eq!(left, other.shared());
+                let AddressBase::AutomaticLocal { binding, .. } = &right.written().unwrap().base
+                else {
+                    panic!("expected the original local on the right")
+                };
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+                assert!(!mirrored.root().unwrap().has_cached_native_argument());
+                assert!(!root.has_cached_native_argument());
                 let displaced = local.with_offset(AddressOffset::raw_add(
                     AddressOffset::constant(1),
                     AddressOffset::constant(-1),

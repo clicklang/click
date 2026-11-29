@@ -1036,13 +1036,15 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     };
     [source.clone(), mirrored]
         .into_iter()
-        .flat_map(|condition| {
-            [
-                Proposition::condition_is(condition.clone(), value),
-                Proposition::Not(Box::new(Proposition::condition_is(condition, !value))),
-            ]
-        })
+        .flat_map(|condition| explicit_polarity_forms(condition, value))
         .collect()
+}
+
+fn explicit_polarity_forms(condition: StoredConditionTerm, value: bool) -> [Proposition; 2] {
+    [
+        Proposition::condition_is(condition.clone(), value),
+        Proposition::Not(Box::new(Proposition::condition_is(condition, !value))),
+    ]
 }
 
 fn condition_claim(mut proposition: &Proposition) -> Option<(&StoredConditionTerm, bool)> {
@@ -1099,6 +1101,16 @@ fn polarity_forms_by(
     proposition: &Proposition,
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
+    if let Some((source, value)) = condition_claim(proposition)
+        && let Some(pair) = source.pointer_equality()
+    {
+        let mirrored = pair.mirrored();
+        let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
+        if &mirrored != source {
+            forms.extend(explicit_polarity_forms(mirrored, value));
+        }
+        return forms;
+    }
     let Some((condition, value)) =
         crate::kernel::spec::proposition_as_single_condition(proposition)
     else {
