@@ -247,8 +247,13 @@ call or connective. Structural cache admission excludes such retained casts
 because equal keys can have distinct producer descriptors. Load inspection
 walks a shared guard's connective leaves and keeps the existing conservative
 answer for opaque calls. Equality rewriting can reuse a logical guard during
-canonicalization. Exact substitution through a conditional still exports the
-guard when applying its leaf rewrite.
+canonicalization. This merged in [PR 4725](https://github.com/clicklang/click/pull/4725).
+
+Step 4a, exact substitution through a machine conditional: a retained call
+guard can match the cited whole byte cast before its arguments are examined.
+Otherwise rewrite the selected producer's written arguments in the exact
+substitution scope, keeping the guard on refusal or when the call is unchanged.
+Compound guards and other predicate families still use written substitution.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

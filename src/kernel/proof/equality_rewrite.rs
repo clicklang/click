@@ -1085,6 +1085,14 @@ fn rewrite_read_address(term: &OldMachineTerm, address: Address) -> OldMachineTe
     crate::kernel::eval::scalar_read_for_exact_cell_at(&read.point, &address, read.kind, read.bytes)
 }
 
+fn matches_rewrite_source(term: &OldMachineTerm, from: &OldMachineTerm) -> bool {
+    term == from
+        || same_address_observation(MachineOperandView::Old(term), MachineOperandView::Old(from))
+        // Load variables and load terms of one atom are the
+        // same occurrence.
+        || crate::kernel::terms_have_same_canonical_form(term, from)
+}
+
 fn rewrite_term(
     term: &OldMachineTerm,
     from: &OldMachineTerm,
@@ -1120,12 +1128,7 @@ fn rewrite_term(
             OffsetView::Constant(_) | OffsetView::Variable(_) => offset.clone(),
         }
     }
-    if term == from
-        || same_address_observation(MachineOperandView::Old(term), MachineOperandView::Old(from))
-        // Load variables and load terms of one atom are the
-        // same occurrence.
-        || crate::kernel::terms_have_same_canonical_form(term, from)
-    {
+    if matches_rewrite_source(term, from) {
         return to.clone();
     }
     // Widening a literal folds away the cast node. Recover only a

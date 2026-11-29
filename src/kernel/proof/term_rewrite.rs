@@ -716,6 +716,19 @@ fn collect_shared_condition_carriers(
     }
 }
 
+fn collect_call_argument_carriers(
+    application: &SharedPureApplication,
+    variables: &mut CarrierVariables,
+) {
+    let mut seen = BTreeSet::new();
+    for argument in application.arguments() {
+        collect_argument_carriers(argument, variables, &mut seen);
+        if variables.exhausted() {
+            return;
+        }
+    }
+}
+
 fn collect_boolean_call_carriers(
     arguments: &[KernelTerm],
     retain_machine_arguments: bool,
@@ -1417,13 +1430,7 @@ fn collect_condition_node_carriers(condition: &OldConditionTerm, variables: &mut
             collect_pointer_carriers(right, variables);
         }
         OldConditionTerm::BoolApplication(application) => {
-            let mut seen = BTreeSet::new();
-            for argument in application.arguments() {
-                collect_argument_carriers(argument, variables, &mut seen);
-                if variables.exhausted() {
-                    return;
-                }
-            }
+            collect_call_argument_carriers(application, variables);
         }
         OldConditionTerm::BoolIf {
             condition,
@@ -6562,6 +6569,26 @@ impl<'a> TermRewrite<'a> {
             )
         };
         [canonical(left), canonical(right)]
+    }
+
+    /// Exact machine substitution inside a call used as a conditional guard.
+    /// The enclosing byte cast has already been checked as a whole occurrence.
+    pub(super) fn rewrite_call_guard(
+        root: &KernelTerm,
+        call: &SharedPureApplication,
+        from: &'a OldMachineTerm,
+        to: &'a OldMachineTerm,
+    ) -> KernelTerm {
+        let mut rewrite = Self::for_bits(from, to);
+        let mut variables = rewrite.new_carrier_variables();
+        collect_call_argument_carriers(call, &mut variables);
+        rewrite.reserve_source_variables(variables);
+        let rewritten = call.map_arguments(|argument| rewrite.argument(argument));
+        if rewrite.refusal().is_some() || rewritten == *call {
+            root.clone()
+        } else {
+            KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten)
+        }
     }
 
     fn begin_stored_condition_visit(&mut self, condition: &StoredConditionTerm) -> bool {

@@ -635,6 +635,40 @@ pub(in crate::kernel) fn canonical_index(
     }
 }
 
+fn rewrite_guard(
+    root: &KernelTerm,
+    from: &OldMachineTerm,
+    to: &OldMachineTerm,
+    rewrite_leaf: &impl Fn(&OldMachineTerm) -> OldMachineTerm,
+) -> Option<KernelTerm> {
+    if matches!(root.node(), KernelTermNode::Call { .. })
+        && root.cached_condition_output().is_none()
+    {
+        let guard = OldMachineTerm::BoolCast {
+            to: T::UInt8,
+            value: StoredConditionTerm::from_root(root.clone())?,
+        };
+        if super::matches_rewrite_source(&guard, from) {
+            return Some(if to == &guard {
+                root.clone()
+            } else {
+                KernelTermImport::default().truth_of_bool_word(to)
+            });
+        }
+        let call = KernelTermExport::written_boolean_call(root).ok()?;
+        return Some(super::super::term_rewrite::TermRewrite::rewrite_call_guard(
+            root, &call, from, to,
+        ));
+    }
+    let guard = OldMachineTerm::bool_cast_raw(T::UInt8, KernelTermExport::condition(root).ok()?);
+    let rewritten = rewrite_leaf(&guard);
+    Some(if rewritten == guard {
+        root.clone()
+    } else {
+        KernelTermImport::default().truth_of_bool_word(&rewritten)
+    })
+}
+
 /// The only native callback receives an atomic leaf, including a retained
 /// Integer-conversion payload. Shared arithmetic is matched and rebuilt here.
 /// Opaque native replacements remain exact leaves beneath shared parents.
@@ -778,16 +812,7 @@ pub(super) fn rewrite(
                 }
             }
             KernelTermNode::MachineIf { arguments } => {
-                let guard = OldMachineTerm::bool_cast_raw(
-                    T::UInt8,
-                    KernelTermExport::condition(&arguments[0]).ok()?,
-                );
-                let rewritten = rewrite_leaf(&guard);
-                let guard = if rewritten == guard {
-                    arguments[0].clone()
-                } else {
-                    KernelTermImport::default().truth_of_bool_word(&rewritten)
-                };
+                let guard = rewrite_guard(&arguments[0], from, to, &rewrite_leaf)?;
                 KernelTerm::machine_if_shared(
                     ty,
                     [
@@ -1328,6 +1353,54 @@ mod tests {
             })
             .unwrap();
             assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn exact_rewrite_of_a_call_guard_matches_its_whole_word_before_arguments() {
+        let _session = VerificationSession::enter();
+        let x = OldMachineTerm::Variable(Variable(1006201));
+        let y = OldMachineTerm::Variable(Variable(1006202));
+        let word = |v: &OldMachineTerm| imported(T::Int32, v);
+        let call =
+            KernelTerm::checked_call(KernelType::Bool, "guard_argument".into(), vec![word(&x)]);
+        let input = KernelTerm::machine_if_shared(
+            T::Int32,
+            [
+                call.clone(),
+                word(&OldMachineTerm::constant(4)),
+                word(&OldMachineTerm::constant(9)),
+            ],
+        );
+        let cast =
+            OldMachineTerm::bool_cast_raw(T::UInt8, KernelTermExport::condition(&call).unwrap());
+        for (from, to) in [
+            (&x, &y),
+            (&cast, &OldMachineTerm::constant(0)),
+            (&y, &x),
+            (&cast, &cast),
+        ] {
+            let result = rewrite(&input, from, to, |leaf| {
+                assert!(
+                    leaf.bool_cast_operand().is_none(),
+                    "guard reached the written-leaf callback"
+                );
+                super::super::rewrite_term(leaf, from, to)
+            })
+            .unwrap();
+            let KernelTermNode::MachineIf { arguments } = result.node() else {
+                panic!("raw conditional")
+            };
+            let expected_word = super::super::rewrite_term(&cast, from, to);
+            let expected = KernelTermImport::default().truth_of_bool_word(&expected_word);
+            assert!(
+                BooleanOperandView::Shared(&arguments[0])
+                    .syntax_equal(BooleanOperandView::Shared(&expected))
+            );
+            if expected_word == cast {
+                assert_eq!(arguments[0], call);
+            }
+            assert!(call.cached_condition_output().is_none());
         }
     }
 
