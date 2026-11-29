@@ -27,6 +27,15 @@ pub(super) fn applied(name: &str, id: u64) -> OldConditionTerm {
     )
 }
 
+fn unfolding_equation(name: &str, id: u64, body: OldConditionTerm) -> Proposition {
+    use crate::kernel::{KernelTerm, KernelType};
+    let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+    let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![argument]);
+    let equality =
+        KernelTerm::boolean_equal_raw([call, StoredConditionTerm::from(body).kernel_operand()]);
+    Proposition::condition_is(StoredConditionTerm::from_root(equality).unwrap(), true)
+}
+
 pub(super) fn bool_if(
     condition: OldConditionTerm,
     then_condition: OldConditionTerm,
@@ -228,12 +237,9 @@ fn applications_to_equal_arguments_are_congruent() {
 #[test]
 fn an_unfolded_application_has_its_body_s_truth() {
     let _session = VerificationSession::enter();
-    let OldConditionTerm::BoolApplication(application) = applied("positive", 60) else {
-        unreachable!("an application")
-    };
-    let equation = OldConditionTerm::bool_unfold_equation(application.clone(), positive(60));
+    let equation = unfolding_equation("positive", 60, positive(60));
     let context = PureFactContext::new().assume_proposition(equation);
-    let applied_value = OldConditionTerm::BoolApplication(application);
+    let applied_value = applied("positive", 60);
     assert_eq!(context.decide(&applied_value), None);
     assert_eq!(
         context

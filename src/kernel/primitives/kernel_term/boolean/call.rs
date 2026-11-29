@@ -111,6 +111,9 @@ impl KernelTerm {
         if self.ty() != &KernelType::Bool {
             return None;
         }
+        if let Some(application) = self.written_boolean_application() {
+            return Some(application.clone());
+        }
         let descriptors = arguments
             .iter()
             .map(|operand| {
@@ -332,12 +335,24 @@ mod tests {
             Some(MachineLeaf::BooleanApplication(_))
         ));
 
+        // Fresh producers keep this check independent of the explicit reads above.
+        let applications = applications.map(|application| {
+            SharedPureApplication::intern(
+                "stored_boolean_exact_arguments".into(),
+                application.arguments().to_vec(),
+            )
+        });
         let stored = applications.each_ref().map(|application| {
             StoredConditionTerm::from(OldConditionTerm::BoolApplication(application.clone()))
         });
         assert_eq!(stored[0], stored[1]);
         for (condition, application) in stored.iter().zip(&applications) {
             let root = condition.root().expect("stored Boolean call");
+            assert!(root.cached_condition_output().is_none());
+            let OldConditionTerm::BoolApplication(output) = condition.old_form() else {
+                panic!("expected written Boolean call")
+            };
+            assert_eq!(output.payload_id(), application.payload_id());
             let KernelTermNode::Call { arguments, .. } = root.node() else {
                 panic!("expected call")
             };

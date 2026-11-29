@@ -712,6 +712,11 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 root
             }
         };
+        // Exact call slots already own the written application. A reader can
+        // borrow its arguments even before anyone asks for an old condition.
+        if root.written_boolean_application().is_some() {
+            return Self(StoredCondition::Shared(root));
+        }
         // Old readers can borrow the already-produced condition regardless
         // of whether another verification has requested it before.
         root.retain_old_condition_output(value);
