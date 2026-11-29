@@ -130,6 +130,55 @@ impl OldConditionTerm {
         )
     }
 
+    /// Fold a written Boolean tree bottom-up in operand order. A reader can
+    /// decline a leaf without translating the rest of the tree.
+    pub(in crate::kernel) fn fold_bool_connectives<T>(
+        &self,
+        mut leaf: impl FnMut(&Self) -> Option<T>,
+        mut conditional: impl FnMut([T; 3]) -> T,
+        mut equal: impl FnMut([T; 2]) -> T,
+    ) -> Option<T> {
+        enum Task<'a> {
+            Enter(&'a OldConditionTerm),
+            If,
+            Equal,
+        }
+        let mut pending = vec![Task::Enter(self)];
+        let mut values = Vec::new();
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Enter(OldConditionTerm::BoolIf {
+                    condition,
+                    then_condition,
+                    else_condition,
+                }) => {
+                    pending.push(Task::If);
+                    pending.extend(
+                        [else_condition, then_condition, condition].map(|v| Task::Enter(v)),
+                    );
+                }
+                Task::Enter(OldConditionTerm::BoolEqual(a, b)) => {
+                    pending.push(Task::Equal);
+                    pending.push(Task::Enter(b));
+                    pending.push(Task::Enter(a));
+                }
+                Task::Enter(term) => values.push(leaf(term)?),
+                Task::If => {
+                    let no = values.pop().unwrap();
+                    let yes = values.pop().unwrap();
+                    let guard = values.pop().unwrap();
+                    values.push(conditional([guard, yes, no]));
+                }
+                Task::Equal => {
+                    let b = values.pop().unwrap();
+                    let a = values.pop().unwrap();
+                    values.push(equal([a, b]));
+                }
+            }
+        }
+        values.pop()
+    }
+
     /// The child conditions of a `Bool` value form, in order: a
     /// conditional's condition and branches, an equality's operands. Empty
     /// for an application, a read and every other condition.

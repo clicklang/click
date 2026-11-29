@@ -863,6 +863,20 @@ mod tests {
             let roots = stored.each_ref().map(|term| term.root().unwrap());
             assert_ne!(roots[0], roots[1]);
             assert_eq!(stored[0], stored[1]);
+            let nested = stored.each_ref().map(|term| {
+                StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                    Box::new(OldConditionTerm::Constant(false)),
+                    Box::new(term.old_form().clone()),
+                ))
+            });
+            assert_eq!(nested[0], nested[1]);
+            for (condition, exact_address_equality) in nested.iter().zip(roots) {
+                let root = condition.root().expect("shared connective");
+                let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                    panic!("expected a written Boolean equality");
+                };
+                assert_eq!(&arguments[1], exact_address_equality);
+            }
             let locals = stored.each_ref().map(|term| {
                 let [local, _] = term.operand_view().pointer_addresses().unwrap();
                 local

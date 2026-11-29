@@ -476,12 +476,6 @@ impl FloatCondition {
 
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
-        let is_atom = |operand: &OldConditionTerm| {
-            matches!(
-                operand,
-                OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_)
-            )
-        };
         let root = match &value {
             OldConditionTerm::Constant(value) => {
                 return Self::constant(*value);
@@ -492,19 +486,24 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     *variable,
                 )));
             }
-            OldConditionTerm::BoolEqual(left, right) if is_atom(left) && is_atom(right) => {
-                return Self(StoredCondition::Shared(
-                    KernelTermImport::default().condition(&value),
-                ));
-            }
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } if is_atom(condition) && is_atom(then_condition) && is_atom(else_condition) => {
-                return Self(StoredCondition::Shared(
-                    KernelTermImport::default().condition(&value),
-                ));
+            OldConditionTerm::BoolEqual(..) | OldConditionTerm::BoolIf { .. } => {
+                let mut import = KernelTermImport::for_exact_field_inputs();
+                let root = value.fold_bool_connectives(
+                    |leaf| match leaf {
+                        OldConditionTerm::Constant(_)
+                        | OldConditionTerm::Variable(_)
+                        | OldConditionTerm::AddressEqual(..)
+                        | OldConditionTerm::AddressOffsetEqual(..)
+                        | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
+                        _ => None,
+                    },
+                    KernelTerm::boolean_if_raw,
+                    KernelTerm::boolean_equal_raw,
+                );
+                return match root {
+                    Some(root) => Self(StoredCondition::Shared(root)),
+                    None => Self::from_native_input(value),
+                };
             }
             OldConditionTerm::BoolApplication(application) => {
                 KernelTermImport::for_exact_field_inputs().boolean_call(application)
@@ -1554,8 +1553,10 @@ mod protocol_value_tests {
             .map(|root| StoredConditionTerm::from_root(root.clone()).unwrap());
         assert_ne!(left, right);
         assert_eq!(left.cmp(&right), values[0].cmp(&values[1]));
-        let native = StoredConditionTerm::from(values[0].clone());
-        assert!(native.root().is_none());
+        let stored = StoredConditionTerm::from(values[0].clone());
+        assert_eq!(stored.root(), Some(&roots[0]));
+        assert_eq!(stored.cmp(&right), values[0].cmp(&values[1]));
+        let native = StoredConditionTerm::from_native_input(values[0].clone());
         assert_eq!(left, native);
         assert_eq!(hash(&left), hash(&native));
         assert!(roots.iter().all(|root| !root.has_cached_native_argument()));
