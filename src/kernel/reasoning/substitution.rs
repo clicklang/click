@@ -3445,6 +3445,26 @@ fn push_offset_indices<'a>(
     });
 }
 
+fn collect_call_argument_bound_variables(
+    argument: &PureFunctionArgument,
+    variables: &mut BTreeSet<Variable>,
+) {
+    match argument {
+        PureFunctionArgument::SharedMachine(value) => {
+            collect_machine_bound_variables(value.operand_view(), variables);
+        }
+        PureFunctionArgument::Value(value) => {
+            collect_program_value_bound_variables(value, variables)
+        }
+        PureFunctionArgument::Algebraic(term) => collect_algebraic_bound_variables(term, variables),
+        PureFunctionArgument::Integer(_) => {}
+        PureFunctionArgument::ArrayRef { point, pointer, .. } => {
+            collect_memory_bound_variables(point.memory(), variables);
+            collect_program_value_bound_variables(pointer, variables);
+        }
+    }
+}
+
 fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Variable>) {
     let mut pending = vec![root];
     let mut seen = std::collections::HashSet::new();
@@ -3488,6 +3508,22 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     pending.extend(pointer.len());
                     for address in pointer.addresses() {
                         push_offset_indices(address.offset(), &mut pending);
+                    }
+                }
+            }
+            KernelTermNode::Call { arguments, .. }
+                if root.ty() == &crate::kernel::KernelType::Bool =>
+            {
+                for argument in arguments {
+                    if let Some(written) = argument.written_argument() {
+                        collect_call_argument_bound_variables(written, variables);
+                    } else if argument.ty() == &crate::kernel::KernelType::Bool {
+                        pending.push(argument);
+                    } else {
+                        let descriptor = crate::kernel::KernelTermExport::default()
+                            .argument(argument)
+                            .expect("Boolean call argument");
+                        collect_call_argument_bound_variables(&descriptor, variables);
                     }
                 }
             }
@@ -3756,22 +3792,7 @@ fn collect_condition_bound_variables(
         }
         OldConditionTerm::BoolApplication(application) => {
             for argument in application.arguments() {
-                match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
-                        collect_machine_bound_variables(value.operand_view(), variables);
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        collect_program_value_bound_variables(value, variables)
-                    }
-                    PureFunctionArgument::Algebraic(term) => {
-                        collect_algebraic_bound_variables(term, variables)
-                    }
-                    PureFunctionArgument::Integer(_) => {}
-                    PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        collect_memory_bound_variables(point.memory(), variables);
-                        collect_program_value_bound_variables(pointer, variables);
-                    }
-                }
+                collect_call_argument_bound_variables(argument, variables);
             }
         }
         OldConditionTerm::BoolIf {

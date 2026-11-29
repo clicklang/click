@@ -5960,6 +5960,16 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
     if let Some(mirrored) = condition.mirrored_shared_equality() {
         return Some(Proposition::condition_is(mirrored, *value));
     }
+    if let Some(root) = condition.root()
+        && !matches!(
+            root.node(),
+            KernelTermNode::IntegerCompare { .. }
+                | KernelTermNode::AlgebraicEqual { .. }
+                | KernelTermNode::BoolCompare { .. }
+        )
+    {
+        return None;
+    }
     let mirrored = match condition.old_form() {
         OldConditionTerm::IntegerEqual(left, right) => {
             OldConditionTerm::IntegerEqual(right.clone(), left.clone())

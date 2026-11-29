@@ -383,40 +383,52 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
         matches!(term.node, AlgebraicTermNode::PureFunctionApplication { .. })
     };
     Some(match fact {
-        condition_source_0 @ Proposition::ConditionIs(_, truth)
-            if let Some((
-                OldConditionTerm::Compare {
+        Proposition::ConditionIs(condition, truth) => {
+            let view = condition.producer_view();
+            if view.comparison().is_some() {
+                let OldConditionTerm::Compare {
                     format,
                     relation,
                     left,
                     right,
-                },
-                _,
-            )) = condition_source_0.old_condition()
-                && (machine_call(left) || machine_call(right)) =>
-        {
-            CallPayloadKey::Machine(
-                *format,
-                *relation as u8,
-                *truth,
-                [
-                    crate::kernel::equality_graph::MachineAtom::from_operand(
-                        *format,
-                        MachineOperandView::Old(left),
-                    ),
-                    crate::kernel::equality_graph::MachineAtom::from_operand(
-                        *format,
-                        MachineOperandView::Old(right),
-                    ),
-                ],
-            )
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, truth)
-            if let Some((OldConditionTerm::AlgebraicEqual(left, right), _)) =
-                condition_source_0.old_condition()
-                && (algebraic_call(left) || algebraic_call(right)) =>
-        {
-            CallPayloadKey::AlgebraicCondition(*truth, [algebraic(left)?, algebraic(right)?])
+                } = condition.old_form()
+                else {
+                    unreachable!("written comparison");
+                };
+                if !machine_call(left) && !machine_call(right) {
+                    return None;
+                }
+                CallPayloadKey::Machine(
+                    *format,
+                    *relation as u8,
+                    *truth,
+                    [left, right].map(|operand| {
+                        crate::kernel::equality_graph::MachineAtom::from_operand(
+                            *format,
+                            MachineOperandView::Old(operand),
+                        )
+                    }),
+                )
+            } else {
+                let [left, right] = if let Some(pair) = view.written_algebraic_equality() {
+                    pair
+                } else {
+                    if !matches!(
+                        condition.root()?.node(),
+                        KernelTermNode::AlgebraicEqual { .. }
+                    ) {
+                        return None;
+                    }
+                    let OldConditionTerm::AlgebraicEqual(left, right) = condition.old_form() else {
+                        unreachable!("written algebraic equality");
+                    };
+                    [left.as_ref(), right.as_ref()]
+                };
+                if !algebraic_call(left) && !algebraic_call(right) {
+                    return None;
+                }
+                CallPayloadKey::AlgebraicCondition(*truth, [algebraic(left)?, algebraic(right)?])
+            }
         }
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right))
             if algebraic_call(left.old_form()) || algebraic_call(right.old_form()) =>
@@ -2598,96 +2610,64 @@ fn index_bitvector_equality_fact(
     mut index: PersistentMap<BitvectorEqualityAtomKey, PersistentSequence<Arc<Proposition>>>,
     fact: &Arc<Proposition>,
 ) -> PersistentMap<BitvectorEqualityAtomKey, PersistentSequence<Arc<Proposition>>> {
-    let (left, right) = match fact.as_ref() {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                }
-                | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            (left.as_ref(), right.as_ref())
-        }
-        // A native 8- or 16-bit equality is the same fact as the `int32`
-        // equality of its operands' widenings (rule K8), whose atoms are its
-        // operands' atoms; it is filed under them as that equality is.
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition()
-                && (format.format().bits() < 32) =>
-        {
-            (left.as_ref(), right.as_ref())
-        }
-        // A pointer-offset equality between two scaled offsets (how a
-        // pointer-valued field's preservation is recorded) is indexed by the
-        // same atoms so the load-variable chain bridge can select it.
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            match (left.view(), right.view()) {
-                (
-                    OffsetView::Int32Scaled { index: left, .. },
-                    OffsetView::Int32Scaled { index: right, .. },
-                ) => {
-                    let mut atoms = BTreeSet::new();
-                    selected_atoms::collect(&left, &mut atoms);
-                    selected_atoms::collect(&right, &mut atoms);
-                    for atom in atoms {
-                        let mut bucket = index.get(&atom).cloned().unwrap_or_default();
-                        bucket.push(fact.clone());
-                        index = index.with_inserted(atom, bucket);
-                    }
-                    return index;
-                }
-                _ => return index,
-            }
-        }
-        // An Integer equality over machine observations, such as a premise
-        // `to_integer(count(r)) == 0`, is filed under the machine operands
-        // it observes, so a goal over those operands selects it as `solve`
-        // selects their native equalities.
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                condition @ (OldConditionTerm::AddressEqual(_, _)
-                | OldConditionTerm::PointerEqual(_, _)
-                | OldConditionTerm::IntegerEqual(_, _)),
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            let mut atoms = BTreeSet::new();
-            collect_condition_bitvector_atoms(condition, &mut atoms);
-            for atom in atoms {
-                let mut bucket = index.get(&atom).cloned().unwrap_or_default();
-                // Each fact is published once and the atom set is unique.
-                // Do not scan a bucket to rediscover that identity.
-                bucket.push(fact.clone());
-                index = index.with_inserted(atom, bucket);
-            }
+    let Proposition::ConditionIs(stored, true) = fact.as_ref() else {
+        return index;
+    };
+    // Only these predicates contribute to the equality-atom index. Inspect
+    // the shared shape before asking for the selected operand spelling.
+    let condition = if let Some(written) = stored.available_written() {
+        written
+    } else {
+        let root = stored.root().expect("unwritten condition");
+        if !matches!(
+            root.node(),
+            KernelTermNode::BoolCompare {
+                relation: CompareRelation::Equal,
+                ..
+            } | KernelTermNode::IntegerCompare {
+                operator: IntegerComparisonOperator::Equal,
+                ..
+            } | KernelTermNode::PointerEqual(_)
+                | KernelTermNode::AddressEqual { .. }
+                | KernelTermNode::AddressOffsetEqual { .. }
+        ) {
             return index;
         }
-        _ => return index,
+        stored.old_form()
     };
     let mut atoms = BTreeSet::new();
-    for term in [left, right] {
-        collect_bitvector_atoms(term, &mut atoms);
+    match condition {
+        // Narrow equality has the atoms of its canonical int32 widening.
+        OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::Equal,
+            left,
+            right,
+        } if matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+        ) || format.format().bits() < 32 =>
+        {
+            collect_bitvector_atoms(left, &mut atoms);
+            collect_bitvector_atoms(right, &mut atoms);
+        }
+        OldConditionTerm::AddressOffsetEqual(left, right) => {
+            let (
+                OffsetView::Int32Scaled { index: left, .. },
+                OffsetView::Int32Scaled { index: right, .. },
+            ) = (left.view(), right.view())
+            else {
+                return index;
+            };
+            selected_atoms::collect(&left, &mut atoms);
+            selected_atoms::collect(&right, &mut atoms);
+        }
+        OldConditionTerm::AddressEqual(..)
+        | OldConditionTerm::PointerEqual(..)
+        | OldConditionTerm::IntegerEqual(..) => {
+            collect_condition_bitvector_atoms(condition, &mut atoms);
+        }
+        _ => return index,
     }
     for key in atoms {
         let mut bucket = index.get(&key).cloned().unwrap_or_default();
