@@ -16815,10 +16815,6 @@ pub struct ExecutionPureFact {
     /// A value equation derived by a logical read, not a condition selecting
     /// an evaluation path. It travels with the result's existing premises.
     pub(super) logical_read_equation: bool,
-    /// Set on the memory summary a checked interface join produced from its
-    /// arms' own checked effects. See
-    /// [`ExecutionPureFact::certified_join_summary`].
-    pub(super) join_summary: bool,
     pub(super) certified_store: Option<Box<CertifiedMemoryStore>>,
     pub(super) transport: Option<Box<CertifiedExecutionFactTransport>>,
     /// Exact producer metadata for a kernel-minted load variable.  This is

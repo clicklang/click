@@ -8626,6 +8626,8 @@ impl SymbolicMemory {
                 .any(|block| !block.is_local_block() && !block.is_havoc_block())
     }
 
+    #[cfg(test)]
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
@@ -8652,6 +8654,7 @@ impl SymbolicMemory {
                 .all(|change| blocks.contains_block(&change.key().0.base))
     }
 
+    #[cfg(test)]
     /// The automatic objects whose lifetimes this memory records as ended.
     pub(in crate::kernel) fn ended_local_blocks(&self) -> impl Iterator<Item = &AddressBase> {
         self.forgotten.ended_local_blocks.iter()

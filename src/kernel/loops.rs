@@ -7978,14 +7978,8 @@ pub(super) fn collect_loop_effect_check_obligations(
             (pointer, bytes)
         })
         .collect::<BTreeMap<_, _>>();
-    for (pointer, bytes) in facts
-        .fact_iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::MemoryMutatesOnly { writes, .. } => Some(writes.as_slice()),
-            _ => None,
-        })
-        .flatten()
-    {
+    // The stores between the two states, as the memory history records them.
+    for (pointer, bytes) in recorded.iter().flat_map(|writes| writes.accesses.iter()) {
         writes
             .entry(pointer.clone())
             .and_modify(|known| *known = (*known).max(*bytes))

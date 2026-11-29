@@ -6104,7 +6104,6 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
         | CheckedExecutionEvent::ReturnProposition(_)
         | CheckedExecutionEvent::Context(_)
         | CheckedExecutionEvent::CompletedContext(_)
-        | CheckedExecutionEvent::StatementEffects(_)
         | CheckedExecutionEvent::Call(_)
         | CheckedExecutionEvent::LoopEntry { .. } => None,
         CheckedExecutionEvent::AutomaticLifetimeEnd(end) => Some(end.before_state()),
@@ -6183,7 +6182,6 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                 | CheckedExecutionEvent::ReturnProposition(_)
                 | CheckedExecutionEvent::Context(_)
                 | CheckedExecutionEvent::CompletedContext(_)
-                | CheckedExecutionEvent::StatementEffects(_)
                 | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
                 | CheckedExecutionEvent::ViewRelease(_)
                 | CheckedExecutionEvent::ResourceObservation(_)

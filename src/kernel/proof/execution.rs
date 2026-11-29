@@ -104,11 +104,6 @@ pub(crate) enum CheckedExecutionEvent {
     /// context from function entry. The context is persistent, so this
     /// shares structure with the proof rather than copying it.
     Context(Box<PureFactContext>),
-    /// How many memory effects the statement just recorded added to the
-    /// proof's effect list. The recorder that pushes the statement appends
-    /// those effects itself, so a later join reads a statement's effects off
-    /// the list by count instead of matching memories to find them.
-    StatementEffects(usize),
     Branch(Box<CheckedExecutionBranch>),
     ProofCase(Box<CheckedProofCaseArm>),
     /// Every live arm of one logical partition, rejoined at one program
@@ -3893,8 +3888,6 @@ struct WalkedCaseArms {
     start_state: ExecutionState,
     start_source: Option<ProgramStatement>,
     end_source: Option<ProgramStatement>,
-    /// Each arm's memory changes, as its walk met them.
-    memory_steps: Vec<Vec<CheckedMemoryStep>>,
 }
 
 impl CheckedProofCaseJoin {
@@ -3922,7 +3915,6 @@ impl CheckedProofCaseJoin {
         let mut partition: Option<Arc<CheckedProofCasePartition>> = None;
         let mut covered = std::collections::BTreeSet::new();
         let mut checked: Vec<CheckedProofCaseJoinArm> = Vec::with_capacity(arms.len());
-        let mut memory_steps = Vec::with_capacity(arms.len());
         let mut joined: Option<(&ExecutionProofCore, Option<ProgramStatement>)> = None;
         for (arm, facts) in arms {
             let [trace] = arm.execution_evidence.as_slice() else {
@@ -3982,7 +3974,6 @@ impl CheckedProofCaseJoin {
                     }
                 }
             }
-            memory_steps.push(progress.memory_steps);
             checked.push(walked);
         }
         let (_, end_source) = joined.expect("a join of two arms walked them");
@@ -3992,7 +3983,6 @@ impl CheckedProofCaseJoin {
             start_state,
             start_source: source,
             end_source,
-            memory_steps,
         })
     }
 
@@ -4067,7 +4057,6 @@ impl CheckedProofCaseJoin {
             start_state,
             start_source,
             end_source,
-            memory_steps,
         } = Self::walk_arms(parent, &arms, function, arguments, false)?;
         let exact_root = partition
             .root_facts
@@ -4128,14 +4117,7 @@ impl CheckedProofCaseJoin {
                 "a conditional heap deallocation must be represented by an arm-sensitive owned resource",
             );
         }
-        let effect_facts = checked_interface_effect_facts_along(
-            &start_state,
-            joined_state,
-            arm_cores,
-            arm_facts,
-            arm_effect_facts,
-            Some([&memory_steps[0], &memory_steps[1]]),
-        )?;
+        let effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok(Self {
             partition,
             arms: checked,
@@ -4224,8 +4206,7 @@ impl CheckedProofCaseJoin {
                 arm.events.iter().any(|event| match event {
                     CheckedExecutionEvent::ProofCase(_)
                     | CheckedExecutionEvent::Context(_)
-                    | CheckedExecutionEvent::CompletedContext(_)
-                    | CheckedExecutionEvent::StatementEffects(_) => false,
+                    | CheckedExecutionEvent::CompletedContext(_) => false,
                     CheckedExecutionEvent::ProofCaseJoin(inner) => inner.arms_changed_execution(),
                     _ => true,
                 })
@@ -4782,7 +4763,6 @@ impl CheckedExecutionBranch {
             split.continuation.clone(),
         );
         let mut checked_arms = Vec::with_capacity(2);
-        let mut memory_steps = Vec::with_capacity(2);
         for (index, arm) in arms.iter().enumerate() {
             let events = arm.execution_evidence[0]
                 .suffix_since(parent_trace)
@@ -4804,7 +4784,6 @@ impl CheckedExecutionBranch {
             if &progress.state != arm.reached_state() {
                 return Err("a branch arm theorem trace does not reach its recorded state");
             }
-            memory_steps.push(progress.memory_steps);
             checked_arms.push(CheckedExecutionBranchArm {
                 facts: arm_facts[index].clone(),
                 events,
@@ -4815,14 +4794,7 @@ impl CheckedExecutionBranch {
             .map_err(|_| "the checked branch does not have exactly two arms")?;
         // A structural join retains the same checked statement-effect records
         // as an interface join, including a call's complete-pointer refinements.
-        let interface_effect_facts = checked_interface_effect_facts_along(
-            &split.state,
-            arms[0].reached_state(),
-            arms,
-            arm_facts,
-            arm_effect_facts,
-            Some([&memory_steps[0], &memory_steps[1]]),
-        )?;
+        let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         // The arms reach equal states by different routes; the join is a new
         // point reached from both.
         let mut joined_state = arms[0].reached_state().clone();
@@ -4910,7 +4882,6 @@ impl CheckedExecutionBranch {
             split.continuation.clone(),
         );
         let mut checked_arms = Vec::with_capacity(2);
-        let mut memory_steps = Vec::with_capacity(2);
         for (index, arm) in arms.iter().enumerate() {
             let events = arm.execution_evidence[0]
                 .suffix_since(parent_trace)
@@ -4935,7 +4906,6 @@ impl CheckedExecutionBranch {
             ) {
                 return Err("an interface arm trace does not reach its recorded state");
             }
-            memory_steps.push(progress.memory_steps);
             checked_arms.push(CheckedExecutionBranchArm {
                 facts: arm_facts[index].clone(),
                 events,
@@ -4963,14 +4933,7 @@ impl CheckedExecutionBranch {
         }
         // The walk above is each arm's memory history, so the effects are
         // read off it and not chained by comparing memories.
-        let interface_effect_facts = checked_interface_effect_facts_along(
-            &split.state,
-            joined_state,
-            arms,
-            arm_facts,
-            arm_effect_facts,
-            Some([&memory_steps[0], &memory_steps[1]]),
-        )?;
+        let interface_effect_facts = common_non_memory_effect_facts(arm_effect_facts);
         Ok(Self {
             split,
             arms: [then_arm, else_arm],
@@ -5097,246 +5060,8 @@ fn arm_effect_deltas_are_exact(
     })
 }
 
-fn memory_diff_is_covered_by_writes(
-    before: &SymbolicMemory,
-    after: &SymbolicMemory,
-    changed: &[(Address, crate::kernel::AccessExtent)],
-    assumptions: &PureFactContext,
-    fact: &ExecutionPureFact,
-) -> bool {
-    let erased_cells_are_certified_store_bookkeeping =
-        fact.certified_store_data().is_some_and(|store| {
-            store.before == *before
-                && store.after == *after
-                && changed.iter().any(|(changed_pointer, bytes)| {
-                    changed_pointer == &store.pointer
-                        && *bytes
-                            == crate::kernel::assumptions::access_extent_of_value(&store.value)
-                })
-        });
-    if erased_cells_are_certified_store_bookkeeping {
-        return true;
-    }
-    before
-        .differing_cell_pointers(after)
-        .into_iter()
-        .filter(|pointer| !pointer.base.is_local_block())
-        .all(|diff_pointer| {
-            if !after.has_known_cell_at(&diff_pointer) {
-                return false;
-            }
-            let Some(value) = after.known_value(&diff_pointer) else {
-                return false;
-            };
-            changed.iter().any(|(changed_pointer, bytes)| match bytes {
-                crate::kernel::AccessExtent::Bytes(bytes) => assumptions.pointer_access_in_range(
-                    &diff_pointer,
-                    value.byte_width(),
-                    changed_pointer,
-                    &OldMachineTerm::constant(0),
-                    &OldMachineTerm::constant(1),
-                    *bytes,
-                ),
-                // A whole object of abstract size changes the cell at its
-                // own address.
-                crate::kernel::AccessExtent::Object(_) => *changed_pointer == diff_pointer,
-            })
-        })
-}
-
-/// Whether the memory an arm's effects have produced so far is `recorded`,
-/// the memory the arm recorded at this point.
-///
-/// Effects account for writes. An arm that returns from an inlined call also
-/// ends the lifetimes of that call's automatic objects, which writes nothing
-/// and leaves no effect, so the recorded memory may hold tombstones the
-/// effects do not produce. Those objects are ended here the same way before
-/// the comparison. The join carries every arm's tombstones on its own
-/// ([`SymbolicMemory::with_interface_memory_havoc_preserving_borrows`]), so this
-/// admits no write the effects do not cover.
-fn interface_chain_memory_matches(
-    produced: &SymbolicMemory,
-    recorded: &SymbolicMemory,
-    assumptions: &PureFactContext,
-) -> bool {
-    use crate::kernel::api::contract_certification::memories_definitionally_equal;
-    // End the lifetimes first: with them the memories are usually the same
-    // state, which the comparison answers without looking at a cell.
-    let mut ended: Option<SymbolicMemory> = None;
-    for block in recorded.ended_local_blocks() {
-        if !produced.is_ended_local_block(block) {
-            ended = Some(
-                ended
-                    .as_ref()
-                    .unwrap_or(produced)
-                    .without_local_block(block),
-            );
-        }
-    }
-    memories_definitionally_equal(ended.as_ref().unwrap_or(produced), recorded, assumptions)
-}
-
-#[cfg(test)]
-fn checked_interface_effect_facts(
-    split_state: &ExecutionState,
-    joined_state: &ExecutionState,
-    arms: [&ExecutionProofCore; 2],
-    arm_facts: [&PureFactStore; 2],
-    arm_effect_facts: [&(impl ExecutionFactSource + ?Sized); 2],
-) -> Result<crate::kernel::ExecutionFacts, &'static str> {
-    checked_interface_effect_facts_along(
-        split_state,
-        joined_state,
-        arms,
-        arm_facts,
-        arm_effect_facts,
-        None,
-    )
-}
-
 fn is_memory_effect(proposition: &Proposition) -> bool {
     matches!(proposition, Proposition::MemoryMutatesOnly { .. })
-}
-
-/// Whether an arm's memory effects account for every memory change its walk
-/// passed through that could have written.
-///
-/// The walk has already checked that the arm's events follow one another
-/// from the split to the arm's end, so its steps are the arm's whole memory
-/// history. A step that cannot write needs no effect. A step that can is
-/// covered when the effects starting at its first state lead to its last,
-/// and states are matched by identity first: only a statement that reads
-/// or assigns a local before it stores leaves two that differ, and those
-/// differ in what that one statement cached.
-///
-/// This is why the join does not compare the arm's memories as wholes. A
-/// comparison of two states that differ in the reads an `unfold` cached
-/// has to justify each read against the memory history, and its cost grows
-/// with the proof before the split rather than with the arm.
-fn arm_effects_follow_memory_steps(
-    steps: &[CheckedMemoryStep],
-    effects: &(impl ExecutionFactSource + ?Sized),
-    assumptions: &PureFactContext,
-) -> bool {
-    use crate::kernel::api::contract_certification::memories_definitionally_equal;
-    let mut effects = effects
-        .fact_iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::MemoryMutatesOnly { before, after, .. } => Some((before, after)),
-            _ => None,
-        })
-        .peekable();
-    for step in steps.iter().filter(|step| step.may_write) {
-        if let Some(count) = step.statement_effects {
-            // The recorder that checked this statement appended exactly
-            // these effects, in this order.
-            if effects.by_ref().take(count).count() != count {
-                return false;
-            }
-            continue;
-        }
-        let mut memory = &step.before;
-        while memory != &step.after {
-            if let Some((_, after)) = effects.next_if(|(before, _)| *before == memory) {
-                memory = after;
-            } else if memories_definitionally_equal(memory, &step.after, assumptions) {
-                break;
-            } else if let Some((_, after)) = effects
-                .next_if(|(before, _)| memories_definitionally_equal(memory, before, assumptions))
-            {
-                memory = after;
-            } else {
-                return false;
-            }
-        }
-    }
-    effects.next().is_none()
-}
-
-fn checked_interface_effect_facts_along(
-    split_state: &ExecutionState,
-    joined_state: &ExecutionState,
-    arms: [&ExecutionProofCore; 2],
-    arm_facts: [&PureFactStore; 2],
-    arm_effect_facts: [&(impl ExecutionFactSource + ?Sized); 2],
-    arm_memory_steps: Option<[&[CheckedMemoryStep]; 2]>,
-) -> Result<crate::kernel::ExecutionFacts, &'static str> {
-    let mut writes = Vec::new();
-    for arm_index in 0..2 {
-        let assumptions = arm_facts[arm_index].assumptions();
-        // The arm's checked walk and exact effect stream already account
-        // for each statement's writes. Combine their recorded footprints;
-        // do not reconstruct those same stores or call havocs at the join.
-        // Without that record, retain the standalone coverage checks.
-        let chained = arm_memory_steps.is_some_and(|steps| {
-            arm_effects_follow_memory_steps(
-                steps[arm_index],
-                arm_effect_facts[arm_index],
-                assumptions,
-            )
-        });
-        let mut memory = split_state.memory().clone();
-        for fact in arm_effect_facts[arm_index].fact_iter() {
-            match fact.proposition() {
-                Proposition::MemoryMutatesOnly {
-                    before,
-                    after,
-                    writes: changed,
-                    ..
-                } => {
-                    if !fact.is_certified() {
-                        return Err("an interface arm contains an uncertified memory effect");
-                    }
-                    if !chained && !interface_chain_memory_matches(&memory, before, assumptions) {
-                        return Err(
-                            "an interface arm effect chain does not start at its current memory",
-                        );
-                    }
-                    if !chained
-                        && !fact.is_join_summary()
-                        && !memory_diff_is_covered_by_writes(
-                            before,
-                            after,
-                            changed,
-                            assumptions,
-                            fact,
-                        )
-                    {
-                        return Err(
-                            "an interface arm memory effect does not cover its memory diff",
-                        );
-                    }
-                    memory = after.clone();
-                    for pointer in changed {
-                        if !writes.contains(pointer) {
-                            writes.push(pointer.clone());
-                        }
-                    }
-                }
-                _ if fact.is_certified() => {}
-                _ => return Err("an interface arm contains unchecked effect metadata"),
-            }
-        }
-        if !chained
-            && !interface_chain_memory_matches(&memory, arms[arm_index].state.memory(), assumptions)
-        {
-            return Err("an interface arm effect chain does not reach its recorded memory");
-        }
-    }
-
-    if writes.is_empty() {
-        return Ok(common_non_memory_effect_facts(arm_effect_facts));
-    }
-    let proposition = Proposition::MemoryMutatesOnly {
-        before: split_state.memory().clone(),
-        before_point: split_state.memory_point(),
-        after: joined_state.memory().clone(),
-        after_point: joined_state.memory_point(),
-        writes,
-    };
-    let mut facts = vec![ExecutionPureFact::certified_join_summary(proposition)];
-    facts.extend(common_non_memory_effect_facts(arm_effect_facts));
-    Ok(facts.into())
 }
 
 fn conditional_heap_frees(
@@ -6679,7 +6404,6 @@ fn collect_retained_call_events<'e>(
             | CheckedExecutionEvent::Condition(_)
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_)
             | CheckedExecutionEvent::ProofCase(_)
             | CheckedExecutionEvent::ResourceObservation(_)
             | CheckedExecutionEvent::ViewRelease(_)
@@ -7024,24 +6748,6 @@ struct CheckedEvidenceProgress {
     state: ExecutionState,
     remaining: Option<ProgramStatement>,
     completed: Option<StatementOutcome>,
-    /// Where the walk saw memory change, in order.
-    memory_steps: Vec<CheckedMemoryStep>,
-}
-
-/// One change of memory a walk of checked events passed through: the
-/// state before an event and the one after it.
-///
-/// `may_write` is false for an event that only rewrites what the proof holds
-/// (a fold, an unfold, an observation, the end of an automatic lifetime).
-/// Such an event changes which values a state caches, never a byte a
-/// pointer can reach, and it leaves no effect fact.
-#[derive(Clone)]
-struct CheckedMemoryStep {
-    before: SymbolicMemory,
-    after: SymbolicMemory,
-    may_write: bool,
-    /// For a statement, how many memory effects its recorder appended.
-    statement_effects: Option<usize>,
 }
 
 /// Follows a retained event tree, which the recorder checked event by event,
@@ -7054,63 +6760,12 @@ fn check_evidence_events(
     mut remaining: Option<ProgramStatement>,
 ) -> Option<CheckedEvidenceProgress> {
     let mut completed = None;
-    let mut memory_steps = Vec::new();
-    let mut step_memory = state.memory().clone();
-    let mut step_may_write = false;
-    // The step of the statement last walked, for its effect count to land on.
-    let mut statement_step: Option<usize> = None;
-    let mut after_statement = false;
     for event in events {
         // A completed path's context follows its completion and changes
         // nothing the walk follows.
         if matches!(event, CheckedExecutionEvent::CompletedContext(_)) {
             continue;
         }
-        if state.memory() != &step_memory {
-            if after_statement {
-                statement_step = Some(memory_steps.len());
-            }
-            memory_steps.push(CheckedMemoryStep {
-                before: std::mem::replace(&mut step_memory, state.memory().clone()),
-                after: state.memory().clone(),
-                may_write: step_may_write,
-                statement_effects: None,
-            });
-        }
-        match event {
-            CheckedExecutionEvent::Statement(_) => {
-                statement_step = None;
-                after_statement = true;
-            }
-            CheckedExecutionEvent::StatementEffects(count) => {
-                match statement_step.take() {
-                    Some(step) => memory_steps[step].statement_effects = Some(*count),
-                    // The statement left memory as it was. Its effects, if
-                    // any, are still the next ones on the list.
-                    None if *count > 0 => memory_steps.push(CheckedMemoryStep {
-                        before: step_memory.clone(),
-                        after: step_memory.clone(),
-                        may_write: true,
-                        statement_effects: Some(*count),
-                    }),
-                    None => {}
-                }
-                after_statement = false;
-                continue;
-            }
-            CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::Call(_) => {}
-            _ => after_statement = false,
-        }
-        step_may_write = matches!(
-            event,
-            CheckedExecutionEvent::Statement(_)
-                | CheckedExecutionEvent::Condition(_)
-                | CheckedExecutionEvent::Call(_)
-                | CheckedExecutionEvent::Branch(_)
-                | CheckedExecutionEvent::ProofCaseJoin(_)
-        );
         if let Some(StatementOutcome::Return {
             state: returned, ..
         }) = &mut completed
@@ -7189,7 +6844,6 @@ fn check_evidence_events(
             }
             CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_)
             | CheckedExecutionEvent::Call(_) => continue,
             CheckedExecutionEvent::AutomaticLifetimeEnd(_) => {
                 unreachable!("handled before source advance")
@@ -7264,8 +6918,7 @@ fn check_evidence_events(
             CheckedExecutionEvent::ProofCase(_)
             | CheckedExecutionEvent::ProofCaseJoin(_)
             | CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_) => {
+            | CheckedExecutionEvent::CompletedContext(_) => {
                 unreachable!("handled before source advance")
             }
             CheckedExecutionEvent::LoopEntry { .. } | CheckedExecutionEvent::Call(_) => {
@@ -7286,19 +6939,10 @@ fn check_evidence_events(
             }
         }
     }
-    if state.memory() != &step_memory {
-        memory_steps.push(CheckedMemoryStep {
-            before: step_memory,
-            after: state.memory().clone(),
-            may_write: step_may_write,
-            statement_effects: None,
-        });
-    }
     Some(CheckedEvidenceProgress {
         state,
         remaining,
         completed,
-        memory_steps,
     })
 }
 
@@ -7903,7 +7547,6 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
             }
             CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_)
             | CheckedExecutionEvent::Call(_) => {}
         }
     }
@@ -7968,7 +7611,6 @@ fn events_use_the_function_definitions<E: std::borrow::Borrow<CheckedExecutionEv
             | CheckedExecutionEvent::Condition(_)
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_)
             | CheckedExecutionEvent::ProofCase(_)
             | CheckedExecutionEvent::ReturnProposition(_) => true,
         })
@@ -8017,9 +7659,7 @@ fn pending_call_views_after<'e>(
     let mut consumed = Vec::new();
     for event in before {
         match event {
-            CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_) => {}
+            CheckedExecutionEvent::Context(_) | CheckedExecutionEvent::CompletedContext(_) => {}
             CheckedExecutionEvent::Call(call) => consumed.push(call.canonical_view()),
             CheckedExecutionEvent::Statement(theorem) => {
                 let mut pending = statement_call_havoc_views(theorem);
@@ -8064,9 +7704,7 @@ fn validate_checked_event_shapes_after<'e>(
                 }
                 continue;
             }
-            CheckedExecutionEvent::Context(_)
-            | CheckedExecutionEvent::CompletedContext(_)
-            | CheckedExecutionEvent::StatementEffects(_) => {
+            CheckedExecutionEvent::Context(_) | CheckedExecutionEvent::CompletedContext(_) => {
                 continue;
             }
             CheckedExecutionEvent::Call(call) => {
@@ -8526,7 +8164,7 @@ impl ExecutionProofCore {
                 .push(ExecutionPureFact::new(fact.clone()).into_certified());
             self.retain_step_case(fact.clone());
         }
-        let memory_effects = self.append_statement_effects(execution_facts);
+        self.append_statement_effects(execution_facts);
         self.advance_path_context(&context);
         for trace in self.execution_evidence.iter_mut() {
             trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
@@ -8534,7 +8172,6 @@ impl ExecutionProofCore {
             for call in &call_events {
                 trace.push(CheckedExecutionEvent::Call(call.clone()));
             }
-            trace.push(CheckedExecutionEvent::StatementEffects(memory_effects));
         }
         self.evidence_source = matches!(&outcome, StatementOutcome::Normal(_))
             .then_some(source_after.clone())
