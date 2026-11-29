@@ -1,15 +1,16 @@
-//! `<[T]>::split_at` on a shared byte slice: a call of the library's
-//! `slice::split_at<T>`, whose contract returns the pair of subslices
+//! `<[T]>::split_at` on a shared byte slice and `<[T]>::split_at_mut` on a
+//! mutable one: calls of the library's `slice::split_at<T>` and
+//! `slice::split_at_mut<T>`, whose contracts return the pair of subslices
 //! (`library/rust/core.interface.click`, `design/tuples.md`, step T3). The
 //! callee is checked by identity and signature, as every core method is.
 use super::protocol::variable;
 use super::*;
 
-/// Whether `ty` is a shared slice of the declaration's type parameter,
-/// `&[T]`.
-fn generic_shared_slice(ty: &a::Ty) -> bool {
-    matches!(ty.kind(), a::TyKind::Ref(_, pointee, a::RefKind::Shared)
-        if matches!(pointee.kind(), a::TyKind::Slice(element, _) if variable(element)))
+/// Whether `ty` is a slice of the declaration's type parameter borrowed
+/// as `kind`, `&[T]` or `&mut [T]`.
+fn generic_slice(ty: &a::Ty, kind: a::RefKind) -> bool {
+    matches!(ty.kind(), a::TyKind::Ref(_, pointee, k) if *k == kind
+        && matches!(pointee.kind(), a::TyKind::Slice(element, _) if variable(element)))
 }
 
 impl Adapter<'_> {
@@ -39,25 +40,40 @@ impl Adapter<'_> {
     }
 
     /// The external function a call of `<[T]>::split_at` on a shared byte
-    /// slice calls: the library's `slice::split_at<T>` at `u8`.
+    /// slice, or of `<[T]>::split_at_mut` on a mutable one, calls: the
+    /// library's `slice::split_at<T>` or `slice::split_at_mut<T>` at `u8`.
     pub(super) fn slice_split_at_call(
         &self,
         callee: &a::FunDecl,
         pointer: &a::FnPtr,
         call: &a::Call,
     ) -> Result<Option<String>, String> {
-        let identity = !callee.item_meta.is_local
-            && matches!(callee.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "split_at");
-        if !identity {
-            return Ok(None);
-        }
-        let refused = || unsupported("split_at declaration/type mismatch");
+        let mutable = match callee.item_meta.name.name.last() {
+            _ if callee.item_meta.is_local => return Ok(None),
+            Some(a::PathElem::Ident(name, _)) if name == "split_at" => false,
+            Some(a::PathElem::Ident(name, _)) if name == "split_at_mut" => true,
+            _ => return Ok(None),
+        };
+        let (method_name, kind, core_method) = if mutable {
+            (
+                "split_at_mut",
+                a::RefKind::Mut,
+                super::super::standard_library::SLICE_SPLIT_AT_MUT,
+            )
+        } else {
+            (
+                "split_at",
+                a::RefKind::Shared,
+                super::super::standard_library::SLICE_SPLIT_AT,
+            )
+        };
+        let refused = || unsupported(&format!("{method_name} declaration/type mismatch"));
         let declared = matches!(callee.item_meta.name.name.as_slice(), [
                 a::PathElem::Ident(core, c),
                 a::PathElem::Ident(slice, s),
                 a::PathElem::Impl(a::ImplElem::Ty(receiver)),
                 a::PathElem::Ident(method, m),
-            ] if core == "core" && slice == "slice" && method == "split_at"
+            ] if core == "core" && slice == "slice" && method == method_name
                 && c.is_zero() && s.is_zero() && m.is_zero()
                 && matches!(receiver.skip_binder.kind(), a::TyKind::Slice(element, _) if variable(element)));
         if !declared
@@ -73,7 +89,7 @@ impl Adapter<'_> {
             || pointer.generics.types.len() != 1
             || !pointer.generics.const_generics.is_empty()
             || !matches!(callee.signature.inputs.as_slice(), [slice, size]
-                if generic_shared_slice(slice) && self.ty(size).ok() == Some(Type::Usize))
+                if generic_slice(slice, kind) && self.ty(size).ok() == Some(Type::Usize))
             || !self.builtin_pair(&callee.signature.output, |component| {
                 component == &callee.signature.inputs[0]
             })
@@ -81,18 +97,20 @@ impl Adapter<'_> {
             return Err(refused());
         }
         // The contract is generic, but the importer passes a reborrowed
-        // shared slice on as a call argument only for bytes, so a split of
-        // another element type stays refused.
+        // slice on as a call argument only for bytes, so a split of another
+        // element type stays refused.
         let element = self.ty(&pointer.generics.types[0])?;
         if element != Type::U8 {
-            return Err(unsupported("split_at of a slice of other than `u8`"));
+            return Err(unsupported(&format!(
+                "{method_name} of a slice of other than `u8`"
+            )));
         }
-        let slice = Type::ByteSlice { mutable: false };
+        let slice = Type::ByteSlice { mutable };
         let [receiver, midpoint] = call.args.as_slice() else {
-            return Err(unsupported("split_at arity"));
+            return Err(unsupported(&format!("{method_name} arity")));
         };
         if self.ty(receiver.ty())? != slice || self.ty(midpoint.ty())? != Type::Usize {
-            return Err(unsupported("split_at argument types"));
+            return Err(unsupported(&format!("{method_name} argument types")));
         }
         let pair = Type::Tuple {
             components: vec![slice.clone(), slice.clone()],
@@ -101,10 +119,10 @@ impl Adapter<'_> {
             self.ty(component).ok().as_ref() == Some(&slice)
         }) || self.ty(&call.dest.ty)? != pair
         {
-            return Err(unsupported("split_at destination type"));
+            return Err(unsupported(&format!("{method_name} destination type")));
         }
         let type_name = element.scalar_name().expect("`u8`");
-        let mut function = super::super::names::qualified_name(["slice", "split_at"]);
+        let mut function = super::super::names::qualified_name(["slice", method_name]);
         super::super::names::push_type_argument(&mut function, type_name);
         let parameter = |name: &str, value_type: Type| out::Place {
             name: name.into(),
@@ -124,7 +142,7 @@ impl Adapter<'_> {
                 captures: 0,
                 implements: None,
                 instance_of: None,
-                core_method: Some(super::super::standard_library::SLICE_SPLIT_AT.into()),
+                core_method: Some(core_method.into()),
                 span: span(callee.item_meta.span),
             },
         );

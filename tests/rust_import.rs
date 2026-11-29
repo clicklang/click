@@ -5623,14 +5623,20 @@ fn rust_split_at_rejects_unsupported_results_and_mutation() {
         "verifying \"borrow.rs\"; fn bad(bytes: &[u8]) { requires bytes.len() == 4u64; ensures 1 == 1; }",
     );
 
+    // A mutable byte split calls the library's `slice::split_at_mut<u8>`.
+    assert_native_boundary_proof(
+        "pub fn bad(bytes: &mut [u8]) { let (left, right) = bytes.split_at_mut(1); }",
+        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8]) { requires bytes.len() == 4u64; ensures 1 == 1; }",
+    );
+
     for (source, message) in [
         (
             "pub fn bad(bytes: &[u8]) { let (left, right) = bytes.split_at(1); right[0] = 7; }",
             "cannot assign",
         ),
         (
-            "pub fn bad(bytes: &mut [u8]) { let (left, right) = bytes.split_at_mut(1); }",
-            "does not support type",
+            "pub fn bad(values: &mut [u32]) { let (left, right) = values.split_at_mut(1); }",
+            "does not support split_at_mut of a slice of other than `u8`",
         ),
     ] {
         let p = Project::new(source);

@@ -2749,6 +2749,10 @@ id = "library.rust.slice::split_at"
 path = "reference/library/index.md#slicesplit_att"
 
 [[item]]
+id = "library.rust.slice::split_at_mut"
+path = "reference/library/index.md#slicesplit_at_mutt"
+
+[[item]]
 id = "library.rust.slice::swap"
 path = "reference/library/index.md#sliceswapt"
 
