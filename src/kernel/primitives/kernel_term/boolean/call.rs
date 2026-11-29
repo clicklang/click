@@ -31,6 +31,31 @@ impl KernelTermImport {
         KernelTerm::checked_call(KernelType::Bool, application.name().into(), arguments)
     }
 }
+impl KernelTermExport {
+    /// Read only a call field's exact argument descriptors. The field can
+    /// belong to a different producer than an equal standalone condition.
+    pub(in crate::kernel) fn written_boolean_call(
+        root: &KernelTerm,
+    ) -> Result<SharedPureApplication, &'static str> {
+        let KernelTermNode::Call { name, arguments } = root.node() else {
+            return Err("expected Boolean call");
+        };
+        if root.ty() != &KernelType::Bool {
+            return Err("expected Boolean call");
+        }
+        if let Some(source) = root.written_boolean_application() {
+            return Ok(source.clone());
+        }
+        Ok(SharedPureApplication::intern(
+            name.clone(),
+            arguments
+                .iter()
+                .map(|arg| Self::default().argument(arg))
+                .collect::<Result<Vec<_>, _>>()?,
+        ))
+    }
+}
+
 impl KernelTerm {
     pub(crate) fn boolean_call_machine_argument(&self) -> Option<SharedMachineIntegerTerm> {
         let KernelType::Program(ty) = self.ty() else {
