@@ -936,6 +936,24 @@ impl StoredConditionTerm {
         if let Some([left, right]) = operand.written_algebraic_equality() {
             return read(ConditionIdentity::AlgebraicEqual(left, right));
         }
+        if let Some(root) = self.root()
+            && let KernelTermNode::BoolCompare {
+                format,
+                relation,
+                arguments,
+            } = root.node()
+        {
+            if let Some(written) = root.cached_condition_output() {
+                return read(written.identity());
+            }
+            if let [Some(left), Some(right)] =
+                arguments.each_ref().map(KernelTerm::written_machine_atom)
+            {
+                return read(ConditionIdentity::comparison(
+                    *format, *relation, &left, &right,
+                ));
+            }
+        }
         match self.pointer_equality() {
             Some(pair) => pair.with_written(|written| read(written.identity())),
             None => read(self.old_form().identity()),
@@ -1415,6 +1433,10 @@ mod protocol_value_tests {
                 left: Box::new(left.clone()),
                 right: Box::new(right.clone()),
             };
+            let fresh = KernelTermImport::for_exact_field_inputs().condition(&written);
+            let fresh_condition = StoredConditionTerm::from_root(fresh.clone()).unwrap();
+            assert_eq!(hash(&fresh_condition), hash(&written));
+            assert!(!fresh.has_cached_native_argument());
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared machine comparison");
             let exported = KernelTermExport::condition(root).unwrap();

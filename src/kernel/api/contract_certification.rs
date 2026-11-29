@@ -3290,7 +3290,9 @@ pub(crate) fn condition_holds_by_instantiated_fact(
             // relates one relation to itself).
             assumptions
                 .universals_concluding(
-                    crate::kernel::assumptions::UniversalConclusionKey::of_condition(condition),
+                    crate::kernel::assumptions::UniversalConclusionKey::of_condition(
+                        crate::kernel::BooleanOperandView::Native(condition),
+                    ),
                 )
                 .any(|fact| {
                     assumptions

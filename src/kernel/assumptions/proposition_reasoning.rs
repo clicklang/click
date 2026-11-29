@@ -835,46 +835,36 @@ impl PureFactContext {
         let bound = OldMachineTerm::Variable(var);
         let mut witnesses = Vec::new();
         for conjunct in &conjuncts {
-            let (left, right) = match (sort, conjunct) {
+            let Proposition::ConditionIs(condition, true) = conjunct else {
+                continue;
+            };
+            let Some((format, CompareRelation::Equal, _)) = condition.operand_view().comparison()
+            else {
+                continue;
+            };
+            let matching_carrier = matches!(
+                (sort, format),
                 (
                     Sort::ProgramInt64 | Sort::ProgramInteger(MachineIntegerType::UInt64),
-                    condition_source_0 @ Proposition::ConditionIs(_, true),
-                ) if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-                {
-                    (left, right)
-                }
-                (
+                    MachineIntegerType::Int64
+                ) | (
                     Sort::ProgramInt32
-                    | Sort::Bitvector32
-                    | Sort::ProgramInteger(
-                        MachineIntegerType::Int8
-                        | MachineIntegerType::Int16
-                        | MachineIntegerType::UInt8
-                        | MachineIntegerType::UInt16
-                        | MachineIntegerType::UInt32,
-                    ),
-                    condition_source_0 @ Proposition::ConditionIs(_, true),
-                ) if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-                {
-                    (left, right)
-                }
-                _ => continue,
+                        | Sort::Bitvector32
+                        | Sort::ProgramInteger(
+                            MachineIntegerType::Int8
+                                | MachineIntegerType::Int16
+                                | MachineIntegerType::UInt8
+                                | MachineIntegerType::UInt16
+                                | MachineIntegerType::UInt32
+                        ),
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                )
+            );
+            if !matching_carrier {
+                continue;
+            }
+            let OldConditionTerm::Compare { left, right, .. } = condition.old_form() else {
+                unreachable!("written machine equality");
             };
             for (side, other) in [(left, right), (right, left)] {
                 let mentions_var =
@@ -929,7 +919,7 @@ impl PureFactContext {
         // An instance proves the target only through a conclusion
         // `condition_matches` relates to it, which shares its shape.
         for quantified in self.universals_concluding(
-            crate::kernel::assumptions::UniversalConclusionKey::of_condition(target.old_form()),
+            crate::kernel::assumptions::UniversalConclusionKey::of_condition(target.operand_view()),
         ) {
             let Proposition::ForAll {
                 var,
@@ -3174,20 +3164,24 @@ impl PureFactContext {
                 ),
             ]
         };
-        candidates
-            .into_iter()
-            .find(|(condition, truth)| {
-                crate::instrumentation::record_deterministic_work(1);
-                self.condition_facts.get(condition) == Some(truth)
-            })
-            .map(|(condition, truth)| {
+        candidates.into_iter().find_map(|(condition, truth)| {
+            crate::instrumentation::record_deterministic_work(1);
+            let fact = self
+                .execution_fact_projection
+                .get(&ContextFactKey::Condition(condition))?;
+            let premise = fact.proposition();
+            let Proposition::ConditionIs(_, polarity) = premise else {
+                return None;
+            };
+            (*polarity == truth).then(|| {
                 SignedOrderDerivationStep::from_views(
                     MachineOperandView::Old(lower),
                     MachineOperandView::Old(upper),
                     strict,
-                    Proposition::condition_is(condition, truth),
+                    premise.clone(),
                 )
             })
+        })
     }
 
     fn exact_one_le_evidence(&self, value: &OldMachineTerm) -> Option<Int32OneLeEvidence> {

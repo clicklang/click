@@ -1545,6 +1545,23 @@ enum ConditionIdentity<'a> {
     BoolEqual(&'a OldConditionTerm, &'a OldConditionTerm),
 }
 
+impl<'a> ConditionIdentity<'a> {
+    fn comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &'a OldMachineTerm,
+        right: &'a OldMachineTerm,
+    ) -> Self {
+        let (format, left, right) = comparison_identity(format, relation, left, right);
+        Self::Compare {
+            format,
+            relation,
+            left,
+            right,
+        }
+    }
+}
+
 /// A comparison side as its fact identity reads it
 /// ([`OldConditionTerm::comparison_fact`]): a term, or the value of a
 /// constant of the comparison's identity format (an 8- or 16-bit format, or
@@ -1696,15 +1713,7 @@ impl OldConditionTerm {
                 relation,
                 left,
                 right,
-            } => {
-                let (format, left, right) = comparison_identity(*format, *relation, left, right);
-                I::Compare {
-                    format,
-                    relation: *relation,
-                    left,
-                    right,
-                }
-            }
+            } => I::comparison(*format, *relation, left, right),
             Self::Overflows {
                 format,
                 op,
