@@ -1412,6 +1412,34 @@ impl StoredConditionTerm {
 }
 impl PartialEq for StoredConditionTerm {
     fn eq(&self, other: &Self) -> bool {
+        if let (StoredCondition::Input(left), StoredCondition::Input(right)) = (&self.0, &other.0) {
+            if Arc::ptr_eq(left, right) {
+                return true;
+            }
+            // A shallow written word can reject a different local at its first
+            // leaf. Building connective storage keys would traverse every leaf
+            // for each candidate. Deeper connectives use the iterative keys.
+            let connective = |term: &OldConditionTerm| {
+                matches!(
+                    term,
+                    OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..)
+                )
+            };
+            let shallow = match &left.value {
+                OldConditionTerm::BoolIf {
+                    condition,
+                    then_condition,
+                    else_condition,
+                } => ![condition, then_condition, else_condition]
+                    .into_iter()
+                    .any(|child| connective(child)),
+                OldConditionTerm::BoolEqual(a, b) => !connective(a) && !connective(b),
+                _ => true,
+            };
+            if shallow {
+                return left.value == right.value;
+            }
+        }
         self.cmp(other).is_eq()
     }
 }
