@@ -1,7 +1,8 @@
 //! `slice.iter().enumerate()`: the shared slice iterator's state plus the
 //! count of values it has yielded. The compiler-resolved `enumerate`,
 //! `into_iter` and `next` are checked by identity, and the `(index, &x)`
-//! the yielded `Option` holds is read as its two components.
+//! the yielded `Option` holds is a tuple value (`design/tuples.md`, step
+//! T2), whose components are read as its fields.
 use super::protocol::{local, operand_place, path, variable};
 use super::*;
 
@@ -224,33 +225,6 @@ impl BodyAdapter<'_, '_> {
                 }))
             }
             _ => Err(unsupported("enumerate method source")),
-        }
-    }
-
-    /// The index or the element address an enumerated iterator's `Some`
-    /// holds: `(option as Some).0.0` or `.0.1`.
-    pub(super) fn enumerate_projection(&self, place: &a::Place) -> Result<Option<E>, String> {
-        let a::PlaceKind::Projection(tuple, a::ProjectionElem::Field(None, component)) =
-            &place.kind
-        else {
-            return Ok(None);
-        };
-        let a::PlaceKind::Projection(option, a::ProjectionElem::Field(Some(variant), field)) =
-            &tuple.kind
-        else {
-            return Ok(None);
-        };
-        if self.adapter.enumerate_option_element(&option.ty).is_none() {
-            return Ok(None);
-        }
-        if variant.index() != 1 || field.index() != 0 {
-            return Err(unsupported("enumerate Option projection"));
-        }
-        let option = self.local(local(option)?)?;
-        match component.index() {
-            0 => Ok(Some(E::EnumerateOptionIndex { option })),
-            1 => Ok(Some(E::SharedArrayOptionElement { option })),
-            _ => Err(unsupported("enumerate Option component")),
         }
     }
 }

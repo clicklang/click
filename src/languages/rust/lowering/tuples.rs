@@ -5,11 +5,20 @@
 //! the datatype's one constructor and a component read its field.
 use super::*;
 
-/// The kernel type of component `component` of a tuple: a scalar, or a
-/// shared slice, one wide value.
+/// The kernel type of component `component` of a tuple: a scalar, a
+/// shared slice, one wide value, or a shared reference to an integer, a
+/// plain address that owns nothing.
 fn component_type(component: &Type) -> Result<ProgramType, String> {
     if let Some(slice) = shared_slice_type(component)? {
         return Ok(slice);
+    }
+    if let Type::Reference {
+        mutable: false,
+        pointee,
+    } = component
+        && pointee.is_integer()
+    {
+        return Ok(scalar_type(component)?.to_kernel_type());
     }
     let interface_type = scalar_type(component)?;
     if interface_type == InterfaceType::Void
@@ -20,8 +29,8 @@ fn component_type(component: &Type) -> Result<ProgramType, String> {
         )
     {
         return Err(
-            "unsupported Rust construct: a tuple component other than an integer, a `bool` \
-             or a shared slice"
+            "unsupported Rust construct: a tuple component other than an integer, a `bool`, \
+             a shared slice or a shared reference to an integer"
                 .into(),
         );
     }
@@ -34,9 +43,12 @@ pub(super) fn tuple_type(components: &[Type]) -> Result<TypeParameterName, Strin
         .iter()
         .map(component_type)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(TypeParameterName::of(
-        &crate::surface::tuples::program_kernel_type(&components),
-    ))
+    Ok(program_tuple_type(&components))
+}
+
+/// The type of the tuple of values of the kernel types `components`.
+pub(super) fn program_tuple_type(components: &[ProgramType]) -> TypeParameterName {
+    TypeParameterName::of(&crate::surface::tuples::program_kernel_type(components))
 }
 
 impl Context<'_> {
@@ -56,6 +68,9 @@ impl Context<'_> {
         for (component, field) in components.iter().zip(fields) {
             let (field_checks, value) = if slice_program_type(component)?.is_some() {
                 self.slice_operand(field, component)?
+            } else if matches!(component, Type::Reference { .. }) {
+                // A reference is the address it holds, already of its type.
+                self.prepared_expr(field)?
             } else {
                 let (field_checks, value) = self.prepared_expr(field)?;
                 (
@@ -68,23 +83,22 @@ impl Context<'_> {
         }
         Ok((checks, tuple_value(tuple_type, components.len(), values)))
     }
+}
 
-    /// Component `index` of the tuple `base`.
-    pub(super) fn tuple_field(
-        &mut self,
-        base: &E,
-        components: &[Type],
-        index: usize,
-    ) -> Result<ProgramExpression, String> {
-        if index >= components.len() {
-            return Err("Rust tuple component out of range".into());
-        }
-        Ok(ProgramExpression::EnumField {
-            value: Box::new(self.expr(base)?),
-            variant: crate::surface::tuples::type_name(components.len()),
-            index,
-        })
+/// Component `index` of `base`, a tuple of `components`.
+pub(super) fn tuple_field(
+    base: ProgramExpression,
+    components: &[Type],
+    index: usize,
+) -> Result<ProgramExpression, String> {
+    if index >= components.len() {
+        return Err("Rust tuple component out of range".into());
     }
+    Ok(ProgramExpression::EnumField {
+        value: Box::new(base),
+        variant: crate::surface::tuples::type_name(components.len()),
+        index,
+    })
 }
 
 /// The value of `tuple_type` holding `values`, its constructor applied.

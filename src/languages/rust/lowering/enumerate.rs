@@ -2,7 +2,7 @@
 //! the slice iterator's fields and its count, how many elements it has
 //! yielded. Its `next` yields the slice iterator's element with the index
 //! `count`, then counts it. Its `Option` holds the yielded element's address
-//! and index.
+//! and index, which its `Some` reads as the tuple `(index, &x)`.
 use super::*;
 
 impl Context<'_> {
@@ -128,21 +128,6 @@ impl Context<'_> {
             program_assign(count.clone(), add(variable(count), uint64_literal(1))),
         );
         self.shared_array_next_with(iterator, option, yielded)
-    }
-
-    /// The index an enumerated iterator's `Some` holds.
-    pub(super) fn enumerate_option_index(
-        &self,
-        option: &MirLocalId,
-    ) -> Result<(ProgramStatement, ProgramExpression), String> {
-        let index = self.enumerate_index(option)?;
-        Ok((
-            program_assert(crate::kernel::program_expression::equal(
-                crate::kernel::program_expression::variable(&self.shared_array_option(option)?.tag),
-                crate::kernel::program_expression::int32_literal(1),
-            )),
-            crate::kernel::program_expression::variable(index),
-        ))
     }
 }
 

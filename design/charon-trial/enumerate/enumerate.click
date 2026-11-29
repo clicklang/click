@@ -87,3 +87,41 @@ fn last_pair(words: &[u16]) -> u32 {
         }
     }
 }
+
+// A pattern that keeps the pair binds the tuple `(index, &x)` itself, read
+// by `entry.1`.
+fn last_entry(words: &[u16]) -> u32 {
+    views words[0..words.len()];
+    ensures result <= 65535u32;
+} by {
+    step_until(loop(0).entry);
+    loop {
+        decreases iter.len();
+        views words[0..words.len()];
+        invariant iter.len() <= words.len();
+        invariant iter.count == words.len() - iter.len();
+        invariant iter.as_slice().as_ptr() == words.as_ptr() + iter.count;
+        invariant value <= 65535u32;
+        maintain by {
+            if 0u64 < iter.len() {
+                mark taken;
+                have to_integer(iter.count) < to_integer(words.len());
+                have to_integer(iter.count) + 1 <= to_integer(words.len());
+                have to_integer(iter.count) + 1 <= 18446744073709551615;
+                apply(integer::uint64_add_to_integer(iter.count, 1u64));
+                have to_integer(iter.count + 1u64) <= to_integer(words.len()) by {
+                    rewrite(to_integer(iter.count + 1u64), to_integer(iter.count) + 1);
+                    close();
+                }
+                have (words.as_ptr() + iter.count) + 1u64 == words.as_ptr() + (iter.count + 1u64);
+                step_until(loop.back_edge);
+                have iter.count == at(taken, iter.count) + 1u64;
+                have iter.len() == at(taken, iter.len()) - 1u64;
+                have iter.as_slice().as_ptr() == words.as_ptr() + iter.count;
+                have iter.len() < at(taken, iter.len());
+            } else {
+                have iter.len() == 0u64;
+            }
+        }
+    }
+}

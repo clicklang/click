@@ -24,3 +24,15 @@ fn kept(x: u8, flag: bool) -> u8 {
     ensures flag implies result == x;
     ensures flag == false implies result == 0u8;
 }
+
+// A component may be a shared reference to an integer, the address of a
+// slice element or of a local.
+fn indexed(xs: &[u16], k: usize) -> u16 {
+    views *xs;
+    requires k < xs.len();
+    ensures result == xs[k];
+}
+
+fn held(x: u32, flag: bool) -> u32 {
+    ensures result == x;
+}

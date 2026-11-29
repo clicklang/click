@@ -28,3 +28,14 @@ pub fn kept(x: u8, flag: bool) -> u8 {
         0
     }
 }
+
+pub fn indexed(xs: &[u16], k: usize) -> u16 {
+    let entry = (k, &xs[k]);
+    *entry.1
+}
+
+pub fn held(x: u32, flag: bool) -> u32 {
+    let y = x;
+    let pair = (&y, flag);
+    *pair.0
+}

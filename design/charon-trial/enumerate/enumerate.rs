@@ -19,3 +19,11 @@ pub fn last_pair(words: &[u16]) -> u32 {
         0
     }
 }
+
+pub fn last_entry(words: &[u16]) -> u32 {
+    let mut value = 0;
+    for entry in words.iter().enumerate() {
+        value = *entry.1 as u32;
+    }
+    value
+}

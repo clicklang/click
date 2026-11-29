@@ -277,8 +277,22 @@ impl BodyAdapter<'_, '_> {
             && self.adapter.protocol_option(&base.ty)
         {
             let shared_element = self.adapter.shared_option_element(&base.ty, false);
+            let enumerated = self.adapter.enumerate_option_element(&base.ty);
             let valid_payload = if let Some(element) = shared_element {
                 matches!(place.ty.kind(), a::TyKind::Ref(_, p, a::RefKind::Shared) if p == element)
+            } else if enumerated.is_some() {
+                // An enumeration's `(index, &x)`, a tuple value whose
+                // components a `TupleField` reads.
+                self.adapter.ty(&place.ty)?
+                    == Type::Tuple {
+                        components: vec![
+                            Type::Usize,
+                            Type::Reference {
+                                mutable: false,
+                                pointee: Box::new(self.adapter.ty(enumerated.unwrap())?),
+                            },
+                        ],
+                    }
             } else {
                 matches!(place.ty.kind(), a::TyKind::Ref(_, p, a::RefKind::Shared) if byte_slice(p))
             };
@@ -286,7 +300,7 @@ impl BodyAdapter<'_, '_> {
                 return Err(unsupported("iterator Option projection"));
             }
             let option = self.local(local(base)?)?;
-            return Ok(Some(if shared_element.is_some() {
+            return Ok(Some(if shared_element.is_some() || enumerated.is_some() {
                 E::SharedArrayOptionElement { option }
             } else {
                 E::ChunkOptionSlice { option }

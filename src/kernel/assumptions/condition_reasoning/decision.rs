@@ -314,7 +314,9 @@ impl PureFactContext {
             crate::instrumentation::DECISION_FUEL_LIMIT,
             || self.decide_unrecorded(condition),
         );
-        if let Some(value) = result {
+        if let Some(value) = result
+            && implicit_consulted_premises_capturing()
+        {
             record_implicit_consulted_premises(
                 self,
                 &Proposition::condition_is(condition.clone(), value),
@@ -3733,7 +3735,7 @@ mod shared_offset_evidence_tests {
         );
         facts
             .equality_graph
-            .adjust_scalar_evidence_input(&source, true);
+            .adjust_scalar_evidence_input(&source, true, None);
         assert!(
             facts
                 .equality_graph

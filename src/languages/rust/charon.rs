@@ -1702,9 +1702,6 @@ impl BodyAdapter<'_, '_> {
             }
             return self.place(base);
         }
-        if let Some(value) = self.enumerate_projection(p)? {
-            return Ok(value);
-        }
         if let Some(value) = self.iterator_projection(p)? {
             return Ok(value);
         }
@@ -4069,6 +4066,7 @@ pub(super) fn decode_crate(
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_constructor_reborrows(&mut locals, &mut blocks, &temporaries);
+        temporaries::fold_tuple_borrows(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_returned_slice_lengths(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_enum_scrutinees(
             &mut locals,

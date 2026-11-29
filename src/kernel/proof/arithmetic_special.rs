@@ -3070,7 +3070,14 @@ fn with_shifted_one_count<R>(
     let Proposition::ConditionIs(condition, expected) = goal else {
         return None;
     };
-    let comparison = structural_boolean_comparison_view(condition.operand_view())?;
+    // The bound must have the same written count as the divisor. An
+    // observation of a shared shift can have a different comparison spelling.
+    let view = condition
+        .root()
+        .and_then(crate::kernel::KernelTerm::cached_condition_output)
+        .map(crate::kernel::BooleanOperandView::Native)
+        .unwrap_or_else(|| condition.operand_view());
+    let comparison = structural_boolean_comparison_view(view)?;
     if comparison.relation != CompareRelation::Equal || *expected != comparison.negated {
         return None;
     }
