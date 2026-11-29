@@ -475,7 +475,10 @@ impl PureFactContext {
         // Ordinary arithmetic range bounds can use the same bounded interval
         // calculation as execution. A nonoverflow result proves each bound;
         // an overflow result alone does not select which bound failed.
-        if let Some(query) =
+        if matches!(
+            condition,
+            OldConditionTerm::IntegerLessEqual(..) | OldConditionTerm::IntegerGreaterEqual(..)
+        ) && let Some(query) =
             crate::kernel::machine_integer::definedness::overflow_query_of_integer_bound(
                 &Proposition::condition_is(condition.clone(), true),
                 crate::kernel::machine_integer::definedness::defined_formats(),
