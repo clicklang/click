@@ -160,11 +160,15 @@ mod tests {
         let written = native(MachineIntegerType::UInt8);
         let wide = native(MachineIntegerType::UInt32);
         let key = outer.condition_storage_key();
-        let hash = |key: &ConditionStorageKey| {
+        fn hash(value: &impl Hash) -> u64 {
             let mut hash = DefaultHasher::new();
-            key.hash(&mut hash);
+            value.hash(&mut hash);
             hash.finish()
-        };
+        }
+        assert_eq!(
+            hash(&AtomicConditionKey::Call(key.call_identity())),
+            hash(&written)
+        );
         assert_eq!(hash(&key), hash(&ConditionStorageKey::native(&written)));
         for other in [&wide, &written, &OldConditionTerm::Constant(false)] {
             assert_eq!(

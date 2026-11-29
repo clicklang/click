@@ -1546,6 +1546,33 @@ enum ConditionIdentity<'a> {
     BoolEqual(&'a OldConditionTerm, &'a OldConditionTerm),
 }
 
+/// Storage keys hash and order every atom by its written condition identity.
+/// A retained call needs only its application identity to supply that view.
+#[derive(Debug)]
+pub(crate) enum AtomicConditionKey {
+    Written(OldConditionTerm),
+    Call(Arc<PureApplicationIdentity>),
+}
+
+impl AtomicConditionKey {
+    fn identity(&self) -> ConditionIdentity<'_> {
+        match self {
+            Self::Written(term) => term.identity(),
+            Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
+        }
+    }
+
+    pub(super) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity().cmp(&other.identity())
+    }
+}
+
+impl std::hash::Hash for AtomicConditionKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.identity().hash(state)
+    }
+}
+
 impl<'a> ConditionIdentity<'a> {
     // An Integer comparison is one fact with the comparison of its
     // sides read through their observations' value relations

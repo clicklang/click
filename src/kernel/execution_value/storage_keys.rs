@@ -121,10 +121,9 @@ struct ConditionKeyData {
 }
 #[derive(Debug, Hash)]
 enum ConditionShape {
-    Atom(OldConditionTerm),
+    Atom(AtomicConditionKey),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
-    Call(Arc<PureApplicationIdentity>),
 }
 impl ConditionStorageKey {
     fn new(shape: ConditionShape) -> Self {
@@ -157,13 +156,13 @@ impl ConditionStorageKey {
                         });
                     root.retain_boolean_call_identity(identity)
                 };
-                Self::new(ConditionShape::Call(identity))
+                Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
             _ => Self::native(&BooleanOperandView::Shared(root).identity_leaf()),
         }
     }
     pub(in crate::kernel) fn call_identity(&self) -> Arc<PureApplicationIdentity> {
-        let ConditionShape::Call(identity) = &self.0.shape else {
+        let ConditionShape::Atom(AtomicConditionKey::Call(identity)) = &self.0.shape else {
             unreachable!("Boolean call key")
         };
         identity.clone()
@@ -171,12 +170,12 @@ impl ConditionStorageKey {
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         term.fold_bool_connectives(
             |term| {
-                Some(Self::new(match term {
+                Some(Self::new(ConditionShape::Atom(match term {
                     OldConditionTerm::BoolApplication(call) => {
-                        ConditionShape::Call(call.identity())
+                        AtomicConditionKey::Call(call.identity())
                     }
-                    other => ConditionShape::Atom(other.clone()),
-                }))
+                    other => AtomicConditionKey::Written(other.clone()),
+                })))
             },
             |arguments| Self::new(ConditionShape::If(arguments)),
             |arguments| Self::new(ConditionShape::Equal(arguments)),
@@ -187,31 +186,9 @@ impl ConditionStorageKey {
 impl ConditionShape {
     fn rank(&self) -> u8 {
         match self {
-            Self::Call(_) => 16,
-            Self::If(_) => 17,
-            Self::Equal(_) => 18,
-            Self::Atom(value) => match value {
-                OldConditionTerm::Constant(_) => 0,
-                OldConditionTerm::Variable(_) => 1,
-                OldConditionTerm::AlgebraicEqual(..) => 2,
-                OldConditionTerm::Compare { .. } => 3,
-                OldConditionTerm::Overflows { .. } => 4,
-                OldConditionTerm::Float32(_) => 5,
-                OldConditionTerm::Float64(_) => 6,
-                OldConditionTerm::AddressOffsetEqual(..) => 7,
-                OldConditionTerm::AddressEqual(..) => 8,
-                OldConditionTerm::PointerEqual(..) => 9,
-                OldConditionTerm::IntegerLessThan(..) => 10,
-                OldConditionTerm::IntegerLessEqual(..) => 11,
-                OldConditionTerm::IntegerGreaterThan(..) => 12,
-                OldConditionTerm::IntegerGreaterEqual(..) => 13,
-                OldConditionTerm::IntegerEqual(..) => 14,
-                OldConditionTerm::IntegerNotEqual(..) => 15,
-                OldConditionTerm::BoolApplication(_) => unreachable!("projected call"),
-                OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-                    unreachable!("projected connective")
-                }
-            },
+            Self::Atom(_) => 0,
+            Self::If(_) => 1,
+            Self::Equal(_) => 2,
         }
     }
 }
@@ -246,12 +223,6 @@ impl Ord for ConditionStorageKey {
             }
             match (&a.0.shape, &b.0.shape) {
                 (ConditionShape::Atom(a), ConditionShape::Atom(b)) => {
-                    let order = a.cmp(b);
-                    if !order.is_eq() {
-                        return order;
-                    }
-                }
-                (ConditionShape::Call(a), ConditionShape::Call(b)) => {
                     let order = a.cmp(b);
                     if !order.is_eq() {
                         return order;
@@ -435,11 +406,13 @@ impl Drop for ConditionStorageKey {
             if let Some(data) = Arc::get_mut(&mut key.0) {
                 match std::mem::replace(
                     &mut data.shape,
-                    ConditionShape::Atom(OldConditionTerm::Constant(false)),
+                    ConditionShape::Atom(AtomicConditionKey::Written(OldConditionTerm::Constant(
+                        false,
+                    ))),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
                     ConditionShape::Equal(children) => pending.extend(children),
-                    ConditionShape::Atom(_) | ConditionShape::Call(_) => {}
+                    ConditionShape::Atom(_) => {}
                 }
             }
         }
