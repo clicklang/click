@@ -1109,6 +1109,24 @@ impl StoredConditionTerm {
             StoredCondition::Shared(root) => Some(root),
         }
     }
+    /// An exact input or an output already supplied by this producer.
+    pub(in crate::kernel) fn available_written(&self) -> Option<&OldConditionTerm> {
+        match &self.0 {
+            StoredCondition::Input(input) => Some(&input.value),
+            StoredCondition::Shared(root) => root.cached_condition_output(),
+        }
+    }
+
+    /// The written operands needed by machine and mathematical Integer
+    /// comparison rules. Testing another kind leaves its output cache alone.
+    pub(in crate::kernel) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
+        let view = self
+            .available_written()
+            .map(BooleanOperandView::Native)
+            .unwrap_or_else(|| self.operand_view());
+        (view.comparison().is_some() || view.is_integer_comparison()).then(|| self.old_form())
+    }
+
     /// Stable across clones while the premise-selection walk holds the fact.
     pub(super) fn producer_address(&self) -> usize {
         match &self.0 {

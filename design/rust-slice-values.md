@@ -1,24 +1,12 @@
 # Rust slices as wide pointers
 
-Status: direction agreed with the maintainer on 2026-11-25. Steps 0, 1,
-2a, 2b-i, 2b-ii-a, 2b-ii-b, 2b-iii-a, 2b-iii-b-i, 2b-iii-b-ii,
-2b-iii-c-i, 2b-iii-c-ii and 2b-iii-d-i of the [plan](#plan) are done: the kernel has
-the wide pointer and its slice pointer type, every kernel consumer reads or
-refuses its count, a slice is stored and read back as one memory cell, a
-symbolic read of a slice cell names its data pointer and count, a slice
-named by one variable, such as a call's result or a binder, names its count
-from that variable, a slice-valued pure application names its count from
-the application, the spec language reads a slice's components and builds
-one from raw parts, the Surface `Slice<T>` is the built-in type, with
-every wide pointer raising to it, and `Str` is its string slice type, with
-`str`'s operations. Steps 3a and 3b are done: a program reads and builds a
-wide value through three program operations, and a Rust `fn`'s slice
-parameters and locals are one wide value. Step 3c is done: slice returns are
-one wide value, and `s.as_bytes()` in imported Rust calls the library's
-`str::as_bytes`. Step 4b is done: a slice iterator holds the slice it still
-covers as one wide value. Step 4c is done: a `ChunksExact`'s `v` and `rem`
-and its chunk `Option`'s payload are each one wide value. Steps 4 (the
-rest) and 5 remain.
+Status: implemented. The direction was agreed with the maintainer on
+2026-11-25, and every step of the [plan](#plan) is done. A Rust slice,
+`&[T]`, `&mut [T]` or `&str`, is one wide pointer, its data pointer and its
+element count, from the kernel through the Surface language: parameters,
+locals, returns, stored cells, pure-function values, binders, `split_at`
+halves, iterator and chunk fields. Each raises to Surface text that lowers
+back to it. What remains is listed under [open questions](#open-questions).
 
 ## Requirements
 
@@ -1035,6 +1023,23 @@ construct.
      bytes.len()`; the test asserts the spelling.
 4. **split_at, iterators, chunks.** Their inputs and the slices they yield
    are wide pointers, and a field that is a slice is one wide value.
+   - **4a. `split_at` halves are wide values.** Done, through the tuples
+     design (`design/tuples.md`, step T3). `slice::split_at<T>` and
+     `slice::split_at_mut<T>` are contracts in
+     `library/rust/core.interface.click`, `ensures result == (s[..mid],
+     s[mid..])`, reached by name-table entries in
+     `rust/standard_library.rs` for any integer element. The result is one
+     tuple of two wide values. A pair kept in a local is a local of tuple
+     type, its components `pair.0` and `pair.1` places of their own
+     (`bind_component_places`). A `_mut` half needs no ownership of its
+     own: a write through it uses the caller's `owns *s`. Raising, the
+     smart closers and checked rewriting were fixed so the split-slices
+     fixtures' goals round-trip: the raise-lower audit reports no `differs`.
+     Fixtures: `design/charon-trial/split-slices/`. Tests:
+     `charon_split_at_retained_pair_reads_and_writes_its_halves`,
+     `charon_split_at_splits_slices_of_other_widths`. Not done: a tuple
+     parameter holding slices, `p.0` of `p: (&[u8], &[u8])`, waits for a
+     program that needs it.
    - **4b. Slice iterators carry wide values.** Done. A slice iterator,
      `core::slice::Iter` (`iter()`, `into_iter()` on a slice, a shared
      array's iterator) and the iterator an `Enumerate` wraps, holds the slice
@@ -1103,12 +1108,21 @@ construct.
      `U32X4::from` helper contract (and, in the small batch, on `byte_vec +
      4u64`, now `byte_vec.as_ptr() + 4u64`); they are migrated by spelling
      and still stop at `result.0`.
-5. **Cleanup and docs.** `docs/reference/rust.md` (byte slices, string
-   slices, pure-function slices, signatures), `docs/internals/kernel.md`,
-   and `design/first-class-slices.md`, which this note supersedes.
+5. **Cleanup and docs.** Done. `docs/reference/rust.md` and
+   `docs/internals/kernel.md` describe the wide pointer as it is, and
+   `design/first-class-slices.md`, which this note superseded, is removed;
+   its last version is in the history at `8d2b087914`.
 
 ## Open questions
 
+- **Known limits from step 3c.** A proof's logical read through a returned
+  slice at a recorded point, `have at(statement(0).exit, view[0]) ==
+  bytes[0];`, is not proved: it waits on the memory-named/point-named read
+  migration, not on slices. A method called directly on a call's slice
+  result, `s.as_bytes().len()` or `whole(bytes).len()`, is refused ("an
+  unnamed compiler local requires storage with no supported identity").
+- **Tuple parameters holding slices** (step 4a): `p.0` of `p: (&[u8],
+  &[u8])`. Deferred until a program needs it.
 - **Layout facts.** When to state rustc's two-word layout for a program
   that reads a stored wide pointer's words. Deferred until a program needs
   it.

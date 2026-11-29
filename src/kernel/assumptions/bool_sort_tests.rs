@@ -180,9 +180,15 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
                 .assume_proposition(Proposition::condition_is(stored.clone(), polarity));
             let check = |context: &PureFactContext| {
                 for (query, other) in [(left, right), (right, left)] {
-                    let partners = context.bool_equation_partners.get(query.as_ref()).unwrap();
-                    let (partner, value) = partners.get_key_value(other.as_ref()).unwrap();
-                    assert!(std::ptr::eq(partner.written(), other.as_ref()));
+                    use crate::kernel::BooleanOperandView as B;
+                    let partners = context
+                        .bool_equation_partners
+                        .get_by(|operand| B::Native(query).cmp_written(operand.view()))
+                        .unwrap();
+                    let (partner, value) = partners.iter().next().unwrap();
+                    assert!(
+                        matches!(partner.view(), B::Native(written) if std::ptr::eq(written, other.as_ref()))
+                    );
                     assert_eq!(*value, polarity);
                 }
             };
@@ -191,6 +197,109 @@ fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
             check(&context);
         }
     }
+}
+
+#[test]
+fn cold_equation_partner_lookup_keeps_call_roots() {
+    use crate::kernel::{BooleanOperandView, KernelTerm, KernelType};
+    let _session = VerificationSession::enter();
+    let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(39));
+    let call = KernelTerm::checked_call(KernelType::Bool, "indexed".into(), vec![argument]);
+    let literal = KernelTerm::boolean_literal(true);
+    let written_call = applied("indexed", 39);
+    for polarity in [true, false] {
+        let equation = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
+        let stored = StoredConditionTerm::from_root(equation.clone()).unwrap();
+        let source = Proposition::condition_is(stored.clone(), polarity);
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(written_call.clone()),
+            Box::new(OldConditionTerm::Constant(true)),
+        );
+        let mut context = PureFactContext::new();
+        context.condition_facts = context.condition_facts.with_inserted(stored, polarity);
+        context.adjust_condition_side_indexes(&written, polarity, &source);
+        let partners = context
+            .bool_equation_partners
+            .get_by(|operand| {
+                BooleanOperandView::Native(&OldConditionTerm::Constant(true))
+                    .cmp_written(operand.view())
+            })
+            .unwrap();
+        assert!(
+            matches!(partners.iter().next().unwrap().0.view(), BooleanOperandView::Shared(root) if root == &call)
+        );
+        assert_eq!(context.decide(&written_call), Some(polarity));
+        assert!(equation.cached_condition_output().is_none());
+        assert!(call.cached_condition_output().is_none());
+    }
+}
+
+#[test]
+fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
+    use crate::kernel::{
+        FloatClassification, KernelTerm, KernelTermImport, KernelType, ProgramPoint,
+    };
+    let _session = VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let visible = Address::symbolic(Variable(591));
+    let hidden = Address::symbolic(Variable(592));
+    let read = |address: &Address| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            address.clone(),
+            LoadKind::Float32,
+        )
+    };
+    let mut import = KernelTermImport::default();
+    let argument = import.boolean_call_operand(PureFunctionArgument::Value(ProgramValue::Float32(
+        read(&hidden),
+    )));
+    let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
+    let comparison = import.condition(&OldConditionTerm::float32_classification(
+        read(&visible),
+        FloatClassification::Finite,
+    ));
+    let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
+    let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
+    let mut context = PureFactContext::new();
+    context.condition_facts = context.condition_facts.with_inserted(stored.clone(), false);
+    context.adjust_memory_load_condition_index(&stored);
+    let mut candidates = context.exact_memory_load_condition_candidates(&visible);
+    let (source, value) = candidates.next().unwrap();
+    assert!(!value);
+    assert_eq!(source.root(), Some(&equality));
+    assert!(candidates.next().is_none());
+    assert!(
+        context
+            .exact_memory_load_condition_candidates(&hidden)
+            .next()
+            .is_none()
+    );
+    assert!(equality.cached_condition_output().is_none());
+    assert!(call.cached_condition_output().is_none());
+}
+
+#[test]
+fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() {
+    use super::observation_comparisons::PropositionKey;
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::checked_call(KernelType::Bool, "exact_call".into(), vec![]);
+    let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
+    let fact = Proposition::condition_is(stored, true);
+    let mut context = PureFactContext::new();
+    context.adjust_pointer_class_fact(&fact);
+    context.adjust_comparison_view(&fact);
+    let compound = Proposition::And(
+        Box::new(fact.clone()),
+        Box::new(Proposition::condition_is(positive(594), true)),
+    );
+    let Some(PropositionKey::And(left, right)) = PropositionKey::for_source(&compound) else {
+        panic!("compound has a machine comparison")
+    };
+    assert!(matches!(*left, PropositionKey::Exact(source) if source == fact));
+    assert!(matches!(*right, PropositionKey::Comparison(_)));
+    assert!(call.cached_condition_output().is_none());
 }
 
 /// A chain of true equalities is one class, and a false equality between

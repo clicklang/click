@@ -5,7 +5,7 @@ impl<'a> BooleanOperandView<'a> {
     /// Compare the written syntax of Boolean operands in field order. A
     /// nested shared atom uses its exported spelling, even when its producer
     /// supplies a different standalone compatibility output.
-    pub(in crate::kernel::primitives) fn cmp_written(self, other: Self) -> std::cmp::Ordering {
+    pub(in crate::kernel) fn cmp_written(self, other: Self) -> std::cmp::Ordering {
         use std::cmp::Ordering;
         if let (Self::Native(left), Self::Native(right)) = (self, other) {
             return if std::ptr::eq(left, right) {
@@ -38,6 +38,20 @@ impl<'a> BooleanOperandView<'a> {
             match (left.conditional(), right.conditional()) {
                 (Some(a), Some(b)) => {
                     pending.extend(a.into_iter().zip(b).rev());
+                    continue;
+                }
+                (Some(_), None) => return Ordering::Greater,
+                (None, Some(_)) => return Ordering::Less,
+                _ => {}
+            }
+            // Applications follow the other atoms in written order. Their
+            // interned argument identity is sufficient for both directions.
+            match (left.call_identity(), right.call_identity()) {
+                (Some(a), Some(b)) => {
+                    let order = a.id.cmp(&b.id);
+                    if !order.is_eq() {
+                        return order;
+                    }
                     continue;
                 }
                 (Some(_), None) => return Ordering::Greater,

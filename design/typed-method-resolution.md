@@ -100,15 +100,12 @@ holds for a slice bound to a theorem's parameter.
 
 ### Slice parameters
 
-A slice parameter is still lowered as a pointer and a length
-(`design/first-class-slices.md`, "Representation by position"). Where it is
-read as a slice, in a subslice `bytes[a..b]`, the parser writes the slice
-value it stands for, `Slice::Slice(bytes, bytes.len())`, as the receiver, and
-resolution's constructor rule reduces its methods to the pair. A slice value
-passed to a slice parameter of a pure function is spread into its methods
-`as_ptr()` and `len()`, resolved the same way. `bytes.len()` and `bytes[i]`
-on a parameter keep their direct spellings, the length component and the read
-through the pointer, which are the same values.
+A slice parameter is one binder of the built-in slice type
+(`design/rust-slice-values.md`), not a pointer and a length. Its methods
+resolve by that type like any other receiver's: `bytes.len()` and
+`bytes.as_ptr()` read its components in place, `bytes[i]` reads through its
+data pointer, and `bytes[a..b]` is `slice::subslice(bytes, a, b)`. A slice
+passes to a slice parameter of a pure function as one argument.
 
 ### Printing
 

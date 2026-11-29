@@ -25,6 +25,26 @@ fn context(facts: Vec<Proposition>) -> PureFactContext {
 }
 
 #[test]
+fn watched_boolean_call_fires_without_materializing_its_condition() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    for truth in [false, true] {
+        let root = KernelTerm::checked_call(KernelType::Bool, "watched_call".into(), vec![]);
+        let fact =
+            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), truth);
+        let consequence = atom("consequence");
+        let mut index = Index::default();
+        assert!(
+            index
+                .admit(&implies(fact.clone(), consequence.clone()))
+                .is_empty()
+        );
+        assert_eq!(index.admit(&fact), vec![consequence]);
+        assert!(root.cached_condition_output().is_none());
+    }
+}
+
+#[test]
 fn exact_propagation_handles_both_admission_orders_and_polarities() {
     let (a, b, c) = (atom("a"), atom("b"), atom("c"));
     for (rule, trigger, result) in [

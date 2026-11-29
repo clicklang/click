@@ -193,7 +193,36 @@ stored lookup. The execution-variable ceiling queue now shares the admitted
 proposition with execution publication, including when a program point makes
 the variable check deferred. Its separate old condition payload is gone.
 Equality-graph admission and rebuilding also drop the write-only
-`congruence_conditions` map while still adding the same facts to closure.
+`congruence_conditions` map while still adding the same facts to closure. This merged in
+[PR 4716](https://github.com/clicklang/click/pull/4716).
+
+Step 4a, Boolean equation partners: the equality index compares its selected
+operands in written order. An equality with typed children can file and find
+its partners without producing a written equality. An already-written
+equality keeps its own operands, including when its index is rebuilt. The
+legacy decision path can still request the selected nonconstant partner.
+The native rewrite boundary also shares its call-argument mapper with
+substitution, removing the parallel old application constructor there. This merged in
+[PR 4718](https://github.com/clicklang/click/pull/4718).
+
+Step 4a, equality graph: when registering an integer cast of a retained Boolean
+call, use the call head and argument classes directly. A cast with a written
+operand still uses that producer's condition. Calls on distinct arguments
+become congruent when their argument classes merge. Removing the enum arm
+now gives missing-variant diagnostics at 64 source lines in 36 files, down
+from 67 in the equation-partner change. The graph's remaining direct match
+handles calls supplied as written conditions. This merged in
+[PR 4719](https://github.com/clicklang/click/pull/4719).
+
+Step 4a, first-time fact admission: filing borrows the stored producer's
+written condition and passes the handle from a read-over-write reduction to
+the derived fact. Pointer-class and comparison-view indexing can reject an
+unrelated Boolean root directly. The float-load index walks retained Boolean
+connectives, ignores opaque calls, and looks up candidate truth by stored
+handle. Exact clause watches use stored literal truth and request written
+comparisons only for numeric predicates. First-time admission still requests
+the written form before running
+the condition-specific derivation and equality-graph rules.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
