@@ -2444,6 +2444,16 @@ fn collect_stored_condition_bitvector_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // Connection indexing can visit the producer's written comparison once
+    // and accumulate its variables and load connections into a single set.
+    if collecting_connection_variables()
+        && let Some(root) = condition.root()
+        && matches!(root.node(), KernelTermNode::BoolCompare { .. })
+        && let Some(written) = root.cached_condition_output()
+    {
+        collect_condition_bitvector_variables(written, variables);
+        return;
+    }
     // The two atoms need no DAG summary. The ordinary variable reader also
     // follows the address and state of a registered load name.
     if let Some(root) = condition.root()
