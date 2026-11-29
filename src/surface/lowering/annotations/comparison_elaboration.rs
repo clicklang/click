@@ -393,6 +393,9 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering reads a field: the read the front end
+            // resolved.
+            SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
             // As the Syntax lowering reads `array[index]`: the element at
             // `index` elements past the array's pointer, in the memory of
             // the state the name is read in.
@@ -543,6 +546,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::BitwiseNot { .. }
             | SurfaceTerm::PointerStep { .. }
             | SurfaceTerm::Element { .. }
+            | SurfaceTerm::Field { .. }
             | SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
                 ..
@@ -749,6 +753,12 @@ impl Elaborator<'_> {
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
+        }
+        if self.is_current_field_read(&term, typing) {
+            let SyntaxTerm::Field { lowered, .. } = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::Field { read: lowered };
         }
         if let SyntaxTerm::Index(base, _) = &term
             && let Some((array, element)) = self.declared_array_element(base, typing)
@@ -1014,6 +1024,27 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether `term` is a field read lowering reads as the front end
+    /// resolved it, here: not one through a region's parameter or result,
+    /// at another state, or through `result`, and not one of a base that
+    /// is a C value with no fields, which lowering refuses.
+    fn is_current_field_read(&self, term: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        let SyntaxTerm::Field { base, .. } = term else {
+            return false;
+        };
+        region_parameter_read(term).is_none()
+            && region_result_read(term).is_none()
+            && !contract_expression_has_explicit_program_result_reference(base)
+            && !matches!(
+                base.as_ref(),
+                SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
+            )
+            && !matches!(
+                self.contract_expression_click_type(base, typing),
+                Some(ClickType::Program(interface_type)) if !interface_type.is_pointer()
+            )
     }
 
     /// The native Surface form of an operand on its own, as a native

@@ -377,6 +377,13 @@ So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
 name read at that state, while the index is read in the current one, and
 `(a + k)[i]` and `(a - k)[i]`, whose array is the name moved by `k` whole
 elements (`SurfaceArray::Step`), its offset typed where the array is read.
+A native operand's field read, `s.f` or `p->f`, elaborates to
+`SurfaceTerm::Field` holding the read the front end resolved, which
+lowering lowers as it did. Elaboration makes the one decision lowering made
+from typing: a base that is a C value with no fields stays `Untyped`, so
+lowering refuses it as before. A read through a region's parameter or
+result, at another state (`old`, `at`, `exact`), or through `result` stays
+`Untyped` too.
 A `defined(e)` proposition whose operand is native, neither an Integer, an
 algebraic value nor a sequence, elaborates to `SurfaceProposition::Defined`
 with `e` elaborated as a native comparison's operand is
