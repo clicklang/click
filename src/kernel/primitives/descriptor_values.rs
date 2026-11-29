@@ -501,6 +501,15 @@ impl FloatCondition {
     }
 }
 
+fn is_algebraic_atom(term: &AlgebraicTerm) -> bool {
+    match &term.node {
+        AlgebraicTermNode::Variable(_) => true,
+        AlgebraicTermNode::Constructor { fields, .. } => fields.is_empty(),
+        AlgebraicTermNode::PureFunctionApplication { arguments, .. } => arguments.is_empty(),
+        _ => false,
+    }
+}
+
 fn written_predicate_root(
     value: &OldConditionTerm,
     import: &mut KernelTermImport,
@@ -554,6 +563,11 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressEqual(..)
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
+                        OldConditionTerm::AlgebraicEqual(left, right)
+                            if is_algebraic_atom(left) && is_algebraic_atom(right) =>
+                        {
+                            Some(import.condition(leaf))
+                        }
                         _ => written_predicate_root(leaf, &mut import),
                     },
                     KernelTerm::boolean_if_raw,
