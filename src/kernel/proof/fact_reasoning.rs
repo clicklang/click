@@ -1059,30 +1059,28 @@ fn condition_claim(mut proposition: &Proposition) -> Option<(&StoredConditionTer
 
 /// Float orders have mirrored spellings, but NaNs forbid complementing an
 /// order when its truth polarity changes. Keep width and polarity exact.
-fn float_comparison_parts(
-    proposition: &Proposition,
-) -> Option<(
-    bool,
-    ComparisonOperator,
-    &OldMachineTerm,
-    &OldMachineTerm,
-    bool,
-)> {
-    let (condition, value) = condition_claim(proposition)?;
-    let (wide, comparison) = match condition.old_form() {
-        OldConditionTerm::Float32(comparison) => (false, comparison),
-        OldConditionTerm::Float64(comparison) => (true, comparison),
-        _ => return None,
+fn mirrored_float_claims_match(left: &Proposition, right: &Proposition) -> bool {
+    let Some((left, lv)) = condition_claim(left) else {
+        return false;
     };
-    let FloatCondition::Comparison {
-        operator,
-        left,
-        right,
-    } = comparison
+    let Some((lf, lo, [a, b])) =
+        super::fact_keys::written_float_condition(left.operand_view()).float_comparison()
     else {
-        return None;
+        return false;
     };
-    Some((wide, *operator, left, right, value))
+    let Some((right, rv)) = condition_claim(right) else {
+        return false;
+    };
+    let Some((rf, ro, [c, d])) =
+        super::fact_keys::written_float_condition(right.operand_view()).float_comparison()
+    else {
+        return false;
+    };
+    lf == rf
+        && lv == rv
+        && mirrored_float_operator(lo) == ro
+        && a.same_written_operand(d)
+        && b.same_written_operand(c)
 }
 
 fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
@@ -1459,17 +1457,9 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
 pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if shared_machine_orders_match(left, right, false)
+    shared_machine_orders_match(left, right, false)
+        || mirrored_float_claims_match(left, right)
         || polarity_equivalent_by(left, right, canonical_order_claim)
-    {
-        return true;
-    }
-    match (float_comparison_parts(left), float_comparison_parts(right)) {
-        (Some((lw, lo, ll, lr, lv)), Some((rw, ro, rl, rr, rv))) => {
-            lw == rw && lv == rv && mirrored_float_operator(lo) == ro && ll == rr && lr == rl
-        }
-        _ => false,
-    }
 }
 
 /// Matching shared children certify the same written operands. A separately
@@ -2210,6 +2200,12 @@ mod tests {
                 let [direct, not_direct, mirrored, not_mirrored] = forms.as_slice() else {
                     panic!("four float spellings")
                 };
+                assert!(order_claim_equivalent(direct, not_mirrored));
+                assert!(order_claim_equivalent(not_direct, mirrored));
+                assert!(!mirrored_float_claims_match(
+                    direct,
+                    &Proposition::Not(Box::new(mirrored.clone()))
+                ));
                 for (actual, target) in [
                     (direct, &root),
                     (not_direct, &root),
