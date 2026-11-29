@@ -13,6 +13,7 @@ impl KernelTermImport {
     pub(crate) fn algebraic(&mut self, source: &AlgebraicTerm) -> KernelTerm {
         enum Task<'a> {
             Term(&'a AlgebraicTerm),
+            ProgramParameter,
             If(&'a AlgebraicType, &'a OldConditionTerm),
             Field(&'a AlgebraicValue),
             Argument(&'a PureFunctionArgument),
@@ -100,6 +101,15 @@ impl KernelTermImport {
                 }
                 Task::Argument(PureFunctionArgument::Algebraic(term)) => {
                     pending.push(Task::Term(term))
+                }
+                Task::Field(AlgebraicValue::Program(ProgramValue::Parameter(term)))
+                | Task::Argument(PureFunctionArgument::Value(ProgramValue::Parameter(term))) => {
+                    pending.push(Task::ProgramParameter);
+                    pending.push(Task::Term(term));
+                }
+                Task::ProgramParameter => {
+                    let operand = values.pop().expect("program parameter operand");
+                    values.push(KernelTerm::program_parameter(operand));
                 }
                 Task::Argument(argument) => values.push(self.argument(argument)),
                 Task::Call(ty, name, arguments) => {
@@ -195,6 +205,7 @@ impl KernelTermExport {
         ALGEBRAIC_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         enum Task<'a> {
             Enter(&'a KernelTerm),
+            ProgramParameter,
             If(&'a AlgebraicType, &'a KernelTerm),
             Finish(&'a KernelMatch),
             Constructor(&'a KernelConstructor),
@@ -259,6 +270,9 @@ impl KernelTermExport {
                                     }
                                 }),
                         );
+                    } else if let KernelTermNode::ProgramParameter { operand } = root.node() {
+                        pending.push(Task::ProgramParameter);
+                        pending.push(Task::Enter(operand));
                     } else if let KernelTermNode::Constructor(constructor) = root.node() {
                         pending.push(Task::Constructor(constructor));
                         pending.extend(constructor.fields.iter().rev().map(Task::Enter));
@@ -284,6 +298,13 @@ impl KernelTermExport {
                             else_term: Box::new(else_term),
                         },
                     }));
+                }
+                Task::ProgramParameter => {
+                    let operand =
+                        algebraic(values.pop().ok_or("missing program parameter operand")?)?;
+                    values.push(PureFunctionArgument::Value(ProgramValue::Parameter(
+                        Box::new(operand),
+                    )));
                 }
                 Task::SharedMachine(value) => {
                     values.push(PureFunctionArgument::SharedMachine(value.clone()));

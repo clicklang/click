@@ -84,9 +84,26 @@ mod tests {
     }
 
     #[test]
-    fn nested_algebraic_equality_preserves_scalar_types_and_literal_carriers() {
+    fn nested_algebraic_equality_preserves_program_values() {
         let _session = crate::kernel::VerificationSession::enter();
+        let ty = TypeParameterName::intern("NestedParameter").algebraic_type();
+        let mut parameter = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(999714)),
+        };
+        for _ in 0..4 {
+            parameter = AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::PureFunctionApplication {
+                    name: "parameter_call".into(),
+                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Parameter(
+                        Box::new(parameter),
+                    ))],
+                },
+            };
+        }
         let values = [
+            ProgramValue::Parameter(Box::new(parameter)),
             ProgramValue::Bool(OldMachineTerm::Constant {
                 format: MachineIntegerType::UInt8,
                 bits: 1,
