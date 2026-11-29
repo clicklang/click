@@ -43,6 +43,16 @@ impl KernelTerm {
         Some(MachineOperandView::Shared(self).retain(format))
     }
 
+    pub(crate) fn boolean_call_argument_descriptor(
+        &self,
+    ) -> Result<PureFunctionArgument, &'static str> {
+        if let Some(machine) = self.boolean_call_machine_argument() {
+            Ok(PureFunctionArgument::SharedMachine(machine))
+        } else {
+            KernelTermExport::default().argument(self)
+        }
+    }
+
     /// A call assembled from one producer's complete, ordered argument list
     /// already has its exact application. Retained replacements may instead
     /// belong to another call or occupy a different slot.
@@ -82,15 +92,12 @@ impl KernelTerm {
             return None;
         };
         let leaf = self.0.machine_leaf.0.get_or_init(|| {
-            let mut export = KernelTermExport::default();
             let arguments = arguments
                 .iter()
-                .map(|argument| {
-                    if let Some(machine) = argument.boolean_call_machine_argument() {
-                        PureFunctionArgument::SharedMachine(machine)
-                    } else {
-                        export.argument(argument).expect("Boolean call argument")
-                    }
+                .map(|operand| {
+                    operand
+                        .boolean_call_argument_descriptor()
+                        .expect("Boolean call argument")
                 })
                 .collect();
             MachineLeaf::BooleanApplication {
@@ -120,6 +127,29 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pointer_substitution_folds_comparisons_used_as_boolean_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let one = KernelTermImport::default()
+            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(1));
+        let comparison = KernelTerm::boolean_comparison_raw(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [one.clone(), one],
+        );
+        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![comparison]);
+        let result = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+            &call,
+            Variable(999972),
+            &Address::null(),
+        )
+        .unwrap();
+        let KernelTermNode::Call { arguments, .. } = result.node() else {
+            panic!("expected Boolean call");
+        };
+        assert_eq!(arguments, &[KernelTerm::boolean_literal(true)]);
+    }
+
     #[test]
     fn substituting_an_opaque_shared_word_keeps_its_argument_carrier() {
         let _session = crate::kernel::VerificationSession::enter();

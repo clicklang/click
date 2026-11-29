@@ -133,8 +133,11 @@ Bitvector substitution now
 visits nested Boolean calls and connectives in one memoized walk. Its
 regression changes the opaque array argument and checks that the inner
 call keeps its original root. The source fixture instantiates a quantified
-nested call with a valid array. Pointer-variable substitution and the
-total old-condition accessor remain consumers of the old call form.
+nested call with a valid array. Pointer-variable substitution also visits the call arguments directly,
+reserving binder variables before it rewrites them. Tests check the captured
+point and element type after a pointer changes, numeric comparison folding at
+a Boolean argument, and a quantified pointer instance. The next step for 4a
+is migrating callers of the total old-condition accessor.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

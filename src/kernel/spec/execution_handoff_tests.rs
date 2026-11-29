@@ -852,17 +852,19 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     );
     let variable = Variable(999968);
     let pointer = ProgramValue::Int32(OldMachineTerm::Variable(variable));
-    let outer = call(
-        "outer_array_guard",
-        vec![
-            SpecPureFunctionArgument::Value(inner.clone()),
-            SpecPureFunctionArgument::ArrayRef {
-                point: SpecPoint::Current,
-                pointer: SpecExpression::Value(pointer.clone()),
-                element_type: ProgramType::UInt8,
-            },
-        ],
-    );
+    let outer = |pointer: ProgramValue| {
+        call(
+            "outer_array_guard",
+            vec![
+                SpecPureFunctionArgument::Value(inner.clone()),
+                SpecPureFunctionArgument::ArrayRef {
+                    point: SpecPoint::Current,
+                    pointer: SpecExpression::Value(pointer),
+                    element_type: ProgramType::UInt8,
+                },
+            ],
+        )
+    };
     let evaluate = |expression: &SpecExpression| {
         let mut execution = ExecutionBudget::new();
         let path = evaluate_spec_expression_paths_with_bindings_in(
@@ -878,7 +880,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         path.value.shared().unwrap().clone()
     };
     let inner_root = evaluate(&inner);
-    let outer_root = evaluate(&outer);
+    let outer_root = evaluate(&outer(pointer.clone()));
     let check = |root: &KernelTerm, expected_pointer| {
         let KernelTermNode::Call { arguments, .. } = root.node() else {
             panic!("expected the outer Boolean call");
@@ -902,4 +904,33 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     )
     .unwrap();
     check(&rewritten, int32(7));
+
+    let typed = |address| ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer);
+    let array_call = evaluate(&outer(typed(Address::symbolic(variable))));
+    let replacement = Address::symbolic(Variable(999969));
+    let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+        &array_call,
+        variable,
+        &replacement,
+    )
+    .unwrap();
+    let array = |call: &KernelTerm| {
+        let KernelTermNode::Call { arguments, .. } = call.node() else {
+            panic!("expected Boolean call");
+        };
+        assert_eq!(arguments[0].id(), inner_root.id());
+        assert!(inner_root.cached_condition_output().is_none());
+        KernelTermExport::default().argument(&arguments[1]).unwrap()
+    };
+    let PureFunctionArgument::ArrayRef { point, .. } = array(&array_call) else {
+        panic!("expected array reference");
+    };
+    assert_eq!(
+        array(&mapped),
+        PureFunctionArgument::ArrayRef {
+            point,
+            pointer: typed(replacement),
+            element_type: ProgramType::UInt8,
+        }
+    );
 }

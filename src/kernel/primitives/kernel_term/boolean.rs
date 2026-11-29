@@ -524,30 +524,29 @@ impl KernelTerm {
         &self,
         leaf: impl FnMut(&Self) -> Result<Self, E>,
     ) -> Result<Self, E> {
-        self.map_children_cached(
-            |_| None,
-            |term| match (term.ty(), term.node()) {
-                (KernelType::Bool, KernelTermNode::Call { arguments, .. }) => Some(arguments),
-                _ => term.boolean_connective_children(),
-            },
-            leaf,
-            |original, children| {
-                Ok(match original.node() {
-                    KernelTermNode::Call { name, .. } => {
-                        Self::checked_call(KernelType::Bool, name.clone(), children)
-                    }
-                    KernelTermNode::BoolIf { .. } => Self::boolean_if_raw([
-                        children[0].clone(),
-                        children[1].clone(),
-                        children[2].clone(),
-                    ]),
-                    KernelTermNode::BoolEqual { .. } => {
-                        Self::boolean_equal_raw([children[0].clone(), children[1].clone()])
-                    }
-                    _ => unreachable!(),
-                })
-            },
-        )
+        self.map_boolean_call_tree(leaf, |original, children| {
+            Ok(match original.node() {
+                KernelTermNode::Call { name, .. } => {
+                    Self::checked_call(KernelType::Bool, name.clone(), children)
+                }
+                KernelTermNode::BoolIf { .. } => Self::boolean_if_raw([
+                    children[0].clone(),
+                    children[1].clone(),
+                    children[2].clone(),
+                ]),
+                KernelTermNode::BoolEqual { .. } => {
+                    Self::boolean_equal_raw([children[0].clone(), children[1].clone()])
+                }
+                _ => unreachable!(),
+            })
+        })
+    }
+
+    pub(crate) fn boolean_children_and_call_arguments(&self) -> Option<&[Self]> {
+        match (self.ty(), self.node()) {
+            (KernelType::Bool, KernelTermNode::Call { arguments, .. }) => Some(arguments),
+            _ => self.boolean_connective_children(),
+        }
     }
 
     fn boolean_connective_children(&self) -> Option<&[Self]> {
@@ -558,12 +557,17 @@ impl KernelTerm {
         }
     }
 
-    pub(crate) fn map_boolean_with_connectives<E>(
+    pub(crate) fn map_boolean_call_tree<E>(
         &self,
         leaf: impl FnMut(&Self) -> Result<Self, E>,
-        connective: impl FnMut(&Self, &[Self]) -> Result<Self, E>,
+        rebuild: impl FnMut(&Self, Vec<Self>) -> Result<Self, E>,
     ) -> Result<Self, E> {
-        self.map_boolean_with_connectives_cached(|_| None, leaf, connective)
+        self.map_children_cached(
+            |_| None,
+            Self::boolean_children_and_call_arguments,
+            leaf,
+            rebuild,
+        )
     }
 
     /// The caller's active-scope memo can stop at an already rewritten common
