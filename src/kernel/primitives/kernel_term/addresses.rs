@@ -810,6 +810,7 @@ mod tests {
         .enumerate()
         {
             let other = Address::symbolic(Variable(999040));
+            let mut facts = crate::kernel::fact_collections::FactMap::default();
             let mut numeric_roots = Vec::new();
             let stored = declarations.map(|(name, ty)| {
                 let owner = LocalFunctionId::new(None, format!("address_equal_{order}"));
@@ -863,10 +864,14 @@ mod tests {
                 assert_eq!(canonical.root(), Some(root));
                 assert!(!raw.has_cached_native_argument());
                 assert!(!root.has_cached_native_argument());
-                let native = StoredConditionTerm::from(OldConditionTerm::AddressEqual(
-                    Box::new(local),
-                    Box::new(other.clone()),
-                ));
+                let written =
+                    OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
+                if facts.is_empty() {
+                    facts = facts.with_inserted(written.clone(), false);
+                }
+                assert_eq!(facts.stored_value(&stored), Some(false));
+                assert!(!root.has_cached_native_argument());
+                let native = StoredConditionTerm::from(written);
                 assert_eq!(native.root(), Some(root));
                 stored
             });

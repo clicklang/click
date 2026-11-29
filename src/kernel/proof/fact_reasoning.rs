@@ -3120,13 +3120,13 @@ impl ScalarReadBridgeSide for AddressOffset {
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        let (left, right) = condition.old_form().true_pointer_offset_sides()?;
+        let (left, right) = condition.true_pointer_offset_sides()?;
         Some((left.clone(), right.clone()))
     }
 
     fn equality(left: Self, right: Self) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
+            WrittenPointerEquality::Offset([&left, &right]).stored(),
             true,
         )
     }

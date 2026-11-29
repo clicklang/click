@@ -551,7 +551,7 @@ impl PureFactContext {
                     || if premises {
                         self.proves_condition_from_premises(condition.old_form(), *value)
                     } else {
-                        self.condition_facts.get(condition.old_form()) == Some(value)
+                        self.condition_facts.stored_value(condition) == Some(*value)
                             || self.proves_condition_from_derived_order_facts(condition.old_form(), *value)
                     }
                     // A native 8- or 16-bit comparison holds as the signed

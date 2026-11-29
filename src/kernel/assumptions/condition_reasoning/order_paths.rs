@@ -987,7 +987,7 @@ impl PureFactContext {
             .iter()
             .any(|form| {
                 matches!(form, Proposition::ConditionIs(condition, value)
-                if self.condition_facts.get(condition.old_form()) == Some(value))
+                if self.condition_facts.stored_value(condition) == Some(*value))
             });
         }
         if let Some(source) = self.observation_comparisons.source(order, true) {

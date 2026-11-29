@@ -767,10 +767,16 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
 
 impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
-        if let Some(offsets) = condition.written_offset_operands() {
-            return WrittenPointerEquality::Offset(offsets).exact_value(self);
+        match condition.root().map(KernelTerm::node) {
+            Some(
+                KernelTermNode::Variable(_)
+                | KernelTermNode::BoolCompare { .. }
+                | KernelTermNode::AddressEqual { .. }
+                | KernelTermNode::AddressOffsetEqual { .. },
+            ) => condition
+                .with_atomic_identity(|key| self.get(&key as &dyn BorrowedConditionKey).copied()),
+            _ => self.get(condition.old_form()).copied(),
         }
-        self.get(condition.old_form()).copied()
     }
 
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
@@ -942,23 +948,44 @@ impl StoredConditionTerm {
             .map_or_else(|| pair.stored(), Self::constant)
     }
 
-    fn written_offset_operands(&self) -> Option<[&AddressOffset; 2]> {
-        let PointerEquality::Offset(pair) = self.pointer_equality()? else {
-            return None;
-        };
-        Some(
-            pair.each_ref()
-                .map(|offset| AddressOffset::try_from_ref(offset).expect("written offset")),
-        )
-    }
-
     pub(in crate::kernel) fn pointer_offset_sides(
         &self,
     ) -> Option<(&AddressOffset, &AddressOffset)> {
-        if let Some([left, right]) = self.written_offset_operands() {
-            return Some((left, right));
+        if self.root().is_none() {
+            return self.old_form().pointer_offset_sides();
         }
-        self.old_form().pointer_offset_sides()
+        let sides = self.true_pointer_offset_sides()?;
+        if let Some(PointerEquality::Pointer([a, b])) = self.pointer_equality()
+            && !(a.condition_domains_equal(b) && a.condition_counts_equal(b))
+        {
+            return None;
+        }
+        Some(sides)
+    }
+
+    /// A true full-pointer equation implies equality of its same-block offsets.
+    pub(in crate::kernel) fn true_pointer_offset_sides(
+        &self,
+    ) -> Option<(&AddressOffset, &AddressOffset)> {
+        if self.root().is_none() {
+            return self.old_form().true_pointer_offset_sides();
+        }
+        let (left, right) = match self.pointer_equality()? {
+            PointerEquality::Address([a, b]) => (a, b),
+            PointerEquality::Pointer([a, b]) => (&a.node().address, &b.node().address),
+            PointerEquality::Offset([a, b]) => {
+                return Some((
+                    AddressOffset::try_from_ref(a).expect("written offset"),
+                    AddressOffset::try_from_ref(b).expect("written offset"),
+                ));
+            }
+        };
+        (left.atom() == right.atom()).then(|| {
+            (
+                &left.written().expect("written address").offset,
+                &right.written().expect("written address").offset,
+            )
+        })
     }
 
     pub(crate) fn pointer_equality(&self) -> Option<PointerEquality<'_>> {
@@ -1671,6 +1698,37 @@ mod protocol_value_tests {
                 let facts = [(expected.clone(), truth)].into_iter().collect();
                 assert_eq!(pair.reversed_exact_value(&facts), Some(truth));
             }
+        }
+    }
+
+    #[test]
+    fn exact_membership_reads_shared_comparison_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldMachineTerm::Variable(Variable(982869));
+        let comparison = |format, left, right| OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::Equal,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let stated = comparison(
+            MachineIntegerType::Int32,
+            variable.clone(),
+            OldMachineTerm::constant(u32::MAX),
+        );
+        let facts = [(stated, false)]
+            .into_iter()
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        let bits = OldMachineTerm::uint32_constant(u32::MAX);
+        for (left, right, expected) in [
+            (variable.clone(), bits.clone(), Some(false)),
+            (bits, variable, None),
+        ] {
+            let query = comparison(MachineIntegerType::UInt32, left, right);
+            let root = KernelTermImport::for_exact_field_inputs().condition(&query);
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            assert_eq!(facts.stored_value(&stored), expected);
+            assert!(root.cached_condition_output().is_none());
         }
     }
 
