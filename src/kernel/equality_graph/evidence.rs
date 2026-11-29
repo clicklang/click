@@ -69,6 +69,7 @@ impl EqualityGraph {
         &mut self,
         condition: &OldConditionTerm,
         value: bool,
+        source: Option<&Proposition>,
     ) {
         if !value {
             return;
@@ -136,6 +137,9 @@ impl EqualityGraph {
                 .insert(condition.clone(), (a.clone(), b.clone()));
             (a, b)
         };
+        let source = source
+            .cloned()
+            .unwrap_or_else(|| Proposition::condition_is(condition.clone(), true));
         for (key, other) in [(&a, &b), (&b, &a)] {
             crate::instrumentation::record_deterministic_work(1);
             let neighbors = self
@@ -145,10 +149,7 @@ impl EqualityGraph {
                 .cloned()
                 .unwrap_or_default();
             let sources = neighbors.get(other).cloned().unwrap_or_default();
-            let sources = sources.with_inserted(
-                condition.clone(),
-                Proposition::condition_is(condition.clone(), true),
-            );
+            let sources = sources.with_inserted(condition.clone(), source.clone());
             let neighbors = if sources.is_empty() {
                 neighbors.without_key(other)
             } else {

@@ -465,8 +465,11 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 left,
                 right,
             } => {
-                // The equality graph still prepares nested boxed endpoints.
+                // With two symbolic endpoints the equality graph still prepares
+                // the nested boxed operands.
                 if *relation == CompareRelation::Equal
+                    && left.as_machine_constant().is_none()
+                    && right.as_machine_constant().is_none()
                     && !(is_shallow_machine_arithmetic(left)
                         && is_shallow_machine_arithmetic(right))
                 {
@@ -1523,19 +1526,26 @@ mod protocol_value_tests {
                 }),
             };
         }
-        let written = OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::GreaterThan,
-            left: Box::new(OldMachineTerm::uint32_constant(42)),
-            right: Box::new(operand),
-        };
-        let expected = KernelTermImport::for_exact_field_inputs().condition(&written);
-        let stored = StoredConditionTerm::from(written.clone());
-        let root = stored.root().expect("shared nested comparison");
-        assert_eq!(root, &expected);
-        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
-        assert_eq!(stored.old_form(), &written);
-        assert_eq!(hash(&stored), hash(&written));
+        let literal = OldMachineTerm::uint32_constant(42);
+        for (relation, left, right) in [
+            (CompareRelation::GreaterThan, &literal, &operand),
+            (CompareRelation::Equal, &literal, &operand),
+            (CompareRelation::Equal, &operand, &literal),
+        ] {
+            let written = OldConditionTerm::Compare {
+                format: MachineIntegerType::UInt32,
+                relation,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            };
+            let expected = KernelTermImport::for_exact_field_inputs().condition(&written);
+            let stored = StoredConditionTerm::from(written.clone());
+            let root = stored.root().expect("shared nested comparison");
+            assert_eq!(root, &expected);
+            assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+            assert_eq!(stored.old_form(), &written);
+            assert_eq!(hash(&stored), hash(&written));
+        }
     }
 
     #[test]
