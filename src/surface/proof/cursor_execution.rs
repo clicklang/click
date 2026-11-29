@@ -404,12 +404,7 @@ pub(super) fn append_execution_effect_facts(
 }
 
 fn is_memory_effect_proposition(proposition: &Proposition) -> bool {
-    matches!(
-        proposition,
-        Proposition::MemoryMutatesOnly { .. }
-            | Proposition::MemoryEffectSummary { .. }
-            | Proposition::HeapAllocationFreed { .. }
-    )
+    matches!(proposition, Proposition::MemoryMutatesOnly { .. })
 }
 
 fn resource_is_direct_observed_core(

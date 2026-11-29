@@ -22,11 +22,13 @@ use crate::persistent::PersistentMap;
 use super::borrows::{BorrowBinding, BorrowBindings, BorrowLedger, StableViewTransferPlan};
 use super::functions::suspend_verified_worker;
 use super::{
-    Address, AddressBase, ExecutionBudget, ExecutionEnvironment, ExecutionPureFact,
-    ExecutionResult, ExecutionState, MemoryRange, OldConditionTerm, OldMachineTerm, ProgramValue,
-    Proposition, PureFactContext, ResourceContext, ResourceFact, RuntimeError, SymbolicMemory,
-    VerifiedFunctionRule, VerifiedFunctionTerminationRule,
+    Address, AddressBase, ExecutionBudget, ExecutionEnvironment, ExecutionResult, ExecutionState,
+    MemoryRange, OldConditionTerm, OldMachineTerm, ProgramValue, PureFactContext, ResourceContext,
+    ResourceFact, RuntimeError, SymbolicMemory, VerifiedFunctionRule,
+    VerifiedFunctionTerminationRule,
 };
+#[cfg(test)]
+use super::{ExecutionPureFact, Proposition};
 
 pub(super) use super::ThreadHandleId as ThreadHandle;
 
@@ -888,21 +890,13 @@ impl PreparedThreadCreate<'_> {
         self.parent.clone()
     }
 
-    pub(super) fn success(self) -> (ThreadContext, ThreadHandle, ExecutionPureFact) {
+    pub(super) fn success(self) -> (ThreadContext, ThreadHandle) {
         assert!(
             self.obligations.is_empty(),
             "thread create obligations must be returned to its caller"
         );
         static NEXT_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let handle = ThreadHandle(NEXT_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let effect = ExecutionPureFact::internal(Proposition::MemoryEffectSummary {
-            before: self.parent.parent.memory().clone(),
-            before_point: self.parent.parent.path_link().clone(),
-            after: self.completion.memory.clone(),
-            after_point: self.completion.point.path_link().clone(),
-            mutable_ranges: self.completion.effects.clone(),
-        })
-        .into_certified();
         let mut next = self.parent.clone();
         next.parent = next
             .parent
@@ -969,7 +963,7 @@ impl PreparedThreadCreate<'_> {
                 )
                 .with_parent_partition(next.parent.resources(), preserved_partition),
         );
-        (next, handle, effect)
+        (next, handle)
     }
 }
 
@@ -1122,7 +1116,7 @@ impl ThreadContext {
         assumptions: &PureFactContext,
         environment: &ExecutionEnvironment,
         budget: &mut ExecutionBudget,
-    ) -> ExecutionResult<Result<(Self, ThreadHandle, ExecutionPureFact), String>> {
+    ) -> ExecutionResult<Result<(Self, ThreadHandle), String>> {
         Ok(self
             .prepare_create(
                 worker,

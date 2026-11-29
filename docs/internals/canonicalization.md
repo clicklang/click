@@ -131,12 +131,12 @@ a load may mention bound variables; the first stage still applies there.
 
 Creation sites do not rewrite a term to a preferred member of an equality
 class. In particular, a verified call records its owned ranges in
-assumption-free canonical form in both the call-memory derivation and its
-`MemoryEffectSummary`. If a caller's effect or frame proof uses another
+assumption-free canonical form on its call-memory derivation (`CallHavoc`).
+If a caller's effect or frame proof uses another
 form for a bound, smart frame planning selects the exact equality premises
 outside the kernel and emits an ordinary `frame using` certificate. The exact
 frame checker consumes that proof-local range view without replacing the
-stored summary.
+recorded ranges.
 
 The same rule applies to loads at propositionally equal addresses. Their load
 variables remain distinct context-free forms. A target-directed congruence

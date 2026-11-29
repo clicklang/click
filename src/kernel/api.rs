@@ -1240,12 +1240,6 @@ pub(crate) fn loop_phase_preservation_contexts(
         .then(|| head.top.resources().clone());
     let top_state = head.body;
     let iterations = head.iterations;
-    let whole_loop_effect_summaries = head.summaries;
-    let whole_loop_effect_facts = whole_loop_effect_summaries
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::new)
-        .collect::<Vec<_>>();
     let mut contexts = Vec::new();
     for (invariant_facts, invariant_obligations, invariant_propositions) in assume_invariant_checks(
         &top_state,
@@ -1253,7 +1247,7 @@ pub(crate) fn loop_phase_preservation_contexts(
         invariant_checks,
         &iterations,
         assumptions,
-        &whole_loop_effect_facts,
+        &[],
         &[],
         &mut budget,
     )

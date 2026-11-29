@@ -946,16 +946,7 @@ fn heap_free_deallocates_the_complete_block_and_rejects_double_free() {
             .is_deallocated_heap_address(pointer, &PureFactContext::new())
     );
     assert!(freed.resources().facts().is_empty());
-    assert!(matches!(
-        free_facts.to_vec().as_slice(),
-        [fact] if matches!(fact.proposition(), Proposition::HeapAllocationFreed {
-            after, blocks, ..
-        } if after == freed.memory()
-            && blocks.as_slice() == [(
-                pointer.address().clone(),
-                AllocationSize::int32(OldMachineTerm::constant(16)),
-            )])
-    ));
+    assert!(free_facts.to_vec().is_empty());
     let derivation = intern_memory_ref(freed.memory())
         .derivation()
         .expect("free should record a memory edge");

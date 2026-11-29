@@ -1933,36 +1933,6 @@ impl Renderer<'_> {
                 }
                 self.push(")");
             }
-            Proposition::MemoryEffectSummary {
-                before,
-                after,
-                mutable_ranges,
-                ..
-            } => {
-                self.push("memory-effects(");
-                self.memory(before);
-                self.push(" -> ");
-                self.memory(after);
-                self.fmt(format_args!(", ranges={})", mutable_ranges.len()));
-            }
-            Proposition::HeapAllocationFreed {
-                before,
-                after,
-                blocks,
-                ..
-            } => {
-                self.push("heap-freed(");
-                self.memory(before);
-                self.push(" -> ");
-                self.memory(after);
-                for (base, bytes) in blocks {
-                    self.push(", base=");
-                    self.pointer(base);
-                    self.push(", bytes=");
-                    self.bitvector(bytes.bytes());
-                }
-                self.push(")");
-            }
             Proposition::ProgramExpressionEvaluates {
                 state,
                 expression: _,

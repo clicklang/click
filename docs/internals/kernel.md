@@ -2112,13 +2112,11 @@ not an untrusted ordinary token. When that delta leaves continuity undecided,
 the input allocation's cached values and zeroed status are forgotten under
 proven-equal pointer representations. A `ContractAllocationRetired` edge records the
 possible release without claiming that a C `free` occurred. Exact execution
-records every successful
-free as `HeapAllocationFreed(before, after, base, bytes)`. Effect
-certification checks that executing `free(base)` from `before` with the stated
-size produces `after`, and chains that transition separately from ordinary
-`MemoryMutatesOnly` and ranged call-havoc effects. This lets a function free
-owned storage directly even when its surface `owns` clause names only
-unrelated surviving memory.
+records every successful free as a `HeapFreed` step with the block's base and
+size. Contract closing reads frees from the memory history, apart from the
+stores and call-havoc ranges it checks against the declared footprint, so a
+function can free owned storage directly even when its surface `owns` clause
+names only unrelated surviving memory.
 
 Function-effect certification treats stores into heap blocks created after
 function entry as internal initialization, not as writes to the caller's

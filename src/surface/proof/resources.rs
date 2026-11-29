@@ -550,21 +550,8 @@ fn dynamic_body_fact_dependency(
                 binder,
                 selected,
             ),
-            Proposition::HeapAllocationFreed { blocks, .. } => {
-                blocks.iter().try_for_each(|(_, bytes)| {
-                    walk_term(
-                        &Term::Bitvector32(bytes.bytes().clone().into()),
-                        state,
-                        assumptions,
-                        temporary_views,
-                        binder,
-                        selected,
-                    )
-                })
-            }
             Proposition::MemoryCanStore { .. }
             | Proposition::MemoryMutatesOnly { .. }
-            | Proposition::MemoryEffectSummary { .. }
             | Proposition::ProgramFunctionPartiallySatisfiesSpecification { .. } => Ok(()),
             _ => Err("unsupported opaque proposition in current-load dependency".into()),
         }
