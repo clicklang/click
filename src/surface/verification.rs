@@ -1765,6 +1765,26 @@ impl ProgramVerificationSession {
         })
     }
 
+    /// Whether a recorded claim belongs to a standard-library theorem
+    /// certified as a dependency of this session, outside the selected source.
+    pub fn is_library_dependency_claim(&self, claim: &str) -> bool {
+        let Some((name, _)) = claim.rsplit_once('.') else {
+            return false;
+        };
+        let Some(index) = standard_library_theorem_index(name) else {
+            return false;
+        };
+        let Ok(theorems) = standard_library_theorem_definitions() else {
+            return false;
+        };
+        theorems[index].ensure_index_by_label(claim).is_some()
+            && !self
+                .baseline_file
+                .theorem_definitions()
+                .iter()
+                .any(|theorem| theorem.name() == name)
+    }
+
     /// Reports whether the kernel produced separate termination evidence for
     /// this function. Ordinary partial-contract verification does not consult
     /// this stronger result.

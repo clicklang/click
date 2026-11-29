@@ -1723,8 +1723,8 @@ fn implicit_solve_sites_in_source(
                 run_phase("implicit-solve discovery", limit, || {
                     let (verified, events) =
                         click::instrumentation::collect(|| start_session(&source));
-                    verified?;
-                    Ok(events
+                    let (session, _) = verified?;
+                    let mut claims = events
                         .into_iter()
                         .filter_map(|event| match event {
                             click::instrumentation::VerificationEvent::TacticStarted(tactic)
@@ -1739,7 +1739,11 @@ fn implicit_solve_sites_in_source(
                             }
                             _ => None,
                         })
-                        .collect::<BTreeSet<_>>())
+                        .collect::<BTreeSet<_>>();
+                    // Verifying a dependency can run its own implicit closer.
+                    // The audit rewrites only proofs in the selected container.
+                    claims.retain(|claim| !session.is_library_dependency_claim(claim));
+                    Ok(claims)
                 })
             })
             .map_err(|error| format!("failed to start implicit-solve discovery: {error}"))?
