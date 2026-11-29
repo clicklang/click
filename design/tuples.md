@@ -352,10 +352,12 @@ Changes outside the importer:
 Not done:
 
 - A body cannot read a slice component of a tuple whose constructor is not
-  known, `p.0` of a parameter `p: (&[u8], &[u8])`: the one-variant
-  projection match has no retained form for a slice-valued arm (kernel
-  `AlgebraicMatch` evaluation takes only machine, `bool` and algebraic
-  arm values). The `split_at` contract states the result's constructor, so
+  known, `p.0` of a parameter `p: (&[u8], &[u8])` (step "no single
+  evaluation path"): the one-variant projection match has no retained form
+  for a slice-valued arm (kernel `AlgebraicMatch` evaluation takes only
+  machine, `bool` and algebraic arm values), and a contract's `p.0.len()`
+  of such a parameter does not type check ("cannot infer type argument T
+  for function `click::rust::slice::len`"). The `split_at` contract states the result's constructor, so
   its field reads select the halves and never need it. For the same reason
   the contract is written `result == (s[..mid], s[mid..])`, not
   `result.0 == s[..mid]`.
@@ -422,20 +424,61 @@ by `slice_parts`), at the importer's function boundary
 (`boundary_tuple`) and in a sidecar `fn` signature, whose refusal now
 names `&str` and other references only.
 
-Not done:
-
-- A retained pair whose component is read through a reborrow, `let pair =
-  bytes.split_at_mut(mid); pair.0.len()`, is refused: the reborrow
-  temporary `&*pair.0` has no identity a binding gives it ("an unnamed
-  compiler local requires storage with no supported identity"). An
-  indexed read of a retained shared half, `pair.1[0]`, is refused the same
-  way.
-
 What users see: `split_at_mut` on a byte slice is accepted, reported as
 `Rust core: slice::split_at_mut<u8>`, an unproved midpoint is that
 contract's precondition, and a sidecar `fn` may take and return tuples of
 mutable slices. No existing spelling or message changes beyond the `fn`
 signature refusal, which no longer lists a mutable slice.
+
+#### Retained halves
+
+A retained pair's halves are its components wherever the body reads them:
+`let pair = bytes.split_at_mut(mid); pair.0.len()`, `pair.1[0]` of a
+shared or a mutable pair, and a write `pair.1[0] = 7`.
+`design/charon-trial/split-slices/retained.rs` checks a length and an
+element of each shared and mutable half and a write through a mutable
+half. These were refused with "an unnamed compiler local requires storage
+with no supported identity": to dereference a component, rustc copies it
+into an unnamed temporary first (`_t = copy pair.0; _r = &(*_t);
+len(move _r)`, `(*_t)[i]`), and that temporary had no binding. Only a
+shared half's returned length was read, by a peephole in
+`fold_returned_slice_lengths`, which this replaces.
+
+The importer now names that temporary's reads as the component place the
+source spells (`bind_component_places`): a slice temporary written once by
+a copy of a tuple component, `pair.0` or `t.0.1`, whose every other
+mention is a later assignment or the terminator of the same block, with
+nothing between that writes the tuple, borrows it or ends its storage, is
+`pair.0` at each read, and the temporary is gone. The reborrow is then the
+lowering's reborrow of a component (`slice_parts`), the index a component
+read in place, and a write's target `pair.1[0]`. The kernel gives
+`as_ptr()` of a component its element type from the tuple's declared type
+(`program_expression_field_type`), as it does for a slice local, so an
+element read steps by the element.
+
+```text
+Design check
+- Part: frontends (fast) for the importer pass and the lowering's
+  reborrow; evaluation (fast) for the static element type of a field.
+- Why this part: the temporary is an artifact of rustc's dereference, not
+  a source local, and the component it copies is a value the kernel
+  already holds and projects; no new term, fact or rule.
+- Fast: the pass counts each slice temporary's mentions once over the
+  body, then for each copy scans its block only until its last read. The
+  field type reads the tuple's declared type once per read. No index is
+  read; no scaling test, as no work grows with anything but the block and
+  the tuple.
+- Slow: none.
+- Fact-stable: the pass and the lowering read no facts; a read lowers to
+  the same field read whatever the facts.
+- Failure: a temporary read in another block or after a write to the tuple
+  keeps its local and is refused as before.
+```
+
+What users see: the programs above verify. No sidecar or diagnostic
+changes; `copies.rs`, whose `copied.1.len()` the old peephole read, has the
+same proof states (the raise-lower, fact-stability and expansion audits
+report the same counts before and after).
 
 #### Lending both halves without a proof
 

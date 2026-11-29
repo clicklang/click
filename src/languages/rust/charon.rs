@@ -4060,6 +4060,7 @@ pub(super) fn decode_crate(
             .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
             .collect();
         temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
+        temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,

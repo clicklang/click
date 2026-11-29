@@ -12,6 +12,12 @@
         "mutable.rs": {}
       }
     },
+    "retained": {
+      "language": "rust",
+      "sources": {
+        "retained.rs": {}
+      }
+    },
     "split": {
       "language": "rust",
       "sources": {
