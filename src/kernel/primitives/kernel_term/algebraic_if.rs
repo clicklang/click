@@ -48,7 +48,36 @@ mod tests {
         ));
         let word = OldMachineTerm::Variable(Variable(999724));
         let limit = OldMachineTerm::uint32_constant(0x8000_0000);
+        let shifted = OldMachineTerm::Binary {
+            format: MachineIntegerType::UInt32,
+            op: MachineBinaryOp::ShiftRight,
+            left: Box::new(limit.clone()),
+            right: Box::new(word.clone()),
+        };
+        let inverted = OldMachineTerm::Unary {
+            format: MachineIntegerType::UInt32,
+            op: MachineUnaryOp::BitwiseNot,
+            operand: Box::new(word.clone()),
+        };
         for (condition, right) in [
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(shifted.clone()),
+                    right: Box::new(inverted.clone()),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int32,
+                    op: OverflowOperation::Subtract,
+                    left: Box::new(inverted),
+                    right: Box::new(shifted),
+                },
+                right.clone(),
+            ),
             (call, right.clone()),
             (
                 OldConditionTerm::Compare {
