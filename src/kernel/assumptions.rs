@@ -2655,12 +2655,13 @@ fn collect_condition_operand_memory_loads(
     if let BooleanOperandView::Native(condition) = condition {
         return collect_condition_memory_loads(condition, current_memory, loads, seen_integers);
     }
-    let mut result = Ok(());
-    condition.for_each_dependency_leaf(|leaf| {
-        if result.is_err() {
-            return;
+    condition.try_for_each_dependency_leaf(|leaf| {
+        if let BooleanOperandView::Shared(root) = leaf
+            && matches!(root.node(), KernelTermNode::Call { .. })
+        {
+            return Err("opaque Click function may hide a current memory load".into());
         }
-        result = if let Some((
+        if let Some((
             format,
             [
                 MachineOperandView::Shared(left),
@@ -2684,9 +2685,8 @@ fn collect_condition_operand_memory_loads(
                 })
         } else {
             collect_condition_memory_loads(&leaf.native(), current_memory, loads, seen_integers)
-        };
-    });
-    result
+        }
+    })
 }
 
 fn collect_term_memory_loads(

@@ -5117,6 +5117,11 @@ fn select_scalar_reads_impl(
                         tasks.push(Task::VisitTerm(then_term));
                         tasks.push(Task::VisitCondition(condition));
                     }
+                    OldMachineTerm::BoolCast { value, .. }
+                        if value.operand_view().is_bool_value_form() =>
+                    {
+                        term_results.push(term.clone());
+                    }
                     OldMachineTerm::BoolCast { to, value } => {
                         tasks.push(Task::RebuildBoolCast(*to));
                         tasks.push(Task::VisitCondition(value.old_form()));
@@ -5522,9 +5527,12 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             .iter()
             .any(|arm| term_mentions_a_memory_load(&arm.body)),
         OldMachineTerm::IntegerToMachine { .. } => true,
-        OldMachineTerm::BoolCast { value, .. } => {
-            condition_mentions_a_memory_load(value.old_form())
-        }
+        OldMachineTerm::BoolCast { value, .. } => match value.available_written() {
+            Some(written) => condition_mentions_a_memory_load(written),
+            None => {
+                shared_condition_mentions_a_memory_load(value.root().expect("shared condition"))
+            }
+        },
         term => {
             if let Some((_, left, right)) = term.as_binary() {
                 term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
@@ -5536,6 +5544,28 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             }
         }
     }
+}
+
+/// Inspect a shared guard as written at this occurrence. Opaque calls and
+/// algebraic equality conservatively require the canonicalization walk.
+pub(in crate::kernel) fn shared_condition_mentions_a_memory_load(root: &KernelTerm) -> bool {
+    BooleanOperandView::Shared(root)
+        .try_for_each_dependency_leaf(|leaf| {
+            let BooleanOperandView::Shared(root) = leaf else {
+                unreachable!("shared connective children")
+            };
+            let mentions = match root.node() {
+                KernelTermNode::Call { .. } | KernelTermNode::AlgebraicEqual { .. } => true,
+                KernelTermNode::Variable(_)
+                | KernelTermNode::BoolLiteral(_)
+                | KernelTermNode::IntegerCompare { .. } => false,
+                // Only a recognized load-free atom may take the fast path.
+                _ => crate::kernel::KernelTermExport::condition(root)
+                    .map_or(true, |written| condition_mentions_a_memory_load(&written)),
+            };
+            if mentions { Err(()) } else { Ok(()) }
+        })
+        .is_err()
 }
 
 fn condition_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
@@ -11132,6 +11162,40 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn canonical_cast_keeps_each_nested_call_producer() {
+        use crate::kernel::{KernelType, SharedPureApplication, StoredConditionTerm};
+        let _session = VerificationSession::enter();
+        let make_call = || {
+            let pointer = Pointer::new(
+                Address::symbolic(Variable(989_032)),
+                ProgramType::Int32Pointer,
+            );
+            let application = SharedPureApplication::intern(
+                "guard_load".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            );
+            KernelTermImport::for_exact_field_inputs().boolean_call(&application)
+        };
+        let calls = [make_call(), make_call()];
+        assert_ne!(calls[0], calls[1]);
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(989_033));
+        let empty = KernelTerm::boolean_equal_raw([flag.clone(), flag.clone()]);
+        assert!(!shared_condition_mentions_a_memory_load(&empty));
+        for call in calls {
+            let guard = KernelTerm::boolean_if_raw([flag.clone(), empty.clone(), call.clone()]);
+            let cast = OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt32,
+                value: StoredConditionTerm::from_root(guard.clone()).unwrap(),
+            };
+            assert!(term_mentions_a_memory_load(&cast));
+            let result = canonical_term(&cast);
+            assert_eq!(result.bool_cast_operand().unwrap().root(), Some(&guard));
+            assert!(guard.cached_condition_output().is_none());
+            assert!(call.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn comparison_form_keeps_opaque_call_roots_and_rewrites_their_reads() {

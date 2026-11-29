@@ -521,10 +521,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         };
         let has_load = has_load
             || if let KernelTermNode::MachineIf { arguments } = term.node() {
-                crate::kernel::eval::term_mentions_a_memory_load(&OldMachineTerm::bool_cast_raw(
-                    T::UInt8,
-                    KernelTermExport::condition(&arguments[0]).ok()?,
-                ))
+                crate::kernel::eval::shared_condition_mentions_a_memory_load(&arguments[0])
             } else {
                 false
             };
@@ -532,15 +529,19 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         let value = match term.node() {
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => term.clone(),
             KernelTermNode::MachineIf { arguments } => {
-                let guard = OldMachineTerm::bool_cast_raw(
-                    T::UInt8,
-                    KernelTermExport::condition(&arguments[0]).ok()?,
-                );
-                let rewritten = crate::kernel::eval::canonical_term(&guard);
-                let guard = if rewritten == guard {
+                let guard = if BooleanOperandView::Shared(&arguments[0]).is_bool_value_form() {
                     arguments[0].clone()
                 } else {
-                    KernelTermImport::default().truth_of_bool_word(&rewritten)
+                    let guard = OldMachineTerm::bool_cast_raw(
+                        T::UInt8,
+                        KernelTermExport::condition(&arguments[0]).ok()?,
+                    );
+                    let rewritten = crate::kernel::eval::canonical_term(&guard);
+                    if rewritten == guard {
+                        arguments[0].clone()
+                    } else {
+                        KernelTermImport::default().truth_of_bool_word(&rewritten)
+                    }
                 };
                 KernelTerm::machine_if_shared(
                     format(term),

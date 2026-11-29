@@ -239,7 +239,16 @@ Step 4a, nested call arguments: exporting an owned Boolean argument retains
 the root of a conditional or equality until a consumer requests its written
 form. Exporting a call with one producer's exact argument list reuses that
 producer's application. The total condition exporter still constructs an old
-call when a caller explicitly requests the old tree.
+call when a caller explicitly requests the old tree. See
+[PR 4724](https://github.com/clicklang/click/pull/4724).
+
+Step 4a, memory guards: scalar read selection retains a cast of a Boolean
+call or connective. Structural cache admission excludes such retained casts
+because equal keys can have distinct producer descriptors. Load inspection
+walks a shared guard's connective leaves and keeps the existing conservative
+answer for opaque calls. Equality rewriting can reuse a logical guard during
+canonicalization. Exact substitution through a conditional still exports the
+guard when applying its leaf rewrite.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
