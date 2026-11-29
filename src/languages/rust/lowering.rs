@@ -2528,6 +2528,15 @@ impl Context<'_> {
                 self.indexed_parts(place)
             }
             E::Deref { reference, .. } => self.indexed_parts(reference),
+            // A tuple's slice component of another integer element, a half
+            // of `split_at` of a `&[u32]`, is read in place at its element,
+            // as a byte slice component is.
+            E::TupleField { .. } if tuples::scalar_slice_component(e).is_some() => {
+                let element = tuples::scalar_slice_component(e).expect("a scalar slice");
+                let element = scalar_type(element)?.to_kernel_type();
+                let (pointer, length) = slice_components(self.expr(e)?);
+                Ok((pointer, length, element))
+            }
             E::Local { name } if self.shared_scalar_slices.contains_key(name) => {
                 let element = self.shared_scalar_slices[name];
                 let (pointer, length) = slice_components(
@@ -2607,6 +2616,7 @@ impl Context<'_> {
                                 length,
                             ),
                             if tuples::slice_component(slice)
+                                || tuples::scalar_slice_component(slice).is_some()
                                 || matches!(slice.as_ref(), E::Local { name }
                                 if self.slices.contains_key(name)
                                     || self.shared_scalar_slices.contains_key(name))

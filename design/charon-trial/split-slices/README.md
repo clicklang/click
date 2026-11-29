@@ -19,6 +19,14 @@ are its fields; a pair destructured at once reads both fields of the call's
 result. Borrowed tuples and splits of slices of other than integers remain
 unsupported.
 
+`widths.rs` splits slices of other integer elements: a `&[u32]` with
+`split_at`, a call of the library's `slice::split_at<u32>`, and a
+`&mut [i64]` with `split_at_mut`, a call of `slice::split_at_mut<i64>`.
+Its contracts read both halves' lengths and elements, destructured and
+retained, write through mutable halves directly and through a retained
+half, lend each half to a callee, and return each pair whole. The halves
+are slices of the receiver's element, read in place as a byte pair's are.
+
 `retained.rs` keeps the pair, `let pair = bytes.split_at(mid)` or
 `split_at_mut`, and reads `pair.0.len()`, `pair.1.len()` and an element of
 each half, shared and mutable, and writes `pair.1[0]`. rustc copies a
@@ -50,5 +58,5 @@ The empty/endpoint configs share the original split extraction; refresh their
 lock identities together when refreshing that artifact. Ordinary tests check
 frozen source/proof parity, boundaries, forged declarations/projections,
 missing authority, false claims, tool agreement, expansion, and deterministic
-work at lengths 8/128/1024. The live gate re-extracts the four sources and
-checks transactional rejection of non-byte shapes.
+work at lengths 8/128/1024. The live gate re-extracts the five sources and
+checks transactional rejection of splits of slices of other than integers.
