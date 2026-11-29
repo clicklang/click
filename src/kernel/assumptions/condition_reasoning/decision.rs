@@ -925,8 +925,8 @@ impl PureFactContext {
         let right_blocks = self.null_pointer_offsets.get(right)?;
         // One entry per block a null test named for this exact offset term,
         // which in practice is the single block the pointer came from.
-        for ((block, value), _) in left_blocks.iter() {
-            if !right_blocks.contains_key(&(block.clone(), !*value)) {
+        for (block, value) in left_blocks.iter() {
+            if !right_blocks.contains(&(block.clone(), !*value)) {
                 continue;
             }
             // The index only nominates the block. Both premises are then

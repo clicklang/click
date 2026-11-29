@@ -16479,8 +16479,7 @@ pub struct PureFactContext {
     /// assumed (`assumptions/contradictions.rs`).
     pub(super) contradictions: super::assumptions::contradictions::ContextContradictions,
     /// What an exact fact says about the null-ness of a pointer, keyed by
-    /// that pointer's offset term and carrying the block the fact named
-    /// together with the fact itself. Derived incrementally from
+    /// that pointer's offset term and carrying its block and polarity. Derived incrementally from
     /// `condition_facts`: every equality against the null pointer files its
     /// other side here. A comparison of two pointers in one block is a
     /// `AddressOffsetEqual` that no longer names the block, so this index is
@@ -16490,7 +16489,7 @@ pub struct PureFactContext {
     /// `right` are different offsets whatever block the query came from.
     pub(super) null_pointer_offsets: crate::persistent::PersistentMap<
         AddressOffset,
-        crate::persistent::PersistentMap<(AddressBase, bool), OldConditionTerm>,
+        crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
     /// terms. Appended on insertion; restriction rebuilds from exact equality
