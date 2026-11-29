@@ -318,11 +318,15 @@ struct NativeConditionInput {
     value: OldConditionTerm,
     connective_key: std::sync::OnceLock<ConditionStorageKey>,
 }
-fn is_machine_atom(term: &OldMachineTerm) -> bool {
+fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
         term,
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
     )
+}
+
+fn is_machine_atom(term: &OldMachineTerm) -> bool {
+    is_literal_or_variable(term) || matches!(term, OldMachineTerm::ThreadHandle(_))
 }
 
 fn is_shallow_machine_arithmetic(term: &OldMachineTerm) -> bool {
@@ -385,7 +389,9 @@ fn written_arithmetic_operand(
                         *variable,
                     ));
                 }
-                OldMachineTerm::Constant { .. } => operands.push(import.machine(result, term)),
+                OldMachineTerm::Constant { .. } | OldMachineTerm::ThreadHandle(_) => {
+                    operands.push(import.machine(result, term))
+                }
                 _ => return None,
             },
             Frame::Binary(result, format, op) => {
@@ -424,8 +430,10 @@ fn written_arithmetic_operand(
 impl FloatCondition {
     fn has_only_literals_and_variables(&self) -> bool {
         match self {
-            Self::Comparison { left, right, .. } => is_machine_atom(left) && is_machine_atom(right),
-            Self::Classification { value, .. } => is_machine_atom(value),
+            Self::Comparison { left, right, .. } => {
+                is_literal_or_variable(left) && is_literal_or_variable(right)
+            }
+            Self::Classification { value, .. } => is_literal_or_variable(value),
         }
     }
 }
@@ -1518,7 +1526,7 @@ mod protocol_value_tests {
     #[test]
     fn nested_machine_comparison_reuses_the_exact_arithmetic_root() {
         let _session = crate::kernel::VerificationSession::enter();
-        for (signed, unsigned, initial, literal) in [
+        for (signed, unsigned, initial, atom) in [
             (
                 MachineIntegerType::Int32,
                 MachineIntegerType::UInt32,
@@ -1530,6 +1538,12 @@ mod protocol_value_tests {
                 MachineIntegerType::UInt64,
                 OldMachineTerm::uint64_constant(0xf123456789abcdef),
                 OldMachineTerm::uint64_constant(42),
+            ),
+            (
+                MachineIntegerType::Int64,
+                MachineIntegerType::UInt64,
+                OldMachineTerm::ThreadHandle(ThreadHandleId(10994003)),
+                OldMachineTerm::ThreadHandle(ThreadHandleId(10994004)),
             ),
         ] {
             let mut operand = initial;
@@ -1548,12 +1562,12 @@ mod protocol_value_tests {
 
             let variable = OldMachineTerm::Variable(Variable(10993999));
             for (relation, left, right) in [
-                (CompareRelation::GreaterThan, &literal, &operand),
+                (CompareRelation::GreaterThan, &atom, &operand),
                 (CompareRelation::Equal, &variable, &operand),
                 (CompareRelation::Equal, &operand, &variable),
                 (CompareRelation::Equal, &operand, &operand),
-                (CompareRelation::Equal, &literal, &operand),
-                (CompareRelation::Equal, &operand, &literal),
+                (CompareRelation::Equal, &atom, &operand),
+                (CompareRelation::Equal, &operand, &atom),
             ] {
                 let written = OldConditionTerm::Compare {
                     format: unsigned,

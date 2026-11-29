@@ -933,8 +933,8 @@ impl SharedMachineIntegerTerm {
         Some(shared)
     }
 
-    /// Retain an exact arithmetic import whose leaves are literals or ordinary
-    /// variables. The caller has checked that no load name needs a numeric reading.
+    /// Retain an exact arithmetic import whose leaves are literals, thread
+    /// handles, or ordinary variables. Load names require a separate numeric reading.
     pub(super) fn remember_arithmetic_root(
         ty: MachineIntegerType,
         value: &OldMachineTerm,
