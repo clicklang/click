@@ -7612,17 +7612,31 @@ impl PureFactContext {
     }
 
     fn assume_condition_uncharged(self, condition: OldConditionTerm, value: bool) -> Self {
-        self.assume_condition_with_source(condition, value, None)
+        let known = self.condition_facts.get(&condition).copied();
+        self.assume_condition_with_source(condition, value, None, known)
     }
 
     fn assume_stored_condition(
         self,
-        condition: crate::kernel::StoredConditionTerm,
+        condition: StoredConditionTerm,
         value: bool,
+        source: Option<std::sync::Arc<Proposition>>,
     ) -> Self {
+        let known = self.condition_facts.stored_value(&condition);
+        // Repeated facts can still file a closed Integer conditional's selected
+        // comparison. A cold root of any other kind has no such written form.
+        if known == Some(value)
+            && condition
+                .root()
+                .is_some_and(|root| root.cached_condition_output().is_none())
+            && !condition.operand_view().is_integer_comparison()
+        {
+            return self;
+        }
         let written = condition.old_form().clone();
-        let source = std::sync::Arc::new(Proposition::condition_is(condition, value));
-        self.assume_condition_with_source(written, value, Some(source))
+        let source = source
+            .unwrap_or_else(|| std::sync::Arc::new(Proposition::condition_is(condition, value)));
+        self.assume_condition_with_source(written, value, Some(source), known)
     }
 
     fn assume_condition_with_source(
@@ -7630,8 +7644,9 @@ impl PureFactContext {
         condition: OldConditionTerm,
         value: bool,
         mut source: Option<std::sync::Arc<Proposition>>,
+        known: Option<bool>,
     ) -> Self {
-        let (decided, reduced) = if self.condition_facts.get(&condition) == Some(&value) {
+        let (decided, reduced) = if known == Some(value) {
             (None, None)
         } else {
             let proposition = source.get_or_insert_with(|| {
@@ -7657,7 +7672,7 @@ impl PureFactContext {
         // one word, and a lookup of either finds the other.
         let sign_bit_equivalents = if (condition.names_narrow_signedness_cast()
             || condition.names_sign_cast32())
-            && self.condition_facts.get(&condition) != Some(&value)
+            && known != Some(value)
         {
             self.sign_bit_equivalent_conditions(&condition)
         } else {
@@ -7665,9 +7680,8 @@ impl PureFactContext {
         };
         // Rule C's probe: only a comparison naming σ of a quotient or
         // remainder (one match on the root and each side) is kept.
-        let sign_cast_division = (condition.names_sign_cast_division()
-            && self.condition_facts.get(&condition) != Some(&value))
-        .then(|| condition.clone());
+        let sign_cast_division = (condition.names_sign_cast_division() && known != Some(value))
+            .then(|| condition.clone());
         // A constructor-selected match gives the same bound on its
         // payload. File that bound for overflow checks when admitting the
         // specialized premise, keeping the written comparison as a fact.
@@ -7681,7 +7695,7 @@ impl PureFactContext {
                     | CompareRelation::GreaterEqual,
                 ..
             }
-        ) && self.condition_facts.get(&condition).is_none()
+        ) && known.is_none()
         {
             crate::kernel::proof::fact_reasoning::reduce_known_int32_match_comparison(&condition)
         } else {
@@ -8042,15 +8056,11 @@ impl PureFactContext {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         if let Proposition::ConditionIs(condition, value) = proposition.as_ref() {
-            return self.assume_condition_with_source(
-                condition.old_form().clone(),
-                *value,
-                Some(proposition),
-            );
+            return self.assume_stored_condition(condition.clone(), *value, Some(proposition));
         }
         if let Proposition::Not(body) = proposition.as_ref() {
             if let Proposition::ConditionIs(condition, value) = body.as_ref() {
-                return self.assume_stored_condition(condition.clone(), !*value);
+                return self.assume_stored_condition(condition.clone(), !*value, None);
             }
             self.insert_shared_proposition_fact(proposition);
             return self;
@@ -8102,7 +8112,7 @@ impl PureFactContext {
     pub(crate) fn assume_proposition_uncharged(mut self, proposition: Proposition) -> Self {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self = self.assume_stored_condition(condition, value);
+                self = self.assume_stored_condition(condition, value, None);
             }
             Proposition::And(left, right) => {
                 self = self.assume_proposition_uncharged(*left);
@@ -8110,7 +8120,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match *body {
                 Proposition::ConditionIs(condition, value) => {
-                    self = self.assume_stored_condition(condition, !value);
+                    self = self.assume_stored_condition(condition, !value, None);
                 }
                 body => {
                     self.insert_proposition_fact(Proposition::Not(Box::new(body)));
