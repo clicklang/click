@@ -69,6 +69,68 @@ ab99c280 keeps explicitly written machine inputs in typed nodes, and
 edaf815f exercises retained Integer readers with equivalent cache state;
 later merges retain fold, stored-value and machine-quantity readers.
 
+## Numbered plan for retiring OldMachineTerm and OldConditionTerm
+
+Baseline on 2026-11-29 at master commit `9d01368167`: both enums still
+compile, with 20 machine variants and 19 condition variants. Shared nodes,
+typed operand views, and several fact indexes already exist. The primary
+condition map retains admitted handles. Its ordering and several iterators
+still read the old form. A stored condition can still own an old input, and
+a shared machine operand can still own or cache an old tree.
+
+Use the step numbers below in PRs and progress reports. Each row targets one
+reviewable PR. If inspection uncovers a larger dependency, record the caller
+or failing fixture and split that row into 7a, 7b, etc., keeping later numbers
+stable. Close a row when its exit condition is verified on master. Record the
+merged PR and the deleted dependency. Report variants remaining separately
+from steps closed, since deleting a common arithmetic variant can take much
+more work than deleting a leaf.
+
+Use typed Boolean and machine handles over kernel roots at the boundary.
+A caller that still requires old syntax owns its conversion during migration.
+Preserve the producing declaration, type, load selection and written spelling
+when two terms share a logical fact key. Every family below includes its
+producers, consumers and tests, including surface and language callers.
+Where a shared exporter still returns an old variant, list it as a dependency
+and remove that arm with its final caller. Moving the old payload behind an
+opaque node leaves the variant open.
+
+Use step 4a as an early test of the retirement strategy. Trace every use of
+`BoolApplication`, attempt to remove the enum arm, and compile all targets.
+If a generic exporter or a stored-value owner makes deletion impossible,
+record the exact dependency and bring that part of step 9 forward before
+starting the other Boolean families. Apply the same test to `ThreadHandle`
+at step 11 before repeating the machine-family work.
+
+| Step | Change | Exit condition |
+| --- | --- | --- |
+| 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Local implementation under test on 2026-11-29. |
+| 2 | Close the map's search and upkeep scans. | Both scans return stored handles. Rebuilding indexes and selecting search premises preserve the original producer. Remove their old-returning methods and update test enumeration. |
+| 3 | Separate fact-key ordering from access to the written condition. | Remove the map's dependency on whole-condition export for comparison and lookup. Check old ordering, fingerprints, and original premises on equal keys. |
+| 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. |
+| 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. |
+| 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. Delete the six-way old comparison dispatch there. Test complement, reversal and reflexivity. |
+| 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
+| 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. |
+| 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Proof search and replay use typed predicate or equality operands. Remove old dispatch for these three forms. Check float unordered cases and algebraic constructor equality. |
+| 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Proposition storage, machine conditionals and Boolean arguments keep root-backed handles. Remove native condition input storage. Surface lowering, raising and diagnostics pass round-trip tests for all 19 forms. |
+| 10 | Delete `OldConditionTerm`. | Delete the enum, old Boolean output caches and compatibility accessors. Production and test targets compile without the type. If a machine owner still embeds it, record that dependency under step 9. |
+| 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots for these leaves. Delete their old construction paths. Preserve literal bits, format and thread identity. |
+| 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operator operands. Delete old recursive operator construction in these paths. Check signed operations, shift counts and deep-tree work. |
+| 13 | Migrate machine cast, Integer-to-machine conversion and Boolean cast. | Lowering, normalization and replay share typed conversion rules. Delete old cast construction and matching. Check signed extension, truncation, and the written source and result formats. |
+| 14 | Migrate machine conditionals. | Both branches and the condition remain typed from lowering through evaluation and raising. Delete the old conditional constructor and branch walkers. |
+| 15 | Migrate Float32 and Float64 negate and binary operations. | Both precisions use typed operands for all four forms. Remove their old arithmetic dispatch. Check format and emitted spelling. |
+| 16 | Migrate memory loads and integer addresses. | Memory reasoning, substitution and diagnostics use the typed read or address. Delete the old constructors on those paths. Check state, read point, load kind and address provenance. |
+| 17 | Migrate both machine call forms. | Pure and mixed-sort Click calls retain argument sorts and written producers through unfolding and replay. Remove their old builders. |
+| 18 | Migrate pure application counts. | Resource checking, substitution and surface rendering use a typed representation for the count. Verify the representation and argument identity before deleting the old count constructor. |
+| 19 | Migrate range folds. | Construction, rewriting and checking preserve the binders, bounds, initial value and body under typed storage. Remove the old fold builder and traversal. |
+| 20 | Migrate machine-valued algebraic matches. | Typed match arms preserve binding scope, refusal and checked reduction. Remove the old match builder and traversal. |
+| 21 | Close machine storage and identity. | Remove old machine operands from stored values, argument slots, observation inputs and map keys. Replace written payloads with the producer data needed for replay and raising. Test equal-key producers and branch isolation. |
+| 22 | Close cross-family machine consumers. | Equality and difference graphs, variable collection, substitution, and proof rewriting operate on typed views. Delete their old whole-tree entry points. Split by subsystem if any requires its own PR. |
+| 23 | Close remaining machine frontend and certificate boundaries. | Language and surface lowering produce typed handles. Diagnostics, raising, certification and replay consume them. Migrate remaining fixtures and delete the boundary exporters. |
+| 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
+| 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]
