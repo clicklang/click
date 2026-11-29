@@ -644,6 +644,20 @@ mod tests {
             .each_ref()
             .map(|condition| condition.root().expect("shared equality"));
         assert_ne!(roots[0], roots[1]);
+        let nested = comparisons.each_ref().map(|comparison| {
+            StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                Box::new(comparison.old_form().clone()),
+                Box::new(OldConditionTerm::Constant(false)),
+            ))
+        });
+        assert_eq!(nested[0], nested[1]);
+        for (stored, expected) in nested.iter().zip(roots) {
+            let root = stored.root().expect("shared enclosing Boolean equality");
+            let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                panic!("expected Boolean equality")
+            };
+            assert_eq!(&arguments[0], expected);
+        }
         let observed =
             roots.map(crate::kernel::primitives::integer::observation_identity::normalize);
         assert_eq!(observed[0], observed[1]);
