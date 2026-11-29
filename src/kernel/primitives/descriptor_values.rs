@@ -512,6 +512,16 @@ fn written_predicate_root(
         {
             Some(import.condition(value))
         }
+        OldConditionTerm::Overflows {
+            format,
+            op,
+            left,
+            right,
+        } => Some(StoredConditionTerm::written_overflow_root(
+            *format,
+            *op,
+            [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+        )),
         OldConditionTerm::Compare {
             format,
             relation,
@@ -556,16 +566,6 @@ impl From<OldConditionTerm> for StoredConditionTerm {
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
-            OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => Self::written_overflow_root(
-                *format,
-                *op,
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-            ),
             crate::kernel::integer_comparison_condition!(_, _) => {
                 KernelTermImport::default().condition(&value)
             }
