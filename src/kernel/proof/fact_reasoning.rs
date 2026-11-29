@@ -1401,7 +1401,7 @@ pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Propo
 /// availability path and planner accepts; [`order_claim_equivalent`] extends
 /// it to the other order families for the explicit closers.
 pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if left == right {
+    if shared_machine_orders_match(left, right, true) || left == right {
         return true;
     }
     // Compound membership descends through its leaves. Do not normalize
@@ -1435,7 +1435,9 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
 pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if polarity_equivalent_by(left, right, canonical_order_claim) {
+    if shared_machine_orders_match(left, right, false)
+        || polarity_equivalent_by(left, right, canonical_order_claim)
+    {
         return true;
     }
     match (float_comparison_parts(left), float_comparison_parts(right)) {
@@ -1444,6 +1446,44 @@ pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) ->
         }
         _ => false,
     }
+}
+
+/// Matching shared children certify the same written operands. A separately
+/// supplied written output is checked by the existing written comparison.
+fn shared_machine_orders_match(left: &Proposition, right: &Proposition, word32_only: bool) -> bool {
+    let key = |mut claim: &Proposition| {
+        let mut negated = false;
+        while let Proposition::Not(body) = claim {
+            negated = !negated;
+            claim = body;
+        }
+        let Proposition::ConditionIs(condition, value) = claim else {
+            return None;
+        };
+        let root = condition.root()?;
+        let KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        if root.cached_condition_output().is_some()
+            || !matches!(format.format().bits(), 8 | 16 | 32 | 64)
+            || word32_only && format.format().bits() != 32
+        {
+            return None;
+        }
+        let (reverse, strict) =
+            OrderOperator::from_relation(*relation)?.direction(*value ^ negated);
+        let mut operands = arguments.each_ref().map(KernelTerm::id);
+        if reverse {
+            operands.swap(0, 1);
+        }
+        Some((*format, operands, strict))
+    };
+    key(left).is_some_and(|left| key(right) == Some(left))
 }
 
 fn polarity_equivalent_by(
@@ -1612,6 +1652,28 @@ enum OrderOperator {
     GreaterEqual,
 }
 
+impl OrderOperator {
+    fn from_relation(relation: CompareRelation) -> Option<Self> {
+        Some(match relation {
+            CompareRelation::LessThan => Self::LessThan,
+            CompareRelation::LessEqual => Self::LessEqual,
+            CompareRelation::GreaterThan => Self::GreaterThan,
+            CompareRelation::GreaterEqual => Self::GreaterEqual,
+            CompareRelation::Equal => return None,
+        })
+    }
+
+    /// Whether to swap the operands, and whether the resulting lower bound is strict.
+    fn direction(self, value: bool) -> (bool, bool) {
+        match (self, value) {
+            (Self::LessThan, true) | (Self::GreaterEqual, false) => (false, true),
+            (Self::LessThan, false) | (Self::GreaterEqual, true) => (true, false),
+            (Self::LessEqual, true) | (Self::GreaterThan, false) => (false, false),
+            (Self::LessEqual, false) | (Self::GreaterThan, true) => (true, true),
+        }
+    }
+}
+
 /// The two sides of an order condition, tagged with the order they are
 /// compared in. Every family the kernel lowers an order to is here: a
 /// machine order at its format (`int32`, `uint32`, `int64`, `uint64`), and
@@ -1695,13 +1757,7 @@ fn order_condition_parts(
             left: l,
             right: r,
         } => (
-            match relation {
-                CompareRelation::LessThan => LessThan,
-                CompareRelation::LessEqual => LessEqual,
-                CompareRelation::GreaterThan => GreaterThan,
-                CompareRelation::GreaterEqual => GreaterEqual,
-                CompareRelation::Equal => return None,
-            },
+            OrderOperator::from_relation(*relation)?,
             OrderOperands::Machine(*format, l, r),
         ),
         OldConditionTerm::IntegerLessThan(l, r) => (LessThan, OrderOperands::Integer(l, r)),
@@ -1737,31 +1793,14 @@ fn canonical_order_claim(
     let (operator, operands) = order_condition_parts(condition)?;
     // A false `a < b` is `b <= a`, and a true `a >= b` is `b <= a`: each
     // operator at each polarity names one direction and one strictness.
-    Some(match (operator, value) {
-        (OrderOperator::LessThan, true) | (OrderOperator::GreaterEqual, false) => {
-            CanonicalOrderCondition {
-                operands,
-                strict: true,
-            }
-        }
-        (OrderOperator::LessThan, false) | (OrderOperator::GreaterEqual, true) => {
-            CanonicalOrderCondition {
-                operands: operands.mirrored(),
-                strict: false,
-            }
-        }
-        (OrderOperator::LessEqual, true) | (OrderOperator::GreaterThan, false) => {
-            CanonicalOrderCondition {
-                operands,
-                strict: false,
-            }
-        }
-        (OrderOperator::LessEqual, false) | (OrderOperator::GreaterThan, true) => {
-            CanonicalOrderCondition {
-                operands: operands.mirrored(),
-                strict: true,
-            }
-        }
+    let (reverse, strict) = operator.direction(value);
+    Some(CanonicalOrderCondition {
+        operands: if reverse {
+            operands.mirrored()
+        } else {
+            operands
+        },
+        strict,
     })
 }
 
@@ -2130,6 +2169,44 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn shared_order_mirrors_respect_format_and_polarity_without_written_outputs() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let [a, b] = [853711, 853712].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let less = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessThan,
+                [a.clone(), b.clone()],
+            );
+            let reverse =
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, [b, a]);
+            let claim = |root: &KernelTerm, truth| {
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    truth,
+                )
+            };
+            let left = claim(&less, true);
+            let right = Proposition::Not(Box::new(claim(&reverse, true)));
+            assert!(!shared_machine_orders_match(
+                &left,
+                &claim(&reverse, true),
+                false
+            ));
+            assert_eq!(
+                shared_machine_orders_match(&left, &right, true),
+                format == MachineIntegerType::Int32
+            );
+            assert!(order_claim_equivalent(&left, &right));
+            assert!(less.cached_condition_output().is_none());
+            assert!(reverse.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn listed_signed_order_chain_requires_connected_edges_and_strictness() {
