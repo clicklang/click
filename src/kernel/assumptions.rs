@@ -3754,16 +3754,26 @@ impl PureFactContext {
     /// [`Self::adjust_signed_order_bound_spelled`] for the fact, and for a native 8- or
     /// 16-bit comparison also for the `int32` comparison of its widenings,
     /// the same fact (rule K8), which the index reads.
-    fn adjust_signed_order_bound(&mut self, condition: &OldConditionTerm, value: bool) {
-        self.adjust_signed_order_bound_spelled(condition, value);
+    fn adjust_signed_order_bound(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        stored: &crate::kernel::StoredConditionTerm,
+    ) {
+        self.adjust_signed_order_bound_spelled(condition, value, Some(stored));
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
         {
-            self.adjust_signed_order_bound_spelled(&widened, value);
+            self.adjust_signed_order_bound_spelled(&widened, value, None);
         }
     }
 
-    fn adjust_signed_order_bound_spelled(&mut self, condition: &OldConditionTerm, value: bool) {
+    fn adjust_signed_order_bound_spelled(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        stored: Option<&crate::kernel::StoredConditionTerm>,
+    ) {
         self.checked_order_bounds.adjust(condition, value);
         self.order_facts_by_lower.adjust(condition, value);
         self.signed_variable_chains.adjust(condition, value);
@@ -3777,7 +3787,8 @@ impl PureFactContext {
             MachineIntegerType::UInt64 => &mut self.uint64_order_bounds,
             _ => return,
         };
-        index.adjust(&view, &Proposition::condition_is(condition.clone(), value));
+        let source = stored.cloned().unwrap_or_else(|| condition.clone().into());
+        index.adjust(&view, &Proposition::condition_is(source, value));
         let kind = match view.format {
             MachineIntegerType::UInt64 => 0,
             MachineIntegerType::Int64 => 1,
@@ -4901,8 +4912,8 @@ impl PureFactContext {
         self.uint64_order_bounds = Default::default();
         self.wide_order_edges = Default::default();
         let facts = self.condition_facts.clone();
-        for (condition, value) in facts.scan_for_upkeep() {
-            self.adjust_signed_order_bound(condition, *value);
+        for (condition, value) in facts.scan_stored_for_upkeep() {
+            self.adjust_signed_order_bound(condition.old_form(), *value, condition);
         }
     }
 
@@ -7964,7 +7975,7 @@ impl PureFactContext {
         self.adjust_pointer_class_fact(&proposition);
         self.adjust_memory_load_condition_index(&condition);
         self.adjust_stated_proposition_index(&proposition);
-        self.adjust_signed_order_bound(&condition, value);
+        self.adjust_signed_order_bound(&condition, value, stored);
         self.adjust_null_pointer_offset(&condition, value);
         self.adjust_address_base_alias(&condition, value);
         self.adjust_pointer_offset_alias(&condition, value);
