@@ -743,6 +743,7 @@ mod handle_tests {
         let native = OldMachineTerm::ThreadHandle(id);
         let shared = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
+        assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
         assert!(
             super::super::shared_machine_syntax_variables(&shared, || true)
