@@ -202,7 +202,16 @@ its partners without producing a written equality. An already-written
 equality keeps its own operands, including when its index is rebuilt. The
 legacy decision path can still request the selected nonconstant partner.
 The native rewrite boundary also shares its call-argument mapper with
-substitution, removing the parallel old application constructor there.
+substitution, removing the parallel old application constructor there. This merged in
+[PR 4718](https://github.com/clicklang/click/pull/4718).
+
+Step 4a, equality graph: when registering an integer cast of a retained Boolean
+call, use the call head and argument classes directly. A cast with a written
+operand still uses that producer's condition. Calls on distinct arguments
+become congruent when their argument classes merge. Removing the enum arm
+now gives missing-variant diagnostics at 64 source lines in 36 files, down
+from 67 in the equation-partner change. The graph's remaining direct match
+handles calls supplied as written conditions.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

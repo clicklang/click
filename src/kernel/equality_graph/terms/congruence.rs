@@ -9,6 +9,7 @@ use crate::kernel::machine_integer::representation;
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldConditionTerm as C, OldMachineTerm as T,
     ProgramType, ProgramValue, PureFunctionArgument as A, SharedPureApplication,
+    StoredConditionTerm,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_op};
@@ -1216,7 +1217,7 @@ impl TermClasses {
                     // class, linked with it and with the constants 0 and 1.
                     if let T::BoolCast { to, value } = term
                         && width == W::of_machine_type(*to)
-                        && let Some(condition) = self.bool_node(value.old_form())
+                        && let Some(condition) = self.stored_bool_node(value)
                     {
                         let head = self.intern_node(Node::BoolCast(*to));
                         let cast = self.intern_node(Node::Apply(head, condition));
@@ -2192,7 +2193,7 @@ impl TermClasses {
                 left: a,
                 right: b,
             } => (Int32AddOverflow, self.intern_int32(a), self.intern_int32(b)),
-            C::BoolApplication(_) | C::BoolIf { .. } | C::BoolEqual(..) => {
+            condition if condition.is_bool_value_form() => {
                 return self.bool_node(condition);
             }
             _ => return None,
@@ -2265,9 +2266,22 @@ impl TermClasses {
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
             C::BoolEqual(..) => ConditionKind::BoolEq,
-            C::BoolApplication(_) | C::BoolIf { .. } => ConditionKind::BoolValue,
+            condition if condition.is_bool_value_form() => ConditionKind::BoolValue,
             _ => return None,
         })
+    }
+
+    fn stored_bool_node(&mut self, value: &StoredConditionTerm) -> Option<u64> {
+        if let Some(written) = value.available_written() {
+            return self.bool_node(written);
+        }
+        if let Some(application) = value
+            .root()
+            .and_then(|root| root.boolean_call_application())
+        {
+            return Some(self.intern_bool_call(&application));
+        }
+        self.bool_node(value.old_form())
     }
 
     /// The class of a `Bool` value (`design/machine-integers.md`, Stage 5).
@@ -2341,7 +2355,7 @@ impl TermClasses {
                     None => return false,
                 }
             }
-            C::BoolApplication(_) | C::BoolIf { .. } | C::BoolEqual(..) => {
+            condition if condition.is_bool_value_form() => {
                 let Some(node) = self.bool_node(condition) else {
                     return false;
                 };
