@@ -919,11 +919,7 @@ impl StoredConditionTerm {
     /// as written evidence. Both address operands carry the left declaration.
     pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         if left == right && !left.is_null() && !left.is_wide() {
-            let address = left.address().shared();
-            return Self(StoredCondition::Shared(KernelTerm::address_equal_raw([
-                address.clone(),
-                address.clone(),
-            ])));
+            return Self::written_address_equal(left.address(), left.address());
         }
         Self::pointer_equal(left, right)
     }
@@ -951,6 +947,14 @@ impl StoredConditionTerm {
                 ),
         };
         Self(StoredCondition::Shared(root))
+    }
+
+    /// Keep both address operands as evidence, including reflexive equalities.
+    pub(crate) fn written_address_equal(left: &Address, right: &Address) -> Self {
+        Self(StoredCondition::Shared(KernelTerm::address_equal_raw([
+            left.shared().clone(),
+            right.shared().clone(),
+        ])))
     }
 
     /// Construct an address comparison from written operands, preserving the
