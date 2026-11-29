@@ -355,9 +355,13 @@ Every other clause lowered from Syntax, proof clauses, loop invariants and
 statement annotations among them, is elaborated whole before any of it is
 lowered: `click_proposition_to_spec_proposition` elaborates the clause with
 `elaborate_clause` and lowers the stored Surface, and binder bodies lower
-from theirs. Its scope is still the lowering context the clause is lowered
-in, except for a proof clause of a C function written at a position the
-front end records. The proof driver elaborates that clause itself
+from theirs. Its scope is the lowerer's declarations and the Click names
+its context binds (`DeclaredScope::of_context`), as a function contract
+clause's is, and never the values lowering bound to its names. Lowering
+still answers its own typing queries on `Untyped` parts from the lowering
+context, and those answers go when every construct is typed in Surface.
+A proof clause of a C function written at a position the front end
+records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface
 (`ElaboratedProofClause`). Its scope is read from declarations alone
 (`DeclaredScope`):
