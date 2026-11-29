@@ -231,7 +231,15 @@ Register graph truth for the application head and argument classes. The
 contradiction index holds written-order stored keys and rebuilds from stored
 premises. Read-over-write can file a second call when a read argument is
 resolved. The existing graph and decision interfaces still accept written
-Booleans from other producers.
+Booleans from other producers. Removing the arm on the head of
+[PR 4722](https://github.com/clicklang/click/pull/4722) at `8e9b7518b4`
+still produced missing-variant diagnostics at 64 lines in 36 files.
+
+Step 4a, nested call arguments: exporting an owned Boolean argument retains
+the root of a conditional or equality until a consumer requests its written
+form. Exporting a call with one producer's exact argument list reuses that
+producer's application. The total condition exporter still constructs an old
+call when a caller explicitly requests the old tree.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
