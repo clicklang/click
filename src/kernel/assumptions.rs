@@ -819,43 +819,6 @@ impl ResourceContainsKey {
     }
 }
 
-/// Whether a side of this condition is not an atom: see
-/// `PureFactContext::open_condition_facts`.
-fn condition_has_an_open_side(condition: &OldConditionTerm) -> bool {
-    let open = |term: MachineOperandView<'_>| {
-        if term.word32_constant().is_some() {
-            false
-        } else if let Some(variable) = term.variable() {
-            crate::kernel::eval::registered_load_for_variable(variable).is_some()
-        } else {
-            true
-        }
-    };
-    let open_offset = |offset: &AddressOffset| match offset.view() {
-        OffsetView::Constant(_) | OffsetView::Variable(_) => false,
-        OffsetView::Int32Scaled { index, .. } => open(index.operand_view()),
-        _ => true,
-    };
-    match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            left,
-            right,
-            ..
-        }
-        | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => open(MachineOperandView::Old(left)) || open(MachineOperandView::Old(right)),
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            open_offset(left) || open_offset(right)
-        }
-        _ => false,
-    }
-}
-
 pub(in crate::kernel) fn memory_range_anchor(range: &MemoryRange) -> Option<AddressOffset> {
     let (Some(start), Some(end)) = (range.constant_start(), range.constant_end()) else {
         return None;
@@ -5004,7 +4967,6 @@ impl PureFactContext {
         self.state_condition_variable_base = crate::persistent::PersistentMap::default();
         self.state_condition_variable_changes = crate::persistent::PersistentMap::default();
         self.state_condition_variables = std::sync::Arc::new(std::sync::OnceLock::new());
-        self.open_condition_facts = crate::persistent::PersistentMap::default();
         self.order_condition_facts = Default::default();
         self.difference_graph.reset();
         self.contradictions.reset();
@@ -5208,9 +5170,10 @@ impl PureFactContext {
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
         self.contradictions.adjust(condition, value);
-        if let Proposition::ConditionIs(stored, true) = source
-            && let Some(offsets) = stored.operand_view().pointer_offsets()
-        {
+        let Proposition::ConditionIs(stored, _) = source else {
+            unreachable!("condition index source is a condition fact");
+        };
+        if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {
                 AddressOffset::try_from_shared(offset).expect("condition fact has written offsets")
             });
@@ -5226,9 +5189,7 @@ impl PureFactContext {
                     .with_inserted(shape, filed);
             }
         }
-        if matches!(condition, OldConditionTerm::BoolEqual(..))
-            && let Proposition::ConditionIs(stored, polarity) = source
-        {
+        if matches!(condition, OldConditionTerm::BoolEqual(..)) {
             let left = BoolEquationOperand::Left(stored.clone());
             let right = BoolEquationOperand::Right(stored.clone());
             for (operand, partner) in [(left.clone(), right.clone()), (right, left)] {
@@ -5237,7 +5198,7 @@ impl PureFactContext {
                     .get(&operand)
                     .cloned()
                     .unwrap_or_default()
-                    .with_inserted(partner, *polarity);
+                    .with_inserted(partner, value);
                 self.bool_equation_partners =
                     self.bool_equation_partners.with_inserted(operand, partners);
             }
@@ -5245,39 +5206,21 @@ impl PureFactContext {
         if retained_order_bounds::order_view(condition, value)
             .is_some_and(|view| view.format == MachineIntegerType::Int32)
         {
-            let Proposition::ConditionIs(stored, _) = source else {
-                unreachable!("order index source is a condition fact");
-            };
             self.order_condition_facts = self
                 .order_condition_facts
                 .with_inserted(stored.clone(), value);
         }
         if let Some(key) = condition_match_key(condition) {
-            let family = key.family();
             let facts = self
                 .condition_facts_by_sides
                 .get(&key)
                 .cloned()
-                .unwrap_or_default();
-            let facts = facts.with_inserted(condition.clone(), value);
-            self.condition_facts_by_sides = if facts.is_empty() {
-                self.condition_facts_by_sides.without_key(&key)
-            } else {
-                self.condition_facts_by_sides.with_inserted(key, facts)
-            };
-            if condition_has_an_open_side(condition) {
-                let facts = self
-                    .open_condition_facts
-                    .get(&family)
-                    .cloned()
-                    .unwrap_or_default();
-                let facts = facts.with_inserted(condition.clone(), value);
-                self.open_condition_facts = if facts.is_empty() {
-                    self.open_condition_facts.without_key(&family)
-                } else {
-                    self.open_condition_facts.with_inserted(family, facts)
-                };
-            }
+                .unwrap_or_default()
+                .with_inserted(
+                    crate::kernel::primitives::WrittenConditionKey(stored.clone()),
+                    value,
+                );
+            self.condition_facts_by_sides = self.condition_facts_by_sides.with_inserted(key, facts);
         }
     }
 

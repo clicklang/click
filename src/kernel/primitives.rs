@@ -183,7 +183,7 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
-pub(in crate::kernel) use descriptor_values::ConditionFacts;
+pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
@@ -12626,20 +12626,6 @@ pub(super) enum ConditionMatchKey {
     OverflowAdd(OldMachineTerm, OldMachineTerm),
 }
 
-impl ConditionMatchKey {
-    /// The family of kinds a fact under this key can match: equalities,
-    /// offset equalities, or orders of the same signedness.
-    pub(super) fn family(&self) -> u8 {
-        match self {
-            Self::Equal(_, _) => 0,
-            Self::OffsetEqual(_, _) => 1,
-            Self::Order(_, _, _) => 2,
-            Self::UnsignedOrder(_, _, _) => 4,
-            Self::OverflowAdd(_, _) => 3,
-        }
-    }
-}
-
 /// The block and first symbolic atom (canonical) of a memory base; see
 /// `ResourceContextIndex::owned_memory_by_root`.
 pub(super) type MemoryBaseRoot = (AddressBase, Option<AddressOffset>);
@@ -16443,7 +16429,7 @@ pub struct PureFactContext {
     /// Derived incrementally from `condition_facts`.
     pub(super) condition_facts_by_sides: crate::persistent::PersistentMap<
         ConditionMatchKey,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     /// Stage 5, rule L-Eq: each `Bool` equality fact `a == b` filed under
     /// both operands, with the fact's truth, so a decision of one operand
@@ -16451,19 +16437,6 @@ pub struct PureFactContext {
     pub(super) bool_equation_partners: crate::persistent::PersistentMap<
         super::assumptions::BoolEquationOperand,
         crate::persistent::PersistentMap<super::assumptions::BoolEquationOperand, bool>,
-    >,
-    /// The facts of `condition_facts_by_sides` with a side that is not an
-    /// atom (a constant, or a variable that no load names): a load, a sum,
-    /// a conditional. `condition_matches` can prove such a side equal to a
-    /// query side by reasoning its key does not spell (a load's stored
-    /// value, additive rearrangement), so a query that misses every key
-    /// still asks these. A fact of two atoms is matched only through its
-    /// key.
-    /// Keyed by the family of kinds that can match one another
-    /// ([`ConditionMatchKey::family`]).
-    pub(super) open_condition_facts: crate::persistent::PersistentMap<
-        u8,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
     >,
     /// The signed-order condition facts (`<`, `<=`, `>`, `>=`, either
     /// value) of `condition_facts`, in its order: what
