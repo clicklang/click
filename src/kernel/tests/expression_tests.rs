@@ -4587,21 +4587,9 @@ fn complete_pointer_reads_keep_stored_bounds_across_different_cells() {
         memory_range(a.clone(), 0, 2),
         memory_range(b.clone(), 0, 2),
     ));
-    let (_, _, equality) = super::explicit_frame(
-        &before_b,
-        &memory,
-        &a,
-        ProgramType::Int32Pointer,
-        &[Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before_b.clone(),
-            after: memory.clone(),
-            writes: vec![(b.clone(), crate::kernel::AccessExtent::from(8))],
-        }],
-        &context,
-    )
-    .expect("separate pointer cell survives the selected write");
+    let (_, _, equality) =
+        super::explicit_frame(&before_b, &memory, &a, ProgramType::Int32Pointer, &context)
+            .expect("separate pointer cell survives the selected write");
     let context = context.assume_proposition(equality);
     let first = read(&memory, &a);
     let second = read(&memory, &b);
@@ -4633,21 +4621,9 @@ fn complete_pointer_reads_keep_stored_bounds_across_different_cells() {
             memory_range(c.clone(), 0, 2),
             memory_range(a.clone(), 0, 2),
         ));
-    let (_, _, equality) = super::explicit_frame(
-        &before,
-        &changed,
-        &c,
-        ProgramType::Int32Pointer,
-        &[Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before.clone(),
-            after: changed.clone(),
-            writes: vec![(b.clone(), crate::kernel::AccessExtent::from(4))],
-        }],
-        &framed,
-    )
-    .expect("the selected write preserves the copied pointer's source");
+    let (_, _, equality) =
+        super::explicit_frame(&before, &changed, &c, ProgramType::Int32Pointer, &framed)
+            .expect("the selected write preserves the copied pointer's source");
     let framed = framed.assume_proposition(equality);
     assert!(framed.pointer_provenance_match(&read(&copied, &a), &original));
     assert!(!context.pointer_provenance_match(&first, &stored.clone().with_root_bounds()));

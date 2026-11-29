@@ -42,7 +42,6 @@ fn viewability_preservation_checks_only_the_selected_transition_and_facts() {
                 &declaration,
                 &before,
                 after,
-                &paths[0].facts,
             );
             let separation = Proposition::ResourceSeparate {
                 left: Box::new(Resource::Footprint(footprint)),
@@ -213,14 +212,12 @@ fn region_footprint_preservation_does_not_walk_prior_memory_history() {
         let (before, after) = original.points();
         let entry = ExecutionState::at_point(before);
         let exit = ExecutionState::at_point(after);
-        let effects = Vec::<ExecutionPureFact>::new();
         let (footprint, recording_cost) =
             crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::RegionFootprint::transition(
                     "statement(0).footprint".into(),
                     &entry,
                     &exit,
-                    &effects,
                 )
             });
         let Proposition::ResourceSeparate { right, .. } = &original.separation else {
@@ -263,21 +260,8 @@ fn shared_branch_write_footprint_uses_only_its_arm_endpoints() {
                     .clone()
                     .store(address.clone(), crate::kernel::int32(value)),
             );
-            let effects = vec![ExecutionPureFact::certified(
-                Proposition::MemoryMutatesOnly {
-                    before_point: Default::default(),
-                    after_point: Default::default(),
-                    before: entry.memory().clone(),
-                    after: exit.memory().clone(),
-                    writes: vec![(address.clone(), crate::kernel::AccessExtent::from(4))],
-                },
-            )];
-            let footprint = crate::kernel::RegionFootprint::transition(
-                "arm write".into(),
-                &entry,
-                &exit,
-                &effects,
-            );
+            let footprint =
+                crate::kernel::RegionFootprint::transition("arm write".into(), &entry, &exit);
             (exit, footprint)
         };
         let (left, left_effect) = arm(&target, 1);
@@ -315,7 +299,6 @@ fn simple_footprint_separation_does_not_walk_a_region_sequence() {
             "statement(0).footprint".into(),
             &state,
             &state,
-            &crate::kernel::ExecutionFacts::new(),
         );
         let members = (0..length)
             .map(|_| Resource::Footprint(leaf.clone()))
@@ -349,7 +332,7 @@ fn simple_footprint_separation_does_not_walk_a_region_sequence() {
 fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
     let costs = [4u64, 16, 64, 256].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
-        let state = ExecutionState::new();
+        let state = ExecutionState::new().begin_function_entry_memory();
         let range = |index: u64| {
             MemoryRange::new_with_element_width(
                 Address::new(
@@ -369,20 +352,19 @@ fn selected_footprint_separations_are_linear_with_one_shared_address_bucket() {
                 right: Box::new(kept.clone()),
             })
         });
-        let effects = vec![ExecutionPureFact::certified(
-            Proposition::MemoryEffectSummary {
-                before_point: Default::default(),
-                after_point: Default::default(),
-                before: state.memory().clone(),
-                after: state.memory().clone(),
-                mutable_ranges: ranges,
-            },
-        )];
+        // One call that may write every range: its step is the region.
+        let called = state
+            .clone()
+            .with_memory(state.memory().clone().with_call_memory_havoc(
+                Variable(8_390_999),
+                &ranges,
+                &PureFactContext::new(),
+                None,
+            ));
         let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
             "region(0).footprint".into(),
             &state,
-            &state,
-            &effects,
+            &called,
         ));
         let (separate, cost) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::region_footprint::separate_using(&footprint, &kept, &facts)
@@ -412,31 +394,11 @@ fn two_footprints_do_not_expand_into_a_cartesian_product() {
             "region(0).footprint".into(),
             &state,
             &after,
-            &crate::kernel::ExecutionFacts::new(),
         ));
-        let effects = vec![ExecutionPureFact::certified(
-            Proposition::MemoryEffectSummary {
-                before_point: Default::default(),
-                after_point: Default::default(),
-                before: state.memory().clone(),
-                after: state.memory().clone(),
-                mutable_ranges: (0..count)
-                    .map(|index| {
-                        MemoryRange::new_with_element_width(
-                            Address::symbolic(Variable(8_392_000 + index)),
-                            0u32.into(),
-                            4u32.into(),
-                            1,
-                        )
-                    })
-                    .collect(),
-            },
-        )];
         let memory = Resource::Footprint(crate::kernel::RegionFootprint::transition(
             "region(1).footprint".into(),
             &state,
             &state,
-            &effects,
         ));
         let (result, cost) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::region_footprint::separate_using(

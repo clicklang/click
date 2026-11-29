@@ -4303,9 +4303,17 @@ pub(crate) struct RecordedWrites {
     pub(crate) ranges: Vec<(MemoryRange, SharedMemory)>,
     /// The blocks the region declared or allocated: storage it created.
     pub(crate) created: BTreeSet<AddressBase>,
+    /// The allocations whose lifetime the region ended, or may have: each
+    /// freed or retired object's bytes, with the memory before its end.
+    pub(crate) ended: Vec<(MemoryRange, SharedMemory)>,
     /// Whether a loop between the points records no checked footprint: its
     /// iterations' writes are not on this history.
     pub(crate) unbounded_loop: bool,
+    /// How many of `ranges` stand for whole effects: calls, bounded loops
+    /// and records of writes made elsewhere, one each.
+    pub(crate) summarized_effects: usize,
+    /// How many of `ranges` are seeded runs of stores.
+    pub(crate) seeded_runs: usize,
 }
 
 impl RecordedWrites {
@@ -4336,6 +4344,7 @@ impl RecordedWrites {
                             step,
                         ) =>
                     {
+                        writes.seeded_runs += 1;
                         writes.ranges.push((
                             MemoryRange::new_with_element_width(
                                 run.base().clone(),
@@ -4350,19 +4359,25 @@ impl RecordedWrites {
                         base,
                         mutable_ranges,
                         ..
-                    } => writes.ranges.extend(
-                        mutable_ranges
-                            .iter()
-                            .map(|range| (range.clone(), base.clone())),
-                    ),
+                    } => {
+                        writes.summarized_effects += 1;
+                        writes.ranges.extend(
+                            mutable_ranges
+                                .iter()
+                                .map(|range| (range.clone(), base.clone())),
+                        );
+                    }
                     MemoryDerivation::LoopHavoc {
                         base,
                         mutable_ranges,
                         ..
                     } => match mutable_ranges {
-                        Some(ranges) => writes
-                            .ranges
-                            .extend(ranges.iter().map(|range| (range.clone(), base.clone()))),
+                        Some(ranges) => {
+                            writes.summarized_effects += 1;
+                            writes
+                                .ranges
+                                .extend(ranges.iter().map(|range| (range.clone(), base.clone())));
+                        }
                         None => {
                             unbounded_heads.insert(point);
                         }
@@ -4371,22 +4386,46 @@ impl RecordedWrites {
                     | MemoryDerivation::HeapAllocated { block, .. } => {
                         writes.created.insert(block.clone());
                     }
+                    MemoryDerivation::HeapFreed {
+                        base,
+                        allocation_base,
+                        bytes,
+                    }
+                    | MemoryDerivation::ContractAllocationRetired {
+                        base,
+                        allocation_base,
+                        bytes,
+                    } => writes.ended.push((
+                        MemoryRange::new_with_element_width(
+                            allocation_base.clone(),
+                            OldMachineTerm::constant(0),
+                            bytes.clone(),
+                            1,
+                        ),
+                        base.clone(),
+                    )),
                     _ => {}
                 }
             },
-            |iterations| {
-                iteration_writes.push((iterations.head, iterations.writes().cloned()));
+            |recorded| {
+                iteration_writes.push((recorded.loop_head, recorded.writes().cloned()));
             },
         )?;
         // An exit records the iterations of every head its loop rule checked;
-        // only the heads this region passed through wrote on it.
+        // only the heads this region passed through wrote on it. A record
+        // with no head holds for every region through its point.
         for (head, recorded) in iteration_writes {
-            if !unbounded_heads.contains(&head) {
-                continue;
+            if let Some(head) = head {
+                if !unbounded_heads.contains(&head) {
+                    continue;
+                }
+                recorded_heads.insert(head);
             }
-            recorded_heads.insert(head);
             match recorded {
-                Some(recorded) => writes.merge(&recorded),
+                Some(recorded) => {
+                    writes.summarized_effects += 1;
+                    writes.merge(&recorded);
+                }
                 None => writes.unbounded_loop = true,
             }
         }
@@ -4399,6 +4438,7 @@ impl RecordedWrites {
         self.accesses.extend(other.accesses.iter().cloned());
         self.ranges.extend(other.ranges.iter().cloned());
         self.created.extend(other.created.iter().cloned());
+        self.ended.extend(other.ended.iter().cloned());
         self.unbounded_loop |= other.unbounded_loop;
     }
 }
@@ -7654,12 +7694,8 @@ mod opaque_pointer_frame_tests {
             OldConditionTerm::pointer_equal(after_value.clone(), before_value),
             true,
         );
-        let footprint = crate::kernel::RegionFootprint::transition(
-            "selected".into(),
-            &entry,
-            &exit,
-            &Vec::<ExecutionPureFact>::new(),
-        );
+        let footprint =
+            crate::kernel::RegionFootprint::transition("selected".into(), &entry, &exit);
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(kept),

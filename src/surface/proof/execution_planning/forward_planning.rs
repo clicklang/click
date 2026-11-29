@@ -867,7 +867,6 @@ fn advance_execution_proof_statement(
                     statement,
                     &context.state,
                     exit_state,
-                    &transition.execution_facts,
                 );
                 recorded_states.record_effect(Some(&footprint));
                 record_code_region_program_state(
