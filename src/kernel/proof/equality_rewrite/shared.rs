@@ -1381,6 +1381,10 @@ mod tests {
             (&cast, &cast),
         ] {
             let result = rewrite(&input, from, to, |leaf| {
+                assert!(
+                    leaf.bool_cast_operand().is_none(),
+                    "guard reached the written-leaf callback"
+                );
                 super::super::rewrite_term(leaf, from, to)
             })
             .unwrap();
