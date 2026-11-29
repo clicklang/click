@@ -2655,27 +2655,6 @@ fn memory_resolution_equates_offsets_that_regroup_their_constants() {
     }
 }
 
-/// A range restated in another base's coordinates as `data - owner` names the
-/// real delta between the two bases only while that subtraction stays inside
-/// `int32`: at `owner == -1` and `data == i32::MAX` the difference is `2^31`,
-/// the restated start is `i32::MIN`, and the two sit `2^32` elements apart. The
-/// restatement is still how a relative separation fact is read; both indices
-/// being nonnegative is the premise that makes it the delta rather than the
-/// delta modulo `2^32`.
-fn with_nonnegative_owner_and_data_indices(assumptions: PureFactContext) -> PureFactContext {
-    [92, 93]
-        .into_iter()
-        .fold(assumptions, |assumptions, index| {
-            assumptions.assume_condition(
-                OldConditionTerm::signed_less_equal(
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::Variable(Variable(index)),
-                ),
-                true,
-            )
-        })
-}
-
 #[test]
 fn condition_fact_transport_preserves_arithmetic_structure() {
     let before = SymbolicMemory::new().with_block("stable", 4);
@@ -7757,11 +7736,6 @@ fn a_token_inside_memory_finds_its_separation_without_scanning() {
         "unrelated separations changed the token separation's work: {work:?}"
     );
 }
-
-/// SymbolicMemory state equality for a load matches memories up to the load's pointer,
-/// so every effect fact is a candidate, but no other proposition fact is.
-/// It once scanned every proposition fact; a miss now costs the same
-/// however many unrelated facts are held.
 
 /// An existential obligation is certified from an assumed existential
 /// alpha-equal to it, read from its identity bucket. It once scanned every

@@ -3736,8 +3736,8 @@ impl PureFactContext {
 
     fn recompute_content_fingerprint(&mut self) {
         let mut fingerprint = 0;
-        for fact in self.condition_facts.scan_for_upkeep() {
-            fingerprint ^= Self::fingerprint(1, &fact);
+        for (condition, value) in self.condition_facts.scan_stored_for_upkeep() {
+            fingerprint ^= Self::fingerprint(1, &(condition.old_form(), value));
         }
         for fact in self.prop_facts.scan_for_upkeep() {
             fingerprint ^= Self::fingerprint(2, fact);
@@ -4918,7 +4918,7 @@ impl PureFactContext {
     pub(super) fn rebuild_memory_load_condition_facts(&mut self) {
         self.memory_load_condition_facts = crate::persistent::PersistentMap::default();
         let conditions = self.condition_facts.clone();
-        for (condition, _) in conditions.scan_for_upkeep() {
+        for (condition, _) in conditions.scan_stored_for_upkeep() {
             self.adjust_memory_load_condition_index(condition);
         }
         self.equality_graph.admitted.scalar_evidence_inputs = Default::default();
@@ -5027,7 +5027,7 @@ impl PureFactContext {
         }
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
-        for (condition, value) in conditions.scan_for_upkeep() {
+        for (condition, value) in conditions.scan_stored_for_upkeep() {
             if !*value {
                 continue;
             }
@@ -5036,7 +5036,7 @@ impl PureFactContext {
                 relation: CompareRelation::Equal,
                 left,
                 right,
-            } = condition
+            } = condition.old_form()
             else {
                 continue;
             };
@@ -5550,16 +5550,16 @@ impl PureFactContext {
 
     /// Files `condition` under each memory load it mentions.
     /// The cost is one walk of the condition and one update per load key.
-    fn adjust_memory_load_condition_index(&mut self, condition: &OldConditionTerm) {
+    fn adjust_memory_load_condition_index(&mut self, condition: &StoredConditionTerm) {
         let mut keys = BTreeSet::new();
-        collect_condition_memory_load_keys(condition, &mut keys);
+        collect_condition_memory_load_keys(condition.old_form(), &mut keys);
         for key in keys {
             let bucket = self
                 .memory_load_condition_facts
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
-            let bucket = bucket.with_value(condition.clone());
+            let bucket = bucket.with_value(WrittenConditionKey(condition.clone()));
             self.memory_load_condition_facts = if bucket.is_empty() {
                 self.memory_load_condition_facts.without_key(&key)
             } else {
@@ -5571,7 +5571,7 @@ impl PureFactContext {
     pub(crate) fn exact_memory_load_condition_candidates(
         &self,
         pointer: &Address,
-    ) -> impl Iterator<Item = (&OldConditionTerm, bool)> {
+    ) -> impl Iterator<Item = (&StoredConditionTerm, bool)> {
         let exact_key = (
             pointer.base.clone(),
             memory_blind_pointer_fingerprint(pointer),
@@ -5582,9 +5582,9 @@ impl PureFactContext {
             .flat_map(|conditions| conditions.iter())
             .filter_map(|condition| {
                 self.condition_facts
-                    .get(condition)
+                    .get(condition.0.old_form())
                     .copied()
-                    .map(|value| (condition, value))
+                    .map(|value| (&condition.0, value))
             })
     }
 
@@ -6392,7 +6392,7 @@ impl PureFactContext {
 
     /// Files a memory effect fact under both of its memories.
     fn adjust_memory_effect_fact(&mut self, proposition: &Proposition) {
-        let (Proposition::MemoryMutatesOnly { before, after, .. }) = proposition else {
+        let Proposition::MemoryMutatesOnly { before, after, .. } = proposition else {
             return;
         };
         for memory in [before, after] {
@@ -7250,8 +7250,8 @@ impl PureFactContext {
         }
         let graph = self.difference_graph.graph(|| {
             self.condition_facts
-                .scan_for_upkeep()
-                .map(|(condition, value)| (condition, *value))
+                .scan_stored_for_upkeep()
+                .map(|(condition, value)| (condition.old_form(), *value))
                 .collect()
         });
         // A load in the question may be spelled as the load itself where
@@ -7953,7 +7953,7 @@ impl PureFactContext {
             std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
         );
         self.adjust_pointer_class_fact(&proposition);
-        self.adjust_memory_load_condition_index(&condition);
+        self.adjust_memory_load_condition_index(stored);
         self.adjust_stated_proposition_index(&proposition);
         self.adjust_signed_order_bound(&condition, value, stored);
         self.adjust_null_pointer_offset(stored, value);
@@ -8552,9 +8552,9 @@ impl PureFactContext {
     pub(crate) fn condition_fact_pairs(
         &self,
         permission: crate::SearchPermission,
-    ) -> impl Iterator<Item = (&OldConditionTerm, bool)> {
+    ) -> impl Iterator<Item = (&StoredConditionTerm, bool)> {
         self.condition_facts
-            .scan_for_search(&permission)
+            .scan_stored_for_search(&permission)
             .map(|(condition, value)| (condition, *value))
     }
 

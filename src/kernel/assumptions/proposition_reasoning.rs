@@ -3424,9 +3424,9 @@ impl PureFactContext {
         value: bool,
     ) -> bool {
         self.condition_facts
-            .scan_for_search(&permission)
+            .scan_stored_for_search(&permission)
             .any(|(fact_condition, fact_value)| {
-                fact_value == &value && self.condition_matches(fact_condition, condition)
+                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
             })
             || self
                 .prop_facts
@@ -4931,9 +4931,9 @@ impl PureFactContext {
         crate::instrumentation::uncharged_debug_check(|| {
             let scanned = self
                 .condition_facts
-                .scan_for_upkeep()
+                .scan_stored_for_upkeep()
                 .any(|(condition, value)| {
-                    *value && matches!(condition, OldConditionTerm::AddressOffsetEqual(a, b) if matches(a, b))
+                    *value && matches!(condition.old_form(), OldConditionTerm::AddressOffsetEqual(a, b) if matches(a, b))
                 });
             assert_eq!(
                 indexed, scanned,
@@ -5175,8 +5175,8 @@ impl PureFactContext {
                 .contradictions
                 .index(|| {
                     self.condition_facts
-                        .scan_for_upkeep()
-                        .map(|(condition, value)| (condition, *value))
+                        .scan_stored_for_upkeep()
+                        .map(|(condition, value)| (condition.old_form(), *value))
                         .collect()
                 })
                 .is_contradictory()
@@ -5202,7 +5202,8 @@ impl PureFactContext {
         let mut exact_disequal_pairs = BTreeSet::new();
         let mut exact_order_pairs = BTreeMap::<(OldMachineTerm, OldMachineTerm), bool>::new();
         let mut condition_polarities = BTreeMap::new();
-        for (condition, value) in self.condition_facts.iter() {
+        for (condition, value) in self.condition_facts.iter_stored() {
+            let condition = condition.old_form();
             crate::instrumentation::record_deterministic_work(1);
             let key = canonical_contradiction_condition(condition);
             // Canonicalization folds a comparison of constants to its value.

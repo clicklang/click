@@ -2037,6 +2037,7 @@ mod condition_premise_tests {
         loop {
             let mut changed = false;
             for (condition, value) in context.condition_fact_pairs(SearchPermission::new()) {
+                let condition = condition.old_form();
                 visits += 1;
                 if selected.contains_key(condition) {
                     continue;

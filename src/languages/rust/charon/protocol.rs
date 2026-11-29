@@ -280,7 +280,7 @@ impl BodyAdapter<'_, '_> {
             let enumerated = self.adapter.enumerate_option_element(&base.ty);
             let valid_payload = if let Some(element) = shared_element {
                 matches!(place.ty.kind(), a::TyKind::Ref(_, p, a::RefKind::Shared) if p == element)
-            } else if enumerated.is_some() {
+            } else if let Some(element) = enumerated {
                 // An enumeration's `(index, &x)`, a tuple value whose
                 // components a `TupleField` reads.
                 self.adapter.ty(&place.ty)?
@@ -289,7 +289,7 @@ impl BodyAdapter<'_, '_> {
                             Type::Usize,
                             Type::Reference {
                                 mutable: false,
-                                pointee: Box::new(self.adapter.ty(enumerated.unwrap())?),
+                                pointee: Box::new(self.adapter.ty(element)?),
                             },
                         ],
                     }

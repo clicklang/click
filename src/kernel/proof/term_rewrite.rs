@@ -9140,7 +9140,10 @@ mod tests {
                 true,
             ))
         };
-        assert_eq!(pointers(call.clone()), [address.clone()]);
+        assert_eq!(
+            pointers(call.clone()).as_slice(),
+            std::slice::from_ref(&address)
+        );
         assert_eq!(pointers(nested.clone()), [address.clone(), address.clone()]);
 
         let written = PureFunctionArgument::Value(ProgramValue::UInt32(

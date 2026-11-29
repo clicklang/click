@@ -777,18 +777,15 @@ impl ConditionFacts {
                 if let Some(written) = root.cached_condition_output() {
                     return self.get(written).copied();
                 }
-                let mut leaves = std::collections::HashMap::new();
-                self.get_by_written(|written| root.cmp_written_connective(written, &mut leaves))
+                self.get_written_view(BooleanOperandView::Shared(root))
                     .copied()
             }
-            _ => condition
-                .with_atomic_identity(|key| self.get(&key as &dyn BorrowedConditionKey).copied()),
+            _ => condition.with_atomic_identity(|key| self.get_atomic(key)),
         }
     }
 
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
-        self.get(&ConditionIdentity::Constant(literal) as &dyn BorrowedConditionKey)
-            .copied()
+        self.get_atomic(ConditionIdentity::Constant(literal))
     }
 
     pub(in crate::kernel) fn written_overflow_value(
@@ -798,13 +795,12 @@ impl ConditionFacts {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Option<bool> {
-        self.get(&ConditionIdentity::Overflows {
+        self.get_atomic(ConditionIdentity::Overflows {
             format,
             op,
             left,
             right,
-        } as &dyn BorrowedConditionKey)
-            .copied()
+        })
     }
 }
 
@@ -864,9 +860,7 @@ impl<'a> WrittenPointerEquality<'a> {
     }
 
     pub(in crate::kernel) fn exact_value(self, facts: &ConditionFacts) -> Option<bool> {
-        facts
-            .get(&self.identity() as &dyn BorrowedConditionKey)
-            .copied()
+        facts.get_atomic(self.identity())
     }
 
     /// Exact fact lookup uses the same constant folding as the reversed
@@ -875,7 +869,7 @@ impl<'a> WrittenPointerEquality<'a> {
         let reversed = self.reversed();
         let constant = reversed.written_constant();
         let key = constant.map_or_else(|| reversed.identity(), ConditionIdentity::Constant);
-        facts.get(&key as &dyn BorrowedConditionKey).copied()
+        facts.get_atomic(key)
     }
 
     pub(crate) fn cited_value(
@@ -1909,6 +1903,34 @@ mod protocol_value_tests {
             .map(|(index, condition)| (condition, index == 1))
             .chain([(OldConditionTerm::Constant(false), true)])
             .collect::<ConditionFacts>();
+        let shared = written
+            .each_ref()
+            .map(|term| StoredConditionTerm::from(term.clone()));
+        for reverse in [false, true] {
+            let mut indexed = ConditionFacts::default();
+            for i in 0..shared.len() {
+                let i = if reverse { shared.len() - 1 - i } else { i };
+                indexed = indexed.with_inserted(shared[i].clone(), i == 1);
+            }
+            let mut expected_order = [0, 1, 2];
+            expected_order.sort_by_key(|&i| &written[i]);
+            assert!(
+                indexed
+                    .iter_stored()
+                    .map(|(key, _)| key.root())
+                    .eq(expected_order.into_iter().map(|i| shared[i].root()))
+            );
+            for (i, (query, stored)) in written.iter().zip(&shared).enumerate() {
+                assert_eq!(indexed.get(query), Some(&(i == 1)));
+                assert_eq!(indexed.stored_value(stored), Some(i == 1));
+            }
+            assert_eq!(indexed.literal_value(false), None);
+            assert!(
+                shared
+                    .iter()
+                    .all(|v| v.root().unwrap().cached_condition_output().is_none())
+            );
+        }
         for (index, written) in written.into_iter().enumerate() {
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared connective");

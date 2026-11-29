@@ -101,6 +101,12 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
         AddressOffset::constant(0),
     );
     let equality = OldConditionTerm::address_equal(alias.clone(), base.clone());
+    // A byte gap can frame the load only after the address query rules out
+    // aliases that invalidate the gap.
+    let separated = |write: &Address, read: &Address, facts: &PureFactContext| {
+        access_byte_overlap(write, 4, read, 4, facts) == AccessByteOverlap::Separate
+            && pointers_proven_distinct_for_memory_resolution(write, read, facts)
+    };
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactContext::new();
@@ -127,11 +133,7 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
                 assert!(pointers_proven_distinct_for_memory_resolution(
                     &local, &read, &facts
                 ));
-                assert!(
-                    crate::kernel::memory_history::write_access_is_disjoint_from_load(
-                        &local, 4, &read, 4, &facts
-                    )
-                );
+                assert!(separated(&local, &read, &facts));
             }
         });
         samples.push((size, work));
@@ -144,11 +146,7 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
         assert!(!pointers_proven_distinct_for_memory_resolution(
             &base, &interior, &facts
         ));
-        assert!(
-            !crate::kernel::memory_history::write_access_is_disjoint_from_load(
-                &base, 4, &interior, 4, &facts
-            )
-        );
+        assert!(!separated(&base, &interior, &facts));
     }
     eprintln!("interior alias frame (N, units): {samples:?}");
     let baseline = samples[0].1;

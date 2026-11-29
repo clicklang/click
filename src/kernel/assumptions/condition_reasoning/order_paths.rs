@@ -1074,8 +1074,8 @@ impl PureFactContext {
     pub(in crate::kernel) fn difference_graph_proves(&self, condition: &OldConditionTerm) -> bool {
         let graph = self.difference_graph.graph(|| {
             self.condition_facts
-                .scan_for_upkeep()
-                .map(|(condition, value)| (condition, *value))
+                .scan_stored_for_upkeep()
+                .map(|(condition, value)| (condition.old_form(), *value))
                 .collect()
         });
         if !matches!(condition, OldConditionTerm::Compare { .. })
@@ -3738,16 +3738,18 @@ mod exact_order_path_tests {
     ) -> Option<Vec<SignedOrderDerivationStep>> {
         let order_facts = context
             .condition_facts
-            .iter()
+            .iter_stored()
             .filter_map(|(condition, value)| {
-                condition_as_order_fact(condition, *value).map(|(lower, upper, strict)| {
-                    SignedOrderDerivationStep::from_views(
-                        MachineOperandView::Old(&lower),
-                        MachineOperandView::Old(&upper),
-                        strict,
-                        Proposition::condition_is(condition.clone(), *value),
-                    )
-                })
+                condition_as_order_fact(condition.old_form(), *value).map(
+                    |(lower, upper, strict)| {
+                        SignedOrderDerivationStep::from_views(
+                            MachineOperandView::Old(&lower),
+                            MachineOperandView::Old(&upper),
+                            strict,
+                            Proposition::condition_is(condition.clone(), *value),
+                        )
+                    },
+                )
             })
             .collect::<Vec<_>>();
         let mut stack = vec![(left.clone(), false, Vec::new())];
