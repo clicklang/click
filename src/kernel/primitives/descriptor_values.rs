@@ -522,6 +522,9 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressEqual(..)
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
+                        OldConditionTerm::BoolApplication(application) => {
+                            Some(import.boolean_call(application))
+                        }
                         OldConditionTerm::Compare {
                             format,
                             relation,
