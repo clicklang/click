@@ -465,9 +465,10 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 left,
                 right,
             } => {
-                // With two symbolic endpoints the equality graph still prepares
-                // the nested boxed operands.
+                // Wide equality still prepares two symbolic endpoints in its
+                // numeric-address and low-word indexes.
                 if *relation == CompareRelation::Equal
+                    && format.format().bits() == 64
                     && left.as_machine_constant().is_none()
                     && right.as_machine_constant().is_none()
                     && !(is_shallow_machine_arithmetic(left)
@@ -485,15 +486,16 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     return Self::from_native_input(value);
                 }
                 let mut import = KernelTermImport::for_exact_field_inputs();
-                let operands =
-                    written_arithmetic_operand(*format, left, &mut import).and_then(|a| {
-                        Some([a, written_arithmetic_operand(*format, right, &mut import)?])
-                    });
-                let Some(operands) = operands else {
+                let mut operand =
+                    |term: &OldMachineTerm| written_arithmetic_operand(*format, term, &mut import);
+                let Some(a) = operand(left) else {
+                    return Self::from_native_input(value);
+                };
+                let Some(b) = operand(right) else {
                     return Self::from_native_input(value);
                 };
                 crate::instrumentation::record_deterministic_work(1);
-                KernelTerm::boolean_comparison_raw(*format, *relation, operands)
+                KernelTerm::boolean_comparison_raw(*format, *relation, [a, b])
             }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
@@ -1527,8 +1529,12 @@ mod protocol_value_tests {
             };
         }
         let literal = OldMachineTerm::uint32_constant(42);
+        let variable = OldMachineTerm::Variable(Variable(10993999));
         for (relation, left, right) in [
             (CompareRelation::GreaterThan, &literal, &operand),
+            (CompareRelation::Equal, &variable, &operand),
+            (CompareRelation::Equal, &operand, &variable),
+            (CompareRelation::Equal, &operand, &operand),
             (CompareRelation::Equal, &literal, &operand),
             (CompareRelation::Equal, &operand, &literal),
         ] {
@@ -1546,6 +1552,39 @@ mod protocol_value_tests {
             assert_eq!(stored.old_form(), &written);
             assert_eq!(hash(&stored), hash(&written));
         }
+    }
+
+    #[test]
+    fn nested_machine_equality_preserves_registered_load_names() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
+            Address::symbolic(Variable(10994000)),
+            LoadKind::Int32,
+        );
+        let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+        let operand = OldMachineTerm::Binary {
+            format,
+            op: MachineBinaryOp::Add,
+            left: Box::new(OldMachineTerm::Unary {
+                format,
+                op: MachineUnaryOp::BitwiseNot,
+                operand: Box::new(OldMachineTerm::Variable(name)),
+            }),
+            right: Box::new(OldMachineTerm::constant(1)),
+        };
+        let written = OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::Equal,
+            left: Box::new(operand.clone()),
+            right: Box::new(OldMachineTerm::Variable(Variable(10994001))),
+        };
+        let stored = StoredConditionTerm::from(written.clone());
+        let root = stored.root().expect("shared equality");
+        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+        let numeric = SharedMachineIntegerTerm::import_arithmetic(format, &operand).unwrap();
+        assert!(numeric.shared_operand().unwrap().has_machine_reads());
     }
 
     #[test]
