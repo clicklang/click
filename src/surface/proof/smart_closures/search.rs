@@ -38,6 +38,38 @@ fn region_naming_goal_read<'a>(
     search_input: &Proof<'a>,
     records: &RecordedStates,
 ) -> Option<CodeRegionRef> {
+    let (left, right) = goal_comparison_reads(search_input)?;
+    let read = match (left, right) {
+        (Some(read), None) | (None, Some(read)) => read,
+        _ => return None,
+    };
+    region_writing_read(records, recorded_region_naming_read(records, &read)?)
+}
+
+/// [`region_naming_goal_read`] for a goal that compares a read the function
+/// returns with one at function entry, `result == old(a[i])`. Both sides
+/// are reads; the entry read is named at function entry rather than at a
+/// region, so the one side named at a region selects it.
+pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
+    search_input: &Proof<'a>,
+    records: &RecordedStates,
+) -> Option<CodeRegionRef> {
+    let (left, right) = goal_comparison_reads(search_input)?;
+    let named = |read: Option<OldMachineTerm>| {
+        read.and_then(|read| recorded_region_naming_read(records, &read))
+    };
+    let index = match (named(left), named(right)) {
+        (Some(index), None) | (None, Some(index)) => index,
+        _ => return None,
+    };
+    region_writing_read(records, index)
+}
+
+/// The memory reads the goal comparison's two sides are, a local bound to a
+/// read standing for that read.
+fn goal_comparison_reads(
+    search_input: &Proof<'_>,
+) -> Option<(Option<OldMachineTerm>, Option<OldMachineTerm>)> {
     let Some((OldConditionTerm::Compare { left, right, .. }, true)) =
         search_input.goal().and_then(Proposition::old_condition)
     else {
@@ -52,25 +84,32 @@ fn region_naming_goal_read<'a>(
         };
         matches!(load, OldMachineTerm::MemoryLoad(..)).then_some(load)
     };
-    let read = match (load(&left), load(&right)) {
-        (Some(read), None) | (None, Some(read)) => read,
-        _ => return None,
-    };
-    let OldMachineTerm::MemoryLoad(point, pointer, _) = &read else {
+    Some((load(&left), load(&right)))
+}
+
+/// The region whose exit or effect is the newest recorded point with the
+/// read's memory.
+fn recorded_region_naming_read(records: &RecordedStates, read: &OldMachineTerm) -> Option<usize> {
+    let OldMachineTerm::MemoryLoad(point, pointer, _) = read else {
         return None;
     };
     let (selector, _) = records.point_reading_load(point, pointer)?;
     let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-        region: CodeRegionRef::Region(mut index),
+        region: CodeRegionRef::Region(index),
         kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
     }) = *selector
     else {
         return None;
     };
-    // The index names the newest point with the read's memory. Regions
-    // that wrote nothing and left memory as it was, such as the storage
-    // markers a Rust call's operands leave behind it, keep that memory; step
-    // back over at most a bounded run of them to the region that wrote.
+    Some(index)
+}
+
+/// The region at or before `index` that wrote: the index names the newest
+/// point with a read's memory. Regions that wrote nothing and left memory
+/// as it was, such as the storage markers a Rust call's operands leave
+/// behind it, keep that memory; step back over at most a bounded run of
+/// them to the region that wrote.
+fn region_writing_read(records: &RecordedStates, mut index: usize) -> Option<CodeRegionRef> {
     for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
         crate::instrumentation::record_deterministic_work(1);
         let region = CodeRegionRef::Region(index);

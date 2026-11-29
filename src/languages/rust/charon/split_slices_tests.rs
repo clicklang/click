@@ -252,6 +252,10 @@ fn charon_split_at_mut_writes_through_both_halves() {
         ("ensures bytes[mid] == 2;", "ensures bytes[mid] == 1;"),
         ("ensures bytes[0] == 3;", "ensures bytes[0] == 4;"),
         (
+            "ensures result == old(bytes[0]);",
+            "ensures result == old(bytes[mid]);",
+        ),
+        (
             "ensures result == (bytes[..mid], bytes[mid..]);",
             "ensures result == (bytes[mid..], bytes[..mid]);",
         ),
@@ -391,6 +395,10 @@ fn charon_split_at_other_widths_prove_values() {
         (
             "ensures values[mid] == 5i64;",
             "ensures values[mid] == 6i64;",
+        ),
+        (
+            "ensures result == old(values[0]);",
+            "ensures result == old(values[mid]);",
         ),
         (
             "ensures result == (words[..mid], words[mid..]);",

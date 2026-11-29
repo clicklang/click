@@ -169,8 +169,9 @@ fn charon_split_at_live_returned_pair() {
 
 /// A retained pair's halves are its components wherever they are read: a
 /// length or element of each shared or mutable half, through the reborrow
-/// or index temporary rustc copies the component into, and a write through
-/// a mutable half (`design/tuples.md`, step T3). Each changed claim fails.
+/// or index temporary rustc copies the component into, a write through a
+/// mutable half, and the left half's byte after lending the right half to a
+/// callee (`design/tuples.md`, step T3). Each changed claim fails.
 #[test]
 fn charon_split_at_retained_pair_reads_and_writes_its_halves() {
     const CLAIM: &str = include_str!("../../design/charon-trial/split-slices/retained.click");
@@ -197,6 +198,11 @@ fn charon_split_at_retained_pair_reads_and_writes_its_halves() {
             "ensures bytes[mid] == 7;",
             "ensures bytes[mid] == 8;",
             "mutable_write_right",
+        ),
+        (
+            "ensures result == old(bytes[0]);",
+            "ensures result == old(bytes[mid]);",
+            "lend_retained_right",
         ),
     ] {
         assert_eq!(CLAIM.matches(before).count(), 1, "{before}");

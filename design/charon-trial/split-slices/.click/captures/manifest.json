@@ -53,18 +53,18 @@
             "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
           },
           "schema": 9,
-          "source": "efd18bfaa14b999c56af2c1b56a2fff1bbd2f9f7b1adf3d57a30a65762bd0cc7"
+          "source": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
         },
         "sources": {
           "mutable.rs": {
             "artifact": {
-              "bytes": 55779,
+              "bytes": 64920,
               "path": ".click/captures/mutable/mutable.rs.ullbc",
-              "sha256": "6e7bda01cdfba32f36ffa9f80d1d57ed0f131a1aea6c42cf6f2abe71bbe875f8"
+              "sha256": "356c5f893bce2d22fa24aa4f2ea45ab6171a929b31ac9e939e14962a384ed304"
             },
-            "identity": "c24249a542b1dec318cf39a96d0d8720076e2a9d2b303dea0fee10ef41d8fe84",
+            "identity": "01dc7b8988d57a4c657f21ebb8e71b71a68b42beeff884dd6ea166e2b68e086f",
             "inputs": {
-              "mutable.rs": "efd18bfaa14b999c56af2c1b56a2fff1bbd2f9f7b1adf3d57a30a65762bd0cc7"
+              "mutable.rs": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
             }
           }
         },
@@ -88,18 +88,18 @@
             "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
           },
           "schema": 9,
-          "source": "a5324513d807a9ff6d239f2e38cfd4acf63821e5791a17d61c9ed5d63b8db36e"
+          "source": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
         },
         "sources": {
           "retained.rs": {
             "artifact": {
-              "bytes": 90692,
+              "bytes": 104736,
               "path": ".click/captures/retained/retained.rs.ullbc",
-              "sha256": "18420ca730ef2075f9507909404abca9e91e025a75dd952165f9ffadcef6cd99"
+              "sha256": "299fb011f47b76c4f8116f6060f97db1f515d143c26963d54f52b93e5db5f02d"
             },
-            "identity": "6d5c4687cfcbfc24a59077de78184340277f4590c8e7e581ce74713a227f058a",
+            "identity": "b7fcb3035986c587cb101b7005c6c1b13fd823d654a67672bfb9f5af634113f2",
             "inputs": {
-              "retained.rs": "a5324513d807a9ff6d239f2e38cfd4acf63821e5791a17d61c9ed5d63b8db36e"
+              "retained.rs": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
             }
           }
         },
