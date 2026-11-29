@@ -2665,7 +2665,7 @@ fn index_bitvector_equality_fact(
         OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::PointerEqual(..)
         | OldConditionTerm::IntegerEqual(..) => {
-            collect_condition_bitvector_atoms(condition, &mut atoms);
+            collect_condition_atom_bitvector_atoms(condition, &mut atoms);
         }
         _ => return index,
     }
@@ -2996,7 +2996,7 @@ fn collect_proposition_bitvector_atoms(
 ) {
     match proposition {
         Proposition::ConditionIs(condition, _) => {
-            collect_condition_bitvector_atoms(condition.old_form(), atoms)
+            collect_condition_bitvector_atoms(condition.producer_view(), atoms)
         }
         Proposition::ResourceSeparate { left, right } => {
             for resource in [left, right] {
@@ -3021,6 +3021,27 @@ fn collect_proposition_bitvector_atoms(
 }
 
 fn collect_condition_bitvector_atoms(
+    condition: BooleanOperandView<'_>,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+) {
+    condition.for_each_dependency_leaf(|leaf| {
+        if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
+            return;
+        }
+        match leaf {
+            BooleanOperandView::Native(written) => {
+                collect_condition_atom_bitvector_atoms(written, atoms)
+            }
+            BooleanOperandView::Shared(root) => {
+                // A field reads the argument spelling selected by its enclosing producer.
+                let written = KernelTermExport::condition(root).expect("Boolean atom");
+                collect_condition_atom_bitvector_atoms(&written, atoms);
+            }
+        }
+    });
+}
+
+fn collect_condition_atom_bitvector_atoms(
     condition: &OldConditionTerm,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
@@ -3068,22 +3089,7 @@ fn collect_condition_bitvector_atoms(
             collect_pointer_bitvector_atoms(left, atoms);
             collect_pointer_bitvector_atoms(right, atoms);
         }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        // As a word-valued Click application's: opaque.
-        OldConditionTerm::BoolApplication(_) => {}
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_bitvector_atoms(condition, atoms);
-            }
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_bitvector_atoms(left, atoms);
-            collect_condition_bitvector_atoms(right, atoms);
-        }
+        _ => {}
     }
 }
 
@@ -3109,7 +3115,7 @@ fn collect_integer_bitvector_atoms(
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(condition, atoms);
+            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
             collect_integer_bitvector_atoms(then_term, atoms, visited);
             collect_integer_bitvector_atoms(else_term, atoms, visited);
         }
@@ -3134,14 +3140,14 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
         }
         crate::kernel::unary_machine_term!(value) => collect_bitvector_atoms(value, atoms),
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_bitvector_atoms(value.old_form(), atoms)
+            collect_condition_bitvector_atoms(value.producer_view(), atoms)
         }
         OldMachineTerm::If {
             condition,
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(condition, atoms);
+            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
             collect_bitvector_atoms(then_term, atoms);
             collect_bitvector_atoms(else_term, atoms);
         }

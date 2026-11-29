@@ -132,9 +132,7 @@ fn collect_in(
     }) {
         for (_, leaf) in leaves.iter() {
             if native_match_body && let KernelTermNode::MachineIf { arguments } = leaf.node() {
-                let guard = crate::kernel::KernelTermExport::condition(&arguments[0])
-                    .expect("retained match/fold guard");
-                collect_condition_bitvector_atoms(&guard, atoms);
+                collect_condition_bitvector_atoms(BooleanOperandView::Shared(&arguments[0]), atoms);
             }
             if let KernelTermNode::Fold(fold) = leaf.node() {
                 for child in &fold.arguments {
@@ -162,7 +160,7 @@ fn collect_in(
                 } else if let OldMachineTerm::BoolCast { value, .. } = native {
                     // Ordinary common expressions retain their existing
                     // selection policy; migrating folds must not widen it.
-                    collect_condition_bitvector_atoms(value.old_form(), atoms);
+                    collect_condition_bitvector_atoms(value.producer_view(), atoms);
                 }
             }
         }
