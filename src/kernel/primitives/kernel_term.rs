@@ -1810,6 +1810,13 @@ impl KernelTerm {
         }
     }
 
+    fn native_descriptor(descriptor: PureFunctionArgument) -> Self {
+        Self::intern(
+            Self::native_argument_type(&descriptor),
+            KernelTermNode::NativeDescriptor(KernelNativeDescriptor(Arc::new(descriptor))),
+        )
+    }
+
     fn native_argument_type(argument: &PureFunctionArgument) -> KernelType {
         match argument {
             PureFunctionArgument::Integer(_) => KernelType::Integer,
@@ -1861,10 +1868,7 @@ impl KernelTermImport {
             | PureFunctionArgument::ArrayRef { .. } => argument.clone(),
             _ => unreachable!("supported expression did not import"),
         };
-        KernelTerm::intern(
-            KernelTerm::native_argument_type(argument),
-            KernelTermNode::NativeDescriptor(KernelNativeDescriptor(Arc::new(descriptor))),
-        )
+        KernelTerm::native_descriptor(descriptor)
     }
 
     pub(super) fn structural_argument(

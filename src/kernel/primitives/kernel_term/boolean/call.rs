@@ -3,6 +3,18 @@
 use super::*;
 
 impl KernelTermImport {
+    pub(crate) fn boolean_call_operand(&mut self, argument: PureFunctionArgument) -> KernelTerm {
+        let root = self.argument(&argument);
+        // An opaque shared word and a boxed word can hold the same bits.
+        // Keep the supplied carrier when the scalar root alone loses it.
+        if matches!(argument, PureFunctionArgument::SharedMachine(_))
+            && (root.requires_native_argument_input() || root.written_argument().is_some())
+        {
+            return KernelTerm::native_descriptor(argument);
+        }
+        root
+    }
+
     pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
         let arguments = (0..application.arguments().len())
             .map(|index| {
@@ -108,6 +120,40 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn substituting_an_opaque_shared_word_keeps_its_argument_carrier() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(999970);
+        let opaque = |word| OldMachineTerm::PureFunctionApplication {
+            name: "opaque_word".into(),
+            arguments: vec![word],
+        };
+        let shared = SharedMachineIntegerTerm::index(
+            MachineIntegerType::UInt32,
+            opaque(OldMachineTerm::Variable(variable)),
+        );
+        let application = SharedPureApplication::intern(
+            "opaque_guard".into(),
+            vec![PureFunctionArgument::SharedMachine(shared)],
+        );
+        let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let seven = OldMachineTerm::uint32_constant(7);
+        let mapped = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
+            &root, variable, &seven,
+        )
+        .unwrap();
+        let KernelTermNode::Call { arguments, .. } = mapped.node() else {
+            panic!("expected Boolean call");
+        };
+        let PureFunctionArgument::SharedMachine(mapped) =
+            KernelTermExport::default().argument(&arguments[0]).unwrap()
+        else {
+            panic!("expected an opaque shared word");
+        };
+        assert_eq!(mapped.ty(), MachineIntegerType::UInt32);
+        assert_eq!(mapped.value(), &opaque(seven));
+    }
+
     #[test]
     fn boolean_calls_preserve_exact_descriptors_and_semantic_identity() {
         let _session = crate::kernel::VerificationSession::enter();

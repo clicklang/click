@@ -129,10 +129,12 @@ Step 9a, call construction: the spec evaluator now moves each shared operand
 into a Boolean result call and imports each native argument separately. The
 mixed-call test checks the inner root ID and its empty legacy output cache,
 and reads the state, value and element type from the opaque array descriptor.
-The remaining bitvector substitution path in
-`substitute_bitvector_variable_in_common_condition` still calls
-`identity_leaf` for Boolean calls. Exercise a substitution that changes a
-sibling and check that the untouched inner call keeps its original root.
+Bitvector substitution now
+visits nested Boolean calls and connectives in one memoized walk. Its
+regression changes the opaque array argument and checks that the inner
+call keeps its original root. The source fixture instantiates a quantified
+nested call with a valid array. Pointer-variable substitution and the
+total old-condition accessor remain consumers of the old call form.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

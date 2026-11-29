@@ -82,6 +82,15 @@ theorem nested_call(x: int32, a: int32[]) {
         close();
     }
 }
+
+theorem nested_instance(x: int32, a: int32[]) {
+    requires viewable(a[0..1]);
+    requires forall (y: int32) { guarded_head(positive(y), a) };
+    ensures guarded_head(positive(x), a) by {
+        instantiate(forall (y: int32) { guarded_head(positive(y), a) }, x);
+        close();
+    }
+}
 ```
 
 ```expect

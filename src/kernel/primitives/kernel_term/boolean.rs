@@ -517,29 +517,45 @@ impl KernelTerm {
         Self::intern(KernelType::Bool, KernelTermNode::BoolEqual { arguments })
     }
 
-    /// Structural Boolean reconstruction. The callback owns each selected
-    /// atom's existing rewrite and binder rules; connectives are never folded.
-    /// A query-local memo prevents shared Boolean prefixes becoming trees.
-    pub(crate) fn map_boolean_leaves<E>(
+    /// Substitute through Boolean calls and connectives with one memo for all
+    /// operand sorts. A machine or Integer call is an argument, not a Boolean
+    /// application, and keeps the substitution rules for its own sort.
+    pub(crate) fn map_boolean_and_call_arguments<E>(
         &self,
         leaf: impl FnMut(&Self) -> Result<Self, E>,
     ) -> Result<Self, E> {
-        self.map_boolean_with_connectives(leaf, |original, children| {
-            let node = match original.node() {
-                KernelTermNode::BoolIf { .. } => KernelTermNode::BoolIf {
-                    arguments: [
+        self.map_children_cached(
+            |_| None,
+            |term| match (term.ty(), term.node()) {
+                (KernelType::Bool, KernelTermNode::Call { arguments, .. }) => Some(arguments),
+                _ => term.boolean_connective_children(),
+            },
+            leaf,
+            |original, children| {
+                Ok(match original.node() {
+                    KernelTermNode::Call { name, .. } => {
+                        Self::checked_call(KernelType::Bool, name.clone(), children)
+                    }
+                    KernelTermNode::BoolIf { .. } => Self::boolean_if_raw([
                         children[0].clone(),
                         children[1].clone(),
                         children[2].clone(),
-                    ],
-                },
-                KernelTermNode::BoolEqual { .. } => KernelTermNode::BoolEqual {
-                    arguments: [children[0].clone(), children[1].clone()],
-                },
-                _ => unreachable!(),
-            };
-            Ok(Self::intern(KernelType::Bool, node))
-        })
+                    ]),
+                    KernelTermNode::BoolEqual { .. } => {
+                        Self::boolean_equal_raw([children[0].clone(), children[1].clone()])
+                    }
+                    _ => unreachable!(),
+                })
+            },
+        )
+    }
+
+    fn boolean_connective_children(&self) -> Option<&[Self]> {
+        match self.node() {
+            KernelTermNode::BoolIf { arguments } => Some(arguments),
+            KernelTermNode::BoolEqual { arguments } => Some(arguments),
+            _ => None,
+        }
     }
 
     pub(crate) fn map_boolean_with_connectives<E>(
@@ -554,9 +570,24 @@ impl KernelTerm {
     /// prefix. The per-call memo still shares all newly visited connectives.
     pub(crate) fn map_boolean_with_connectives_cached<E>(
         &self,
-        mut cached: impl FnMut(&Self) -> Option<Self>,
-        mut leaf: impl FnMut(&Self) -> Result<Self, E>,
+        cached: impl FnMut(&Self) -> Option<Self>,
+        leaf: impl FnMut(&Self) -> Result<Self, E>,
         mut connective: impl FnMut(&Self, &[Self]) -> Result<Self, E>,
+    ) -> Result<Self, E> {
+        self.map_children_cached(
+            cached,
+            Self::boolean_connective_children,
+            leaf,
+            |root, children| connective(root, &children),
+        )
+    }
+
+    fn map_children_cached<E>(
+        &self,
+        mut cached: impl FnMut(&Self) -> Option<Self>,
+        children_of: impl Fn(&Self) -> Option<&[Self]>,
+        mut leaf: impl FnMut(&Self) -> Result<Self, E>,
+        mut connective: impl FnMut(&Self, Vec<Self>) -> Result<Self, E>,
     ) -> Result<Self, E> {
         let mut rewritten = HashMap::<u64, Self>::new();
         let mut pending = vec![(self, false)];
@@ -569,13 +600,9 @@ impl KernelTerm {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let children: &[Self] = match term.node() {
-                KernelTermNode::BoolIf { arguments } => arguments,
-                KernelTermNode::BoolEqual { arguments } => arguments,
-                _ => {
-                    rewritten.insert(term.id(), leaf(term)?);
-                    continue;
-                }
+            let Some(children) = children_of(term) else {
+                rewritten.insert(term.id(), leaf(term)?);
+                continue;
             };
             if !finish {
                 pending.push((term, true));
@@ -586,7 +613,7 @@ impl KernelTerm {
                 .iter()
                 .map(|child| rewritten[&child.id()].clone())
                 .collect();
-            let result = connective(term, &children)?;
+            let result = connective(term, children)?;
             rewritten.insert(term.id(), result);
         }
         Ok(rewritten

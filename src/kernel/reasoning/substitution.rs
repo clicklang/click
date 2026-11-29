@@ -5705,10 +5705,8 @@ fn map_common_substitution_offsets(
     })
 }
 
-// Prepared for the common Boolean producer/handoff slices. Atomic comparison,
-// call and opaque-payload substitution keeps the established native semantics;
-// the surrounding Boolean DAG is reconstructed without exporting its prefixes.
-#[allow(dead_code)]
+// Traverse shared Boolean calls and connectives together. Other argument sorts
+// retain their existing descriptor-specific substitution rules.
 pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
     condition: &KernelTerm,
     from: Variable,
@@ -5737,7 +5735,18 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
         )
     };
     condition
-        .map_boolean_leaves::<()>(|leaf| {
+        .map_boolean_and_call_arguments::<()>(|leaf| {
+            if leaf.ty() != &crate::kernel::KernelType::Bool {
+                let argument = match leaf.boolean_call_machine_argument() {
+                    Some(machine) => PureFunctionArgument::SharedMachine(machine),
+                    None => crate::kernel::KernelTermExport::default()
+                        .argument(leaf)
+                        .map_err(|_| ())?,
+                };
+                let mapped =
+                    substitute_bitvector_variable_in_pure_function_argument(&argument, from, to);
+                return Ok(KernelTermImport::default().boolean_call_operand(mapped));
+            }
             if let crate::kernel::KernelTermNode::BoolCompare {
                 format,
                 relation,
