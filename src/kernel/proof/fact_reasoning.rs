@@ -2251,7 +2251,7 @@ mod tests {
                     )));
                     let forms = condition_polarity_forms(&source);
                     assert_eq!(forms.len(), if right == &a { 4 } else { 8 });
-                    for (i, pair) in forms.chunks_exact(2).enumerate() {
+                    for (i, pair) in forms.as_chunks::<2>().0.iter().enumerate() {
                         let args = if i < 2 {
                             [a.clone(), right.clone()]
                         } else {
