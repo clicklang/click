@@ -770,6 +770,7 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
         match condition.root().map(KernelTerm::node) {
             Some(
                 KernelTermNode::Variable(_)
+                | KernelTermNode::Call { .. }
                 | KernelTermNode::BoolCompare { .. }
                 | KernelTermNode::BoolOverflow { .. }
                 | KernelTermNode::IntegerCompare { .. }
@@ -1314,6 +1315,21 @@ impl StoredConditionTerm {
     /// The same ordering and hash as the written condition. Address comparisons
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
+        if let Some(root) = self.root()
+            && matches!(root.node(), KernelTermNode::Call { .. })
+        {
+            if let Some(written) = root.cached_condition_output() {
+                return read(written.identity());
+            }
+            if let Some(application) = root.written_boolean_application() {
+                return read(ConditionIdentity::BoolApplication(application));
+            }
+            return read(
+                root.old_boolean_call()
+                    .expect("logical Boolean call")
+                    .identity(),
+            );
+        }
         let operand = self.operand_view();
         if let Some(value) = operand.constant() {
             return read(ConditionIdentity::Constant(value));
