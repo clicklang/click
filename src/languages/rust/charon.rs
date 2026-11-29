@@ -5199,7 +5199,8 @@ mod tests {
         }).unwrap();
         // A source local named `result` is independent of the return ID.
         body.locals.locals[a::LocalId::from_usize(1)].name = Some("result".into());
-        body.locals.locals[a::LocalId::from_usize(7)].name = Some("__rust_mir_8".into());
+        // `tail` survives lowering and is used for the return value.
+        body.locals.locals[a::LocalId::from_usize(4)].name = Some("__rust_mir_8".into());
         let mut export = decode(
             &serde_json::to_vec(&artifact).unwrap(),
             "nested.rs",
@@ -5232,7 +5233,7 @@ mod tests {
                 .iter()
                 .any(|n| n.source_name() == Some("__rust_mir_8"))
         );
-        assert!(super::super::lowering::lower(&export).is_ok());
+        super::super::lowering::lower(&export).unwrap();
 
         let function = export
             .functions
