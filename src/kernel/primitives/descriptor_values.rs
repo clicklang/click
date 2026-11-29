@@ -529,6 +529,22 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     }
 }
 
+fn push_exact_algebraic_fields<'a>(
+    fields: &'a [AlgebraicValue],
+    pending: &mut Vec<&'a AlgebraicTerm>,
+) -> bool {
+    for field in fields {
+        match field {
+            AlgebraicValue::Algebraic(child) => pending.push(child),
+            AlgebraicValue::Program(ProgramValue::Parameter(child)) => pending.push(child),
+            AlgebraicValue::Integer(value) if value.is_mathematical() => {}
+            AlgebraicValue::Program(value) if is_written_algebraic_program_value(value) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Algebraic children retain their own schemas. Pointer values and shared
 /// Integer arguments already carry the producer's operand handle.
 fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
@@ -546,17 +562,17 @@ fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
                 pending.push(then_term);
             }
             AlgebraicTermNode::Constructor { fields, .. } => {
-                for field in fields {
-                    match field {
-                        AlgebraicValue::Algebraic(child) => pending.push(child),
-                        AlgebraicValue::Program(ProgramValue::Parameter(child)) => {
-                            pending.push(child)
-                        }
-                        AlgebraicValue::Integer(value) if value.is_mathematical() => {}
-                        AlgebraicValue::Program(value)
-                            if is_written_algebraic_program_value(value) => {}
-                        _ => return false,
+                if !push_exact_algebraic_fields(fields, &mut pending) {
+                    return false;
+                }
+            }
+            AlgebraicTermNode::Match { scrutinee, arms } => {
+                pending.push(scrutinee);
+                for arm in arms {
+                    if !push_exact_algebraic_fields(&arm.bindings, &mut pending) {
+                        return false;
                     }
+                    pending.push(&arm.body);
                 }
             }
             AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
