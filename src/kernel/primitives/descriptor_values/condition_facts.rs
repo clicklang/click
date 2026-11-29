@@ -13,26 +13,55 @@ impl std::borrow::Borrow<OldConditionTerm> for WrittenConditionKey {
     }
 }
 
-impl StoredConditionTerm {
-    fn written_order_view(&self) -> BooleanOperandView<'_> {
-        if let Some(root) = self.root()
-            && matches!(
-                root.node(),
-                KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
-            )
-            && root.cached_condition_output().is_none()
-        {
-            return BooleanOperandView::Shared(root);
+#[derive(Clone, Copy)]
+enum WrittenFactKey<'a> {
+    Atomic(ConditionIdentity<'a>),
+    Connective(BooleanOperandView<'a>),
+}
+
+impl<'a> WrittenFactKey<'a> {
+    fn native(term: &'a OldConditionTerm) -> Self {
+        match term {
+            OldConditionTerm::BoolEqual(..) | OldConditionTerm::BoolIf { .. } => {
+                Self::Connective(BooleanOperandView::Native(term))
+            }
+            _ => Self::Atomic(term.identity()),
         }
-        BooleanOperandView::Native(self.old_form())
+    }
+
+    fn compare(self, other: WrittenFactKey<'_>) -> Ordering {
+        match (self, other) {
+            (Self::Atomic(left), WrittenFactKey::Atomic(right)) => left.cmp(&right),
+            (Self::Connective(left), WrittenFactKey::Connective(right)) => left.cmp_written(right),
+            (Self::Atomic(_), WrittenFactKey::Connective(_)) => Ordering::Less,
+            (Self::Connective(_), WrittenFactKey::Atomic(_)) => Ordering::Greater,
+        }
+    }
+}
+
+impl StoredConditionTerm {
+    fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
+        let root = match &self.0 {
+            StoredCondition::Input(input) => return read(WrittenFactKey::native(&input.value)),
+            StoredCondition::Shared(root) => root,
+        };
+        if let Some(written) = root.cached_condition_output() {
+            return read(WrittenFactKey::native(written));
+        }
+        if matches!(
+            root.node(),
+            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+        ) {
+            return read(WrittenFactKey::Connective(BooleanOperandView::Shared(root)));
+        }
+        self.with_atomic_identity(|identity| read(WrittenFactKey::Atomic(identity)))
     }
 }
 
 impl Ord for WrittenConditionKey {
     fn cmp(&self, other: &Self) -> Ordering {
         self.0
-            .written_order_view()
-            .cmp_written(other.0.written_order_view())
+            .with_written_key(|left| other.0.with_written_key(|right| left.compare(right)))
     }
 }
 impl PartialOrd for WrittenConditionKey {
@@ -56,21 +85,20 @@ impl ConditionFacts {
     }
 
     pub(in crate::kernel) fn get(&self, key: &OldConditionTerm) -> Option<&bool> {
-        self.get_written_view(BooleanOperandView::Native(key))
+        self.get_key(WrittenFactKey::native(key))
     }
 
-    pub(super) fn get_written_view(&self, key: BooleanOperandView<'_>) -> Option<&bool> {
+    fn get_key(&self, key: WrittenFactKey<'_>) -> Option<&bool> {
         self.0
-            .get_by(|stored| key.cmp_written(stored.0.written_order_view()))
+            .get_by(|stored| stored.0.with_written_key(|other| key.compare(other)))
+    }
+
+    pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
+        condition.with_written_key(|key| self.get_key(key).copied())
     }
 
     pub(super) fn get_atomic(&self, key: ConditionIdentity<'_>) -> Option<bool> {
-        self.0
-            .get_by(|stored| match stored.0.written_order_view() {
-                BooleanOperandView::Shared(_) => Ordering::Less,
-                BooleanOperandView::Native(value) => key.cmp(&value.identity()),
-            })
-            .copied()
+        self.get_key(WrittenFactKey::Atomic(key)).copied()
     }
 
     pub(in crate::kernel) fn len(&self) -> usize {

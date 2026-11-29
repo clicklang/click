@@ -85,14 +85,16 @@ impl KernelTerm {
         .then_some(application)
     }
 
-    pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
+    pub(in crate::kernel::primitives) fn boolean_application_key(
+        &self,
+    ) -> Option<&SharedPureApplication> {
         if self.ty() != &KernelType::Bool {
             return None;
         }
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
         };
-        let OldMachineTerm::BoolCast { value, .. } = self.0.machine_leaf.get_or_init(|| {
+        let leaf = self.0.machine_leaf.0.get_or_init(|| {
             let mut export = KernelTermExport::default();
             let arguments = arguments
                 .iter()
@@ -104,13 +106,24 @@ impl KernelTerm {
                     }
                 })
                 .collect();
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: Box::new(OldConditionTerm::BoolApplication(
-                    SharedPureApplication::intern(name.clone(), arguments),
-                )),
+            MachineLeaf::BooleanApplication {
+                application: SharedPureApplication::intern(name.clone(), arguments),
+                output: OnceLock::new(),
             }
-        }) else {
+        });
+        match leaf {
+            MachineLeaf::BooleanApplication { application, .. } => Some(application),
+            MachineLeaf::Old(OldMachineTerm::BoolCast { value, .. }) => match value.as_ref() {
+                OldConditionTerm::BoolApplication(application) => Some(application),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
+        self.boolean_application_key()?;
+        let OldMachineTerm::BoolCast { value, .. } = self.0.machine_leaf.0.get()?.old_term() else {
             unreachable!("Boolean call descriptor");
         };
         Some(value)
@@ -189,6 +202,9 @@ mod tests {
         assert!(renamed.written_boolean_application().is_none());
         assert_eq!(facts.stored_value(&query), None);
         assert!(renamed.cached_condition_output().is_none());
+        assert!(matches!(renamed.0.machine_leaf.0.get(),
+            Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()));
+
         let stored = applications.each_ref().map(|application| {
             StoredConditionTerm::from(OldConditionTerm::BoolApplication(application.clone()))
         });
