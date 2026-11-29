@@ -2665,7 +2665,7 @@ fn index_bitvector_equality_fact(
         OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::PointerEqual(..)
         | OldConditionTerm::IntegerEqual(..) => {
-            collect_condition_atom_bitvector_atoms(condition, &mut atoms);
+            collect_written_predicate_atoms(condition, &mut atoms);
         }
         _ => return index,
     }
@@ -3030,18 +3030,18 @@ fn collect_condition_bitvector_atoms(
         }
         match leaf {
             BooleanOperandView::Native(written) => {
-                collect_condition_atom_bitvector_atoms(written, atoms)
+                collect_written_predicate_atoms(written, atoms)
             }
             BooleanOperandView::Shared(root) => {
                 // A field reads the argument spelling selected by its enclosing producer.
                 let written = KernelTermExport::condition(root).expect("Boolean atom");
-                collect_condition_atom_bitvector_atoms(&written, atoms);
+                collect_written_predicate_atoms(&written, atoms);
             }
         }
     });
 }
 
-fn collect_condition_atom_bitvector_atoms(
+fn collect_written_predicate_atoms(
     condition: &OldConditionTerm,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {

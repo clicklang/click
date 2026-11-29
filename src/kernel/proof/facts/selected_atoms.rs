@@ -205,6 +205,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn condition_selection_keeps_only_visible_machine_atoms() {
+        let _session = VerificationSession::enter();
+        let visible = Variable(1005401);
+        let hidden = Variable(1005402);
+        let call = KernelTerm::checked_call(
+            KernelType::Bool,
+            "hidden_atom".into(),
+            vec![KernelTerm::variable(
+                KernelType::Program(ProgramType::Int32),
+                hidden,
+            )],
+        );
+        let comparison = KernelTermImport::default().condition(&OldConditionTerm::equal(
+            OldMachineTerm::Variable(visible),
+            OldMachineTerm::constant(0),
+        ));
+        let root = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
+        let fact =
+            Proposition::ConditionIs(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+        let mut atoms = BTreeSet::new();
+        collect_proposition_bitvector_atoms(&fact, &mut atoms);
+        assert!(atoms.contains(&BitvectorEqualityAtomKey::Variable(visible)));
+        assert!(!atoms.contains(&BitvectorEqualityAtomKey::Variable(hidden)));
+        assert!(root.cached_condition_output().is_none());
+        assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
     fn retained_float_conversion_preserves_opaque_atom_policy() {
         let _session = VerificationSession::enter();
         let native = OldMachineTerm::opaque_conversion(
