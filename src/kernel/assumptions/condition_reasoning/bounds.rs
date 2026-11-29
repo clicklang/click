@@ -929,7 +929,7 @@ impl SelectedFacts<'_> {
                 complete = false;
                 break;
             }
-            if let Some(fact) = retained_order_fact(condition, *value) {
+            if let Some(fact) = retained_order_fact(condition.old_form(), *value) {
                 facts.push(fact);
             }
         }

@@ -5209,9 +5209,12 @@ impl PureFactContext {
         if retained_order_bounds::order_view(condition, value)
             .is_some_and(|view| view.format == MachineIntegerType::Int32)
         {
+            let Proposition::ConditionIs(stored, _) = source else {
+                unreachable!("order index source is a condition fact");
+            };
             self.order_condition_facts = self
                 .order_condition_facts
-                .with_inserted(condition.clone(), value);
+                .with_inserted(stored.clone(), value);
         }
         if let Some(key) = condition_match_key(condition) {
             let family = key.family();
@@ -5748,12 +5751,7 @@ impl PureFactContext {
         {
             return;
         }
-        let key = match proposition {
-            Proposition::ConditionIs(condition, _) => {
-                ContextFactKey::Condition((condition.clone()).old_form().clone())
-            }
-            _ => ContextFactKey::Proposition(proposition.clone()),
-        };
+        let key = ContextFactKey::for_proposition(proposition);
         if let Some(source) = self.execution_fact_projection.get(&key) {
             self.equality_graph.adjust_pointer_fact(source, true);
         }
@@ -7968,7 +7966,7 @@ impl PureFactContext {
         self.execution_variable_ceiling.file_condition(&condition);
         self.condition_facts = self.condition_facts.with_inserted(condition.clone(), value);
         self.execution_fact_projection.insert(
-            ContextFactKey::Condition(condition.clone()),
+            ContextFactKey::for_proposition(&proposition),
             std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
         );
         self.adjust_pointer_class_fact(&proposition);
@@ -8118,12 +8116,7 @@ impl PureFactContext {
         &self,
         proposition: &Proposition,
     ) -> Option<std::sync::Arc<Proposition>> {
-        let key = match proposition {
-            Proposition::ConditionIs(condition, _) => {
-                ContextFactKey::Condition((condition.clone()).old_form().clone())
-            }
-            _ => ContextFactKey::Proposition(proposition.clone()),
-        };
+        let key = ContextFactKey::for_proposition(proposition);
         self.execution_fact_projection
             .get(&key)
             .filter(|fact| fact.proposition() == proposition)
@@ -8741,12 +8734,10 @@ impl PureFactContext {
         restricted.execution_fact_projection = conditions
             .iter()
             .map(|(condition, value)| {
+                let proposition = Proposition::condition_is(condition.clone(), *value);
                 (
-                    ContextFactKey::Condition(condition.clone()),
-                    std::sync::Arc::new(ExecutionPureFact::new(Proposition::condition_is(
-                        condition.clone(),
-                        *value,
-                    ))),
+                    ContextFactKey::for_proposition(&proposition),
+                    std::sync::Arc::new(ExecutionPureFact::new(proposition)),
                 )
             })
             .collect();
@@ -13895,6 +13886,18 @@ mod shared_load_atom_comparison_tests {
             &OldMachineTerm::constant(3),
         );
         let positive = Proposition::condition_is(comparison.clone(), true);
+        assert!(
+            PureFactContext::new()
+                .shared_assumed_proposition(&positive)
+                .is_none()
+        );
+        assert!(
+            comparison
+                .root()
+                .unwrap()
+                .cached_condition_output()
+                .is_none()
+        );
         for negated in [false, true] {
             let input = if negated {
                 Proposition::Not(Box::new(positive.clone()))
@@ -13909,6 +13912,12 @@ mod shared_load_atom_comparison_tests {
             };
             assert_eq!(*truth, !negated);
             assert_eq!(condition.root(), comparison.root());
+            assert!(
+                context
+                    .order_condition_facts
+                    .scan_for_upkeep()
+                    .any(|(key, value)| key.root() == comparison.root() && value == truth)
+            );
         }
     }
 
