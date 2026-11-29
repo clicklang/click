@@ -16449,8 +16449,8 @@ pub struct PureFactContext {
     /// both operands, with the fact's truth, so a decision of one operand
     /// reads its partners without visiting any other fact.
     pub(super) bool_equation_partners: crate::persistent::PersistentMap<
-        OldConditionTerm,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        super::assumptions::BoolEquationOperand,
+        crate::persistent::PersistentMap<super::assumptions::BoolEquationOperand, bool>,
     >,
     /// The facts of `condition_facts_by_sides` with a side that is not an
     /// atom (a constant, or a variable that no load names): a load, a sum,

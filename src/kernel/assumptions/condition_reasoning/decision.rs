@@ -1043,7 +1043,7 @@ impl PureFactContext {
     fn decide_by_bool_equation_partners(&self, condition: &OldConditionTerm) -> Option<bool> {
         let partners = self.bool_equation_partners.get(condition)?;
         partners.iter().find_map(|(partner, equal)| {
-            let truth = match partner {
+            let truth = match partner.written() {
                 OldConditionTerm::Constant(value) => *value,
                 partner => self.decide(partner)?,
             };

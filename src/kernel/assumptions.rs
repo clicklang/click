@@ -13,7 +13,7 @@ use super::prelude::*;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{CompareRelation, OverflowOperation, StoredConditionTerm};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -93,6 +93,53 @@ pub(in crate::kernel) use memory_reasoning::{
 pub(crate) mod proposition_reasoning;
 
 pub(crate) use proposition_reasoning::finite_forall_goal_instances;
+
+/// An index key borrows one operand from the admitted equality's written
+/// output. A child exported on its own can have a different spelling.
+#[derive(Clone, Debug)]
+pub(super) enum BoolEquationOperand {
+    Left(StoredConditionTerm),
+    Right(StoredConditionTerm),
+}
+
+impl BoolEquationOperand {
+    fn written(&self) -> &OldConditionTerm {
+        match self {
+            Self::Left(source) if let OldConditionTerm::BoolEqual(left, _) = source.old_form() => {
+                left
+            }
+            Self::Right(source)
+                if let OldConditionTerm::BoolEqual(_, right) = source.old_form() =>
+            {
+                right
+            }
+            _ => unreachable!("Boolean equation operand requires an equality"),
+        }
+    }
+}
+
+impl std::borrow::Borrow<OldConditionTerm> for BoolEquationOperand {
+    fn borrow(&self) -> &OldConditionTerm {
+        self.written()
+    }
+}
+
+impl Ord for BoolEquationOperand {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written().cmp(other.written())
+    }
+}
+impl PartialOrd for BoolEquationOperand {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for BoolEquationOperand {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for BoolEquationOperand {}
 
 /// How a structural walk compares two load atoms. The walk itself is exact —
 /// it only ever descends through matching constructors — so the whole
@@ -5179,20 +5226,20 @@ impl PureFactContext {
                     .with_inserted(shape, filed);
             }
         }
-        if let OldConditionTerm::BoolEqual(left, right) = condition {
-            for (operand, partner) in [(left, right), (right, left)] {
+        if matches!(condition, OldConditionTerm::BoolEqual(..))
+            && let Proposition::ConditionIs(stored, polarity) = source
+        {
+            let left = BoolEquationOperand::Left(stored.clone());
+            let right = BoolEquationOperand::Right(stored.clone());
+            for (operand, partner) in [(left.clone(), right.clone()), (right, left)] {
                 let partners = self
                     .bool_equation_partners
-                    .get(operand.as_ref())
+                    .get(&operand)
                     .cloned()
-                    .unwrap_or_default();
-                let partners = partners.with_inserted(partner.as_ref().clone(), value);
-                self.bool_equation_partners = if partners.is_empty() {
-                    self.bool_equation_partners.without_key(operand.as_ref())
-                } else {
-                    self.bool_equation_partners
-                        .with_inserted(operand.as_ref().clone(), partners)
-                };
+                    .unwrap_or_default()
+                    .with_inserted(partner, *polarity);
+                self.bool_equation_partners =
+                    self.bool_equation_partners.with_inserted(operand, partners);
             }
         }
         if retained_order_bounds::order_view(condition, value)
