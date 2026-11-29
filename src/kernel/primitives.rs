@@ -11291,6 +11291,15 @@ pub(crate) fn intern_derivation_base(memory: &mut SymbolicMemory) -> SharedMemor
     base
 }
 
+/// Whether seeding `run` into `base` only names cells `base` already holds:
+/// each slot reads its own element of `base`'s bytes, at the run's width.
+pub(crate) fn run_names_existing_cells(base: &SharedMemory, run: &cell_store::CellRun) -> bool {
+    matches!(run.value_mode(), cell_store::RunValueMode::Load)
+        && (run.element_width() == run.value_width()
+            || (run.element_width() > run.value_width() && run.element_type() != ProgramType::Bool))
+        && base.read_identity() == run.source().read_identity()
+}
+
 /// Records that `result` is `derivation` applied to its base, unless
 /// `result` already carries a derivation.
 ///
@@ -11316,13 +11325,7 @@ pub(crate) fn record_memory_derivation(result: &mut SymbolicMemory, derivation: 
     let derivation = Arc::new(derivation);
     let names_existing_cells = match derivation.as_ref() {
         MemoryDerivation::CellObserved { .. } => true,
-        MemoryDerivation::CellsSeeded { base, run } => {
-            matches!(run.value_mode(), cell_store::RunValueMode::Load)
-                && (run.element_width() == run.value_width()
-                    || (run.element_width() > run.value_width()
-                        && run.element_type() != ProgramType::Bool))
-                && base.read_identity() == run.source().read_identity()
-        }
+        MemoryDerivation::CellsSeeded { base, run } => run_names_existing_cells(base, run),
         _ => false,
     };
     // The log this value carries from the path that made it; the step is

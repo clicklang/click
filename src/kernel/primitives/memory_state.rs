@@ -6912,8 +6912,11 @@ impl SymbolicMemory {
         if holes.count() >= u64::from(count) {
             return self;
         }
-        let run = probe.with_holes(holes);
         let derivation_base = intern_derivation_base(&mut self);
+        // A run of this memory's own reads names cells it already holds; any
+        // other run writes them.
+        let observed = run_names_existing_cells(&derivation_base, &probe);
+        let run = probe.with_holes(holes).with_observed(observed);
         std::sync::Arc::make_mut(&mut self.cells).add_run(run.clone());
         record_memory_derivation(
             &mut self,
@@ -6985,6 +6988,28 @@ impl SymbolicMemory {
         self.materialize_named_cell(pointer, ProgramValue::Int32(read))
     }
 
+    /// [`Self::materialize_named_cell`], except that a cell already held as a
+    /// write is relabelled as an observation of the same value. A join whose
+    /// incoming states agree on a cell's value, one by a write and another by
+    /// an observation, holds it as what they agree on: an observation.
+    pub(in crate::kernel) fn hold_cell_as_observed(
+        mut self,
+        pointer: Address,
+        value: ProgramValue,
+    ) -> Self {
+        let Some(held) = self.cells.logical().get(&pointer).cloned() else {
+            return self.materialize_named_cell(pointer, value);
+        };
+        if held.is_observed() || held != value {
+            return self;
+        }
+        let base = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.cells)
+            .insert_retained(pointer, held.with_observed(true));
+        record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
+        self
+    }
+
     /// Cache the canonical value of an already existing cell for a resource
     /// projection. This is not a C write and cannot establish initialization.
     /// Kernel producers supply the value they observed or proved at this point.
@@ -7020,7 +7045,8 @@ impl SymbolicMemory {
             }
         }
         let base = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.cells).insert(pointer, value);
+        std::sync::Arc::make_mut(&mut self.cells)
+            .insert_retained(pointer, StoredMemoryValue::observed(value));
         record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
         self
     }
@@ -12834,5 +12860,95 @@ mod kept_range_identity_tests {
         let empty = once.without_fact(&fact, &PureFactContext::new()).unwrap();
         assert!(empty.flat_owned_memory_ranges().is_empty());
         assert!(empty.memory_input_facts().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod cell_label_tests {
+    use super::*;
+
+    fn int32(value: u32) -> ProgramValue {
+        ProgramValue::Int32(OldMachineTerm::constant(value))
+    }
+
+    fn parameter_cell(offset: i64) -> Address {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::constant(offset),
+        )
+    }
+
+    fn held(memory: &SymbolicMemory, pointer: &Address) -> StoredMemoryValue {
+        memory
+            .cells
+            .logical()
+            .get(pointer)
+            .cloned()
+            .expect("a held cell")
+    }
+
+    /// A named cell is an observation and a store is a write, and the label is
+    /// part of the memory state's identity.
+    #[test]
+    fn named_cells_are_observed_and_stores_are_written() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_cell(0);
+        let named = SymbolicMemory::new().materialize_named_cell(pointer.clone(), int32(1));
+        let stored = SymbolicMemory::new().store(pointer.clone(), int32(1));
+        assert!(held(&named, &pointer).is_observed());
+        assert!(!held(&stored, &pointer).is_observed());
+        assert_ne!(named, stored);
+        // Writing the observed value is a write: the cell's label changes.
+        let rewritten = named.store(pointer.clone(), int32(1));
+        assert!(!held(&rewritten, &pointer).is_observed());
+    }
+
+    /// Holding an agreed value as observed relabels a written cell of that
+    /// value and leaves a cell of another value as it was.
+    #[test]
+    fn holding_a_cell_as_observed_relabels_only_its_own_value() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = parameter_cell(0);
+        let stored = SymbolicMemory::new().store(pointer.clone(), int32(1));
+        let agreed = stored
+            .clone()
+            .hold_cell_as_observed(pointer.clone(), int32(1));
+        assert!(held(&agreed, &pointer).is_observed());
+        assert_eq!(
+            agreed,
+            SymbolicMemory::new().materialize_named_cell(pointer.clone(), int32(1))
+        );
+        let other = stored
+            .clone()
+            .hold_cell_as_observed(pointer.clone(), int32(2));
+        assert_eq!(other, stored);
+        assert!(!held(&other, &pointer).is_observed());
+    }
+
+    /// A run of the memory's own reads names cells it holds; a run of
+    /// constants writes them.
+    #[test]
+    fn a_named_run_is_observed_and_a_constant_run_is_written() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = parameter_cell(0);
+        let memory = SymbolicMemory::new();
+        let named = memory
+            .clone()
+            .with_named_cell_run(
+                base.clone(),
+                4,
+                ProgramType::Int32,
+                0,
+                4,
+                ProgramPoint::of_memory(&memory),
+            )
+            .expect("a named run over parameter storage");
+        assert!(named.cells.runs().all(CellRun::is_observed));
+        assert!(held(&named, &base.offset_by_bytes(8)).is_observed());
+        let constant = SymbolicMemory::new()
+            .with_constant_run(base.clone(), ProgramType::Int32, 4, int32(0))
+            .expect("a constant run over parameter storage");
+        assert!(constant.cells.runs().all(|run| !run.is_observed()));
+        assert!(!held(&constant, &base.offset_by_bytes(8)).is_observed());
     }
 }

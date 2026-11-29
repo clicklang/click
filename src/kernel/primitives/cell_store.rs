@@ -302,6 +302,9 @@ pub struct CellRun {
     source: ProgramPoint,
     mode: RunValueMode,
     holes: IndexIntervals,
+    /// Whether the run names cells the memory already held, observed rather
+    /// than written. Part of the run's identity.
+    observed: bool,
 }
 
 impl CellRun {
@@ -363,6 +366,28 @@ impl CellRun {
             source: source.for_exact_read(),
             mode,
             holes,
+            observed: false,
+        }
+    }
+
+    /// This run, labelled as observed or written.
+    pub(crate) fn with_observed(mut self, observed: bool) -> Self {
+        self.observed = observed;
+        self
+    }
+
+    /// Whether the run's cells are observations rather than writes.
+    pub(crate) fn is_observed(&self) -> bool {
+        self.observed
+    }
+
+    /// The cell slot `index` holds, labelled as the run is.
+    pub(crate) fn stored_value(&self, index: u32) -> StoredMemoryValue {
+        let value = self.value(index);
+        if self.observed {
+            StoredMemoryValue::observed(value)
+        } else {
+            value.into()
         }
     }
 
@@ -414,6 +439,7 @@ impl CellRun {
                 count: self.count,
                 source: self.source_key(),
                 mode: self.mode.clone(),
+                observed: self.observed,
             },
         }
     }
@@ -642,6 +668,7 @@ impl CellRun {
             && self.count == other.count
             && self.source_key() == other.source_key()
             && self.mode == other.mode
+            && self.observed == other.observed
     }
 
     #[allow(clippy::type_complexity)]
@@ -655,6 +682,7 @@ impl CellRun {
         RunSource,
         &RunValueMode,
         &IndexIntervals,
+        bool,
     ) {
         (
             &self.base,
@@ -664,6 +692,7 @@ impl CellRun {
             self.source_key(),
             &self.mode,
             &self.holes,
+            self.observed,
         )
     }
 }
@@ -678,6 +707,7 @@ impl std::fmt::Debug for CellRun {
             .field("count", &self.count)
             .field("mode", &self.mode)
             .field("holes", &self.holes)
+            .field("observed", &self.observed)
             .finish_non_exhaustive()
     }
 }
@@ -776,6 +806,7 @@ pub(crate) enum RunShape {
         count: u32,
         source: RunSource,
         mode: RunValueMode,
+        observed: bool,
     },
     Greatest,
 }
@@ -2352,7 +2383,7 @@ impl CellStore {
             );
             for run in self.runs.values() {
                 for index in run.live_indexes() {
-                    map.insert(run.slot_pointer(index), run.value(index).into());
+                    map.insert(run.slot_pointer(index), run.stored_value(index));
                 }
             }
             map
@@ -2882,7 +2913,7 @@ impl CellStore {
             .live_run_slot(&pointer)
             .map(|slot| (slot.run.clone(), slot.index));
         if let Some((mut run, index)) = live {
-            if run.value(index) == value {
+            if run.is_observed() == value.is_observed() && run.value(index) == value {
                 return;
             }
             run.holes.insert(index);
@@ -2892,7 +2923,9 @@ impl CellStore {
         }
         let refilled = self
             .slots_at(&pointer)
-            .find(|slot| slot.run.value(slot.index) == value)
+            .find(|slot| {
+                slot.run.is_observed() == value.is_observed() && slot.run.value(slot.index) == value
+            })
             .map(|slot| (slot.run.clone(), slot.index));
         if let Some((mut run, index)) = refilled {
             run.holes.remove(index);
@@ -3339,7 +3372,11 @@ impl CellStore {
                     let mut rest = run.clone();
                     rest.holes.insert(index);
                     if run_unchanged_by_uniform_map(&rest, &mut map) {
-                        rewritten.push(map(&run.slot_pointer(index), &run.value(index)));
+                        let (pointer, value) = map(&run.slot_pointer(index), &run.value(index));
+                        rewritten.push((
+                            pointer,
+                            StoredMemoryValue::from(value).with_observed(run.is_observed()),
+                        ));
                         result.set_run(key, Some(rest));
                         continue;
                     }
@@ -3358,7 +3395,10 @@ impl CellStore {
                 let value = run.value(index);
                 let (mapped_pointer, mapped_value) = map(&pointer, &value);
                 unchanged &= mapped_pointer == pointer && mapped_value == value;
-                cells.push((mapped_pointer, mapped_value));
+                cells.push((
+                    mapped_pointer,
+                    StoredMemoryValue::from(mapped_value).with_observed(run.is_observed()),
+                ));
             }
             if unchanged {
                 result.set_run(key, Some(run.clone()));
@@ -3368,15 +3408,11 @@ impl CellStore {
         }
         for (pointer, value) in self.concrete.iter() {
             let (pointer, mapped) = map(pointer, value.native());
-            let mapped = if value.value().shared().is_some() {
-                value.value().retain_checked_pointer(mapped).into()
-            } else {
-                StoredMemoryValue::from(mapped)
-            };
+            let mapped = value.with_native_value(mapped);
             result.insert_retained(pointer, mapped);
         }
         for (pointer, value) in rewritten {
-            result.insert(pointer, value);
+            result.insert_retained(pointer, value);
         }
         result.reset();
         result

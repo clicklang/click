@@ -2986,7 +2986,7 @@ fn retain_proven_loop_exit_cells(
                 let memory = state
                     .memory()
                     .clone()
-                    .materialize_named_cell(pointer.clone(), value.clone());
+                    .hold_cell_as_observed(pointer.clone(), value.clone());
                 *state = state.clone().with_memory(memory);
             }
         }
@@ -6522,7 +6522,10 @@ pub(super) fn prepare_loop_top_state(
             None
         } else {
             run_slots_clear_of_loop_summaries(run, &summaries, assumptions)
-        };
+        }
+        .map(|stable| stable.with_observed(true));
+        // The head holds the entry's unwritten cells as observations.
+        let run = &run.clone().with_observed(true);
         if let Some(stable_run) = stable_run
             && std::sync::Arc::make_mut(&mut framed_memory.cells).install_run(&stable_run)
         {
@@ -6534,7 +6537,7 @@ pub(super) fn prepare_loop_top_state(
                 crate::instrumentation::uncharged_debug_check(|| {
                     let mut expected = (*before).clone();
                     for index in run.live_indexes() {
-                        expected.insert(run.slot_pointer(index), run.value(index));
+                        expected.insert_retained(run.slot_pointer(index), run.stored_value(index));
                     }
                     assert_eq!(
                         expected.logical(),
@@ -6554,7 +6557,7 @@ pub(super) fn prepare_loop_top_state(
                 .map(|index| {
                     (
                         run.slot_pointer(index),
-                        StoredMemoryValue::from(run.value(index)),
+                        StoredMemoryValue::observed(run.value(index)),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -6563,7 +6566,7 @@ pub(super) fn prepare_loop_top_state(
     let reachable_cells = entry_state.memory().cells.caught_up_pointer_reachable();
     for (pointer, value) in reachable_cells
         .iter()
-        .map(|(pointer, value)| (pointer.clone(), value.clone()))
+        .map(|(pointer, value)| (pointer.clone(), value.clone().with_observed(true)))
         .chain(slots_asked_one_by_one)
     {
         let pointer = &pointer;
@@ -6590,8 +6593,10 @@ pub(super) fn prepare_loop_top_state(
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         });
         if is_stable {
-            std::sync::Arc::make_mut(&mut framed_memory.union_cells)
-                .insert((pointer.clone(), *program_type), value.clone());
+            std::sync::Arc::make_mut(&mut framed_memory.union_cells).insert(
+                (pointer.clone(), *program_type),
+                value.clone().with_observed(true),
+            );
         }
     }
 
