@@ -318,11 +318,15 @@ struct NativeConditionInput {
     value: OldConditionTerm,
     connective_key: std::sync::OnceLock<ConditionStorageKey>,
 }
-fn is_machine_atom(term: &OldMachineTerm) -> bool {
+fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
         term,
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
     )
+}
+
+fn is_machine_atom(term: &OldMachineTerm) -> bool {
+    is_literal_or_variable(term) || matches!(term, OldMachineTerm::ThreadHandle(_))
 }
 
 fn is_shallow_machine_arithmetic(term: &OldMachineTerm) -> bool {
@@ -341,6 +345,7 @@ fn written_arithmetic_operand(
     result: MachineIntegerType,
     term: &OldMachineTerm,
     import: &mut KernelTermImport,
+    mut retain_numeric_import: bool,
 ) -> Option<KernelTerm> {
     enum Frame<'a> {
         Visit(MachineIntegerType, &'a OldMachineTerm),
@@ -377,11 +382,16 @@ fn written_arithmetic_operand(
                 }
                 // A written variable keeps its name, including a registered
                 // load name. The parent supplies its result format.
-                OldMachineTerm::Variable(variable) => operands.push(KernelTerm::variable(
-                    KernelType::Program(result.program_type()),
-                    *variable,
-                )),
-                OldMachineTerm::Constant { .. } => operands.push(import.machine(result, term)),
+                OldMachineTerm::Variable(variable) => {
+                    retain_numeric_import &= !crate::kernel::is_load_variable(variable);
+                    operands.push(KernelTerm::variable(
+                        KernelType::Program(result.program_type()),
+                        *variable,
+                    ));
+                }
+                OldMachineTerm::Constant { .. } | OldMachineTerm::ThreadHandle(_) => {
+                    operands.push(import.machine(result, term))
+                }
                 _ => return None,
             },
             Frame::Binary(result, format, op) => {
@@ -407,14 +417,23 @@ fn written_arithmetic_operand(
             }
         }
     }
-    operands.pop()
+    let root = operands.pop()?;
+    if retain_numeric_import {
+        // A wide equality files its numeric endpoints on admission. In this
+        // fragment only a load name can give the numeric import a different
+        // reading from the exact written root.
+        SharedMachineIntegerTerm::remember_arithmetic_root(result, term, root.clone());
+    }
+    Some(root)
 }
 
 impl FloatCondition {
     fn has_only_literals_and_variables(&self) -> bool {
         match self {
-            Self::Comparison { left, right, .. } => is_machine_atom(left) && is_machine_atom(right),
-            Self::Classification { value, .. } => is_machine_atom(value),
+            Self::Comparison { left, right, .. } => {
+                is_literal_or_variable(left) && is_literal_or_variable(right)
+            }
+            Self::Classification { value, .. } => is_literal_or_variable(value),
         }
     }
 }
@@ -465,16 +484,6 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 left,
                 right,
             } => {
-                // With two symbolic endpoints the equality graph still prepares
-                // the nested boxed operands.
-                if *relation == CompareRelation::Equal
-                    && left.as_machine_constant().is_none()
-                    && right.as_machine_constant().is_none()
-                    && !(is_shallow_machine_arithmetic(left)
-                        && is_shallow_machine_arithmetic(right))
-                {
-                    return Self::from_native_input(value);
-                }
                 if ![left.as_ref(), right.as_ref()].into_iter().all(|term| {
                     is_machine_atom(term)
                         || matches!(
@@ -485,15 +494,19 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     return Self::from_native_input(value);
                 }
                 let mut import = KernelTermImport::for_exact_field_inputs();
-                let operands =
-                    written_arithmetic_operand(*format, left, &mut import).and_then(|a| {
-                        Some([a, written_arithmetic_operand(*format, right, &mut import)?])
-                    });
-                let Some(operands) = operands else {
+                let wide_equality =
+                    *relation == CompareRelation::Equal && format.format().bits() == 64;
+                let mut operand = |term: &OldMachineTerm| {
+                    written_arithmetic_operand(*format, term, &mut import, wide_equality)
+                };
+                let Some(a) = operand(left) else {
+                    return Self::from_native_input(value);
+                };
+                let Some(b) = operand(right) else {
                     return Self::from_native_input(value);
                 };
                 crate::instrumentation::record_deterministic_work(1);
-                KernelTerm::boolean_comparison_raw(*format, *relation, operands)
+                KernelTerm::boolean_comparison_raw(*format, *relation, [a, b])
             }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
@@ -1513,38 +1526,108 @@ mod protocol_value_tests {
     #[test]
     fn nested_machine_comparison_reuses_the_exact_arithmetic_root() {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut operand = OldMachineTerm::uint32_constant(0xf1234567);
-        for index in 0..24 {
-            operand = OldMachineTerm::Unary {
-                format: MachineIntegerType::Int32,
-                op: MachineUnaryOp::BitwiseNot,
-                operand: Box::new(OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt32,
-                    op: MachineBinaryOp::ShiftRight,
-                    left: Box::new(operand),
-                    right: Box::new(OldMachineTerm::Variable(Variable(10993900 + index))),
-                }),
-            };
-        }
-        let literal = OldMachineTerm::uint32_constant(42);
-        for (relation, left, right) in [
-            (CompareRelation::GreaterThan, &literal, &operand),
-            (CompareRelation::Equal, &literal, &operand),
-            (CompareRelation::Equal, &operand, &literal),
+        for (signed, unsigned, initial, atom) in [
+            (
+                MachineIntegerType::Int32,
+                MachineIntegerType::UInt32,
+                OldMachineTerm::uint32_constant(0xf1234567),
+                OldMachineTerm::uint32_constant(42),
+            ),
+            (
+                MachineIntegerType::Int64,
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(0xf123456789abcdef),
+                OldMachineTerm::uint64_constant(42),
+            ),
+            (
+                MachineIntegerType::Int64,
+                MachineIntegerType::UInt64,
+                OldMachineTerm::ThreadHandle(ThreadHandleId(10994003)),
+                OldMachineTerm::ThreadHandle(ThreadHandleId(10994004)),
+            ),
         ] {
-            let written = OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
+            let mut operand = initial;
+            for index in 0..24 {
+                operand = OldMachineTerm::Unary {
+                    format: signed,
+                    op: MachineUnaryOp::BitwiseNot,
+                    operand: Box::new(OldMachineTerm::Binary {
+                        format: unsigned,
+                        op: MachineBinaryOp::ShiftRight,
+                        left: Box::new(operand),
+                        right: Box::new(OldMachineTerm::Variable(Variable(10993900 + index))),
+                    }),
+                };
+            }
+
+            let variable = OldMachineTerm::Variable(Variable(10993999));
+            for (relation, left, right) in [
+                (CompareRelation::GreaterThan, &atom, &operand),
+                (CompareRelation::Equal, &variable, &operand),
+                (CompareRelation::Equal, &operand, &variable),
+                (CompareRelation::Equal, &operand, &operand),
+                (CompareRelation::Equal, &atom, &operand),
+                (CompareRelation::Equal, &operand, &atom),
+            ] {
+                let written = OldConditionTerm::Compare {
+                    format: unsigned,
+                    relation,
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                };
+                let expected = KernelTermImport::for_exact_field_inputs().condition(&written);
+                let stored = StoredConditionTerm::from(written.clone());
+                let root = stored.root().expect("shared nested comparison");
+                assert_eq!(root, &expected);
+                assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+                assert_eq!(stored.old_form(), &written);
+                assert_eq!(hash(&stored), hash(&written));
+            }
+        }
+    }
+
+    #[test]
+    fn nested_machine_equality_preserves_registered_load_names() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, kind, one) in [
+            (
+                MachineIntegerType::Int32,
+                LoadKind::Int32,
+                OldMachineTerm::constant(1),
+            ),
+            (
+                MachineIntegerType::Int64,
+                LoadKind::Bits64,
+                OldMachineTerm::int64_constant(1),
+            ),
+        ] {
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
+                Address::symbolic(Variable(10994000)),
+                kind,
+            );
+            let (name, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+            let operand = OldMachineTerm::Binary {
+                format,
+                op: MachineBinaryOp::Add,
+                left: Box::new(OldMachineTerm::Unary {
+                    format,
+                    op: MachineUnaryOp::BitwiseNot,
+                    operand: Box::new(OldMachineTerm::Variable(name)),
+                }),
+                right: Box::new(one),
             };
-            let expected = KernelTermImport::for_exact_field_inputs().condition(&written);
+            let written = OldConditionTerm::Compare {
+                format,
+                relation: CompareRelation::Equal,
+                left: Box::new(operand.clone()),
+                right: Box::new(OldMachineTerm::Variable(Variable(10994001))),
+            };
             let stored = StoredConditionTerm::from(written.clone());
-            let root = stored.root().expect("shared nested comparison");
-            assert_eq!(root, &expected);
+            let root = stored.root().expect("shared equality");
             assert_eq!(KernelTermExport::condition(root).unwrap(), written);
-            assert_eq!(stored.old_form(), &written);
-            assert_eq!(hash(&stored), hash(&written));
+            let numeric = SharedMachineIntegerTerm::import_arithmetic(format, &operand).unwrap();
+            assert!(numeric.shared_operand().unwrap().has_machine_reads());
         }
     }
 

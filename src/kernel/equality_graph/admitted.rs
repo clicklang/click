@@ -27,11 +27,6 @@ pub(in crate::kernel) struct InputData {
     /// Conservative source-dependency selectors for parameter-store shortcuts.
     /// These record syntax, not equality classes or permission authority.
     pub(in crate::kernel) scalar_dependencies: crate::persistent::PersistentSet<Variable>,
-    /// Canonical edge receipts retain admission-time spellings.
-    pub(in crate::kernel) uint64_input_edges: crate::persistent::PersistentMap<
-        OldConditionTerm,
-        (super::MachineAtom, super::MachineAtom),
-    >,
     /// Full-width load premises by exact address and interpretation. MemoryState
     /// transport checks only this bucket; it never scans ambient conditions.
     pub(in crate::kernel) wide_load_sources: crate::persistent::PersistentMap<
@@ -93,13 +88,6 @@ pub(in crate::kernel) struct InputData {
     pub(in crate::kernel) typed_pointer_read_definitions: crate::persistent::PersistentMap<
         Variable,
         crate::persistent::PersistentMap<((u32, u32), Address), (Address, SharedMemory)>,
-    >,
-    pub(in crate::kernel) uint64_graph_equalities: crate::persistent::PersistentMap<
-        (
-            crate::kernel::equality_graph::MachineAtom,
-            crate::kernel::equality_graph::MachineAtom,
-        ),
-        (),
     >,
     /// The canonical oriented edges of exact int32 premises. Several
     /// spellings can name one edge.

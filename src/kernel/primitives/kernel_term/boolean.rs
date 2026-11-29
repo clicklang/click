@@ -814,6 +814,7 @@ impl KernelTerm {
         match self.node() {
             KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
             KernelTermNode::MachineLiteral(value) => Some(value.old_term()),
+            KernelTermNode::ThreadHandle(id) => Some(OldMachineTerm::ThreadHandle(*id)),
             _ => None,
         }
     }

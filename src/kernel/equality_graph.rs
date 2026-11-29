@@ -196,9 +196,6 @@ impl MachineAtom {
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         self.0.operand_view()
     }
-    pub(in crate::kernel) fn retains_written(&self, term: &OldMachineTerm) -> bool {
-        self.0.retained_written_operand() == Some(term)
-    }
     pub(in crate::kernel) fn value(&self) -> &OldMachineTerm {
         self.0.value()
     }
@@ -2177,10 +2174,13 @@ impl EqualityGraph {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        let left = exact_read_comparison_input(left);
-        let right = exact_read_comparison_input(right);
+        let mut may_have_pointer = false;
+        let left = prepare_machine_equality_input(left, &mut may_have_pointer);
+        let right = prepare_machine_equality_input(right, &mut may_have_pointer);
         let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &left, &right);
+        if may_have_pointer {
+            self.register_machine_operands(&mut state, &left, &right);
+        }
         let changed = state.terms.add_uint64_equality(&left, &right);
         state.close(Vec::new());
         if changed {
@@ -2279,10 +2279,13 @@ impl EqualityGraph {
         right: &OldMachineTerm,
     ) -> bool {
         // See `are_int32_equal`: canonicalize outside the lock.
-        let left = &exact_read_comparison_input(left);
-        let right = &exact_read_comparison_input(right);
+        let mut may_have_pointer = false;
+        let left = &prepare_machine_equality_input(left, &mut may_have_pointer);
+        let right = &prepare_machine_equality_input(right, &mut may_have_pointer);
         let mut state = self.state.lock().expect("equality graph");
-        self.register_int32_operands(&mut state, left, right);
+        if may_have_pointer {
+            self.register_int32_operands(&mut state, left, right);
+        }
         state.has_scalar_inputs = true;
         let changed = state.terms.add_int32_equality(left, right);
         state.close(Vec::new());
@@ -3430,7 +3433,15 @@ impl EqualityGraph {
 /// Compound expressions retain their written structure: their read leaves
 /// register as applications, and explicit equations supply their values.
 fn exact_read_comparison_input(term: &OldMachineTerm) -> OldMachineTerm {
+    prepare_machine_equality_input(term, &mut true)
+}
+
+fn prepare_machine_equality_input(
+    term: &OldMachineTerm,
+    may_have_pointer: &mut bool,
+) -> OldMachineTerm {
     if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
+        *may_have_pointer = true;
         if memory.is_exact_read() {
             return crate::kernel::eval::comparison_identity_of_exact_read(memory, pointer, *kind);
         }
@@ -3456,7 +3467,7 @@ fn exact_read_comparison_input(term: &OldMachineTerm) -> OldMachineTerm {
         // Unmigrated raw read kinds retain their existing preparation policy.
         return crate::kernel::canonical_term(term);
     }
-    crate::kernel::eval::select_graph_scalar_reads(term)
+    crate::kernel::eval::select_graph_scalar_reads(term, may_have_pointer)
 }
 
 #[cfg(test)]

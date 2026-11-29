@@ -4259,21 +4259,6 @@ impl PureFactContext {
         else {
             return;
         };
-        let edge = {
-            let edge = (
-                super::equality_graph::MachineAtom::uint64(crate::kernel::canonical_term(left)),
-                super::equality_graph::MachineAtom::uint64(crate::kernel::canonical_term(right)),
-            );
-            self.equality_graph
-                .admitted
-                .uint64_input_edges
-                .insert(condition.clone(), edge.clone());
-            edge
-        };
-        self.equality_graph
-            .admitted
-            .uint64_graph_equalities
-            .insert(edge, ());
         self.equality_graph.add_uint64_equality(left, right);
     }
 
@@ -4956,7 +4941,7 @@ impl PureFactContext {
         let conditions = self.condition_facts.clone();
         for (condition, value) in conditions.scan_for_upkeep() {
             self.adjust_scalar_evidence_input(condition, *value, None);
-            self.adjust_bitvector64_equality(condition, *value);
+            self.adjust_bitvector64_equality(condition, *value, None);
             self.adjust_exact_constant_equality(condition, *value);
         }
     }
@@ -5009,9 +4994,6 @@ impl PureFactContext {
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.int32_graph_equalities =
             crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.uint64_graph_equalities =
-            crate::persistent::PersistentMap::default();
-        self.equality_graph.admitted.uint64_input_edges = Default::default();
         self.equality_graph.admitted.typed_pointer_read_definitions =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.pointer_offset_aliases =
@@ -5348,18 +5330,20 @@ impl PureFactContext {
         }
     }
 
-    fn adjust_bitvector64_equality(&mut self, condition: &OldConditionTerm, value: bool) {
-        let admitted_endpoints = self
+    fn adjust_bitvector64_equality(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        source: Option<&Proposition>,
+    ) {
+        let Some([left_key, right_key]) = self
             .equality_graph
             .admitted
-            .uint64_input_edges
-            .get(condition)
-            .cloned();
-        self.equality_graph.admitted.wide_constant_sources.adjust(
-            condition,
-            value,
-            admitted_endpoints.as_ref(),
-        );
+            .wide_constant_sources
+            .adjust(condition, value, source)
+        else {
+            return;
+        };
         let OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
@@ -5369,9 +5353,6 @@ impl PureFactContext {
         else {
             return;
         };
-        if !value {
-            return;
-        }
         for side in [left.as_ref(), right.as_ref()] {
             if let Some((_, pointer, kind)) = load_state_and_pointer(side) {
                 let key = (pointer, kind);
@@ -5405,12 +5386,6 @@ impl PureFactContext {
             }
         }
 
-        let [left_key, right_key] = [left.as_ref(), right.as_ref()].map(|endpoint| {
-            checked_scalar_facts::ScalarOperandKey::for_format(
-                MachineIntegerType::UInt64,
-                MachineOperandView::Old(endpoint),
-            )
-        });
         let admitted = &mut *self.equality_graph.admitted;
         let pointer_alias_endpoints = &admitted.pointer_alias_endpoints_by_object;
         admitted.numeric_address_connectivity.record(
@@ -8041,7 +8016,7 @@ impl PureFactContext {
                 .advance_memory_equalities(&self);
         }
         self.adjust_scalar_evidence_input(&condition, value, Some(&proposition));
-        self.adjust_bitvector64_equality(&condition, value);
+        self.adjust_bitvector64_equality(&condition, value, Some(&proposition));
         self.adjust_exact_constant_equality(&condition, value);
 
         self.adjust_condition_match_indexes(&condition, value, &proposition);

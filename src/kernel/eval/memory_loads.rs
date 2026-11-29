@@ -4973,16 +4973,23 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
 /// Select unresolved read descriptors with an explicit worklist. Range-fold
 /// bodies remain scoped and are not assigned a global read identity.
 fn select_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
-    select_scalar_reads_impl(term, false)
+    select_scalar_reads_impl(term, false, &mut true)
 }
 
 /// Prepare an equality-graph expression by selecting only read identities.
 /// Preserve a producer-selected read exactly; never substitute cached values.
-pub(in crate::kernel) fn select_graph_scalar_reads(term: &OldMachineTerm) -> OldMachineTerm {
-    select_scalar_reads_impl(term, true)
+pub(in crate::kernel) fn select_graph_scalar_reads(
+    term: &OldMachineTerm,
+    may_have_pointer: &mut bool,
+) -> OldMachineTerm {
+    select_scalar_reads_impl(term, true, may_have_pointer)
 }
 
-fn select_scalar_reads_impl(term: &OldMachineTerm, retain_selected: bool) -> OldMachineTerm {
+fn select_scalar_reads_impl(
+    term: &OldMachineTerm,
+    retain_selected: bool,
+    may_have_pointer: &mut bool,
+) -> OldMachineTerm {
     enum Task<'a> {
         VisitTerm(&'a OldMachineTerm),
         VisitCondition(&'a OldConditionTerm),
@@ -5018,6 +5025,17 @@ fn select_scalar_reads_impl(term: &OldMachineTerm, retain_selected: bool) -> Old
             Task::VisitTerm(term) => {
                 #[cfg(test)]
                 LOAD_SUBSTITUTION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
+                // Equality admission can skip a second address-discovery walk
+                // when this entire expression consists of ordinary machine arithmetic.
+                if !*may_have_pointer {
+                    *may_have_pointer = match term {
+                        OldMachineTerm::Binary { .. }
+                        | OldMachineTerm::Unary { .. }
+                        | OldMachineTerm::Constant { .. } => false,
+                        OldMachineTerm::Variable(variable) => is_load_variable(variable),
+                        _ => true,
+                    };
+                }
                 match term {
                     OldMachineTerm::ThreadHandle(_) => term_results.push(term.clone()),
                     bits32_constant!(_)
@@ -5178,6 +5196,7 @@ fn select_scalar_reads_impl(term: &OldMachineTerm, retain_selected: bool) -> Old
                             .retained_written_operand()
                             .expect("shared indices handled above"),
                         retain_selected,
+                        may_have_pointer,
                     );
                     offset_results.push(AddressOffset::scale_int32(value, byte_width));
                 }
@@ -5191,6 +5210,7 @@ fn select_scalar_reads_impl(term: &OldMachineTerm, retain_selected: bool) -> Old
                             .retained_written_operand()
                             .expect("shared indices handled above"),
                         retain_selected,
+                        may_have_pointer,
                     );
                     offset_results.push(AddressOffset::scale_int64(value, byte_width, unsigned));
                 }
