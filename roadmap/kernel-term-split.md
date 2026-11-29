@@ -268,7 +268,16 @@ and current-state load checking traverse written Boolean connectives with the
 same dependency visitor used for shared terms. Candidates and transport keys
 ignore opaque calls. Current-state checking refuses them, including inside
 Boolean casts. Candidate discovery keeps the first occurrence order of memory
-states. Stored conditions prefer their own supplied spelling.
+states. Stored conditions prefer their own supplied spelling. The all-target
+enum-deletion probe dropped from 62 missing-arm locations to 58 across 34
+files in [PR 4729](https://github.com/clicklang/click/pull/4729).
+
+Step 4a also covers the call inside a machine guard or a Boolean argument.
+A surface reader of a stored logical call or connective can raise the original
+root from a Boolean word, including a wide carrier. Machine canonicalization
+must preserve the producing call's argument descriptors. Step 7 has the same
+requirement for an address guard's declaration name and type when a previous
+query had the same logical key.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
