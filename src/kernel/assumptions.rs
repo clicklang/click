@@ -4992,8 +4992,6 @@ impl PureFactContext {
         self.equality_graph.clear_condition_pointer_facts();
         self.equality_graph.reset_closure();
         self.equality_graph.admitted.algebraic_graph_equalities = Default::default();
-        self.equality_graph.admitted.congruence_conditions =
-            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.int32_graph_equalities =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.typed_pointer_read_definitions =
@@ -5024,12 +5022,7 @@ impl PureFactContext {
             self.adjust_int32_graph_equality(condition, *value);
             self.adjust_uint64_graph_equality(condition, *value);
             self.adjust_algebraic_graph_equality(&source);
-            if self.equality_graph.add_condition(condition, *value) {
-                self.equality_graph
-                    .admitted
-                    .congruence_conditions
-                    .insert(condition.clone(), *value);
-            }
+            self.equality_graph.add_condition(condition, *value);
         }
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
@@ -6765,8 +6758,7 @@ impl PureFactContext {
         let proposition = shared.as_ref();
         #[cfg(test)]
         crate::kernel::load_variable_fact_census::observe(proposition);
-        self.execution_variable_ceiling
-            .file_proposition(proposition);
+        self.execution_variable_ceiling.file_proposition(&shared);
         if let Proposition::ResourceComposition(resources) = proposition {
             if !self.resource_compositions.contains(resources) {
                 self.resource_compositions =
@@ -7612,17 +7604,31 @@ impl PureFactContext {
     }
 
     fn assume_condition_uncharged(self, condition: OldConditionTerm, value: bool) -> Self {
-        self.assume_condition_with_source(condition, value, None)
+        let known = self.condition_facts.get(&condition).copied();
+        self.assume_condition_with_source(condition, value, None, known)
     }
 
     fn assume_stored_condition(
         self,
-        condition: crate::kernel::StoredConditionTerm,
+        condition: StoredConditionTerm,
         value: bool,
+        source: Option<std::sync::Arc<Proposition>>,
     ) -> Self {
+        let known = self.condition_facts.stored_value(&condition);
+        // Repeated facts can still file a closed Integer conditional's selected
+        // comparison. A cold root of any other kind has no such written form.
+        if known == Some(value)
+            && condition
+                .root()
+                .is_some_and(|root| root.cached_condition_output().is_none())
+            && !condition.operand_view().is_integer_comparison()
+        {
+            return self;
+        }
         let written = condition.old_form().clone();
-        let source = std::sync::Arc::new(Proposition::condition_is(condition, value));
-        self.assume_condition_with_source(written, value, Some(source))
+        let source = source
+            .unwrap_or_else(|| std::sync::Arc::new(Proposition::condition_is(condition, value)));
+        self.assume_condition_with_source(written, value, Some(source), known)
     }
 
     fn assume_condition_with_source(
@@ -7630,8 +7636,9 @@ impl PureFactContext {
         condition: OldConditionTerm,
         value: bool,
         mut source: Option<std::sync::Arc<Proposition>>,
+        known: Option<bool>,
     ) -> Self {
-        let (decided, reduced) = if self.condition_facts.get(&condition) == Some(&value) {
+        let (decided, reduced) = if known == Some(value) {
             (None, None)
         } else {
             let proposition = source.get_or_insert_with(|| {
@@ -7657,7 +7664,7 @@ impl PureFactContext {
         // one word, and a lookup of either finds the other.
         let sign_bit_equivalents = if (condition.names_narrow_signedness_cast()
             || condition.names_sign_cast32())
-            && self.condition_facts.get(&condition) != Some(&value)
+            && known != Some(value)
         {
             self.sign_bit_equivalent_conditions(&condition)
         } else {
@@ -7665,9 +7672,8 @@ impl PureFactContext {
         };
         // Rule C's probe: only a comparison naming σ of a quotient or
         // remainder (one match on the root and each side) is kept.
-        let sign_cast_division = (condition.names_sign_cast_division()
-            && self.condition_facts.get(&condition) != Some(&value))
-        .then(|| condition.clone());
+        let sign_cast_division = (condition.names_sign_cast_division() && known != Some(value))
+            .then(|| condition.clone());
         // A constructor-selected match gives the same bound on its
         // payload. File that bound for overflow checks when admitting the
         // specialized premise, keeping the written comparison as a fact.
@@ -7681,7 +7687,7 @@ impl PureFactContext {
                     | CompareRelation::GreaterEqual,
                 ..
             }
-        ) && self.condition_facts.get(&condition).is_none()
+        ) && known.is_none()
         {
             crate::kernel::proof::fact_reasoning::reduce_known_int32_match_comparison(&condition)
         } else {
@@ -7926,7 +7932,8 @@ impl PureFactContext {
         if self.restates_condition(&condition, value) {
             return self;
         }
-        self.execution_variable_ceiling.file_condition(&condition);
+        self.execution_variable_ceiling
+            .file_proposition(&proposition);
         let Proposition::ConditionIs(stored, _) = proposition.as_ref() else {
             unreachable!("condition fact source");
         };
@@ -7959,12 +7966,7 @@ impl PureFactContext {
         self.adjust_exact_constant_equality(&condition, value);
 
         self.adjust_condition_match_indexes(&condition, value, &proposition);
-        if self.equality_graph.add_condition(&condition, value) {
-            self.equality_graph
-                .admitted
-                .congruence_conditions
-                .insert(condition.clone(), value);
-        }
+        self.equality_graph.add_condition(&condition, value);
         // A `Bool` value's binders take the truths their own facts gave them
         // (rule L-Eq): those facts may predate the value's classes.
         if condition.is_bool_value_form() {
@@ -7983,13 +7985,8 @@ impl PureFactContext {
         while let Some(condition) = pending.pop() {
             match condition {
                 OldConditionTerm::Variable(_) => {
-                    if let Some(value) = self.condition_facts.get(condition).copied()
-                        && self.equality_graph.add_condition(condition, value)
-                    {
-                        self.equality_graph
-                            .admitted
-                            .congruence_conditions
-                            .insert(condition.clone(), value);
+                    if let Some(value) = self.condition_facts.get(condition).copied() {
+                        self.equality_graph.add_condition(condition, value);
                     }
                 }
                 condition => pending.extend(condition.bool_children()),
@@ -8042,15 +8039,11 @@ impl PureFactContext {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         if let Proposition::ConditionIs(condition, value) = proposition.as_ref() {
-            return self.assume_condition_with_source(
-                condition.old_form().clone(),
-                *value,
-                Some(proposition),
-            );
+            return self.assume_stored_condition(condition.clone(), *value, Some(proposition));
         }
         if let Proposition::Not(body) = proposition.as_ref() {
             if let Proposition::ConditionIs(condition, value) = body.as_ref() {
-                return self.assume_stored_condition(condition.clone(), !*value);
+                return self.assume_stored_condition(condition.clone(), !*value, None);
             }
             self.insert_shared_proposition_fact(proposition);
             return self;
@@ -8102,7 +8095,7 @@ impl PureFactContext {
     pub(crate) fn assume_proposition_uncharged(mut self, proposition: Proposition) -> Self {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self = self.assume_stored_condition(condition, value);
+                self = self.assume_stored_condition(condition, value, None);
             }
             Proposition::And(left, right) => {
                 self = self.assume_proposition_uncharged(*left);
@@ -8110,7 +8103,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match *body {
                 Proposition::ConditionIs(condition, value) => {
-                    self = self.assume_stored_condition(condition, !value);
+                    self = self.assume_stored_condition(condition, !value, None);
                 }
                 body => {
                     self.insert_proposition_fact(Proposition::Not(Box::new(body)));
@@ -8734,7 +8727,8 @@ impl PureFactContext {
             .typed_pointer_read_definitions
             .clone();
         for (stored, value) in conditions {
-            let proposition = Proposition::condition_is(stored.clone(), *value);
+            let proposition =
+                std::sync::Arc::new(Proposition::condition_is(stored.clone(), *value));
             restricted
                 .execution_variable_ceiling
                 .file_proposition(&proposition);
@@ -8743,7 +8737,7 @@ impl PureFactContext {
                 .with_inserted(stored.clone(), *value);
             restricted.execution_fact_projection.insert(
                 ContextFactKey::for_proposition(&proposition),
-                std::sync::Arc::new(ExecutionPureFact::new(proposition)),
+                std::sync::Arc::new(ExecutionPureFact::from_shared(proposition)),
             );
         }
         // Condition support is replaced next. Reconstructing the inherited
@@ -13111,14 +13105,8 @@ mod integer_observation_tests {
 #[derive(Clone, Default)]
 pub(super) struct ExecutionVariableCeiling {
     base: Option<Variable>,
-    pending: crate::kernel::proof::PersistentSequence<ExecutionVariableCeilingFact>,
+    pending: crate::kernel::proof::PersistentSequence<std::sync::Arc<Proposition>>,
     cached: std::sync::Arc<std::sync::OnceLock<Option<Variable>>>,
-}
-
-#[derive(Clone)]
-pub(super) enum ExecutionVariableCeilingFact {
-    Condition(OldConditionTerm),
-    Proposition(Proposition),
 }
 
 impl std::fmt::Debug for ExecutionVariableCeiling {
@@ -13132,59 +13120,31 @@ impl std::fmt::Debug for ExecutionVariableCeiling {
 }
 
 impl ExecutionVariableCeiling {
-    fn file_condition(&mut self, condition: &OldConditionTerm) {
-        let (syntax, names_program_point) =
-            crate::kernel::reasoning::variable_collection::condition_syntax_execution_variable_ceiling(
-                condition,
-            );
-        self.file(
-            syntax,
-            names_program_point.then(|| ExecutionVariableCeilingFact::Condition(condition.clone())),
-        );
-    }
-
-    fn file_proposition(&mut self, proposition: &Proposition) {
+    fn file_proposition(&mut self, proposition: &std::sync::Arc<Proposition>) {
         let (syntax, names_program_point) =
             crate::kernel::reasoning::variable_collection::proposition_syntax_execution_variable_ceiling(
                 proposition,
             );
-        self.file(
-            syntax,
-            names_program_point
-                .then(|| ExecutionVariableCeilingFact::Proposition(proposition.clone())),
-        );
-    }
-
-    fn file(&mut self, syntax: Option<Variable>, deferred: Option<ExecutionVariableCeilingFact>) {
         if let Some(ceiling) = self.cached.get() {
             self.base = self.base.max(*ceiling);
             self.pending = Default::default();
         }
         self.base = self.base.max(syntax);
-        if let Some(fact) = deferred {
-            self.pending.push(fact);
+        if names_program_point {
+            self.pending.push(proposition.clone());
         }
         self.cached = std::sync::Arc::new(std::sync::OnceLock::new());
     }
 
     fn get(&self) -> Option<Variable> {
-        use crate::kernel::reasoning::variable_collection::{
-            condition_execution_variable_ceiling, proposition_execution_variable_ceiling,
-        };
+        use crate::kernel::reasoning::variable_collection::proposition_execution_variable_ceiling;
         *self.cached.get_or_init(|| {
             self.pending
                 .iter()
                 .map(|fact| {
                     #[cfg(test)]
                     WHOLE_CEILING_FACTS.with(|count| count.set(count.get() + 1));
-                    match fact {
-                        ExecutionVariableCeilingFact::Condition(condition) => {
-                            condition_execution_variable_ceiling(condition)
-                        }
-                        ExecutionVariableCeilingFact::Proposition(proposition) => {
-                            proposition_execution_variable_ceiling(proposition)
-                        }
-                    }
+                    proposition_execution_variable_ceiling(fact)
                 })
                 .fold(self.base, Option::max)
         })
@@ -13229,8 +13189,9 @@ mod execution_variable_ceiling_tests {
     fn the_ceiling_covers_variables_only_a_named_state_holds() {
         let context = PureFactContext::new();
         assert_eq!(context.execution_variable_ceiling(), None);
+        let fact = fact_over_state_holding(execution_variable(7));
         let context = context
-            .assume_condition(fact_over_state_holding(execution_variable(7)), true)
+            .assume_condition(fact.clone(), true)
             .assume_proposition(Proposition::condition_is(
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
@@ -13240,6 +13201,16 @@ mod execution_variable_ceiling_tests {
                 },
                 true,
             ));
+        let admitted = context
+            .shared_assumed_proposition(&Proposition::condition_is(fact, true))
+            .unwrap();
+        assert!(
+            context
+                .execution_variable_ceiling
+                .pending
+                .iter()
+                .any(|queued| std::sync::Arc::ptr_eq(queued, &admitted))
+        );
         assert!(context.execution_variable_ceiling() >= Some(execution_variable(7)));
     }
 

@@ -242,6 +242,54 @@ mod tests {
     }
 
     #[test]
+    fn repeated_boolean_call_admission_keeps_the_first_producer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = || {
+            let pointer = Pointer::new(
+                Address::symbolic(Variable(999403)),
+                ProgramType::Int32Pointer,
+            );
+            let application = SharedPureApplication::intern(
+                "repeated_boolean_call".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            );
+            let root = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+            StoredConditionTerm::from_root(root).unwrap()
+        };
+        for truth in [false, true] {
+            let first = call();
+            let query = call();
+            assert_ne!(first.root(), query.root());
+            let context = crate::kernel::PureFactContext::new()
+                .assume_proposition(Proposition::ConditionIs(first.clone(), truth));
+            let premise = Proposition::ConditionIs(query.clone(), truth);
+            let repeated = context
+                .clone()
+                .assume_proposition(premise.clone())
+                .assume_shared_proposition(Arc::new(premise))
+                .assume_proposition(Proposition::Not(Box::new(Proposition::ConditionIs(
+                    query.clone(),
+                    !truth,
+                ))));
+            assert!(
+                context
+                    .condition_facts
+                    .shares_root_with(&repeated.condition_facts)
+            );
+            assert!(
+                matches!(repeated.condition_facts.stored_premise(&query, truth),
+                Some(Proposition::ConditionIs(source, _)) if source.root() == first.root())
+            );
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+            let opposite = repeated.assume_proposition(Proposition::ConditionIs(query, !truth));
+            assert!(opposite.contains_assumed_exact(&Proposition::condition_is(
+                OldConditionTerm::Constant(false),
+                true
+            )));
+        }
+    }
+
+    #[test]
     fn boolean_calls_preserve_exact_descriptors_and_semantic_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         // Two producers of one logical pointer: distinct handles.

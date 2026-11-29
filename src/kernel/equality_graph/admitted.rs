@@ -79,8 +79,6 @@ pub(in crate::kernel) struct InputData {
         ),
         (),
     >,
-    pub(in crate::kernel) congruence_conditions:
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
     /// Exact defining equations for pointer-typed reads issued on this path,
     /// indexed by their load variable. Producer metadata certifies the C
     /// value's type; the equation supplies its state and address. Both

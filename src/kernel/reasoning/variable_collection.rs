@@ -422,16 +422,6 @@ pub(in crate::kernel) fn proposition_execution_variable_ceiling(
     .0
 }
 
-/// [`proposition_execution_variable_ceiling`] for a condition fact.
-pub(in crate::kernel) fn condition_execution_variable_ceiling(
-    condition: &OldConditionTerm,
-) -> Option<Variable> {
-    execution_variable_ceiling(None, |variables| {
-        collect_condition_bitvector_variables(condition, variables)
-    })
-    .0
-}
-
 /// The ceiling of `proposition`'s written syntax, stopping at each state,
 /// and whether it met one: filing a fact reads syntax, never state
 /// contents, so a fact that names a state has its whole ceiling taken
@@ -462,6 +452,7 @@ fn resource_fact_syntax_execution_variable_ceiling(
 }
 
 /// [`proposition_syntax_execution_variable_ceiling`] for a condition fact.
+#[cfg(test)]
 pub(in crate::kernel) fn condition_syntax_execution_variable_ceiling(
     condition: &OldConditionTerm,
 ) -> (Option<Variable>, bool) {
@@ -2403,9 +2394,10 @@ fn collect_stored_condition_bitvector_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    // Connection indexing can visit the producer's written comparison once
-    // and accumulate its variables and load connections into a single set.
-    if collecting_connection_variables()
+    // Connection indexing and execution ceilings accumulate into one set.
+    // An existing written comparison can contribute directly, without making
+    // a separate variable summary for each node of a machine operator chain.
+    if (collecting_connection_variables() || EXECUTION_CEILING_ONLY.with(std::cell::Cell::get))
         && let Some(root) = condition.root()
         && matches!(root.node(), KernelTermNode::BoolCompare { .. })
         && let Some(written) = root.cached_condition_output()
