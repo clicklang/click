@@ -113,6 +113,9 @@ pub(crate) enum SurfaceTerm {
         index: Box<SurfaceTerm>,
         element: super::ProgramType,
     },
+    /// `base.field` or `base->field` of a C object the base points to or
+    /// names: the read the front end resolved, which has the field's type.
+    Field { read: super::ProgramExpression },
     /// `old(operand)`: the operand read at the function's entry, typed in
     /// the entry's scope.
     Old { operand: Box<SurfaceTerm> },

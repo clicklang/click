@@ -658,3 +658,28 @@ fn a_definedness_proposition_elaborates_its_native_operand() {
         }
     );
 }
+
+#[test]
+fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
+    // `pool->capacity == 3` for a pointer parameter `pool`: elaboration
+    // types the field read as the load the front end resolved.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("pool", ProgramType::Int32Pointer)],
+    };
+    let read = ProgramExpression::Load(Box::new(ProgramExpression::Variable("pool".into())));
+    let field = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(c_variable("pool")),
+        field: "capacity".into(),
+        lowered: read.clone(),
+        offset_bytes: 4.into(),
+    };
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) =
+        declared.elaborate_comparison(field, ComparisonOperator::Equal, literal("3"))
+    else {
+        panic!("a field comparison elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    assert_eq!(left, SurfaceTerm::Field { read });
+}
