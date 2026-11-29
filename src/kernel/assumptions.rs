@@ -6765,8 +6765,7 @@ impl PureFactContext {
         let proposition = shared.as_ref();
         #[cfg(test)]
         crate::kernel::load_variable_fact_census::observe(proposition);
-        self.execution_variable_ceiling
-            .file_proposition(proposition);
+        self.execution_variable_ceiling.file_proposition(&shared);
         if let Proposition::ResourceComposition(resources) = proposition {
             if !self.resource_compositions.contains(resources) {
                 self.resource_compositions =
@@ -7940,7 +7939,8 @@ impl PureFactContext {
         if self.restates_condition(&condition, value) {
             return self;
         }
-        self.execution_variable_ceiling.file_condition(&condition);
+        self.execution_variable_ceiling
+            .file_proposition(&proposition);
         let Proposition::ConditionIs(stored, _) = proposition.as_ref() else {
             unreachable!("condition fact source");
         };
@@ -8744,7 +8744,8 @@ impl PureFactContext {
             .typed_pointer_read_definitions
             .clone();
         for (stored, value) in conditions {
-            let proposition = Proposition::condition_is(stored.clone(), *value);
+            let proposition =
+                std::sync::Arc::new(Proposition::condition_is(stored.clone(), *value));
             restricted
                 .execution_variable_ceiling
                 .file_proposition(&proposition);
@@ -8753,7 +8754,7 @@ impl PureFactContext {
                 .with_inserted(stored.clone(), *value);
             restricted.execution_fact_projection.insert(
                 ContextFactKey::for_proposition(&proposition),
-                std::sync::Arc::new(ExecutionPureFact::new(proposition)),
+                std::sync::Arc::new(ExecutionPureFact::from_shared(proposition)),
             );
         }
         // Condition support is replaced next. Reconstructing the inherited
@@ -13121,14 +13122,8 @@ mod integer_observation_tests {
 #[derive(Clone, Default)]
 pub(super) struct ExecutionVariableCeiling {
     base: Option<Variable>,
-    pending: crate::kernel::proof::PersistentSequence<ExecutionVariableCeilingFact>,
+    pending: crate::kernel::proof::PersistentSequence<std::sync::Arc<Proposition>>,
     cached: std::sync::Arc<std::sync::OnceLock<Option<Variable>>>,
-}
-
-#[derive(Clone)]
-pub(super) enum ExecutionVariableCeilingFact {
-    Condition(OldConditionTerm),
-    Proposition(Proposition),
 }
 
 impl std::fmt::Debug for ExecutionVariableCeiling {
@@ -13142,59 +13137,31 @@ impl std::fmt::Debug for ExecutionVariableCeiling {
 }
 
 impl ExecutionVariableCeiling {
-    fn file_condition(&mut self, condition: &OldConditionTerm) {
-        let (syntax, names_program_point) =
-            crate::kernel::reasoning::variable_collection::condition_syntax_execution_variable_ceiling(
-                condition,
-            );
-        self.file(
-            syntax,
-            names_program_point.then(|| ExecutionVariableCeilingFact::Condition(condition.clone())),
-        );
-    }
-
-    fn file_proposition(&mut self, proposition: &Proposition) {
+    fn file_proposition(&mut self, proposition: &std::sync::Arc<Proposition>) {
         let (syntax, names_program_point) =
             crate::kernel::reasoning::variable_collection::proposition_syntax_execution_variable_ceiling(
                 proposition,
             );
-        self.file(
-            syntax,
-            names_program_point
-                .then(|| ExecutionVariableCeilingFact::Proposition(proposition.clone())),
-        );
-    }
-
-    fn file(&mut self, syntax: Option<Variable>, deferred: Option<ExecutionVariableCeilingFact>) {
         if let Some(ceiling) = self.cached.get() {
             self.base = self.base.max(*ceiling);
             self.pending = Default::default();
         }
         self.base = self.base.max(syntax);
-        if let Some(fact) = deferred {
-            self.pending.push(fact);
+        if names_program_point {
+            self.pending.push(proposition.clone());
         }
         self.cached = std::sync::Arc::new(std::sync::OnceLock::new());
     }
 
     fn get(&self) -> Option<Variable> {
-        use crate::kernel::reasoning::variable_collection::{
-            condition_execution_variable_ceiling, proposition_execution_variable_ceiling,
-        };
+        use crate::kernel::reasoning::variable_collection::proposition_execution_variable_ceiling;
         *self.cached.get_or_init(|| {
             self.pending
                 .iter()
                 .map(|fact| {
                     #[cfg(test)]
                     WHOLE_CEILING_FACTS.with(|count| count.set(count.get() + 1));
-                    match fact {
-                        ExecutionVariableCeilingFact::Condition(condition) => {
-                            condition_execution_variable_ceiling(condition)
-                        }
-                        ExecutionVariableCeilingFact::Proposition(proposition) => {
-                            proposition_execution_variable_ceiling(proposition)
-                        }
-                    }
+                    proposition_execution_variable_ceiling(fact)
                 })
                 .fold(self.base, Option::max)
         })
@@ -13239,8 +13206,9 @@ mod execution_variable_ceiling_tests {
     fn the_ceiling_covers_variables_only_a_named_state_holds() {
         let context = PureFactContext::new();
         assert_eq!(context.execution_variable_ceiling(), None);
+        let fact = fact_over_state_holding(execution_variable(7));
         let context = context
-            .assume_condition(fact_over_state_holding(execution_variable(7)), true)
+            .assume_condition(fact.clone(), true)
             .assume_proposition(Proposition::condition_is(
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
@@ -13250,6 +13218,16 @@ mod execution_variable_ceiling_tests {
                 },
                 true,
             ));
+        let admitted = context
+            .shared_assumed_proposition(&Proposition::condition_is(fact, true))
+            .unwrap();
+        assert!(
+            context
+                .execution_variable_ceiling
+                .pending
+                .iter()
+                .any(|queued| std::sync::Arc::ptr_eq(queued, &admitted))
+        );
         assert!(context.execution_variable_ceiling() >= Some(execution_variable(7)));
     }
 

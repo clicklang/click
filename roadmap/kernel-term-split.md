@@ -182,7 +182,16 @@ empty. An explicit read borrows that producer through the slots and reuses
 its exact application payload. A zero-argument call has no slot from which
 to recover a written producer and keeps its supplied output. The old
 `bool_unfold_equation` constructor is deleted. The rule and scaling tests
-build the unfolding equation with a typed call and Boolean equality.
+build the unfolding equation with a typed call and Boolean equality. These
+changes merged in [PR 4715](https://github.com/clicklang/click/pull/4715).
+
+Step 4a, fact admission: same-polarity restatements can reuse the admitted
+fact without exporting a cold Boolean call. A closed Integer conditional
+can still file its selected comparison. An opposite truth still takes the
+contradiction path. Owned, shared and negated proposition inputs use the
+stored lookup. The execution-variable ceiling queue now shares the admitted
+proposition with execution publication, including when a program point makes
+the variable check deferred. Its separate old condition payload is gone.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
