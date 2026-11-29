@@ -3083,9 +3083,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             integer_carrier_in_bitvector(bytes.old_form(), variable)
                 || integer_carrier_in_pointer(base, variable)
         }
-        Proposition::MemoryMutatesOnly { writes, .. } => writes
-            .iter()
-            .any(|(pointer, _)| integer_carrier_in_pointer(pointer, variable)),
         Proposition::And(left, right)
         | Proposition::Or(left, right)
         | Proposition::Implies(left, right) => {

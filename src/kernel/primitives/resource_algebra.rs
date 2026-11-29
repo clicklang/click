@@ -5849,7 +5849,6 @@ impl ResourceContext {
                         | Proposition::MemoryLoadable { .. }
                         | Proposition::MemoryCanStore { .. }
                         | Proposition::MemoryReadDefined { .. }
-                        | Proposition::MemoryMutatesOnly { .. }
                 ),
             }
         });

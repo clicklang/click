@@ -745,25 +745,6 @@ impl Printer<'_> {
                 }
                 Some(atom(format!("<held together: {}>", held.join(", "))))
             }
-            Proposition::MemoryMutatesOnly {
-                before,
-                after,
-                writes,
-                ..
-            } => {
-                let written = writes
-                    .iter()
-                    .take(8)
-                    .map(|(pointer, _)| self.place_at(pointer, depth))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let more = if writes.len() > 8 { ", …" } else { "" };
-                let before = self.state_phrase(before);
-                let after = self.state_phrase(after);
-                Some(atom(format!(
-                    "<only {written}{more} changed between {before} and {after}>"
-                )))
-            }
             Proposition::ProgramExpressionEvaluates { .. }
             | Proposition::ProgramConditionEvaluates { .. }
             | Proposition::ProgramStatementVerifies { .. }

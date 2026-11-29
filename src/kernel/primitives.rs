@@ -15157,20 +15157,6 @@ pub enum KernelProposition {
         parent: Box<Resource>,
         child: Box<Resource>,
     },
-    /// Internal write bound for a recorded transition, using constant byte
-    /// counts. Listed ranges may conservatively include bytes that were not
-    /// written. Preservation proofs use recorded region footprints; allocation
-    /// lifetime effects are recorded separately.
-    MemoryMutatesOnly {
-        before: SymbolicMemory,
-        /// The point `before` is the state at; not part of the fact's
-        /// equality ([`program_point::PathLink`]).
-        before_point: program_point::PathLink,
-        after: SymbolicMemory,
-        /// The point `after` is the state at.
-        after_point: program_point::PathLink,
-        writes: Vec<(Address, AccessExtent)>,
-    },
     And(Box<KernelProposition>, Box<KernelProposition>),
     Or(Box<KernelProposition>, Box<KernelProposition>),
     Not(Box<KernelProposition>),
@@ -15432,16 +15418,6 @@ fn hash_atomic_proposition<H: Hasher>(atomic: &Proposition, state: &mut H) {
         Proposition::ResourceContains { parent, child } => {
             parent.hash(state);
             child.hash(state);
-        }
-        Proposition::MemoryMutatesOnly {
-            before,
-            after,
-            writes,
-            ..
-        } => {
-            before.hash(state);
-            after.hash(state);
-            writes.hash(state);
         }
         Proposition::And(..)
         | Proposition::Or(..)
@@ -15715,19 +15691,6 @@ fn clone_atomic_proposition(proposition: &Proposition) -> Proposition {
         Proposition::ResourceContains { parent, child } => Proposition::ResourceContains {
             parent: parent.clone(),
             child: child.clone(),
-        },
-        Proposition::MemoryMutatesOnly {
-            before,
-            after,
-            writes,
-            before_point,
-            after_point,
-        } => Proposition::MemoryMutatesOnly {
-            before_point: before_point.clone(),
-            after_point: after_point.clone(),
-            before: before.clone(),
-            after: after.clone(),
-            writes: writes.clone(),
         },
         Proposition::And(..)
         | Proposition::Or(..)
@@ -16622,14 +16585,6 @@ pub struct PureFactContext {
     pub(super) memory_loadable_shape_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<Proposition>>,
-    >,
-    /// The memory effect facts (`MemoryEffectSummary`, `MemoryMutatesOnly`,
-    /// `HeapAllocationFreed`), filed under both of their memories, so a load
-    /// comparison between two states reads the effects naming one of
-    /// them, not every proposition fact.
-    pub(super) memory_effect_facts: crate::persistent::PersistentMap<
-        SymbolicMemory,
-        crate::persistent::PersistentSet<Proposition>,
     >,
     /// The `ResourceContains` facts, filed by their parent: a memory
     /// range under its base block, any other resource under itself. A

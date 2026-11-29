@@ -849,29 +849,14 @@ fn mutable_frame_proves_unwritten_load_equal_across_stack_locals() {
     let i = Variable(74);
     let i_bits = OldMachineTerm::Variable(i);
     let old_memory = SymbolicMemory::new();
-    let loop_entry_memory = SymbolicMemory::new()
-        .with_block("local:i", 4)
-        .store(SymbolicMemory::local_pointer("i"), int32(1));
     let loop_exit_memory = SymbolicMemory::new()
         .with_block("local:i", 4)
         .store(SymbolicMemory::local_pointer("i"), int32(i_bits.clone()));
     let first_cell = Address::new("p".into(), AddressOffset::constant(0));
-    let written_cell = Address::new(
-        "p".into(),
-        AddressOffset::scaled_int32_node(i_bits.clone(), 4),
+    let assumptions = PureFactContext::new().assume_condition(
+        OldConditionTerm::signed_greater_equal(i_bits, OldMachineTerm::constant(1)),
+        true,
     );
-    let assumptions = PureFactContext::new()
-        .assume_condition(
-            OldConditionTerm::signed_greater_equal(i_bits, OldMachineTerm::constant(1)),
-            true,
-        )
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: loop_entry_memory,
-            after: loop_exit_memory.clone(),
-            writes: vec![(written_cell, crate::kernel::AccessExtent::from(4))],
-        });
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -905,21 +890,7 @@ fn mutable_frame_transports_load_across_certified_effect_chain() {
     let before = SymbolicMemory::new();
     let middle = before.clone().store(first_write.clone(), int32(1));
     let after = middle.clone().store(second_write.clone(), int32(2));
-    let assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before.clone(),
-            after: middle.clone(),
-            writes: vec![(first_write, crate::kernel::AccessExtent::from(4))],
-        })
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: middle,
-            after: after.clone(),
-            writes: vec![(second_write, crate::kernel::AccessExtent::from(4))],
-        });
+    let assumptions = PureFactContext::new();
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -947,7 +918,7 @@ fn loadability_transports_across_long_certified_effect_chain() {
     let written = Address::new("arg-memory".into(), AddressOffset::constant(4));
     let before = SymbolicMemory::new();
     let mut after = before.clone();
-    let mut assumptions = PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
+    let assumptions = PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
         point: Default::default(),
         memory: before,
         base: loadable.clone(),
@@ -955,15 +926,7 @@ fn loadability_transports_across_long_certified_effect_chain() {
         wide: false,
     });
     for value in 0..12 {
-        let next = after.clone().store(written.clone(), int32(value));
-        assumptions = assumptions.assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: after,
-            after: next.clone(),
-            writes: vec![(written.clone(), crate::kernel::AccessExtent::from(4))],
-        });
-        after = next;
+        after = after.clone().store(written.clone(), int32(value));
     }
 
     assert!(crate::kernel::search::ProofSearch::proves(
@@ -1539,10 +1502,6 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
     let before_memory = SymbolicMemory::new();
     let after_memory = SymbolicMemory::new();
     let base = Address::new("p".into(), AddressOffset::constant(0));
-    let written_cell = Address::new(
-        "p".into(),
-        AddressOffset::scaled_int32_node(i_bits.clone(), 4),
-    );
     let read_cell = Address::new(
         "p".into(),
         AddressOffset::scaled_int32_node(j_bits.clone(), 4),
@@ -1579,13 +1538,6 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
                 j_bits.clone(),
                 j_plus_one,
             ))),
-        })
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before_memory.clone(),
-            after: after_memory.clone(),
-            writes: vec![(written_cell, crate::kernel::AccessExtent::from(4))],
         });
 
     assert!(crate::kernel::search::ProofSearch::proves(
@@ -1644,13 +1596,6 @@ fn disjoint_ranges_frame_metadata_across_symbolic_index_store() {
                 OldMachineTerm::constant(0),
                 capacity,
             ))),
-        })
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before_memory.clone(),
-            after: after_memory.clone(),
-            writes: vec![(written_cell, crate::kernel::AccessExtent::from(4))],
         });
 
     assert!(crate::kernel::search::ProofSearch::proves(
@@ -1734,13 +1679,6 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
                 OldMachineTerm::constant(0),
                 capacity.clone(),
             ))),
-        })
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: execution_memory.clone(),
-            after: after_memory.clone(),
-            writes: vec![(written_cell.clone(), crate::kernel::AccessExtent::from(4))],
         });
 
     let (_, _, base_equality) = super::explicit_frame(
@@ -1944,13 +1882,6 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
                 OldMachineTerm::constant(0),
                 capacity,
             ))),
-        })
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before,
-            after: after.clone(),
-            writes: vec![(written_cell, crate::kernel::AccessExtent::from(4))],
         });
 
     let theorem = prove_program_condition_fact_direct_transport(
@@ -6380,40 +6311,6 @@ mod state_object_agreement {
             &PureFactContext::new(),
         ));
     }
-}
-
-#[test]
-fn wide_effect_does_not_frame_an_overlapping_narrow_load() {
-    let write = Address::new("wide-effect".into(), AddressOffset::constant(0));
-    let read = write.with_offset(AddressOffset::constant(4));
-    crate::kernel::eval::declare_load_access_width(&read, 4);
-    let before = SymbolicMemory::new();
-    let after = before.clone().store(write.clone(), int64(0));
-    let assumptions = PureFactContext::new().assume_proposition(Proposition::MemoryMutatesOnly {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        writes: vec![(write, crate::kernel::AccessExtent::from(8))],
-    });
-    assert!(!crate::kernel::search::ProofSearch::proves(
-        &(assumptions),
-        &Proposition::condition_is(
-            OldConditionTerm::equal(
-                OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::of_memory(&before),
-                    Box::new(read.clone()),
-                    crate::kernel::LoadKind::Int32
-                ),
-                OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::of_memory(&after),
-                    Box::new(read),
-                    crate::kernel::LoadKind::Int32
-                ),
-            ),
-            true
-        )
-    ));
 }
 
 #[test]

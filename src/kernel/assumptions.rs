@@ -5706,7 +5706,6 @@ impl PureFactContext {
         self.explicit_memory_boundaries = Default::default();
         self.memory_separation_facts = crate::persistent::PersistentMap::default();
         self.resource_contains_facts = crate::persistent::PersistentMap::default();
-        self.memory_effect_facts = crate::persistent::PersistentMap::default();
         self.nonmemory_separation_facts = std::sync::Arc::new(Vec::new());
         self.nonmemory_separations_by_side = crate::persistent::PersistentMap::default();
         self.resource_containers = crate::persistent::PersistentMap::default();
@@ -6390,27 +6389,6 @@ impl PureFactContext {
         }
     }
 
-    /// Files a memory effect fact under both of its memories.
-    fn adjust_memory_effect_fact(&mut self, proposition: &Proposition) {
-        let Proposition::MemoryMutatesOnly { before, after, .. } = proposition else {
-            return;
-        };
-        for memory in [before, after] {
-            let summaries = self
-                .memory_effect_facts
-                .get(memory)
-                .cloned()
-                .unwrap_or_default();
-            let summaries = summaries.with_value(proposition.clone());
-            self.memory_effect_facts = if summaries.is_empty() {
-                self.memory_effect_facts.without_key(memory)
-            } else {
-                self.memory_effect_facts
-                    .with_inserted(memory.clone(), summaries)
-            };
-        }
-    }
-
     /// Files a `ResourceContains` fact under its parent's key.
     fn adjust_resource_contains_fact(&mut self, proposition: &Proposition) {
         let Proposition::ResourceContains { parent, child } = proposition else {
@@ -6830,7 +6808,6 @@ impl PureFactContext {
             self.adjust_memory_separation_fact(proposition);
             self.adjust_nonmemory_separation_fact(proposition);
             self.adjust_resource_contains_fact(proposition);
-            self.adjust_memory_effect_fact(proposition);
             self.adjust_pointer_class_fact(proposition);
             self.content_fingerprint ^= Self::fingerprint(2, &proposition);
             let closed_if =
@@ -11025,6 +11002,11 @@ impl ExecutionPureFact {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn certified_for_tests(proposition: Proposition) -> Self {
+        Self::certified(proposition)
+    }
+
     pub(super) fn certified(proposition: Proposition) -> Self {
         Self {
             proposition: std::sync::Arc::new(proposition),
@@ -11082,7 +11064,6 @@ impl ExecutionPureFact {
 
     pub(super) fn certified_store(
         before: SymbolicMemory,
-        before_point: crate::kernel::program_point::PathLink,
         after: crate::kernel::ProgramPoint,
         pointer: Address,
         value: ProgramValue,
@@ -11091,20 +11072,18 @@ impl ExecutionPureFact {
         let value_equation =
             super::memory_history::store_value_equation_at(&after, &pointer, &value)
                 .map(std::sync::Arc::new);
-        let after_link = after.path_link().clone();
         let after_point = crate::kernel::ProgramPoint::viewing(after.shared_memory(), &after);
         let after = after.memory().clone();
+        // A store's fact claims nothing: the store payload is the record.
+        // Its value equation stays in the payload, which the readers that
+        // need it register; assuming it with every path context would walk
+        // the stored value at each publication.
+        let proposition = std::sync::Arc::new(Proposition::condition_is(
+            OldConditionTerm::Constant(true),
+            true,
+        ));
         Self {
-            proposition: std::sync::Arc::new(Proposition::MemoryMutatesOnly {
-                before: before.clone(),
-                before_point,
-                after: after.clone(),
-                after_point: after_link,
-                writes: vec![(
-                    pointer.clone(),
-                    crate::kernel::assumptions::access_extent_of_value(&value),
-                )],
-            }),
+            proposition,
             public: false,
             certified: true,
             logical_read_equation: false,

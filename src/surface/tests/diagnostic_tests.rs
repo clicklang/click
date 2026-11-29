@@ -864,30 +864,6 @@ fn verifier_diagnostics_are_bounded_deterministically_at_utf8_boundaries() {
     );
 }
 
-#[test]
-#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_06")]
-fn execution_effect_diagnostics_omit_raw_memory_states() {
-    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(8));
-    let before = SymbolicMemory::new().store(pointer.clone(), int32(1));
-    let after = before.clone().store(pointer.clone(), int32(2));
-    let facts = vec![ExecutionPureFact::new(Proposition::MemoryMutatesOnly {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        writes: vec![(pointer, crate::kernel::AccessExtent::from(4))],
-    })];
-
-    let description = super::diagnostics::describe_execution_pure_facts(&facts);
-
-    assert!(description.contains("changed between"), "{description}");
-    assert!(!description.contains("SymbolicMemory"), "{description}");
-    assert!(
-        !description.contains("diagnostic truncated"),
-        "{description}"
-    );
-}
-
 /// A condition search that finds no derivation prints the goal it looked for
 /// and the premises it searched, each with its operands in the source's names.
 /// It used to read "did not derive signed less-or-equal is true from 2
@@ -4412,7 +4388,6 @@ test_batches! {
         verifier_diagnostics_are_bounded_deterministically_at_utf8_boundaries,
     ],
     diagnostic_batch_06: [
-        execution_effect_diagnostics_omit_raw_memory_states,
         a_condition_search_miss_spells_its_goal_and_premises,
         verifier_diagnostics_bound_fact_items,
         expired_project_deadline_outweighs_semantic_mismatch_diagnostic,

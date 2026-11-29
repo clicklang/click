@@ -1910,29 +1910,6 @@ impl Renderer<'_> {
                 self.resource(child);
             }
             Proposition::ResourceComposition(context) => self.resource_composition(context),
-            Proposition::MemoryMutatesOnly {
-                before,
-                after,
-                writes,
-                ..
-            } => {
-                self.push("memory-mutates-only(");
-                self.memory(before);
-                self.push(" -> ");
-                self.memory(after);
-                self.push(", writes=");
-                for (index, (pointer, bytes)) in writes.iter().enumerate() {
-                    if self.truncated {
-                        break;
-                    }
-                    if index > 0 {
-                        self.push(", ");
-                    }
-                    self.pointer(pointer);
-                    self.push(&format!(" ({bytes} bytes)"));
-                }
-                self.push(")");
-            }
             Proposition::ProgramExpressionEvaluates {
                 state,
                 expression: _,

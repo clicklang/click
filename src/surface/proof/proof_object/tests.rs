@@ -424,23 +424,8 @@ fn missing_known_side_uses_recorded_names_in_fixed_state_errors() {
 #[test]
 fn return_publication_shares_effect_prefixes_and_suppresses_duplicates() {
     for size in [4, 64, 1024] {
-        let memory = ExecutionState::new().memory().clone();
         let source: ExecutionFacts = (0..size)
-            .map(|index| {
-                ExecutionPureFact::new(Proposition::MemoryMutatesOnly {
-                    before_point: Default::default(),
-                    after_point: Default::default(),
-                    before: memory.clone(),
-                    after: memory.clone(),
-                    writes: vec![(
-                        Address::new(
-                            crate::kernel::AddressBase::ExternalArgument,
-                            AddressOffset::constant(index as i64 * 4),
-                        ),
-                        crate::kernel::AccessExtent::from(4),
-                    )],
-                })
-            })
+            .map(|index| ExecutionPureFact::certified_for_tests(indexed_fact(index)))
             .collect();
         let mut repeated = source.clone();
         repeated.extend_shared(&source.selected(&[0]));

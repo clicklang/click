@@ -156,13 +156,15 @@ fn extending_a_candidate_retains_payload_and_classifies_only_new_facts() {
         ),
         true,
     ));
-    let effect = ExecutionPureFact::internal(Proposition::MemoryMutatesOnly {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: state.memory().clone(),
-        after: state.memory().clone(),
-        writes: vec![],
-    });
+    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let stored = state.memory().clone().store(pointer.clone(), int32(1));
+    let effect = ExecutionPureFact::certified_store(
+        state.memory().clone(),
+        crate::kernel::ProgramPoint::of_memory(&stored),
+        pointer,
+        int32(1),
+        None,
+    );
     let original = program_function_execution_candidates_from_outcomes_with_borrow_evidence(
         state.clone(),
         program_function(

@@ -5055,10 +5055,6 @@ fn arm_effect_deltas_are_exact(
     })
 }
 
-fn is_memory_effect(proposition: &Proposition) -> bool {
-    matches!(proposition, Proposition::MemoryMutatesOnly { .. })
-}
-
 fn conditional_heap_frees(
     split_state: &ExecutionState,
     arm_states: [&ExecutionState; 2],
@@ -5153,9 +5149,7 @@ fn common_non_memory_effect_facts(
         .fact_iter()
         .inspect(|_| crate::instrumentation::record_deterministic_work(1))
         .filter(|fact| {
-            fact.is_certified()
-                && !matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. })
-                && right.contains(fact)
+            fact.is_certified() && fact.certified_store_data().is_none() && right.contains(fact)
         })
         .cloned()
         .collect()
@@ -6076,10 +6070,6 @@ pub(crate) struct ExecutionProofCore {
     /// The admitted case delta, shared by every returned descendant. Retain
     /// it at the split, before terminal joins could copy it into every path.
     publication_case_facts: ExecutionFacts,
-    /// Whether a case fact is a memory-effect proposition, which an effect
-    /// could repeat. Case facts are never certified, and every effect is
-    /// certified or a memory effect, so otherwise the two cannot overlap.
-    cases_hold_memory_effects: bool,
     /// What the open trace has established, as of its last recorded context.
     path_context: Option<Arc<CheckedPathContext>>,
     /// Every variable `initial_match_scope` mentions, built once and shared by
@@ -7824,7 +7814,6 @@ impl ExecutionProofCore {
             last_footprint: None,
             initial_match_scope: state.clone(),
             publication_case_facts: ExecutionFacts::new(),
-            cases_hold_memory_effects: false,
             path_context: None,
             initial_match_reserved: Arc::new(std::sync::OnceLock::new()),
             state,
@@ -8015,8 +8004,8 @@ impl ExecutionProofCore {
     ) -> usize {
         let mut memory_effects = 0;
         for fact in execution_facts.fact_iter() {
-            let memory_effect = is_memory_effect(fact.proposition());
-            if (memory_effect || fact.is_certified()) && !self.effect_facts.contains(fact) {
+            let memory_effect = fact.certified_store_data().is_some();
+            if fact.is_certified() && !self.effect_facts.contains(fact) {
                 self.effect_facts.push(fact.clone());
                 memory_effects += usize::from(memory_effect);
             }
@@ -8721,7 +8710,6 @@ impl ExecutionProofCore {
 
     /// Called only after the kernel admitted this logical frontier case.
     pub(in crate::kernel::proof) fn retain_step_case(&mut self, fact: Proposition) {
-        self.cases_hold_memory_effects |= is_memory_effect(&fact);
         self.publication_case_facts.ensure_indexed();
         self.publication_case_facts
             .push(ExecutionPureFact::new(fact));
@@ -8748,10 +8736,8 @@ impl ExecutionProofCore {
                     .iter()
                     .enumerate()
                     .filter_map(|(index, fact)| {
-                        ((is_memory_effect(fact.proposition()) || fact.is_certified())
-                            && !facts.contains(fact)
-                            && seen.insert(fact))
-                        .then_some(index)
+                        (fact.is_certified() && !facts.contains(fact) && seen.insert(fact))
+                            .then_some(index)
                     })
                     .collect::<Vec<_>>();
                 facts.extend_shared(&self.effect_facts.selected(&accepted));
@@ -8774,17 +8760,13 @@ impl ExecutionProofCore {
 
     /// [`Self::completed_path_facts`] followed by every effect of the trace,
     /// or `None` when one may repeat a completed fact. The effects are
-    /// distinct, and each is certified or a memory effect while case facts
-    /// are neither, so only the statement's own facts can repeat one; when
+    /// distinct, and each is certified while case facts are not, so only the statement's own facts can repeat one; when
     /// none does, the effects are appended whole instead of each being looked
     /// up in the path's facts.
     pub(crate) fn completed_path_facts_with_effects(
         &self,
         delta: &ExecutionFacts,
     ) -> Option<ExecutionFacts> {
-        if self.cases_hold_memory_effects {
-            return None;
-        }
         let mut facts = self.completed_path_facts(delta);
         if facts
             .facts_from(self.publication_case_facts.len())
@@ -9469,7 +9451,6 @@ impl ExecutionProofCore {
         for fact in path_facts {
             let fact = ExecutionPureFact::new(fact.clone());
             if !self.publication_case_facts.contains(&fact) {
-                self.cases_hold_memory_effects |= is_memory_effect(fact.proposition());
                 self.publication_case_facts.push(fact);
             }
         }

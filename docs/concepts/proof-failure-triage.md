@@ -105,9 +105,8 @@ that would need a placeholder is printed instead as its Surface form when that
 form lowers back to the same fact in the failed proof: `*p == 0` rather than
 `at(<state A>, p[0]) == 0` (`mdtests/a_refusal_names_a_fact_its_renderer_cannot_spell.md`).
 A contract's own entry model prints as `old(c.model)`. Facts with no Click form, such as the
-memory a step may have changed, are short descriptions
-in angle brackets, in source terms: `<only p[1] changed between function entry
-and here>`.
+resources held together, are short descriptions
+in angle brackets, in source terms: `<held together: ...>`.
 
 A quantifier's binder and a `match` arm's fields print under the names the
 proposition was written with (`forall (b: int32) { a == b }`, `Up(u) => 1 +
