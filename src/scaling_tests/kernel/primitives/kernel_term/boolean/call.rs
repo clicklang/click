@@ -87,6 +87,13 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                 )
                 .unwrap();
             assert_eq!(mapped, root);
+            let mapped = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+                &root,
+                Variable(999551),
+                &Address::null(),
+            )
+            .unwrap();
+            assert_eq!(mapped, root);
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(work <= 100 * size + 100, "size={size}, work={work}");

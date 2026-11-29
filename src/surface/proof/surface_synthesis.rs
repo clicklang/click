@@ -7283,7 +7283,15 @@ fn synthesize_legacy_call_argument(
             state,
             bound_variables,
         )?,
-        // Pointer arrays are imported into ArrayReference before raising.
+        // A substituted call can retain its written array slot. Project that
+        // slot to the same state-bearing operand as a freshly lowered call.
+        crate::kernel::PureFunctionArgument::ArrayRef {
+            pointer: ProgramValue::Pointer(_),
+            ..
+        } => {
+            let root = crate::kernel::KernelTermImport::default().argument(value);
+            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
+        }
         _ => return None,
     })
 }

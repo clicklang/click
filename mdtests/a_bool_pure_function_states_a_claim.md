@@ -91,6 +91,17 @@ theorem nested_instance(x: int32, a: int32[]) {
         close();
     }
 }
+
+function present(p: int32*) -> Bool { p != 0 }
+
+theorem nested_pointer_instance(p: int32*, a: int32[]) {
+    requires viewable(a[0..1]);
+    requires forall (q: int32*) { guarded_head(present(q), a) };
+    ensures guarded_head(present(p), a) by {
+        instantiate(forall (q: int32*) { guarded_head(present(q), a) }, p);
+        close();
+    }
+}
 ```
 
 ```expect

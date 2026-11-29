@@ -9,7 +9,27 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
 ) -> Option<KernelTerm> {
     let mut rewrite = TermRewrite::for_pointer_variable(from, to);
     let mut variables = rewrite.new_carrier_variables();
-    B::Shared(root).for_each_dependency_leaf(|leaf| {
+    let mut pending = vec![root];
+    let mut seen = std::collections::HashSet::new();
+    let mut seen_integers = BTreeSet::new();
+    while let Some(term) = pending.pop() {
+        if !seen.insert(term.id()) {
+            continue;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some(children) = term.boolean_children_and_call_arguments() {
+            pending.extend(children.iter().rev());
+            continue;
+        }
+        if term.ty() != &KernelType::Bool {
+            collect_argument_carriers(
+                &term.boolean_call_argument_descriptor().ok()?,
+                &mut variables,
+                &mut seen_integers,
+            );
+            continue;
+        }
+        let leaf = B::Shared(term);
         if let Some((_, operands)) = leaf.machine_arguments() {
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
@@ -31,9 +51,14 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         } else {
             collect_condition_carriers(&leaf.identity_leaf(), &mut variables);
         }
-    });
+    }
     rewrite.reserve_source_variables(variables);
-    let result = root.map_boolean_with_connectives::<()>(|leaf| {
+    let result = root.map_boolean_call_tree::<()>(|leaf| {
+        if leaf.ty() != &KernelType::Bool {
+            let descriptor = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
+            let mapped = rewrite.argument(&descriptor);
+            return Ok(KernelTermImport::default().boolean_call_operand(mapped));
+        }
         if let KernelTermNode::BoolCompare { format, relation, arguments } = leaf.node() {
             let left = rewrite.shared_machine_operand(&arguments[0]).ok_or(())?;
             let right = rewrite.shared_machine_operand(&arguments[1]).ok_or(())?;
@@ -88,6 +113,11 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
     }, |original, children| {
         let boolean = |value| KernelTermImport::default().condition(&OldConditionTerm::Constant(value));
         match original.node() {
+            KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
+                KernelType::Bool,
+                name.clone(),
+                children.into_iter().map(folded_boolean_call_operand).collect(),
+            )),
             KernelTermNode::BoolEqual { .. } => Ok(
                 if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
                     boolean(true)
@@ -109,6 +139,18 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         }
     }).ok();
     result.filter(|_| rewrite.refusal().is_none())
+}
+
+/// A Boolean argument was a byte-sized BoolCast at the native call boundary.
+fn folded_boolean_call_operand(operand: KernelTerm) -> KernelTerm {
+    if let KernelTermNode::AlgebraicEqual { arguments } = operand.node()
+        && arguments.iter().all(|argument|
+            matches!(argument.node(), KernelTermNode::Constructor(value) if value.fields.is_empty()))
+    {
+        let condition = B::Shared(&operand).identity_leaf().into_owned();
+        return KernelTermImport::default().condition(&folded_machine_condition(condition));
+    }
+    folded_shared_machine_condition(operand)
 }
 
 fn collect_common_address_carriers(
