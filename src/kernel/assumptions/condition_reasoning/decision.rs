@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
 impl PureFactContext {
@@ -905,7 +905,9 @@ impl PureFactContext {
         if *pointer == null {
             return Some(true);
         }
-        if let Some(value) = self.exact_written_address_equality_value(pointer, &null) {
+        if let Some(value) = self
+            .exact_written_pointer_equality_value(WrittenPointerEquality::Address([pointer, &null]))
+        {
             return Some(value);
         }
         pointer.blocks_proven_distinct(&null).then_some(false)
@@ -1291,8 +1293,8 @@ impl PureFactContext {
         if let OldConditionTerm::Constant(literal) = condition {
             return self.exact_literal_value(*literal);
         }
-        if let OldConditionTerm::AddressEqual(left, right) = condition {
-            return self.exact_written_address_equality_value(left, right);
+        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
+            return self.exact_written_pointer_equality_value(pair);
         }
         if let OldConditionTerm::Overflows {
             format,
@@ -1328,25 +1330,37 @@ impl PureFactContext {
         left: &Address,
         right: &Address,
     ) -> Option<bool> {
-        let pair = crate::kernel::WrittenPointerEquality::Address([left, right]);
+        self.exact_folded_pointer_equality_value(WrittenPointerEquality::Address([left, right]))
+    }
+
+    pub(in crate::kernel) fn exact_address_offset_equality_value(
+        &self,
+        left: &AddressOffset,
+        right: &AddressOffset,
+    ) -> Option<bool> {
+        self.exact_folded_pointer_equality_value(WrittenPointerEquality::Offset([left, right]))
+    }
+
+    fn exact_folded_pointer_equality_value(
+        &self,
+        pair: WrittenPointerEquality<'_>,
+    ) -> Option<bool> {
         if let Some(literal) = pair.written_constant() {
             return self.exact_literal_value(literal);
         }
-        self.exact_written_address_equality_value(left, right)
+        self.exact_written_pointer_equality_value(pair)
     }
 
     /// Look up the written equation first, even when its operands would fold.
-    fn exact_written_address_equality_value(
+    fn exact_written_pointer_equality_value(
         &self,
-        left: &Address,
-        right: &Address,
+        pair: WrittenPointerEquality<'_>,
     ) -> Option<bool> {
-        let pair = crate::kernel::WrittenPointerEquality::Address([left, right]);
         let value = pair
             .exact_value(&self.condition_facts)
             .or_else(|| pair.reversed_exact_value(&self.condition_facts))?;
         if implicit_consulted_premises_capturing() {
-            let condition = crate::kernel::StoredConditionTerm::written_address_equal(left, right);
+            let condition = pair.stored();
             record_implicit_consulted_premises(self, &Proposition::condition_is(condition, value));
         }
         Some(value)
@@ -1460,12 +1474,6 @@ impl PureFactContext {
                         left.as_ref().clone(),
                     ))
                     .copied(),
-                condition
-                    if let Some(pair) =
-                        crate::kernel::WrittenPointerEquality::from_condition(condition) =>
-                {
-                    pair.reversed_exact_value(&self.condition_facts)
-                }
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::LessThan,
@@ -1935,23 +1943,14 @@ impl PureFactContext {
         if left == right {
             return Some(PointerOffsetCongruenceEvidence::Exact);
         }
-        let exact_premise = Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            true,
-        );
-        if self.contains_assumed_exact(&exact_premise) {
-            return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
-                exact_premise,
-            )));
-        }
-        let mirrored_premise = Proposition::condition_is(
-            OldConditionTerm::address_offset_equal(right.clone(), left.clone()),
-            true,
-        );
-        if self.contains_assumed_exact(&mirrored_premise) {
-            return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
-                mirrored_premise,
-            )));
+        for (a, b) in [(left, right), (right, left)] {
+            let premise =
+                Proposition::condition_is(StoredConditionTerm::address_offset_equal(a, b), true);
+            if self.contains_assumed_exact(&premise) {
+                return Some(PointerOffsetCongruenceEvidence::ExactPremise(Box::new(
+                    premise,
+                )));
+            }
         }
         if let Some(premise) = self
             .equality_graph
@@ -2747,18 +2746,22 @@ fn exact_address_equality_preserves_answers_and_consulted_premises() {
 }
 
 #[test]
-fn exact_written_address_equality_retains_reflexive_premise() {
+fn exact_written_pointer_equalities_retain_reflexive_premises() {
     let address = Address::symbolic(Variable(991123));
-    let equation =
-        OldConditionTerm::AddressEqual(Box::new(address.clone()), Box::new(address.clone()));
-    let facts = PureFactContext::new().assume_condition(equation.clone(), true);
-    let (answer, premises) = collect_consulted_premises(|| {
-        capture_implicit_consulted_premises(|| {
-            facts.exact_written_address_equality_value(&address, &address)
-        })
-    });
-    assert_eq!(answer, Some(true));
-    assert_eq!(premises, vec![Proposition::condition_is(equation, true)]);
+    let offset = AddressOffset::variable(Variable(991124));
+    let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer);
+    for equation in [
+        OldConditionTerm::AddressEqual(Box::new(address.clone()), Box::new(address)),
+        OldConditionTerm::AddressOffsetEqual(Box::new(offset.clone()), Box::new(offset)),
+        OldConditionTerm::PointerEqual(Box::new(pointer.clone()), Box::new(pointer)),
+    ] {
+        let facts = PureFactContext::new().assume_condition(equation.clone(), true);
+        let (answer, premises) = collect_consulted_premises(|| {
+            capture_implicit_consulted_premises(|| facts.exact_condition_value(&equation))
+        });
+        assert_eq!(answer, Some(true));
+        assert_eq!(premises, vec![Proposition::condition_is(equation, true)]);
+    }
 }
 
 #[cfg(test)]
@@ -3819,6 +3822,25 @@ mod shared_offset_evidence_tests {
                 .is_empty()
         );
         assert!(facts.equality_graph.admitted.scalar_dependencies.is_empty());
+    }
+
+    #[test]
+    fn mirrored_offset_premise_replays_without_exporting_the_query() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = AddressOffset::variable(Variable(1008152));
+        let right = AddressOffset::variable(Variable(1008153));
+        let source = OldConditionTerm::address_offset_equal(right.clone(), left.clone());
+        let facts = PureFactContext::new().assume_condition(source.clone(), true);
+        let query = StoredConditionTerm::address_offset_equal(&left, &right);
+        let evidence = facts
+            .pointer_offset_congruence_evidence(&left, &right)
+            .unwrap();
+        let PointerOffsetCongruenceEvidence::ExactPremise(ref premise) = evidence else {
+            panic!("expected the mirrored premise");
+        };
+        assert_eq!(premise.as_ref(), &Proposition::condition_is(source, true));
+        assert!(evidence.checks(&left, &right, &facts));
+        assert!(query.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

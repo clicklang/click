@@ -7409,7 +7409,7 @@ impl PureFactContext {
     pub(crate) fn contains_assumed_exact(&self, proposition: &Proposition) -> bool {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self.condition_facts.get(condition.old_form()) == Some(value)
+                self.condition_facts.stored_value(condition) == Some(*value)
                     || self.prop_facts.contains(proposition)
             }
             Proposition::And(left, right) => {
@@ -7420,7 +7420,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match body.as_ref() {
                 Proposition::ConditionIs(condition, value) => {
-                    self.condition_facts.get(condition.old_form()) == Some(&!*value)
+                    self.condition_facts.stored_value(condition) == Some(!*value)
                 }
                 _ => self.prop_facts.contains(proposition),
             },

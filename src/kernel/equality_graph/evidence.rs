@@ -185,7 +185,7 @@ impl EqualityGraph {
                 let Proposition::ConditionIs(condition, true) = premise else {
                     return None;
                 };
-                let (a, b) = condition.old_form().pointer_offset_sides()?;
+                let (a, b) = condition.pointer_offset_sides()?;
                 ((a == left && b == right) || (a == right && b == left)).then_some(premise)
             })
     }
