@@ -60,6 +60,11 @@ impl Elaborator<'_> {
                         *node = comparison;
                     }
                 }
+                SurfaceProposition::Untyped(SyntaxProposition::Defined { expression }) => {
+                    if let Some(operand) = self.native_operand(expression, typing) {
+                        *node = SurfaceProposition::Defined { operand };
+                    }
+                }
                 _ => {}
             }
         }
@@ -285,6 +290,15 @@ impl AnnotationLowerer<'_> {
                 SurfaceProposition::Untyped(syntax) => {
                     lowered
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
+                }
+                // As the Syntax lowering checks definedness: the operand is
+                // lowered in a context that checks its operations.
+                SurfaceProposition::Defined { operand } => {
+                    let mut checked_environment = environment.clone();
+                    checked_environment.checking_definedness = true;
+                    lowered.push(SpecProposition::OperationDefined(
+                        self.lower_surface_native(operand, &checked_environment)?,
+                    ));
                 }
                 // The body is lowered in the context of the state it is read
                 // at, as elaborated there.
@@ -1000,6 +1014,27 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The native Surface form of an operand on its own, as a native
+    /// comparison's operand is elaborated: one that is an Integer, an
+    /// algebraic value or a sequence has no native form here.
+    pub(super) fn native_operand(
+        &self,
+        operand: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
+        let not_native = self.contract_expression_is_integer(operand, typing)
+            || self.enum_program_value_type(operand, typing).is_some()
+            || contract_expression_is_algebraic(
+                operand,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+            || self.generic_call_returns_algebraic(operand, typing)
+            || contract_expression_is_sequence(operand);
+        (!not_native).then(|| self.native_surface_term(operand.clone(), typing))
     }
 
     /// The C name `name` as an array, with the element type its declaration

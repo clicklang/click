@@ -377,6 +377,13 @@ So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
 name read at that state, while the index is read in the current one, and
 `(a + k)[i]` and `(a - k)[i]`, whose array is the name moved by `k` whole
 elements (`SurfaceArray::Step`), its offset typed where the array is read.
+A `defined(e)` proposition whose operand is native, neither an Integer, an
+algebraic value nor a sequence, elaborates to `SurfaceProposition::Defined`
+with `e` elaborated as a native comparison's operand is
+(`native_operand`). Like a comparison, it is elaborated by
+`elaborate_proposition`, so the lowering-context elaboration the debug
+check compares against types it too. Lowering lowers that Surface in a
+context that checks its operations' definedness, as it lowered the Syntax.
 Lowering resolves the name and the state its memory is read in
 (`lower_surface_array`) and reads the element there. A name read through
 an aggregate's entry value, `result`, and a name with no declared element
