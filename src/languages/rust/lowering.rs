@@ -2390,6 +2390,15 @@ impl Context<'_> {
             value_type: Type::ByteSlice { mutable },
         } = e
         {
+            // A reborrow of a tuple's slice component, `&*pair.0`, reads
+            // the component in place; a mutable one needs a mutable
+            // component.
+            if tuples::slice_component(place) {
+                if *mutable && tuples::shared_slice_component(place) {
+                    return Err("mutable slice reborrow requires a mutable source".into());
+                }
+                return self.slice_parts(place);
+            }
             let E::Local { name } = place.as_ref() else {
                 return Err("slice reborrow requires a slice local".into());
             };
@@ -2597,7 +2606,8 @@ impl Context<'_> {
                                 observe_operand(index.clone()),
                                 length,
                             ),
-                            if matches!(slice.as_ref(), E::Local { name }
+                            if tuples::slice_component(slice)
+                                || matches!(slice.as_ref(), E::Local { name }
                                 if self.slices.contains_key(name)
                                     || self.shared_scalar_slices.contains_key(name))
                             {

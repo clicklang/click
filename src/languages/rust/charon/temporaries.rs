@@ -744,6 +744,249 @@ pub(super) fn fold_tuple_borrows(
     locals.retain(|local| !removed.contains(&local.name));
 }
 
+/// The local a tuple component place is rooted at: `pair` of `pair.1` or of
+/// `t.0.1`.
+fn component_root(place: &E) -> Option<&MirLocalId> {
+    match place {
+        E::TupleField { base, .. } => match base.as_ref() {
+            E::Local { name } => Some(name),
+            base => component_root(base),
+        },
+        _ => None,
+    }
+}
+
+/// Whether `statement` may change the tuple local `root`, or a place of
+/// it: anything but a source or storage marker, a check, or an assignment
+/// to another local's place that borrows nothing of `root`.
+fn may_change(statement: &S, root: &MirLocalId) -> bool {
+    fn borrows(expression: &E, root: &MirLocalId) -> bool {
+        match expression {
+            E::Borrow { place, .. }
+                if place_root(place).or_else(|| component_root(place)) == Some(root) =>
+            {
+                true
+            }
+            expression => children(expression)
+                .into_iter()
+                .any(|child| borrows(child, root)),
+        }
+    }
+    match statement {
+        S::Site { .. } | S::BeginStorage { .. } | S::Assert { .. } => false,
+        S::EndStorage { local } => local == root,
+        S::Assign { target, value } => {
+            let written = match target {
+                E::Local { name } => Some(name),
+                target => place_root(target).or_else(|| component_root(target)),
+            };
+            written == Some(root) || borrows(target, root) || borrows(value, root)
+        }
+        _ => true,
+    }
+}
+
+/// Collects every local `expression` holds, as a value or as the root of a
+/// place.
+fn held_locals<'a>(expression: &'a E, out: &mut BTreeSet<&'a MirLocalId>) {
+    if let E::Local { name } = expression {
+        out.insert(name);
+    }
+    for child in children(expression) {
+        held_locals(child, out);
+    }
+}
+
+/// Every local `statement` names anywhere: its target, a value it
+/// evaluates, or a field naming a local. Storage markers name none.
+fn statement_held_locals(statement: &S) -> BTreeSet<&MirLocalId> {
+    let mut out = BTreeSet::new();
+    match statement {
+        S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. } => {}
+        S::Assert { condition, .. } => held_locals(condition, &mut out),
+        S::SharedArrayInitialize { source, .. } => held_locals(source, &mut out),
+        S::RangeInitialize { start, end, .. } => {
+            held_locals(start, &mut out);
+            held_locals(end, &mut out);
+        }
+        S::ChunkInitialize { slice, size, .. } => {
+            held_locals(slice, &mut out);
+            held_locals(size, &mut out);
+        }
+        S::Assign { target, value } => {
+            held_locals(target, &mut out);
+            held_locals(value, &mut out);
+        }
+        S::Initialize { fields, .. } => {
+            for field in fields {
+                held_locals(field, &mut out);
+            }
+        }
+        _ => {}
+    }
+    out.extend(statement_named_locals(statement));
+    out
+}
+
+/// Every local `terminator` names anywhere.
+fn terminator_held_locals(terminator: &T) -> BTreeSet<&MirLocalId> {
+    let mut out = BTreeSet::new();
+    match terminator {
+        T::If { condition, .. } => held_locals(condition, &mut out),
+        T::Call { arguments, .. } => {
+            for argument in arguments {
+                held_locals(argument, &mut out);
+            }
+        }
+        T::Switch { scrutinee, .. } => held_locals(scrutinee, &mut out),
+        T::ReturnValue { value } => held_locals(value, &mut out),
+        _ => {}
+    }
+    out.extend(terminator_named_locals(terminator));
+    out.extend(call_destination(terminator));
+    out
+}
+
+/// Replaces each read of `name` in `expression` with `value`.
+fn replace_local(expression: &mut E, name: &MirLocalId, value: &E) {
+    if matches!(expression, E::Local { name: read } if read == name) {
+        *expression = value.clone();
+        return;
+    }
+    for child in children_mut(expression) {
+        replace_local(child, name, value);
+    }
+}
+
+/// A slice component of a tuple read through a reborrow or an index,
+/// `pair.0.len()` or `pair.1[0]`, is that component place. rustc copies the
+/// component into an unnamed temporary to dereference it (`_t = copy
+/// pair.0; &(*_t)`, `(*_t)[i]`); the temporary, written once and read only
+/// later in the same block while nothing changes the tuple, holds the
+/// component's value at each of its reads, so each read is the component
+/// `pair.0` itself, as the source spells it.
+pub(super) fn bind_component_places(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    temporaries: &BTreeSet<MirLocalId>,
+) {
+    let candidates: BTreeSet<&MirLocalId> = locals
+        .iter()
+        .filter(|local| {
+            temporaries.contains(&local.name)
+                && matches!(
+                    local.value_type,
+                    Type::ByteSlice { .. } | Type::ScalarSlice { .. }
+                )
+        })
+        .map(|local| &local.name)
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    // How many statements and terminators name each candidate, and how
+    // many write it whole.
+    let mut held = BTreeMap::<MirLocalId, usize>::new();
+    let mut writes = BTreeMap::<MirLocalId, usize>::new();
+    for block in blocks.iter() {
+        for statement in &block.statements {
+            for name in statement_held_locals(statement) {
+                if candidates.contains(name) {
+                    *held.entry(name.clone()).or_default() += 1;
+                }
+            }
+            if let S::Assign {
+                target: E::Local { name },
+                ..
+            } = statement
+            {
+                *writes.entry(name.clone()).or_default() += 1;
+            }
+        }
+        for name in terminator_held_locals(&block.terminator) {
+            if candidates.contains(name) {
+                *held.entry(name.clone()).or_default() += 1;
+            }
+        }
+    }
+    let mut removed = BTreeSet::new();
+    for block in blocks.iter_mut() {
+        for position in 0..block.statements.len() {
+            let S::Assign {
+                target: E::Local { name },
+                value: component,
+            } = &block.statements[position]
+            else {
+                continue;
+            };
+            let Some(root) = component_root(component) else {
+                continue;
+            };
+            if !candidates.contains(name) || writes.get(name) != Some(&1) || root == name {
+                continue;
+            }
+            let (name, component, root) = (name.clone(), component.clone(), root.clone());
+            // The assignments after the copy that read the temporary, before
+            // anything that could change the tuple, and the terminator.
+            let mut remaining = held[&name] - 1;
+            let mut readers = Vec::new();
+            let mut unchanged = true;
+            for (later, statement) in block.statements.iter().enumerate().skip(position + 1) {
+                if remaining == 0 || !unchanged {
+                    break;
+                }
+                if statement_held_locals(statement).contains(&name) {
+                    if !matches!(statement, S::Assign { target, .. }
+                        if !matches!(target, E::Local { name: written } if *written == name))
+                    {
+                        break;
+                    }
+                    readers.push(later);
+                    remaining -= 1;
+                }
+                unchanged = !may_change(statement, &root);
+            }
+            let terminator = remaining == 1
+                && unchanged
+                && terminator_held_locals(&block.terminator).contains(&name)
+                && !terminator_named_locals(&block.terminator).contains(&&name)
+                && call_destination(&block.terminator) != Some(&name)
+                && enum_switch_local(&block.terminator) != Some(&name);
+            if remaining != usize::from(terminator) {
+                continue;
+            }
+            for reader in readers {
+                let S::Assign { target, value } = &mut block.statements[reader] else {
+                    unreachable!("a reader is an assignment");
+                };
+                replace_local(target, &name, &component);
+                replace_local(value, &name, &component);
+            }
+            if terminator {
+                for expression in terminator_expressions_mut(&mut block.terminator) {
+                    replace_local(expression, &name, &component);
+                }
+            }
+            removed.insert(name);
+        }
+    }
+    if removed.is_empty() {
+        return;
+    }
+    for block in blocks {
+        block.statements.retain(|statement| match statement {
+            S::Assign {
+                target: E::Local { name },
+                ..
+            }
+            | S::BeginStorage { local: name }
+            | S::EndStorage { local: name } => !removed.contains(name),
+            _ => true,
+        });
+    }
+    locals.retain(|local| !removed.contains(&local.name));
+}
+
 /// A constructor can take a reborrow in its first field directly. A local
 /// copy for another field can sit between them, but it cannot rebind the
 /// reference used by the borrow. Setting a Boolean drop flag leaves the
@@ -1960,10 +2203,6 @@ pub(super) fn fold_returned_slice_lengths(
             && match value {
                 E::Local { name: source } | E::ChunkRemainder { iterator: source } => {
                     source != name
-                }
-                // A slice component of a tuple local, `pair.1.len()`.
-                E::TupleField { base, .. } => {
-                    matches!(base.as_ref(), E::Local { name: source } if source != name)
                 }
                 E::ArrayToSlice {
                     array,
@@ -5719,6 +5958,73 @@ mod tests {
         let parameters = BTreeMap::from([("p".into(), Type::U32)]);
         super::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameters);
         (locals.into_iter().map(|local| local.name).collect(), blocks)
+    }
+
+    /// Runs `bind_component_places` over one block whose slice temporary
+    /// `t1` copies component 1 of the tuple local `pair`.
+    fn component_bound(statements: Vec<S>, terminator: T) -> (Vec<MirLocalId>, MirBlock) {
+        let slice = Type::ByteSlice { mutable: true };
+        let mut locals = vec![
+            Place {
+                value_type: Type::Tuple {
+                    components: vec![slice.clone(); 2],
+                },
+                ..place("pair")
+            },
+            Place {
+                value_type: slice,
+                ..place("t1")
+            },
+        ];
+        let mut blocks = vec![block(statements, terminator)];
+        let temporaries = BTreeSet::from(["t1".into()]);
+        super::bind_component_places(&mut locals, &mut blocks, &temporaries);
+        let names = locals.into_iter().map(|local| local.name).collect();
+        (names, blocks.pop().unwrap())
+    }
+
+    fn pair_component() -> E {
+        E::TupleField {
+            base: Box::new(local("pair")),
+            components: vec![Type::ByteSlice { mutable: true }; 2],
+            index: 1,
+        }
+    }
+
+    #[test]
+    fn a_copied_tuple_component_is_the_component_where_it_is_read() {
+        // `t1 = copy pair.1; (*t1)[0] = 7` is `pair.1[0] = 7`.
+        let indexed = |slice: E| E::Index {
+            slice: Box::new(slice),
+            index: Box::new(E::UsizeInteger { value: 0 }),
+        };
+        let write = |slice: E| S::Assign {
+            target: indexed(slice),
+            value: E::UnsignedInteger {
+                value: 7,
+                value_type: Type::U8,
+            },
+        };
+        let (locals, folded) = component_bound(
+            vec![assign("t1", pair_component()), write(local("t1"))],
+            T::Return,
+        );
+        assert!(!locals.contains(&MirLocalId::from("t1")));
+        assert_eq!(
+            format!("{:?}", folded.statements),
+            format!("{:?}", vec![write(pair_component())])
+        );
+        // A read the tuple's reassignment separates from the copy is not
+        // the component the tuple then holds.
+        let reassigned = vec![
+            assign("t1", pair_component()),
+            assign("pair", local("pair")),
+            write(local("t1")),
+        ];
+        let expected = format!("{reassigned:?}");
+        let (locals, kept) = component_bound(reassigned, T::Return);
+        assert!(locals.contains(&MirLocalId::from("t1")));
+        assert_eq!(format!("{:?}", kept.statements), expected);
     }
 
     #[test]

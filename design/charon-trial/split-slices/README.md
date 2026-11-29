@@ -19,6 +19,12 @@ are its fields; a pair destructured at once reads both fields of the call's
 result. Borrowed tuples and splits of slices of other than integers remain
 unsupported.
 
+`retained.rs` keeps the pair, `let pair = bytes.split_at(mid)` or
+`split_at_mut`, and reads `pair.0.len()`, `pair.1.len()` and an element of
+each half, shared and mutable, and writes `pair.1[0]`. rustc copies a
+component into an unnamed temporary to dereference it; the importer reads
+that temporary as the component place (`bind_component_places`).
+
 `mutable.rs` splits a `&mut [u8]` with `split_at_mut`, a call of the
 library's `slice::split_at_mut<u8>`, whose contract names no resource: the
 caller's `owns *bytes` covers writes through both halves. `write_halves`
@@ -36,11 +42,13 @@ target/debug/click capture design/charon-trial/split-slices/copies.click
 target/debug/click verify design/charon-trial/split-slices/copies.click
 target/debug/click capture design/charon-trial/split-slices/mutable.click
 target/debug/click verify design/charon-trial/split-slices/mutable.click
+target/debug/click capture design/charon-trial/split-slices/retained.click
+target/debug/click verify design/charon-trial/split-slices/retained.click
 ```
 
 The empty/endpoint configs share the original split extraction; refresh their
 lock identities together when refreshing that artifact. Ordinary tests check
 frozen source/proof parity, boundaries, forged declarations/projections,
 missing authority, false claims, tool agreement, expansion, and deterministic
-work at lengths 8/128/1024. The live gate re-extracts the three sources and
+work at lengths 8/128/1024. The live gate re-extracts the four sources and
 checks transactional rejection of non-byte shapes.
