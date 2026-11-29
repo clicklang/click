@@ -374,8 +374,12 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
             OldConditionTerm::Compare { left, right, .. }
-                if left.as_machine_constant().is_some()
-                    && right.as_machine_constant().is_some() =>
+                if (left.as_machine_constant().is_some()
+                    && right.as_machine_constant().is_some())
+                    || matches!(
+                        (left.as_ref(), right.as_ref()),
+                        (OldMachineTerm::Variable(_), OldMachineTerm::Variable(_))
+                    ) =>
             {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
@@ -932,6 +936,24 @@ impl StoredConditionTerm {
         if let Some([left, right]) = operand.written_algebraic_equality() {
             return read(ConditionIdentity::AlgebraicEqual(left, right));
         }
+        if let Some(root) = self.root()
+            && let KernelTermNode::BoolCompare {
+                format,
+                relation,
+                arguments,
+            } = root.node()
+        {
+            if let Some(written) = root.cached_condition_output() {
+                return read(written.identity());
+            }
+            if let [Some(left), Some(right)] =
+                arguments.each_ref().map(KernelTerm::written_machine_atom)
+            {
+                return read(ConditionIdentity::comparison(
+                    *format, *relation, &left, &right,
+                ));
+            }
+        }
         match self.pointer_equality() {
             Some(pair) => pair.with_written(|written| read(written.identity())),
             None => read(self.old_form().identity()),
@@ -1374,12 +1396,18 @@ mod protocol_value_tests {
     }
 
     #[test]
-    fn stored_literal_comparisons_preserve_written_format_relation_and_operands() {
+    fn stored_literal_and_variable_pairs_preserve_written_format_relation_and_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let signed = OldMachineTerm::constant(1);
         let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
         let wide = OldMachineTerm::uint64_constant(u64::MAX);
         for (format, relation, left, right) in [
+            (
+                MachineIntegerType::UInt64,
+                CompareRelation::LessEqual,
+                OldMachineTerm::Variable(Variable(10993892)),
+                OldMachineTerm::Variable(Variable(10993891)),
+            ),
             (
                 MachineIntegerType::UInt64,
                 CompareRelation::Equal,
@@ -1405,6 +1433,10 @@ mod protocol_value_tests {
                 left: Box::new(left.clone()),
                 right: Box::new(right.clone()),
             };
+            let fresh = KernelTermImport::for_exact_field_inputs().condition(&written);
+            let fresh_condition = StoredConditionTerm::from_root(fresh.clone()).unwrap();
+            assert_eq!(hash(&fresh_condition), hash(&written));
+            assert!(!fresh.has_cached_native_argument());
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared machine comparison");
             let exported = KernelTermExport::condition(root).unwrap();
