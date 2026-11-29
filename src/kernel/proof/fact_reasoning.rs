@@ -848,8 +848,8 @@ fn constant_comparison_subject(condition: &OldConditionTerm) -> Option<ConstantC
         OldConditionTerm::IntegerEqual(left, right)
         | OldConditionTerm::IntegerNotEqual(left, right) => integer(left, right),
         _ => match order_condition_parts(condition)?.1 {
-            OrderOperands::Machine(_, left, right) => machine(&left, &right),
-            OrderOperands::Integer(left, right) => integer(&left, &right),
+            OrderOperands::Machine(_, left, right) => machine(left, right),
+            OrderOperands::Integer(left, right) => integer(left, right),
         },
     }
 }
@@ -1075,7 +1075,7 @@ fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
 
 fn polarity_forms_by(
     proposition: &Proposition,
-    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition>,
+    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
     let Some((condition, value)) =
         crate::kernel::spec::proposition_as_single_condition(proposition)
@@ -1088,19 +1088,19 @@ fn polarity_forms_by(
     {
         // The four spellings of one order claim: the canonical direction at
         // both polarities, and the mirrored direction at both polarities.
-        let mirrored = operands.clone().mirrored();
+        let mirrored = operands.mirrored();
         let mut equivalent = if strict {
             vec![
-                (operands.clone().condition(OrderOperator::LessThan), true),
+                (operands.condition(OrderOperator::LessThan), true),
                 (operands.condition(OrderOperator::GreaterEqual), false),
-                (mirrored.clone().condition(OrderOperator::LessEqual), false),
+                (mirrored.condition(OrderOperator::LessEqual), false),
                 (mirrored.condition(OrderOperator::GreaterThan), true),
             ]
         } else {
             vec![
-                (operands.clone().condition(OrderOperator::LessEqual), true),
+                (operands.condition(OrderOperator::LessEqual), true),
                 (operands.condition(OrderOperator::GreaterThan), false),
-                (mirrored.clone().condition(OrderOperator::LessThan), false),
+                (mirrored.condition(OrderOperator::LessThan), false),
                 (mirrored.condition(OrderOperator::GreaterEqual), true),
             ]
         };
@@ -1450,7 +1450,7 @@ pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) ->
 fn polarity_equivalent_by(
     left: &Proposition,
     right: &Proposition,
-    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition>,
+    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> bool {
     if left == right {
         return true;
@@ -1617,13 +1617,13 @@ enum OrderOperator {
 /// machine order at its format (`int32`, `uint32`, `int64`, `uint64`), and
 /// the mathematical `Integer` order. Sides from different families are never
 /// one claim.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum OrderOperands {
-    Machine(MachineIntegerType, Box<OldMachineTerm>, Box<OldMachineTerm>),
-    Integer(SharedIntegerTerm, SharedIntegerTerm),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderOperands<'a> {
+    Machine(MachineIntegerType, &'a OldMachineTerm, &'a OldMachineTerm),
+    Integer(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
 }
 
-impl OrderOperands {
+impl OrderOperands<'_> {
     /// The same sides read from the other end: `b ? a` for `a ? b`.
     fn mirrored(self) -> Self {
         match self {
@@ -1644,13 +1644,21 @@ impl OrderOperands {
                     GreaterThan => CompareRelation::GreaterThan,
                     GreaterEqual => CompareRelation::GreaterEqual,
                 },
-                left,
-                right,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
             },
-            (Self::Integer(l, r), LessThan) => OldConditionTerm::IntegerLessThan(l, r),
-            (Self::Integer(l, r), LessEqual) => OldConditionTerm::IntegerLessEqual(l, r),
-            (Self::Integer(l, r), GreaterThan) => OldConditionTerm::IntegerGreaterThan(l, r),
-            (Self::Integer(l, r), GreaterEqual) => OldConditionTerm::IntegerGreaterEqual(l, r),
+            (Self::Integer(l, r), LessThan) => {
+                OldConditionTerm::IntegerLessThan(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), LessEqual) => {
+                OldConditionTerm::IntegerLessEqual(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), GreaterThan) => {
+                OldConditionTerm::IntegerGreaterThan(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), GreaterEqual) => {
+                OldConditionTerm::IntegerGreaterEqual(l.clone(), r.clone())
+            }
         }
     }
 }
@@ -1661,14 +1669,16 @@ impl OrderOperands {
 /// same claim exactly when their canonical forms are equal. This is a
 /// normalization of the condition at hand, not a search.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CanonicalOrderCondition {
-    operands: OrderOperands,
+struct CanonicalOrderCondition<'a> {
+    operands: OrderOperands<'a>,
     strict: bool,
 }
 
 /// Splits an order condition into its operator and typed sides; `None` for
 /// any condition that is not an order (equalities, overflow checks, ...).
-fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator, OrderOperands)> {
+fn order_condition_parts(
+    condition: &OldConditionTerm,
+) -> Option<(OrderOperator, OrderOperands<'_>)> {
     use OrderOperator::*;
     Some(match condition {
         OldConditionTerm::Compare {
@@ -1692,20 +1702,12 @@ fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator,
                 CompareRelation::GreaterEqual => GreaterEqual,
                 CompareRelation::Equal => return None,
             },
-            OrderOperands::Machine(*format, l.clone(), r.clone()),
+            OrderOperands::Machine(*format, l, r),
         ),
-        OldConditionTerm::IntegerLessThan(l, r) => {
-            (LessThan, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerLessEqual(l, r) => {
-            (LessEqual, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerGreaterThan(l, r) => {
-            (GreaterThan, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerGreaterEqual(l, r) => {
-            (GreaterEqual, OrderOperands::Integer(l.clone(), r.clone()))
-        }
+        OldConditionTerm::IntegerLessThan(l, r) => (LessThan, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerLessEqual(l, r) => (LessEqual, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerGreaterThan(l, r) => (GreaterThan, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerGreaterEqual(l, r) => (GreaterEqual, OrderOperands::Integer(l, r)),
         _ => return None,
     })
 }
@@ -1718,7 +1720,7 @@ fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator,
 fn canonical_order_condition(
     condition: &OldConditionTerm,
     value: bool,
-) -> Option<CanonicalOrderCondition> {
+) -> Option<CanonicalOrderCondition<'_>> {
     canonical_order_claim(condition, value).filter(|claim| {
         matches!(
             claim.operands,
@@ -1731,7 +1733,7 @@ fn canonical_order_condition(
 fn canonical_order_claim(
     condition: &OldConditionTerm,
     value: bool,
-) -> Option<CanonicalOrderCondition> {
+) -> Option<CanonicalOrderCondition<'_>> {
     let (operator, operands) = order_condition_parts(condition)?;
     // A false `a < b` is `b <= a`, and a true `a >= b` is `b <= a`: each
     // operator at each polarity names one direction and one strictness.
