@@ -844,8 +844,14 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         pointer_result: None,
         result_object_class: None,
     };
-    let inner = call("inner_array_guard", vec![]);
-    let pointer = int32(7);
+    let inner = call(
+        "inner_array_guard",
+        vec![SpecPureFunctionArgument::Value(sum(
+            MachineIntegerType::UInt32,
+        ))],
+    );
+    let variable = Variable(999968);
+    let pointer = ProgramValue::Int32(OldMachineTerm::Variable(variable));
     let outer = call(
         "outer_array_guard",
         vec![
@@ -873,17 +879,27 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     };
     let inner_root = evaluate(&inner);
     let outer_root = evaluate(&outer);
-    let KernelTermNode::Call { arguments, .. } = outer_root.node() else {
-        panic!("expected the outer Boolean call");
+    let check = |root: &KernelTerm, expected_pointer| {
+        let KernelTermNode::Call { arguments, .. } = root.node() else {
+            panic!("expected the outer Boolean call");
+        };
+        assert_eq!(arguments[0].id(), inner_root.id());
+        assert!(inner_root.cached_condition_output().is_none());
+        assert_eq!(
+            arguments[1].written_argument(),
+            Some(&PureFunctionArgument::ArrayRef {
+                point: state.program_point(),
+                pointer: expected_pointer,
+                element_type: ProgramType::UInt8,
+            })
+        );
     };
-    assert_eq!(arguments[0].id(), inner_root.id());
-    assert!(inner_root.cached_condition_output().is_none());
-    assert_eq!(
-        arguments[1].written_argument(),
-        Some(&PureFunctionArgument::ArrayRef {
-            point: state.program_point(),
-            pointer,
-            element_type: ProgramType::UInt8,
-        })
-    );
+    check(&outer_root, pointer);
+    let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
+        &outer_root,
+        variable,
+        &OldMachineTerm::constant(7),
+    )
+    .unwrap();
+    check(&rewritten, int32(7));
 }

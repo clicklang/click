@@ -70,15 +70,23 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                 let next = KernelTerm::checked_call(
                     KernelType::Bool,
                     "nested_bool".into(),
-                    vec![root.clone()],
+                    vec![root.clone(), root.clone()],
                 );
                 assert!(root.cached_condition_output().is_none());
                 let KernelTermNode::Call { arguments, .. } = next.node() else {
                     panic!()
                 };
-                assert_eq!(arguments, &[root]);
+                assert_eq!(arguments, &[root.clone(), root]);
                 root = next;
             }
+            let mapped =
+                crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
+                    &root,
+                    Variable(999551),
+                    &OldMachineTerm::constant(1),
+                )
+                .unwrap();
+            assert_eq!(mapped, root);
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(work <= 100 * size + 100, "size={size}, work={work}");
