@@ -905,10 +905,7 @@ impl PureFactContext {
         if *pointer == null {
             return Some(true);
         }
-        if let Some(value) = self.exact_condition_value(&OldConditionTerm::AddressEqual(
-            Box::new(pointer.clone()),
-            Box::new(null.clone()),
-        )) {
+        if let Some(value) = self.exact_written_address_equality_value(pointer, &null) {
             return Some(value);
         }
         pointer.blocks_proven_distinct(&null).then_some(false)
@@ -1294,6 +1291,9 @@ impl PureFactContext {
         if let OldConditionTerm::Constant(literal) = condition {
             return self.exact_literal_value(*literal);
         }
+        if let OldConditionTerm::AddressEqual(left, right) = condition {
+            return self.exact_written_address_equality_value(left, right);
+        }
         if let OldConditionTerm::Overflows {
             format,
             op,
@@ -1332,6 +1332,16 @@ impl PureFactContext {
         if let Some(literal) = pair.written_constant() {
             return self.exact_literal_value(literal);
         }
+        self.exact_written_address_equality_value(left, right)
+    }
+
+    /// Look up the written equation first, even when its operands would fold.
+    fn exact_written_address_equality_value(
+        &self,
+        left: &Address,
+        right: &Address,
+    ) -> Option<bool> {
+        let pair = crate::kernel::WrittenPointerEquality::Address([left, right]);
         let value = pair
             .exact_value(&self.condition_facts)
             .or_else(|| pair.reversed_exact_value(&self.condition_facts))?;
@@ -2734,6 +2744,21 @@ fn exact_address_equality_preserves_answers_and_consulted_premises() {
             assert_eq!(actual, expected);
         }
     }
+}
+
+#[test]
+fn exact_written_address_equality_retains_reflexive_premise() {
+    let address = Address::symbolic(Variable(991123));
+    let equation =
+        OldConditionTerm::AddressEqual(Box::new(address.clone()), Box::new(address.clone()));
+    let facts = PureFactContext::new().assume_condition(equation.clone(), true);
+    let (answer, premises) = collect_consulted_premises(|| {
+        capture_implicit_consulted_premises(|| {
+            facts.exact_written_address_equality_value(&address, &address)
+        })
+    });
+    assert_eq!(answer, Some(true));
+    assert_eq!(premises, vec![Proposition::condition_is(equation, true)]);
 }
 
 #[cfg(test)]
