@@ -225,14 +225,24 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
-        if root.ty() == &KernelType::Bool {
-            collect_condition_memory_load_keys(
-                &crate::kernel::KernelTermExport::condition(root).expect("selected guard"),
-                keys,
-            );
-            continue;
-        }
         match root.node() {
+            // Calls and Integer comparisons are opaque to the transport index.
+            KernelTermNode::BoolLiteral(_)
+            | KernelTermNode::Variable(_)
+            | KernelTermNode::IntegerCompare { .. }
+            | KernelTermNode::Call { .. } => {}
+            KernelTermNode::BoolIf { .. }
+            | KernelTermNode::BoolEqual { .. }
+            | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
+            _ if root.ty() == &KernelType::Bool => {
+                // Use the field's written operands, even if it has a cached
+                // standalone output from a different producer.
+                collect_condition_memory_load_keys(
+                    &crate::kernel::KernelTermExport::condition(root).expect("selected guard"),
+                    keys,
+                );
+            }
             KernelTermNode::FloatRead(read) => {
                 collect_float_read_load_keys(
                     read.parts().1.written().expect("retained read address"),
@@ -246,8 +256,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                 keys,
             ),
             // These are opaque to the native memory-key walker too.
-            KernelTermNode::Call { .. }
-            | KernelTermNode::FloatCall(_)
+            KernelTermNode::FloatCall(_)
             | KernelTermNode::Match(_)
             | KernelTermNode::IntegerToMachine { .. } => {}
             KernelTermNode::ImportedScalar(_)

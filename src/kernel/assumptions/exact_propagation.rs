@@ -130,10 +130,12 @@ fn literal(proposition: &Proposition, mut positive: bool) -> Literal {
         _ => Proposition::Not(Box::new(body.clone())),
     };
     let identity = match &proposition {
-        Proposition::ConditionIs(condition, truth) => {
+        Proposition::ConditionIs(stored, truth)
+            if let Some(written) = stored.written_numeric_comparison() =>
+        {
             use crate::kernel::machine_integer::{Relation, comparison};
-            let reading = observation_reading(condition.old_form());
-            let condition = reading.as_ref().unwrap_or(condition.old_form());
+            let reading = observation_reading(written);
+            let condition = reading.as_ref().unwrap_or(written);
             let view = if matches!(condition, OldConditionTerm::Compare { .. }) {
                 comparison::comparison_view(condition, true)
             } else {
@@ -192,8 +194,12 @@ fn literal(proposition: &Proposition, mut positive: bool) -> Literal {
 fn constant(proposition: &Proposition) -> Option<bool> {
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            crate::kernel::proof::fact_reasoning::trivial_condition_value(condition.old_form())
-                .map(|value| value == *truth)
+            let literal = condition.operand_view().constant().or_else(|| {
+                crate::kernel::proof::fact_reasoning::trivial_condition_value(
+                    condition.written_numeric_comparison()?,
+                )
+            })?;
+            Some(literal == *truth)
         }
         _ => None,
     }
