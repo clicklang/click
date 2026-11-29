@@ -933,6 +933,18 @@ impl SharedMachineIntegerTerm {
         Some(shared)
     }
 
+    /// Retain an exact arithmetic import whose leaves are literals or ordinary
+    /// variables. The caller has checked that no load name needs a numeric reading.
+    pub(super) fn remember_arithmetic_root(
+        ty: MachineIntegerType,
+        value: &OldMachineTerm,
+        root: KernelTerm,
+    ) {
+        Self::from_shared(ty, root)
+            .expect("typed arithmetic root")
+            .remember_explicit_import(MachineIntegerKey::native(ty, value.clone()));
+    }
+
     fn remember_explicit_import(&self, key: MachineIntegerKey) {
         let fingerprint = key.fingerprint();
         MACHINE_INTEGER_INTERNER

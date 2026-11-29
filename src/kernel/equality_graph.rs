@@ -196,9 +196,6 @@ impl MachineAtom {
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         self.0.operand_view()
     }
-    pub(in crate::kernel) fn retains_written(&self, term: &OldMachineTerm) -> bool {
-        self.0.retained_written_operand() == Some(term)
-    }
     pub(in crate::kernel) fn value(&self) -> &OldMachineTerm {
         self.0.value()
     }
