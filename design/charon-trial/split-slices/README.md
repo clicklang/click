@@ -16,8 +16,16 @@ and calls the library's `slice::split_at<u8>`, whose contract returns the
 pair of halves as one tuple value (`design/tuples.md`, step T3): a retained
 pair is a tuple local, copied and reassigned whole, and `pair.0`/`pair.1`
 are its fields; a pair destructured at once reads both fields of the call's
-result. Borrowed tuples, mutable splits, and splits of slices of other than
-integers remain unsupported.
+result. Borrowed tuples and splits of slices of other than integers remain
+unsupported.
+
+`mutable.rs` splits a `&mut [u8]` with `split_at_mut`, a call of the
+library's `slice::split_at_mut<u8>`, whose contract names no resource: the
+caller's `owns *bytes` covers writes through both halves. `write_halves`
+writes through each half directly; `lend_halves` passes each half to
+`set_first`, whose contract `owns *x`, lending it that sub-range, and its
+proof shows the second call's footprint misses `bytes[0]`; `halves` returns
+the pair.
 
 To refresh and verify from the repository root, with the pinned tools active:
 
@@ -26,11 +34,13 @@ target/debug/click capture design/charon-trial/split-slices/split.click
 target/debug/click verify design/charon-trial/split-slices/split.click
 target/debug/click capture design/charon-trial/split-slices/copies.click
 target/debug/click verify design/charon-trial/split-slices/copies.click
+target/debug/click capture design/charon-trial/split-slices/mutable.click
+target/debug/click verify design/charon-trial/split-slices/mutable.click
 ```
 
 The empty/endpoint configs share the original split extraction; refresh their
 lock identities together when refreshing that artifact. Ordinary tests check
 frozen source/proof parity, boundaries, forged declarations/projections,
 missing authority, false claims, tool agreement, expansion, and deterministic
-work at lengths 8/128/1024. The live gate re-extracts both sources and checks
-transactional rejection of mutable/non-byte/tuple-return shapes.
+work at lengths 8/128/1024. The live gate re-extracts the three sources and
+checks transactional rejection of non-byte shapes.

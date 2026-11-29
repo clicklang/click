@@ -1439,21 +1439,23 @@ impl Adapter<'_> {
 }
 
 /// Refuses a tuple a function takes or returns unless its components are
-/// integers, `bool`s and shared slices of integers, which a contract's `fn`
-/// signature spells (`design/tuples.md`, steps T2 and T3). A shared slice
-/// owns nothing, so a pair of them, as `split_at` returns, crosses a
-/// boundary as a pair of integers does. A tuple holding any other borrow
+/// integers, `bool`s and slices of integers, which a contract's `fn`
+/// signature spells (`design/tuples.md`, steps T2 and T3). A slice is the
+/// address and length of the range it borrows and owns nothing itself, so
+/// a pair of them, as `split_at` and `split_at_mut` return, crosses a
+/// boundary as a pair of integers does: a write through a mutable one uses
+/// the `owns` its holder has of the range. A tuple holding any other borrow
 /// stays inside a body.
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()
-            || matches!(component, Type::ByteSlice { mutable: false })
-            || matches!(component, Type::ScalarSlice { element, mutable: false } if element.is_integer())
+            || matches!(component, Type::ByteSlice { .. })
+            || matches!(component, Type::ScalarSlice { element, .. } if element.is_integer())
     };
     match ty {
         Type::Tuple { components } if !components.iter().all(component) => Err(unsupported(
-            "a tuple of other than integers, `bool`s and shared slices of integers at a \
-             function boundary",
+            "a tuple of other than integers, `bool`s and slices of integers at a function \
+             boundary",
         )),
         _ => Ok(()),
     }

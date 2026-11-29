@@ -8245,12 +8245,36 @@ subslices `s[..mid]` and `s[mid..]`, one value of the tuple `(&[T], &[T])`
 reads no memory and lends none: a read through either half needs the
 caller's `views` of the source, as a read of `s[..mid]` does. The
 importer calls it for `split_at` on a shared byte slice
-(`slice::split_at<u8>`); `split_at_mut`, which would lend each half its own
-`owns`, is not supported.
+(`slice::split_at<u8>`); [`slice::split_at_mut<T>`](#slicesplit_at_mutt)
+is the mutable split.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
 **Verified use:** [`tests/rust_import/split_slices.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/split_slices.rs) verifies [`design/charon-trial/split-slices`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/split.rs) in `charon_split_at_original_tools_agree`, and `charon_split_at_empty_endpoints_and_full_width_lengths` refuses a midpoint past the end.
+
+### `slice::split_at_mut<T>`
+
+```click
+fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+**Meaning:** `<[T]>::split_at_mut(s, mid)` on a mutable slice requires the
+midpoint in bounds and returns the pair of subslices `s[..mid]` and
+`s[mid..]`, one value of the tuple `(&mut [T], &mut [T])`. The contract has
+no ownership clause: a Rust reference is the address of the place it
+borrows, and rustc has checked the borrows, so the call reads and writes no
+memory. A write through either half is a write of the source under the
+caller's `owns` of it (`left[i]` is `s[i]`, `right[j]` is `s[mid + j]`),
+and passing a half to a callee that `owns` it lends that sub-range of what
+the caller holds. The importer calls it for `split_at_mut` on a mutable
+byte slice (`slice::split_at_mut<u8>`).
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`src/languages/rust/charon/split_slices_tests.rs`](https://github.com/clicklang/click/blob/master/src/languages/rust/charon/split_slices_tests.rs) verifies [`design/charon-trial/split-slices/mutable.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/mutable.rs) in `charon_split_at_mut_writes_through_both_halves`, which writes through both halves directly and through a callee, and refuses false contents, a swapped pair and an unshown midpoint.
 
 ### `Option::take<T>`
 

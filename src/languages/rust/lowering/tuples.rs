@@ -6,10 +6,19 @@
 use super::*;
 
 /// The kernel type of component `component` of a tuple: a scalar, a
-/// shared slice, one wide value, or a shared reference to an integer, a
-/// plain address that owns nothing.
+/// slice of scalars, shared or mutable, one wide value, or a shared
+/// reference to an integer, a plain address that owns nothing. A mutable
+/// slice is the address and length of the range it borrows, as a mutable
+/// slice local is; a write through it uses the `owns` its holder has.
 fn component_type(component: &Type) -> Result<ProgramType, String> {
     if let Some(slice) = shared_slice_type(component)? {
+        return Ok(slice);
+    }
+    if matches!(
+        component,
+        Type::ByteSlice { mutable: true } | Type::ScalarSlice { mutable: true, .. }
+    ) && let Some(slice) = slice_program_type(component)?
+    {
         return Ok(slice);
     }
     if let Type::Reference {
@@ -30,7 +39,7 @@ fn component_type(component: &Type) -> Result<ProgramType, String> {
     {
         return Err(
             "unsupported Rust construct: a tuple component other than an integer, a `bool`, \
-             a shared slice or a shared reference to an integer"
+             a slice or a shared reference to an integer"
                 .into(),
         );
     }
@@ -114,9 +123,16 @@ pub(super) fn tuple_value(
     }
 }
 
-/// Whether `e` is a component of a tuple that is a shared slice, which a
-/// read takes apart in place.
+/// Whether `e` is a component of a tuple that is a shared byte slice,
+/// which a read takes apart in place.
 pub(super) fn shared_slice_component(e: &E) -> bool {
     matches!(e, E::TupleField { components, index, .. }
         if matches!(components.get(*index), Some(Type::ByteSlice { mutable: false })))
+}
+
+/// Whether `e` is a component of a tuple that is a byte slice, shared or
+/// mutable, which a read takes apart in place.
+pub(super) fn slice_component(e: &E) -> bool {
+    matches!(e, E::TupleField { components, index, .. }
+        if matches!(components.get(*index), Some(Type::ByteSlice { .. })))
 }
