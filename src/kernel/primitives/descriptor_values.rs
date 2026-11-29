@@ -772,6 +772,7 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
                 KernelTermNode::Variable(_)
                 | KernelTermNode::BoolCompare { .. }
                 | KernelTermNode::BoolOverflow { .. }
+                | KernelTermNode::IntegerCompare { .. }
                 | KernelTermNode::AddressEqual { .. }
                 | KernelTermNode::AddressOffsetEqual { .. },
             ) => condition
@@ -1322,6 +1323,21 @@ impl StoredConditionTerm {
         }
         if let Some([left, right]) = operand.written_algebraic_equality() {
             return read(ConditionIdentity::AlgebraicEqual(left, right));
+        }
+        if let Some(KernelTermNode::IntegerCompare {
+            operator,
+            arguments,
+        }) = self.root().map(KernelTerm::node)
+        {
+            let [left, right] = arguments
+                .each_ref()
+                .map(|root| match root.written_argument() {
+                    Some(PureFunctionArgument::Integer(value)) => value.clone(),
+                    _ => SharedIntegerTerm::from_root(root.clone()),
+                });
+            return read(ConditionIdentity::integer_comparison(
+                *operator, &left, &right,
+            ));
         }
         if let Some(root) = self.root()
             && let KernelTermNode::BoolCompare {

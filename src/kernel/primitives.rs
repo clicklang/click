@@ -1546,6 +1546,27 @@ enum ConditionIdentity<'a> {
 }
 
 impl<'a> ConditionIdentity<'a> {
+    // An Integer comparison is one fact with the comparison of its
+    // sides read through their observations' value relations
+    // (rule W): `to_integer(x as int32) <= 7` and
+    // `to_integer(x) <= 7` share identity, hashing and order. The
+    // reading is cached on each side, O(1) after its first use.
+    fn integer_comparison(
+        operator: IntegerComparisonOperator,
+        left: &'a SharedIntegerTerm,
+        right: &'a SharedIntegerTerm,
+    ) -> Self {
+        let (left, right) = (left.read_through_ref(), right.read_through_ref());
+        match operator {
+            IntegerComparisonOperator::LessThan => Self::IntegerLessThan(left, right),
+            IntegerComparisonOperator::LessEqual => Self::IntegerLessEqual(left, right),
+            IntegerComparisonOperator::GreaterThan => Self::IntegerGreaterThan(left, right),
+            IntegerComparisonOperator::GreaterEqual => Self::IntegerGreaterEqual(left, right),
+            IntegerComparisonOperator::Equal => Self::IntegerEqual(left, right),
+            IntegerComparisonOperator::NotEqual => Self::IntegerNotEqual(left, right),
+        }
+    }
+
     fn comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
@@ -1730,28 +1751,23 @@ impl OldConditionTerm {
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
-            // An Integer comparison is one fact with the comparison of its
-            // sides read through their observations' value relations
-            // (rule W): `to_integer(x as int32) <= 7` and
-            // `to_integer(x) <= 7` share identity, hashing and order. The
-            // reading is cached on each side, O(1) after its first use.
             Self::IntegerLessThan(left, right) => {
-                I::IntegerLessThan(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::LessThan, left, right)
             }
             Self::IntegerLessEqual(left, right) => {
-                I::IntegerLessEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::LessEqual, left, right)
             }
             Self::IntegerGreaterThan(left, right) => {
-                I::IntegerGreaterThan(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::GreaterThan, left, right)
             }
             Self::IntegerGreaterEqual(left, right) => {
-                I::IntegerGreaterEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::GreaterEqual, left, right)
             }
             Self::IntegerEqual(left, right) => {
-                I::IntegerEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::Equal, left, right)
             }
             Self::IntegerNotEqual(left, right) => {
-                I::IntegerNotEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
             Self::BoolApplication(application) => I::BoolApplication(application),
             Self::BoolIf {
