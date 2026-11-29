@@ -63,7 +63,8 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
 fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut root = KernelTerm::variable(KernelType::Bool, Variable(999550));
+        // Each size starts with a fresh operand, including its descriptor cache.
+        let mut root = KernelTerm::variable(KernelType::Bool, Variable(999550 + size as u64));
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
@@ -81,10 +82,15 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
             }
             let key = root.condition_storage_key();
             assert_eq!(key, root.condition_storage_key());
-            let KernelTermNode::Call { arguments, .. } = root.node() else {
-                unreachable!()
-            };
-            assert!(arguments[0].cached_condition_output().is_none());
+            let mut prefix = &root;
+            while let KernelTermNode::Call { arguments, .. } = prefix.node() {
+                assert!(prefix.cached_condition_output().is_none());
+                assert!(matches!(
+                    prefix.0.machine_leaf.0.get(),
+                    Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()
+                ));
+                prefix = &arguments[0];
+            }
             let mapped =
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &root,
