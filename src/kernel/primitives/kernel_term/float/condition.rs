@@ -81,6 +81,57 @@ impl KernelFloatType {
 }
 
 impl KernelTerm {
+    /// Use the same predicate and written carrier bits as a native fact key.
+    /// Only compound operands need their selected float output.
+    pub(in crate::kernel::primitives) fn float_condition_identity(
+        &self,
+    ) -> Option<ConditionIdentity<'_>> {
+        fn word(root: &KernelTerm) -> Option<&OldMachineTerm> {
+            FloatOperandView::Shared(root)
+                .old_form()
+                .or_else(|| FloatOperandView::from_value(root.float_native_value()?)?.old_form())
+        }
+        let (format, predicate) = self
+            .read_float_condition(|operand| word(operand).ok_or("expected written float operand"))
+            .ok()?;
+        Some(match format {
+            KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
+            KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
+        })
+    }
+
+    fn read_float_condition<'a, T>(
+        &'a self,
+        mut read: impl FnMut(&'a KernelTerm) -> Result<T, &'static str>,
+    ) -> Result<(KernelFloatType, FloatCondition<T>), &'static str> {
+        Ok(match self.node() {
+            KernelTermNode::FloatCompare {
+                format,
+                operator,
+                arguments: [left, right],
+            } => (
+                *format,
+                FloatCondition::Comparison {
+                    operator: *operator,
+                    left: read(left)?,
+                    right: read(right)?,
+                },
+            ),
+            KernelTermNode::FloatClassify {
+                format,
+                classification,
+                operand,
+            } => (
+                *format,
+                FloatCondition::Classification {
+                    classification: *classification,
+                    value: read(operand)?,
+                },
+            ),
+            _ => return Err("expected float predicate"),
+        })
+    }
+
     pub(crate) fn float_compare(
         format: KernelFloatType,
         operator: ComparisonOperator,
@@ -150,32 +201,8 @@ impl KernelTermExport {
     pub(in crate::kernel::primitives::kernel_term) fn float_condition(
         root: &KernelTerm,
     ) -> Result<OldConditionTerm, &'static str> {
-        let (format, value) = match root.node() {
-            KernelTermNode::FloatCompare {
-                format,
-                operator,
-                arguments,
-            } => (
-                *format,
-                FloatCondition::Comparison {
-                    operator: *operator,
-                    left: Box::new(Self::float_machine(&arguments[0])?),
-                    right: Box::new(Self::float_machine(&arguments[1])?),
-                },
-            ),
-            KernelTermNode::FloatClassify {
-                format,
-                classification,
-                operand,
-            } => (
-                *format,
-                FloatCondition::Classification {
-                    classification: *classification,
-                    value: Box::new(Self::float_machine(operand)?),
-                },
-            ),
-            _ => return Err("expected float predicate"),
-        };
+        let (format, value) =
+            root.read_float_condition(|operand| Self::float_machine(operand).map(Box::new))?;
         Ok(match format {
             KernelFloatType::Float32 => OldConditionTerm::Float32(value),
             KernelFloatType::Float64 => OldConditionTerm::Float64(value),
@@ -423,6 +450,12 @@ mod tests {
                         KernelFloatType::Float64 => OldConditionTerm::Float64(predicate),
                     };
                     let root = KernelTermImport::default().condition(&native);
+                    let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+                    let facts = [(native.clone(), false)]
+                        .into_iter()
+                        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+                    assert_eq!(facts.stored_value(&query), Some(false));
+                    assert!(root.cached_condition_output().is_none());
                     let nested = OldConditionTerm::BoolEqual(
                         Box::new(native.clone()),
                         Box::new(OldConditionTerm::Constant(false)),

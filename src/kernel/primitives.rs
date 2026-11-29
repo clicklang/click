@@ -1525,8 +1525,8 @@ enum ConditionIdentity<'a> {
         left: &'a OldMachineTerm,
         right: &'a OldMachineTerm,
     },
-    Float32(&'a FloatCondition),
-    Float64(&'a FloatCondition),
+    Float32(FloatCondition<&'a OldMachineTerm>),
+    Float64(FloatCondition<&'a OldMachineTerm>),
     AddressOffsetEqual(&'a AddressOffset, &'a AddressOffset),
     AddressEqual(&'a Address, &'a Address),
     PointerEqual(&'a Pointer, &'a Pointer),
@@ -1746,8 +1746,8 @@ impl OldConditionTerm {
                 left,
                 right,
             },
-            Self::Float32(condition) => I::Float32(condition),
-            Self::Float64(condition) => I::Float64(condition),
+            Self::Float32(condition) => I::Float32(condition.map_operands(Box::as_ref)),
+            Self::Float64(condition) => I::Float64(condition.map_operands(Box::as_ref)),
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
@@ -4331,17 +4331,40 @@ pub enum FloatClassification {
     Nan,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum FloatCondition {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum FloatCondition<T = Box<OldMachineTerm>> {
     Comparison {
         operator: ComparisonOperator,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
+        left: T,
+        right: T,
     },
     Classification {
         classification: FloatClassification,
-        value: Box<OldMachineTerm>,
+        value: T,
     },
+}
+
+impl<T> FloatCondition<T> {
+    fn map_operands<'a, U>(&'a self, mut map: impl FnMut(&'a T) -> U) -> FloatCondition<U> {
+        match self {
+            Self::Comparison {
+                operator,
+                left,
+                right,
+            } => FloatCondition::Comparison {
+                operator: *operator,
+                left: map(left),
+                right: map(right),
+            },
+            Self::Classification {
+                classification,
+                value,
+            } => FloatCondition::Classification {
+                classification: *classification,
+                value: map(value),
+            },
+        }
+    }
 }
 
 impl FloatCondition {
@@ -4359,24 +4382,7 @@ impl FloatCondition {
         &self,
         mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        match self {
-            Self::Comparison {
-                operator,
-                left,
-                right,
-            } => Self::Comparison {
-                operator: *operator,
-                left: Box::new(map(left)),
-                right: Box::new(map(right)),
-            },
-            Self::Classification {
-                classification,
-                value,
-            } => Self::Classification {
-                classification: *classification,
-                value: Box::new(map(value)),
-            },
-        }
+        self.map_operands(|operand| Box::new(map(operand)))
     }
 
     pub(crate) fn try_map_bitvector_terms(

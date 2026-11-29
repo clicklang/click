@@ -774,6 +774,8 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
                 | KernelTermNode::BoolCompare { .. }
                 | KernelTermNode::BoolOverflow { .. }
                 | KernelTermNode::IntegerCompare { .. }
+                | KernelTermNode::FloatCompare { .. }
+                | KernelTermNode::FloatClassify { .. }
                 | KernelTermNode::AlgebraicEqual { .. }
                 | KernelTermNode::PointerEqual(_)
                 | KernelTermNode::AddressEqual { .. }
@@ -1331,6 +1333,19 @@ impl StoredConditionTerm {
                     .expect("logical Boolean call")
                     .identity(),
             );
+        }
+        if let Some(root) = self.root()
+            && matches!(
+                root.node(),
+                KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. }
+            )
+        {
+            if let Some(written) = root.cached_condition_output() {
+                return read(written.identity());
+            }
+            if let Some(key) = root.float_condition_identity() {
+                return read(key);
+            }
         }
         let operand = self.operand_view();
         if let Some(value) = operand.constant() {
