@@ -16538,7 +16538,7 @@ pub struct PureFactContext {
     /// fork copies only the path to the keys it changes.
     pub(super) memory_load_condition_facts: crate::persistent::PersistentMap<
         (AddressBase, u64),
-        crate::persistent::PersistentSet<OldConditionTerm>,
+        crate::persistent::PersistentSet<WrittenConditionKey>,
     >,
     /// A persistent set: a context is cloned and extended by one fact at
     /// each lowering path and planning probe, so an extension must copy

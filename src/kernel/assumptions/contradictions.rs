@@ -560,10 +560,10 @@ mod tests {
                         let dropped = (facts.next() as usize) % latest.condition_facts.len();
                         let kept = latest
                             .condition_facts
-                            .iter()
+                            .iter_stored()
                             .enumerate()
                             .filter(|(index, _)| *index != dropped)
-                            .map(|(_, (condition, value))| (condition.clone(), *value))
+                            .map(|(_, (condition, value))| (condition.old_form().clone(), *value))
                             .collect::<Vec<_>>();
                         latest.restricted_to_facts(&kept, &[])
                     }
@@ -574,8 +574,8 @@ mod tests {
                 let facts_of = || {
                     context
                         .condition_facts
-                        .iter()
-                        .map(|(condition, value)| (condition, *value))
+                        .iter_stored()
+                        .map(|(condition, value)| (condition.old_form(), *value))
                         .collect::<Vec<_>>()
                 };
                 let answer = context.contradictions.index(facts_of).is_contradictory();
