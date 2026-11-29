@@ -1385,8 +1385,8 @@ termination parameter, a case binder's payload), has thin part
 a `UInt64` variable whose identity is `v`'s plus the component
 (`Variable::counted_slice` reads `v` back): it is no ordinary, bound, witness
 or produced variable, orders after every variable that is not a count, and
-hashes as `v` plus one word. Raising a count refuses with an internal error
-until the Surface slice type exists (step 2b-iii-c).
+hashes as `v` plus one word. It raises as `s.len()` of the value that
+names `v` (`surface_synthesis/slices.rs`).
 
 A binder of slice sort (`Sort::ProgramPointer(SlicePointer(_))`: a
 quantifier's, a choice witness's, a `match` payload's) is such a variable, and
@@ -1416,8 +1416,20 @@ application block does, and every rewrite (`TermRewrite::bits`,
 `substitute_bitvector_variable`) rewrites its application's arguments and
 names the count of the rewritten application. A definitional unfolding
 `f(x) == body` at slice type is a complete pointer equality, so
-`add_pointer_equality` joins both components with the body's. Raising the
-count refuses with an internal error until step 2b-iii-c.
+`add_pointer_equality` joins both components with the body's. The count
+raises as `f(x).len()`.
+
+Raising (`surface_synthesis/slices.rs`) gives every wide pointer the one
+Surface value that names it: a binder or parameter by its counted variable,
+a slice-valued application, or a slice cell's read, else
+`slice::from_raw_parts(p, n)`. A count raises as `.len()` of that value, and
+a data pointer based on one as `.as_ptr()` plus its element index. A program
+reads and builds a slice through three program operations, `SliceLength`,
+`SliceData` and `SliceFromRawParts`, which read or join the components in
+place and read no fact; they raise as `s.len()`, `s.as_ptr()` and
+`slice::from_raw_parts(p, n)`. Rust lowering builds every slice assignment,
+reborrow, `split_at` half and chunk payload with `SliceFromRawParts`. A `split_at`
+result is a tuple of two wide values (`design/tuples.md`).
 
 ## Symbolic execution
 
