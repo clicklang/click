@@ -501,6 +501,37 @@ impl FloatCondition {
     }
 }
 
+fn written_predicate_root(
+    value: &OldConditionTerm,
+    import: &mut KernelTermImport,
+) -> Option<KernelTerm> {
+    match value {
+        OldConditionTerm::BoolApplication(application) => Some(import.boolean_call(application)),
+        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate)
+            if predicate.has_only_literals_and_variables() =>
+        {
+            Some(import.condition(value))
+        }
+        OldConditionTerm::Overflows {
+            format,
+            op,
+            left,
+            right,
+        } => Some(StoredConditionTerm::written_overflow_root(
+            *format,
+            *op,
+            [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+        )),
+        OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } => written_machine_comparison(*format, *relation, [left, right], import),
+        _ => None,
+    }
+}
+
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
@@ -522,21 +553,7 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressEqual(..)
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
-                        OldConditionTerm::BoolApplication(application) => {
-                            Some(import.boolean_call(application))
-                        }
-                        OldConditionTerm::Compare {
-                            format,
-                            relation,
-                            left,
-                            right,
-                        } => written_machine_comparison(
-                            *format,
-                            *relation,
-                            [left, right],
-                            &mut import,
-                        ),
-                        _ => None,
+                        _ => written_predicate_root(leaf, &mut import),
                     },
                     KernelTerm::boolean_if_raw,
                     KernelTerm::boolean_equal_raw,
@@ -546,43 +563,9 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     None => Self::from_native_input(value),
                 };
             }
-            OldConditionTerm::BoolApplication(application) => {
-                KernelTermImport::for_exact_field_inputs().boolean_call(application)
-            }
-            OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate)
-                if predicate.has_only_literals_and_variables() =>
-            {
-                KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
-            OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => {
-                let Some(root) = written_machine_comparison(
-                    *format,
-                    *relation,
-                    [left, right],
-                    &mut KernelTermImport::for_exact_field_inputs(),
-                ) else {
-                    return Self::from_native_input(value);
-                };
-                root
-            }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
-            OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => Self::written_overflow_root(
-                *format,
-                *op,
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-            ),
             crate::kernel::integer_comparison_condition!(_, _) => {
                 KernelTermImport::default().condition(&value)
             }
@@ -598,7 +581,14 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     right.shared().clone(),
                 ])
             }
-            _ => return Self::from_native_input(value),
+            _ => {
+                let Some(root) =
+                    written_predicate_root(&value, &mut KernelTermImport::for_exact_field_inputs())
+                else {
+                    return Self::from_native_input(value);
+                };
+                root
+            }
         };
         // Old readers can borrow the already-produced condition regardless
         // of whether another verification has requested it before.

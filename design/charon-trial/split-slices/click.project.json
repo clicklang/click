@@ -6,6 +6,12 @@
         "copies.rs": {}
       }
     },
+    "mutable": {
+      "language": "rust",
+      "sources": {
+        "mutable.rs": {}
+      }
+    },
     "split": {
       "language": "rust",
       "sources": {

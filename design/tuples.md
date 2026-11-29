@@ -3,8 +3,8 @@
 Status: T1 implemented (specification and contract tuples). T2's first
 two increments implemented (tuple program values, `split_at`, `fn`
 signatures; shared-reference components and the `enumerate` pair). T3
-implemented for shared `split_at`, a library contract. The `assert_eq!`
-pair, the rest of T2 and `split_at_mut` are planned below.
+implemented for `split_at` and `split_at_mut`, library contracts. The
+`assert_eq!` pair and the rest of T2 are planned below.
 
 Click had no tuple type. A Rust program's tuples were read as special cases
 in the importer (`split_at` destructuring through `MirLocalId::SliceComponent`,
@@ -282,14 +282,12 @@ Left for later increments:
   `x`, is refused for the same reason; a local, `let y = x; (&y, flag)`,
   is accepted.
 - Tuple components that are enums, tuples or mutable references, and
-  tuples of references at a function boundary (T3 admits shared slices
-  there).
+  tuples of references at a function boundary (T3 admits shared and
+  mutable slices there).
 
 ### T3: `split_at` as a library contract
 
-Status: implemented for shared `split_at`. `split_at_mut` needs
-per-component ownership in contracts, `owns *result.0`, which is
-separately approved later work.
+Status: implemented for shared `split_at` and for `split_at_mut`.
 
 `<[T]>::split_at` on a shared byte slice is a call of the library's
 `slice::split_at<T>` (`library/rust/core.interface.click`), mapped by a
@@ -329,9 +327,9 @@ Design check
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   whatever the facts. A field read of the call's result selects the
   constructor the contract states, as for any enum value.
-- Failure: `split_at_mut`, `str::split_at`, a split of a slice of other
-  than `u8`, and a tuple holding a mutable slice, `&str` or another
-  borrow at a function boundary are refused with the reason.
+- Failure: `str::split_at`, a split of a slice of other than `u8`, and a
+  tuple holding `&str` or another borrow at a function boundary are
+  refused with the reason.
 ```
 
 Changes outside the importer:
@@ -364,7 +362,7 @@ Not done:
 - A split of a slice of other than `u8`: the contract is generic, but the
   importer passes a reborrowed shared slice on as a call argument only for
   bytes (`call_steps`), so `slice::split_at<u32>` is refused, as before.
-- `str::split_at` and `split_at_mut`.
+- `str::split_at`.
 
 Spellings: no sidecar changed. The halves keep their source names, and
 `examples/rust-split-at`, `design/charon-trial/split-slices` and
@@ -376,3 +374,71 @@ What users see: an unproved midpoint is now the library contract's
 precondition, `precondition clause 1 of slice::split_at<u8>`, where it was
 the labeled `Rust split_at panic check`; verification reports the call
 among the caller's assumptions as `Rust core: slice::split_at<u8>`.
+
+#### `split_at_mut`
+
+`<[T]>::split_at_mut` on a mutable byte slice is a call of the library's
+`slice::split_at_mut<T>`, by the same name-table entry and identity check
+(the method name selects the receiver's mutability):
+
+```text
+fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+It has no ownership clause, and needs no per-component ownership: a Rust
+reference is the address of the place it borrows and rustc has checked the
+borrows, so a half is the address and length of a sub-range of the
+receiver, as a mutable slice local is. A write through `left[i]` writes
+`s[i]` and one through `right[j]` writes `s[mid + j]`, under the caller's
+existing `owns *s`; passing a half to a callee that `owns *x` lends that
+sub-range of what the caller holds, as any call lends a sub-range of an
+owned slice. The call itself reads and writes no memory.
+
+```text
+Design check
+- Part: frontends (fast): the importer's identity check and function
+  boundary, the tuple component types of the Rust lowering, and the sidecar
+  `fn` signature parser. No kernel, fact-store, decision or search change.
+- Why this part: a mutable slice is the same wide value as a shared one
+  (`SlicePointer`), declared non-constant; a tuple of two is the T1
+  datatype at that type, which the kernel already represents.
+- Fast: the identity check reads the callee once; the call is an ordinary
+  contract call; a component's type is chosen once per tuple type. No index
+  is read and no scan is added; no scaling test, as no operation's work
+  grows with anything new.
+- Slow: none.
+- Fact-stable: lowering reads no facts; the call lowers to the same call
+  and its halves to the same field reads whatever the facts.
+- Failure: a split of a slice of other than `u8` is refused with the
+  reason.
+```
+
+Changes outside the identity check: a tuple component may be a mutable
+slice, in a body (`tuples::component_type`, and a component read in place
+by `slice_parts`), at the importer's function boundary
+(`boundary_tuple`) and in a sidecar `fn` signature, whose refusal now
+names `&str` and other references only.
+
+Not done:
+
+- A retained pair whose component is read through a reborrow, `let pair =
+  bytes.split_at_mut(mid); pair.0.len()`, is refused: the reborrow
+  temporary `&*pair.0` has no identity a binding gives it ("an unnamed
+  compiler local requires storage with no supported identity"). An
+  indexed read of a retained shared half, `pair.1[0]`, is refused the same
+  way.
+- The right half's address is the call's result, related to
+  `s.as_ptr() + mid` by the contract's equality. A frame across a call
+  that writes through it is therefore not found by the memory history walk,
+  which reads no equalities; a proof states it (`lend_halves` in
+  `design/charon-trial/split-slices/mutable.click`), where the C analog
+  with a written `p + mid` verifies without one.
+
+What users see: `split_at_mut` on a byte slice is accepted, reported as
+`Rust core: slice::split_at_mut<u8>`, an unproved midpoint is that
+contract's precondition, and a sidecar `fn` may take and return tuples of
+mutable slices. No existing spelling or message changes beyond the `fn`
+signature refusal, which no longer lists a mutable slice.

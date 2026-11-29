@@ -1206,8 +1206,8 @@ uses variable-length contracts with existing memory ranges, as `read` and
 `write` in "Signatures in Rust syntax" do. A range bounded by a `usize` has 64-bit bounds, so the contract states no
 limit on the length. `.len()` alone needs no byte resource. A function returns a slice as one
 value, its data pointer and length. Range subscripts, indexed compound assignment, and
-other slice element types remain unsupported. Supported shared slice splitting
-is described below. Numeric contract casts are `x as i32`, `x as u32`,
+other slice element types remain unsupported. Supported shared and mutable
+slice splitting is described below. Numeric contract casts are `x as i32`, `x as u32`,
 `x as i64`, `x as u64` and the other scalar types, and like Rust `as` they
 convert modulo 2^N. Use signed 64-bit widening to state full-width u32
 addition guards, for example `(x as i64 + y as i64) <= 4294967295i64`.
@@ -1332,8 +1332,8 @@ copied and no authority is lent: a read through either half uses the
 receiver's `views`, and the compiler rejects writes through either shared
 result. Splitting at zero or at the length is valid, including an empty
 input; reading an empty result still fails its index check.
-`split_at_mut`, which would lend each half its own `owns`, `str::split_at`,
-and a split of a slice of other than `u8` are refused. A tuple
+`str::split_at` and a split of a slice of other than `u8` are refused;
+`split_at_mut` is [below](#mutable-slice-splitting). A tuple
 parameter holding slices is accepted at the boundary, but a body cannot yet
 read a slice component of a tuple whose value it does not know, as `p.0` of
 such a parameter.
@@ -1342,6 +1342,45 @@ The [split fixture](https://github.com/clicklang/click/tree/master/examples/rust
 proves both result lengths and reads through each slice for variable split
 points. Its regressions cover endpoints, full-width lengths and invalid split
 indices, missing read authority, false values, and expanded proofs.
+
+## Mutable slice splitting
+
+`split_at_mut` on a mutable byte slice, `bytes.split_at_mut(mid)`, calls the
+library's `slice::split_at_mut<T>` at `u8`
+([library reference](library/index.md#slicesplit_at_mutt)), whose contract
+is the shared split's on mutable slices:
+
+```text
+fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+It names no resource. A Rust reference is the address of the place it
+borrows, and rustc has checked the borrows, so the halves own nothing of
+their own: the caller's `owns *bytes` covers a write through either one,
+`left[i]` writing `bytes[i]` and `right[j]` writing `bytes[mid + j]`, and
+passing a half to a callee whose contract `owns *x` lends that sub-range of
+what the caller holds. The call is reported as `Rust core:
+slice::split_at_mut<u8>`, and an unproved midpoint is refused as its
+precondition. Destructuring, `let (left, right) = bytes.split_at_mut(mid)`,
+binds two `&mut [u8]` locals, and a function may return the pair,
+`-> (&mut [u8], &mut [u8])`, with the library's `ensures`.
+
+The right half's address is the call's result, equal to `bytes.as_ptr() +
+mid` by the contract, not that expression itself. Direct writes through
+both halves verify without a proof. After a call that writes through the
+right half, a byte of the left half keeps its value only through a written
+frame argument: the halves are adjacent ranges of `bytes`
+(`separation::separate_adjacent_ranges`, `separation::contains_rebase`), the
+call's footprint is inside the right one, and `preserve` carries the byte
+across the call
+([`lend_halves`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/mutable.click)).
+A retained pair whose component is read through a reborrow, `let pair =
+bytes.split_at_mut(mid); pair.0.len()`, is refused for want of the
+reborrow temporary's identity, as an indexed read of a retained shared
+half, `pair.1[0]`, is. A split of a slice of other than `u8` is refused.
 
 ## Fixed arrays, copies, and checked indexing
 
@@ -2205,12 +2244,14 @@ its components' types ([grammar](language/grammar.md#tuples)): the program's
 `(x, y)` is the contract's `(x, y)`, and its `t.0` is the contract's `t.0`.
 A body builds a tuple, copies it whole, destructures it with `let (a, b) =
 t` and reads its fields; a component is an integer, a `bool`, a shared
-slice or a shared reference to an integer, `(k, &xs[k])`, whose
+or mutable slice or a shared reference to an integer, `(k, &xs[k])`, whose
 `*t.1` reads the element. A function takes and returns a tuple of
-integers, `bool`s and shared slices, and its contract spells it in Rust
+integers, `bool`s and slices, and its contract spells it in Rust
 syntax: `fn swap(p: (u32, u32)) -> (u32, u32)` with `ensures result ==
 (p.1, p.0)`, or `-> (&[u8], &[u8])` with `ensures result == (bytes[..mid],
-bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)). A field of a parameter whose
+bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)), and
+`-> (&mut [u8], &mut [u8])` alike
+([mutable slice splitting](#mutable-slice-splitting)). A field of a parameter whose
 value is not known is its projection, so a body's `p.0` and the contract's
 `p.0` are one value, which diagnostics print as `p.0`. The `()` type is
 the unit. `design/charon-trial/tuples/` checks construction, copies,
@@ -2220,7 +2261,7 @@ The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
 `for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
 read the index and the element. A tuple component that is an enum, a tuple
 or a mutable reference, a borrow of a scalar parameter in a tuple, and a
-tuple of mutable slices or references at a function boundary, are refused. The pair
+tuple of references or `&str` at a function boundary, are refused. The pair
 of borrows `assert_eq!` builds is still read by its panic form, not as a
 tuple value.
 

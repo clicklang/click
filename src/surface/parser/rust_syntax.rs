@@ -1715,11 +1715,12 @@ impl Parser {
             self.position += 2;
             return Ok(scalar(InterfaceType::Void));
         }
-        // A tuple of integers, `bool`s and shared slices of scalars, `(u32,
-        // bool)` or `(&[u8], &[u8])`, is the value of Click's tuple datatype
-        // at those types (`design/tuples.md`, steps T2 and T3), as the Rust
-        // importer reads a tuple program value. A shared slice owns nothing,
-        // so a component that is one is the wide value a slice parameter is.
+        // A tuple of integers, `bool`s and slices of scalars, `(u32, bool)`,
+        // `(&[u8], &[u8])` or `(&mut [u8], &mut [u8])`, is the value of
+        // Click's tuple datatype at those types (`design/tuples.md`, steps
+        // T2 and T3), as the Rust importer reads a tuple program value. A
+        // slice owns nothing itself, so a component that is one is the wide
+        // value a slice parameter is, shared or mutable alike.
         if self.peek() == Some(&Token::LParen) {
             let at = self.error_context();
             let components = self.parse_tuple_components(|parser| {
@@ -1727,10 +1728,9 @@ impl Parser {
                     let lifetime =
                         usize::from(matches!(parser.peek_next(), Some(Token::Lifetime(_))));
                     let referent = parser.tokens.get(parser.position + 1 + lifetime);
-                    let shared = referent != Some(&Token::Ident("mut".into()))
-                        && referent != Some(&Token::Ident("str".into()));
+                    let string = referent == Some(&Token::Ident("str".into()));
                     if let Some(slice) = parser.take_rust_slice_value_type()? {
-                        return Ok(shared.then(|| slice.to_kernel_type()));
+                        return Ok((!string).then(|| slice.to_kernel_type()));
                     }
                 }
                 let component = parser.parse_rust_type()?;
@@ -1755,9 +1755,8 @@ impl Parser {
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {
                 return Err(self.error_at(
                     at,
-                    "a tuple in a `fn` signature holds integers, `bool`s and shared slices \
-                     only: a mutable slice, `&str`, reference, struct, enum or tuple component \
-                     is not supported yet",
+                    "a tuple in a `fn` signature holds integers, `bool`s and slices only: a \
+                     `&str`, reference, struct, enum or tuple component is not supported yet",
                 ));
             };
             return Ok(scalar(InterfaceType::Parameter(

@@ -245,7 +245,7 @@ one value.
 | `s.len()` | metadata component | equals the count it was built with | `s.len()` |
 | `s[i]` | read at thin part `+ i` | owes `i < s.len()` and a covering resource | `s[i]` |
 | `s[a..b]`, `&mut s[a..b]` | construction: thin `+ a`, count `b - a` | owes `a <= b <= s.len()`; lends the subrange | `s[a..b]` |
-| `s.split_at(k)`, `split_at_mut` | two constructions | owes `k <= s.len()`; `_mut` lends disjoint `owns` | `s[..k]`, `s[k..]` |
+| `s.split_at(k)`, `split_at_mut` | two constructions | owes `k <= s.len()`; a write through a `_mut` half uses the holder's `owns` of `s` | `s[..k]`, `s[k..]` |
 | `s.iter()`, `iter_mut`, `enumerate` | iterator holding the slice it still covers, one wide value (step 4b) | item `k` is `&s[k]` | `iter.as_slice()`, `iter.as_slice().as_ptr()`, `iter.len()` |
 | `s.chunks(n)`, `chunks_exact` | item `k` a construction | item `k == s[k*n..k*n+n]` | `s[k*n..k*n + n]` |
 | `&*s`, `&mut *s` (reborrow) | the same value | a new loan of the same range | `s` |
