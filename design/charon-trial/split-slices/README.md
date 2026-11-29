@@ -23,9 +23,9 @@ unsupported.
 library's `slice::split_at_mut<u8>`, whose contract names no resource: the
 caller's `owns *bytes` covers writes through both halves. `write_halves`
 writes through each half directly; `lend_halves` passes each half to
-`set_first`, whose contract `owns *x`, lending it that sub-range, and its
-proof shows the second call's footprint misses `bytes[0]`; `halves` returns
-the pair.
+`set_first`, whose contract `owns *x`, lending it that sub-range, and
+`bytes[0]` keeps its value across the second call with no written proof;
+`halves` returns the pair.
 
 To refresh and verify from the repository root, with the pinned tools active:
 
