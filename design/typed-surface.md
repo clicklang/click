@@ -377,6 +377,10 @@ So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
 name read at that state, while the index is read in the current one, and
 `(a + k)[i]` and `(a - k)[i]`, whose array is the name moved by `k` whole
 elements (`SurfaceArray::Step`), its offset typed where the array is read.
+An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
+an Integer `e` is its own value, and a native one (`native_operand`) the
+machine integer it reads, as lowering decided from typing. An algebraic `e`,
+such as a natural number, stays `Untyped`, so lowering converts it.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made

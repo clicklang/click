@@ -683,3 +683,40 @@ fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
     assert_eq!(kind, ComparisonKind::Native);
     assert_eq!(left, SurfaceTerm::Field { read });
 }
+
+#[test]
+fn a_conversion_to_integer_reads_its_operand_as_elaboration_types_it() {
+    // `to_integer(x) <= n`: `x` an `int32` parameter is the machine integer
+    // it reads, and `to_integer(n)` of the Integer `n` is `n` itself.
+    let declared = Declared {
+        binders: vec![("n", ClickType::Integer)],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let to_integer = |argument| SyntaxTerm::Call {
+        name: "to_integer".into(),
+        arguments: vec![argument],
+    };
+    let surface = declared.elaborate_comparison(
+        to_integer(c_variable("x")),
+        ComparisonOperator::LessEqual,
+        to_integer(binder("n")),
+    );
+    assert_eq!(
+        surface,
+        Ok(SurfaceProposition::Comparison {
+            kind: ComparisonKind::Integer,
+            left: SurfaceTerm::ToInteger {
+                operand: Box::new(SurfaceTerm::Name {
+                    name: "x".into(),
+                    ty: LeafType::Program(ProgramType::Int32),
+                }),
+                native: true,
+            },
+            operator: ComparisonOperator::LessEqual,
+            right: SurfaceTerm::ToInteger {
+                operand: Box::new(integer_name("n")),
+                native: false,
+            },
+        })
+    );
+}

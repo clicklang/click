@@ -6388,26 +6388,7 @@ impl AnnotationLowerer<'_> {
                     });
                 }
                 let argument = self.lower_contract_expression_to_spec(argument, environment)?;
-                if let SpecExpression::Value(value) = &argument {
-                    let destination =
-                        crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                            .ok_or_else(|| {
-                                "to_integer expects a signed or unsigned machine integer"
-                                    .to_string()
-                            })?;
-                    let (crate::kernel::integer_c_value!(bits)) = value.numeric_value() else {
-                        return Err(
-                            "to_integer expects a signed or unsigned machine integer".into()
-                        );
-                    };
-                    // An already evaluated value carries no evaluation effects.
-                    // Keep its observation in the shared Integer DAG so aliases
-                    // do not duplicate a deferred conversion tree.
-                    return crate::kernel::IntegerTerm::from_machine(destination, bits.clone())
-                        .map(SpecIntegerExpression::Term)
-                        .ok_or_else(|| "invalid machine integer representation".to_string());
-                }
-                Ok(SpecIntegerExpression::FromMachine(Box::new(argument)))
+                machine_value_to_integer(argument)
             }
             SyntaxTerm::Negate(inner) => {
                 if let Some(literal) = integer_literal_spelling(expression) {
@@ -11238,6 +11219,30 @@ fn copied_parameter_pointer_width(
 
 /// The call region, parameter and accesses of `expression` when it reads
 /// through `R.parameter(v)`: a chain of fields and indexes rooted there.
+/// The Integer value of the lowered machine integer `argument`, as
+/// `to_integer` reads it.
+pub(super) fn machine_value_to_integer(
+    argument: SpecExpression,
+) -> Result<crate::kernel::SpecIntegerExpression, String> {
+    use crate::kernel::SpecIntegerExpression;
+    if let SpecExpression::Value(value) = &argument {
+        let destination = crate::kernel::MachineIntegerType::from_program_type(
+            value.program_type(),
+        )
+        .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
+        let (crate::kernel::integer_c_value!(bits)) = value.numeric_value() else {
+            return Err("to_integer expects a signed or unsigned machine integer".into());
+        };
+        // An already evaluated value carries no evaluation effects. Keep its
+        // observation in the shared Integer DAG so aliases do not duplicate a
+        // deferred conversion tree.
+        return crate::kernel::IntegerTerm::from_machine(destination, bits.clone())
+            .map(SpecIntegerExpression::Term)
+            .ok_or_else(|| "invalid machine integer representation".to_string());
+    }
+    Ok(SpecIntegerExpression::FromMachine(Box::new(argument)))
+}
+
 pub(in crate::surface) fn region_parameter_read(
     expression: &SyntaxTerm,
 ) -> Option<(&CodeRegionRef, &str, Vec<RegionParameterAccess<'_>>)> {
