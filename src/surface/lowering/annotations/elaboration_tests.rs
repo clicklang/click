@@ -477,3 +477,39 @@ fn an_integer_state_reference_keeps_the_clauses_binders() {
         })
     );
 }
+
+#[test]
+fn an_at_proposition_elaborates_its_body_where_it_is_read() {
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let entry = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Entry,
+    });
+    let proposition = SyntaxProposition::At {
+        selector: entry.clone(),
+        proposition: Box::new(SyntaxProposition::Comparison {
+            left: c_variable("x"),
+            operator: ComparisonOperator::Equal,
+            right: literal("3"),
+        }),
+    };
+    assert_eq!(
+        declared.elaborate_clause(&proposition),
+        SurfaceProposition::At {
+            selector: entry,
+            body: Box::new(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Native,
+                left: SurfaceTerm::Name {
+                    name: "x".into(),
+                    ty: LeafType::Program(ProgramType::Int32),
+                },
+                operator: ComparisonOperator::Equal,
+                right: program_literal("3", ProgramType::Int32),
+            }),
+            syntax: &proposition,
+        }
+    );
+}
