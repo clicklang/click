@@ -76,6 +76,7 @@ impl Declared {
                         .collect(),
                 ),
                 spelled_local_types: Default::default(),
+                aggregate_parameters: Default::default(),
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
             retained_states: None,
@@ -510,6 +511,40 @@ fn an_at_proposition_elaborates_its_body_where_it_is_read() {
                 right: program_literal("3", ProgramType::Int32),
             }),
             syntax: &proposition,
+        }
+    );
+}
+
+#[test]
+fn an_element_of_a_pointer_parameter_is_read_at_its_declared_element_type() {
+    // `p[1] == 3` for an `int32 *` parameter reads an `int32` element,
+    // decided by elaboration from the declaration with no lowerer.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+    };
+    let element = SyntaxTerm::Index(Box::new(c_variable("p")), Box::new(literal("1")));
+    let surface = declared.run_with_pointer_elements(
+        &[("p", ProgramType::Int32, 4)],
+        |elaborator, typing| {
+            elaborator.elaborate_comparison(
+                &element,
+                ComparisonOperator::Equal,
+                &literal("3"),
+                typing,
+            )
+        },
+    );
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
+        panic!("an element comparison elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    assert_eq!(
+        left,
+        SurfaceTerm::Element {
+            array: "p".into(),
+            index: Box::new(program_literal("1", ProgramType::Int32)),
+            element: ProgramType::Int32,
         }
     );
 }

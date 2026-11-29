@@ -370,6 +370,13 @@ Surface there. An `at(p, P)` proposition elaborates to `SurfaceProposition::At`,
 its body elaborated by `elaborate_clause` in that point's scope by the same
 rule, and lowering lowers the body's Surface in the point's context
 (`proposition_point_scope`) instead of elaborating it again there.
+A native operand's `a[i]`, for a C name `a` whose declaration gives its
+element type (a pointer or array the function, a global or a static
+declares), elaborates to `SurfaceTerm::Element` with that element type.
+Lowering resolves the name and the state its memory is read in
+(`array_name_location`) and reads the element there. A name read through
+an aggregate's entry value, `result`, and a name with no declared element
+type stay `Untyped`.
 A proof clause of a C function written at a position the front end
 records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface

@@ -104,6 +104,14 @@ pub(crate) enum SurfaceTerm {
         element_width: u32,
         backward: bool,
     },
+    /// `array[index]` for a C name `array`: the element read at the type
+    /// the name's declaration gives its elements. Lowering resolves the
+    /// name, and the state its memory is read in, where it is lowered.
+    Element {
+        array: String,
+        index: Box<SurfaceTerm>,
+        element: super::ProgramType,
+    },
     /// `old(operand)`: the operand read at the function's entry, typed in
     /// the entry's scope.
     Old { operand: Box<SurfaceTerm> },

@@ -379,6 +379,27 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering reads `array[index]`: the element at
+            // `index` elements past the array's pointer, in the memory of
+            // the state the name is read in.
+            SurfaceTerm::Element {
+                array,
+                index,
+                element,
+            } => {
+                let (point, pointer) = self.array_name_location(array, environment)?;
+                let index = self.lower_surface_native(index, environment)?;
+                Ok(SpecExpression::MemoryLoad {
+                    point,
+                    pointer: Box::new(SpecExpression::PointerOffset {
+                        pointer: Box::new(pointer),
+                        elements: Box::new(index),
+                        byte_width: element.byte_width(),
+                    }),
+                    value_type: *element,
+                    exact: false,
+                })
+            }
             // As the Syntax lowering builds a pointer step: `p - k` moves
             // by `0 - k` elements.
             SurfaceTerm::PointerStep {
@@ -507,6 +528,7 @@ impl AnnotationLowerer<'_> {
             }
             | SurfaceTerm::BitwiseNot { .. }
             | SurfaceTerm::PointerStep { .. }
+            | SurfaceTerm::Element { .. }
             | SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
                 ..
@@ -714,6 +736,18 @@ impl Elaborator<'_> {
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
         }
+        if let SyntaxTerm::Index(base, _) = &term
+            && let Some((array, element)) = self.declared_array_element(base)
+        {
+            let SyntaxTerm::Index(_, index) = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::Element {
+                array,
+                index: Box::new(self.native_surface_term(*index, typing)),
+                element,
+            };
+        }
         let binary = |op, left, right| SurfaceTerm::Binary {
             op,
             kind: ArithmeticKind::Native,
@@ -888,6 +922,35 @@ impl Elaborator<'_> {
             }
             term => SurfaceTerm::Untyped(term),
         }
+    }
+
+    /// The C name `base` indexes and its declared element type, where
+    /// lowering reads `base[i]` from the name's declaration: a pointer or
+    /// array the function, a global or a static declares. A name read
+    /// through an aggregate's entry value, `result`, or one with no declared
+    /// element type stays `Untyped`, so lowering decides it as before.
+    fn declared_array_element(&self, base: &SyntaxTerm) -> Option<(String, ProgramType)> {
+        let name = match base {
+            SyntaxTerm::Binding(name) => name,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if !self.declarations.is_aggregate_root(name) => name,
+            _ => return None,
+        };
+        if name == "result" {
+            return None;
+        }
+        let binding = crate::kernel::BindingName::Named(name.clone());
+        let element = self
+            .declarations
+            .declared_pointer_element_type(binding.clone())
+            .or_else(|| self.declarations.global_array_element_type(&binding))
+            .or_else(|| {
+                self.declarations
+                    .global_object_type(&binding)
+                    .and_then(ProgramType::pointee_type)
+            })?;
+        Some((name.clone(), element))
     }
 
     /// The native Surface form of `left + right`, decided as lowering decides
