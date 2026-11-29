@@ -387,7 +387,7 @@ impl AnnotationLowerer<'_> {
                 index,
                 element,
             } => {
-                let (point, pointer) = self.array_name_location(array, environment)?;
+                let (point, pointer) = self.lower_surface_array(array, environment)?;
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(SpecExpression::MemoryLoad {
                     point,
@@ -924,23 +924,62 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The C name `base` indexes and its declared element type, where
-    /// lowering reads `base[i]` from the name's declaration: a pointer or
-    /// array the function, a global or a static declares. A name read
-    /// through an aggregate's entry value, `result`, or one with no declared
-    /// element type stays `Untyped`, so lowering decides it as before.
-    fn declared_array_element(&self, base: &SyntaxTerm) -> Option<(String, ProgramType)> {
-        let name = match base {
-            SyntaxTerm::Binding(name) => name,
+    /// The array `base` names and its declared element type, where
+    /// lowering reads `base[i]` from the declaration of a C name: a pointer
+    /// or array the function, a global or a static declares, read here or,
+    /// through `old` and `at`, at another state. A name read through an
+    /// aggregate's entry value, `result`, or one with no declared element
+    /// type stays `Untyped`, so lowering decides it as before.
+    fn declared_array_element(&self, base: &SyntaxTerm) -> Option<(SurfaceArray, ProgramType)> {
+        match base {
+            SyntaxTerm::Binding(name) => self.declared_name_array(name),
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if !self.declarations.is_aggregate_root(name) => name,
-            _ => return None,
+            )) if !self.declarations.is_aggregate_root(name) => self.declared_name_array(name),
+            _ => self.declared_state_array(base),
+        }
+    }
+
+    /// The array a state reference names, as an array read at that state.
+    /// Lowering reads a name under `old` or `at` from memory, so an
+    /// aggregate's name there is an array like any other.
+    fn declared_state_array(&self, base: &SyntaxTerm) -> Option<(SurfaceArray, ProgramType)> {
+        let operand = |array: &SyntaxTerm| match array {
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => self.declared_name_array(name),
+            array => self.declared_state_array(array),
         };
+        match base {
+            SyntaxTerm::Old(array) => {
+                let (array, element) = operand(array)?;
+                Some((SurfaceArray::Old(Box::new(array)), element))
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let (array, element) = operand(expression)?;
+                Some((
+                    SurfaceArray::At {
+                        selector: selector.clone(),
+                        array: Box::new(array),
+                    },
+                    element,
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// The C name `name` as an array, with the element type its declaration
+    /// gives it.
+    fn declared_name_array(&self, name: &str) -> Option<(SurfaceArray, ProgramType)> {
         if name == "result" {
             return None;
         }
-        let binding = crate::kernel::BindingName::Named(name.clone());
+        let binding = crate::kernel::BindingName::Named(name.to_owned());
         let element = self
             .declarations
             .declared_pointer_element_type(binding.clone())
@@ -950,7 +989,7 @@ impl Elaborator<'_> {
                     .global_object_type(&binding)
                     .and_then(ProgramType::pointee_type)
             })?;
-        Some((name.clone(), element))
+        Some((SurfaceArray::Name(name.to_owned()), element))
     }
 
     /// The native Surface form of `left + right`, decided as lowering decides

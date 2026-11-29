@@ -542,8 +542,49 @@ fn an_element_of_a_pointer_parameter_is_read_at_its_declared_element_type() {
     assert_eq!(
         left,
         SurfaceTerm::Element {
-            array: "p".into(),
+            array: crate::surface::SurfaceArray::Name("p".into()),
             index: Box::new(program_literal("1", ProgramType::Int32)),
+            element: ProgramType::Int32,
+        }
+    );
+}
+
+#[test]
+fn an_element_of_an_entry_array_is_read_from_the_entry_array() {
+    // `old(p)[i] == 3`: the array is read at the entry, at the element type
+    // `p`'s declaration gives, and the index `i` in the current state.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("p", ProgramType::Int32Pointer), ("i", ProgramType::Int32)],
+    };
+    let element = SyntaxTerm::Index(
+        Box::new(SyntaxTerm::Old(Box::new(c_variable("p")))),
+        Box::new(c_variable("i")),
+    );
+    let surface = declared.run_with_pointer_elements(
+        &[("p", ProgramType::Int32, 4)],
+        |elaborator, typing| {
+            elaborator.elaborate_comparison(
+                &element,
+                ComparisonOperator::Equal,
+                &literal("3"),
+                typing,
+            )
+        },
+    );
+    let Ok(SurfaceProposition::Comparison { left, .. }) = surface else {
+        panic!("an element comparison elaborates to a comparison");
+    };
+    assert_eq!(
+        left,
+        SurfaceTerm::Element {
+            array: crate::surface::SurfaceArray::Old(Box::new(crate::surface::SurfaceArray::Name(
+                "p".into()
+            ))),
+            index: Box::new(SurfaceTerm::Name {
+                name: "i".into(),
+                ty: LeafType::Program(ProgramType::Int32),
+            }),
             element: ProgramType::Int32,
         }
     );

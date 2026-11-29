@@ -373,8 +373,10 @@ rule, and lowering lowers the body's Surface in the point's context
 A native operand's `a[i]`, for a C name `a` whose declaration gives its
 element type (a pointer or array the function, a global or a static
 declares), elaborates to `SurfaceTerm::Element` with that element type.
+So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
+name read at that state, while the index is read in the current one.
 Lowering resolves the name and the state its memory is read in
-(`array_name_location`) and reads the element there. A name read through
+(`lower_surface_array`) and reads the element there. A name read through
 an aggregate's entry value, `result`, and a name with no declared element
 type stay `Untyped`.
 A proof clause of a C function written at a position the front end

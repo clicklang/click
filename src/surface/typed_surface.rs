@@ -104,11 +104,12 @@ pub(crate) enum SurfaceTerm {
         element_width: u32,
         backward: bool,
     },
-    /// `array[index]` for a C name `array`: the element read at the type
-    /// the name's declaration gives its elements. Lowering resolves the
-    /// name, and the state its memory is read in, where it is lowered.
+    /// `array[index]` for a C name `array`, possibly read at another state:
+    /// the element read at the type the name's declaration gives its
+    /// elements. Lowering resolves the name, and the state its memory is
+    /// read in, where it is lowered; the index is read in the current one.
     Element {
-        array: String,
+        array: SurfaceArray,
         index: Box<SurfaceTerm>,
         element: super::ProgramType,
     },
@@ -124,6 +125,20 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+}
+
+/// The array an element is read from: a C name, read here or at a state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SurfaceArray {
+    Name(String),
+    /// `old(array)`: the array as it is at the function's entry.
+    Old(Box<SurfaceArray>),
+    /// `at(selector, array)`: the array as it is at the state `selector`
+    /// names.
+    At {
+        selector: super::ProgramPointSelector,
+        array: Box<SurfaceArray>,
+    },
 }
 
 impl SurfaceTerm {

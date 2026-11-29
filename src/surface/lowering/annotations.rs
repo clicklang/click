@@ -10250,6 +10250,49 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// Where the array `array` is read: its pointer, and the state whose
+    /// memory holds it, as `lower_array_ref_to_spec` and
+    /// `lower_at_array_ref_to_spec` resolve the array as written.
+    pub(super) fn lower_surface_array(
+        &mut self,
+        array: &crate::surface::SurfaceArray,
+        environment: &SpecElaborationContext,
+    ) -> Result<(SpecPoint, SpecExpression), String> {
+        use crate::surface::SurfaceArray;
+        match array {
+            SurfaceArray::Name(name) => self.array_name_location(name, environment),
+            SurfaceArray::Old(array) => {
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_array(array, &entry)
+            }
+            SurfaceArray::At { selector, array } => {
+                if let Some(retained_state) = self.point_environment(selector, environment)? {
+                    return self.lower_surface_array(array, &retained_state);
+                }
+                match self.resolve_visit_selector(selector, environment)? {
+                    ResolvedProgramPoint::Current => self.lower_surface_array(array, environment),
+                    ResolvedProgramPoint::FunctionEntry => {
+                        let entry = self.entry_scope(environment)?;
+                        self.lower_surface_array(array, &entry)
+                    }
+                    ResolvedProgramPoint::LoopEntry(loop_index) => {
+                        if environment.current_loop_entry != Some(loop_index) {
+                            return Err(format!(
+                                "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
+                            ));
+                        }
+                        let (memory, pointer) = self.lower_surface_array(array, environment)?;
+                        let memory = match memory {
+                            SpecPoint::Current => SpecPoint::LoopEntry,
+                            memory => memory,
+                        };
+                        Ok((memory, SpecExpression::LoopEntryState(Box::new(pointer))))
+                    }
+                }
+            }
+        }
+    }
+
     /// Where the array the name `name` holds is read: its pointer, and the
     /// state whose memory holds it, as `lower_array_ref_to_spec` resolves a
     /// name.
