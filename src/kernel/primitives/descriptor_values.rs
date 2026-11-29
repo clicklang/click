@@ -463,6 +463,33 @@ fn written_arithmetic_operand(
     Some(root)
 }
 
+fn written_machine_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+    import: &mut KernelTermImport,
+) -> Option<KernelTerm> {
+    if !operands.iter().all(|term| {
+        is_machine_atom(term)
+            || matches!(
+                term,
+                OldMachineTerm::Unary { .. }
+                    | OldMachineTerm::Binary { .. }
+                    | OldMachineTerm::Cast { .. }
+            )
+    }) {
+        return None;
+    }
+    let wide_equality = relation == CompareRelation::Equal && format.format().bits() == 64;
+    let mut operand = |term| written_arithmetic_operand(format, term, import, wide_equality);
+    let [left, right] = operands;
+    let arguments = [operand(left)?, operand(right)?];
+    crate::instrumentation::record_deterministic_work(1);
+    Some(KernelTerm::boolean_comparison_raw(
+        format, relation, arguments,
+    ))
+}
+
 impl FloatCondition {
     fn has_only_literals_and_variables(&self) -> bool {
         match self {
@@ -495,6 +522,17 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                         | OldConditionTerm::AddressEqual(..)
                         | OldConditionTerm::AddressOffsetEqual(..)
                         | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
+                        OldConditionTerm::Compare {
+                            format,
+                            relation,
+                            left,
+                            right,
+                        } => written_machine_comparison(
+                            *format,
+                            *relation,
+                            [left, right],
+                            &mut import,
+                        ),
                         _ => None,
                     },
                     KernelTerm::boolean_if_raw,
@@ -519,31 +557,15 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 left,
                 right,
             } => {
-                if ![left.as_ref(), right.as_ref()].into_iter().all(|term| {
-                    is_machine_atom(term)
-                        || matches!(
-                            term,
-                            OldMachineTerm::Unary { .. }
-                                | OldMachineTerm::Binary { .. }
-                                | OldMachineTerm::Cast { .. }
-                        )
-                }) {
-                    return Self::from_native_input(value);
-                }
-                let mut import = KernelTermImport::for_exact_field_inputs();
-                let wide_equality =
-                    *relation == CompareRelation::Equal && format.format().bits() == 64;
-                let mut operand = |term: &OldMachineTerm| {
-                    written_arithmetic_operand(*format, term, &mut import, wide_equality)
-                };
-                let Some(a) = operand(left) else {
+                let Some(root) = written_machine_comparison(
+                    *format,
+                    *relation,
+                    [left, right],
+                    &mut KernelTermImport::for_exact_field_inputs(),
+                ) else {
                     return Self::from_native_input(value);
                 };
-                let Some(b) = operand(right) else {
-                    return Self::from_native_input(value);
-                };
-                crate::instrumentation::record_deterministic_work(1);
-                KernelTerm::boolean_comparison_raw(*format, *relation, [a, b])
+                root
             }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
@@ -1560,6 +1582,51 @@ mod protocol_value_tests {
         assert_eq!(left, native);
         assert_eq!(hash(&left), hash(&native));
         assert!(roots.iter().all(|root| !root.has_cached_native_argument()));
+    }
+
+    #[test]
+    fn nested_boolean_comparison_keeps_the_written_machine_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let value = OldMachineTerm::Variable(Variable(10994006));
+        let cast = OldMachineTerm::cast_node(
+            MachineCastSpelling::Generic,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int32,
+            value.clone(),
+        );
+        let compare = |left| OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation: CompareRelation::LessThan,
+            left: Box::new(left),
+            right: Box::new(OldMachineTerm::constant(8)),
+        };
+        let nested = |condition: OldConditionTerm| OldConditionTerm::BoolIf {
+            condition: Box::new(condition.clone()),
+            then_condition: Box::new(OldConditionTerm::BoolEqual(
+                Box::new(condition),
+                Box::new(OldConditionTerm::Constant(false)),
+            )),
+            else_condition: Box::new(OldConditionTerm::Constant(true)),
+        };
+        let written = nested(compare(cast));
+        let stored = StoredConditionTerm::from(written.clone());
+        let root = stored.root().expect("shared nested machine comparison");
+        assert_eq!(
+            root,
+            &KernelTermImport::for_exact_field_inputs().condition(&written)
+        );
+        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+        assert!(!root.has_cached_native_argument());
+
+        let written = nested(compare(OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::UInt32From64,
+            from: MachineIntegerType::UInt8,
+            to: MachineIntegerType::UInt32,
+            value: Box::new(value),
+        }));
+        let stored = StoredConditionTerm::from(written.clone());
+        assert!(stored.root().is_none());
+        assert_eq!(stored.old_form(), &written);
     }
 
     #[test]
