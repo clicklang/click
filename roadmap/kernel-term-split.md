@@ -165,7 +165,15 @@ condition still request it through the stored handle. This merged in
 Step 4a, Boolean call output: the logical call's machine-leaf slot stores only
 the application identity. Its second, boxed old-condition output and the
 `old_boolean_call` accessor are gone. An explicit Boolean argument read
-constructs its written output once in the existing argument slot.
+constructs its written output once in the existing argument slot. This merged in
+[PR 4713](https://github.com/clicklang/click/pull/4713).
+
+Step 4a, consulted premises: the written fact key no longer implements
+`Borrow<OldConditionTerm>`. The variable index checks membership by stored
+key. When certificate planning records an exact condition fact, it takes the
+admitted handle from the condition map. A regression queries one Boolean call
+through an equal call with a different written pointer and checks the recorded
+producer and both output caches.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

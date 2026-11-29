@@ -190,7 +190,7 @@ impl Index {
         fact: &Fact,
         value: bool,
     ) -> bool {
-        if self.contains(condition) {
+        if self.sources.contains_key(fact) {
             return true;
         }
         let Some(source) = Self::source(condition, value) else {
@@ -199,8 +199,9 @@ impl Index {
         self.add_source(fact.clone(), source);
         true
     }
-    pub(super) fn contains(&self, condition: &OldConditionTerm) -> bool {
-        self.sources.contains_key(condition)
+    pub(super) fn contains(&self, condition: &StoredConditionTerm) -> bool {
+        self.sources
+            .contains_key(&WrittenConditionKey(condition.clone()))
     }
     pub(super) fn witnesses(&self, variable: Variable) -> impl Iterator<Item = (&Fact, bool)> {
         self.nodes
@@ -265,6 +266,11 @@ mod tests {
             OldMachineTerm::constant(10),
         );
         let parent = PureFactContext::new().assume_condition(first.clone(), true);
+        let call =
+            KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
+        let query = StoredConditionTerm::from_root(call.clone()).unwrap();
+        assert!(!parent.shared_condition_variables.contains(&query));
+        assert!(call.cached_condition_output().is_none());
         assert_eq!(
             parent
                 .singleton_condition_variable(Variable(994700))
@@ -407,7 +413,11 @@ mod tests {
         );
         let condition = bound(product(variable(load.0), variable(994801)), 7);
         let facts = PureFactContext::new().assume_condition(condition.clone(), true);
-        assert!(!facts.shared_condition_variables.contains(&condition));
+        assert!(
+            !facts
+                .shared_condition_variables
+                .contains(&condition.clone().into())
+        );
         assert!(
             facts
                 .condition_facts_mentioning_variable(Variable(994800))

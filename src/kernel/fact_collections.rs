@@ -133,6 +133,10 @@ impl<K: Ord, V> FactMap<K, V> {
         self.0.get_by(compare)
     }
 
+    pub(crate) fn get_key_value(&self, key: &K) -> Option<(&K, &V)> {
+        self.0.get_key_value(key)
+    }
+
     pub(crate) fn with_inserted(&self, key: K, value: V) -> Self
     where
         K: Clone,
