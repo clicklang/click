@@ -387,7 +387,7 @@ impl AnnotationLowerer<'_> {
                 index,
                 element,
             } => {
-                let (point, pointer) = self.lower_surface_array(array, environment)?;
+                let (point, pointer) = self.lower_surface_array(array, *element, environment)?;
                 let index = self.lower_surface_native(index, environment)?;
                 Ok(SpecExpression::MemoryLoad {
                     point,
@@ -737,7 +737,7 @@ impl Elaborator<'_> {
             return self.native_addition(term, typing);
         }
         if let SyntaxTerm::Index(base, _) = &term
-            && let Some((array, element)) = self.declared_array_element(base)
+            && let Some((array, element)) = self.declared_array_element(base, typing)
         {
             let SyntaxTerm::Index(_, index) = term else {
                 unreachable!("matched above");
@@ -927,44 +927,73 @@ impl Elaborator<'_> {
     /// The array `base` names and its declared element type, where
     /// lowering reads `base[i]` from the declaration of a C name: a pointer
     /// or array the function, a global or a static declares, read here or,
-    /// through `old` and `at`, at another state. A name read through an
-    /// aggregate's entry value, `result`, or one with no declared element
-    /// type stays `Untyped`, so lowering decides it as before.
-    fn declared_array_element(&self, base: &SyntaxTerm) -> Option<(SurfaceArray, ProgramType)> {
+    /// through `old` and `at`, at another state, and moved by `+` or `-`
+    /// whole elements. A name read through an aggregate's entry value,
+    /// `result`, or one with no declared element type stays `Untyped`, so
+    /// lowering decides it as before.
+    fn declared_array_element(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
         match base {
-            SyntaxTerm::Binding(name) => self.declared_name_array(name),
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if !self.declarations.is_aggregate_root(name) => self.declared_name_array(name),
-            _ => self.declared_state_array(base),
+            )) if self.declarations.is_aggregate_root(name) => None,
+            base => self.declared_memory_array(base, typing),
         }
     }
 
-    /// The array a state reference names, as an array read at that state.
-    /// Lowering reads a name under `old` or `at` from memory, so an
-    /// aggregate's name there is an array like any other.
-    fn declared_state_array(&self, base: &SyntaxTerm) -> Option<(SurfaceArray, ProgramType)> {
-        let operand = |array: &SyntaxTerm| match array {
+    /// The array `base` names, read from memory as `lower_array_ref_to_spec`
+    /// reads it: an aggregate's name there is an array like any other. A
+    /// step's offset is typed where its array is read.
+    fn declared_memory_array(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
+        match base {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.declared_name_array(name),
-            array => self.declared_state_array(array),
-        };
-        match base {
             SyntaxTerm::Old(array) => {
-                let (array, element) = operand(array)?;
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let (array, element) = match &entry {
+                    Some(entry) => self.declared_memory_array(array, &typing.over(&**entry)),
+                    None => self.declared_memory_array(array, typing),
+                }?;
                 Some((SurfaceArray::Old(Box::new(array)), element))
             }
             SyntaxTerm::At {
                 selector,
                 expression,
             } => {
-                let (array, element) = operand(expression)?;
+                let scope = typing
+                    .at_point(selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let (array, element) = match &scope {
+                    Some(scope) => self.declared_memory_array(expression, &typing.over(&**scope)),
+                    None => self.declared_memory_array(expression, typing),
+                }?;
                 Some((
                     SurfaceArray::At {
                         selector: selector.clone(),
                         array: Box::new(array),
+                    },
+                    element,
+                ))
+            }
+            // Lowering moves the left operand's array when it is one, as
+            // here, and reads the right operand as the step.
+            SyntaxTerm::Add(array, elements) | SyntaxTerm::Subtract(array, elements) => {
+                let (array, element) = self.declared_memory_array(array, typing)?;
+                Some((
+                    SurfaceArray::Step {
+                        array: Box::new(array),
+                        elements: Box::new(self.native_surface_term((**elements).clone(), typing)),
+                        backward: matches!(base, SyntaxTerm::Subtract(..)),
                     },
                     element,
                 ))

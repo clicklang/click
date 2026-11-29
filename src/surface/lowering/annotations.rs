@@ -10252,6 +10252,7 @@ impl AnnotationLowerer<'_> {
     pub(super) fn lower_surface_array(
         &mut self,
         array: &crate::surface::SurfaceArray,
+        element: ProgramType,
         environment: &SpecElaborationContext,
     ) -> Result<(SpecPoint, SpecExpression), String> {
         use crate::surface::SurfaceArray;
@@ -10259,17 +10260,19 @@ impl AnnotationLowerer<'_> {
             SurfaceArray::Name(name) => self.array_name_location(name, environment),
             SurfaceArray::Old(array) => {
                 let entry = self.entry_scope(environment)?;
-                self.lower_surface_array(array, &entry)
+                self.lower_surface_array(array, element, &entry)
             }
             SurfaceArray::At { selector, array } => {
                 if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self.lower_surface_array(array, &retained_state);
+                    return self.lower_surface_array(array, element, &retained_state);
                 }
                 match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => self.lower_surface_array(array, environment),
+                    ResolvedProgramPoint::Current => {
+                        self.lower_surface_array(array, element, environment)
+                    }
                     ResolvedProgramPoint::FunctionEntry => {
                         let entry = self.entry_scope(environment)?;
-                        self.lower_surface_array(array, &entry)
+                        self.lower_surface_array(array, element, &entry)
                     }
                     ResolvedProgramPoint::LoopEntry(loop_index) => {
                         if environment.current_loop_entry != Some(loop_index) {
@@ -10277,7 +10280,8 @@ impl AnnotationLowerer<'_> {
                                 "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
                             ));
                         }
-                        let (memory, pointer) = self.lower_surface_array(array, environment)?;
+                        let (memory, pointer) =
+                            self.lower_surface_array(array, element, environment)?;
                         let memory = match memory {
                             SpecPoint::Current => SpecPoint::LoopEntry,
                             memory => memory,
@@ -10285,6 +10289,34 @@ impl AnnotationLowerer<'_> {
                         Ok((memory, SpecExpression::LoopEntryState(Box::new(pointer))))
                     }
                 }
+            }
+            // As the Syntax lowering steps an array: `a - k` moves by
+            // `0 - k` elements.
+            SurfaceArray::Step {
+                array,
+                elements,
+                backward,
+            } => {
+                let (point, pointer) = self.lower_surface_array(array, element, environment)?;
+                let elements = self.lower_surface_native(elements, environment)?;
+                let elements = if *backward {
+                    SpecExpression::Subtract(
+                        Box::new(SpecExpression::Value(ProgramValue::Int32(
+                            OldMachineTerm::constant(0),
+                        ))),
+                        Box::new(elements),
+                    )
+                } else {
+                    elements
+                };
+                Ok((
+                    point,
+                    SpecExpression::PointerOffset {
+                        pointer: Box::new(pointer),
+                        elements: Box::new(elements),
+                        byte_width: element.byte_width(),
+                    },
+                ))
             }
         }
     }

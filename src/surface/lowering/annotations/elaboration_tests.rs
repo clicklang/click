@@ -589,3 +589,45 @@ fn an_element_of_an_entry_array_is_read_from_the_entry_array() {
         }
     );
 }
+
+#[test]
+fn an_element_of_a_stepped_array_steps_by_its_declared_element() {
+    // `(p + 1)[0] == 3`: the array is `p` moved by one `int32` element.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+    };
+    let element = SyntaxTerm::Index(
+        Box::new(SyntaxTerm::Add(
+            Box::new(c_variable("p")),
+            Box::new(literal("1")),
+        )),
+        Box::new(literal("0")),
+    );
+    let surface = declared.run_with_pointer_elements(
+        &[("p", ProgramType::Int32, 4)],
+        |elaborator, typing| {
+            elaborator.elaborate_comparison(
+                &element,
+                ComparisonOperator::Equal,
+                &literal("3"),
+                typing,
+            )
+        },
+    );
+    let Ok(SurfaceProposition::Comparison { left, .. }) = surface else {
+        panic!("an element comparison elaborates to a comparison");
+    };
+    assert_eq!(
+        left,
+        SurfaceTerm::Element {
+            array: crate::surface::SurfaceArray::Step {
+                array: Box::new(crate::surface::SurfaceArray::Name("p".into())),
+                elements: Box::new(program_literal("1", ProgramType::Int32)),
+                backward: false,
+            },
+            index: Box::new(program_literal("0", ProgramType::Int32)),
+            element: ProgramType::Int32,
+        }
+    );
+}

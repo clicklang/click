@@ -374,7 +374,9 @@ A native operand's `a[i]`, for a C name `a` whose declaration gives its
 element type (a pointer or array the function, a global or a static
 declares), elaborates to `SurfaceTerm::Element` with that element type.
 So does `old(a)[i]` and `at(p, a)[i]`, whose array (`SurfaceArray`) is the
-name read at that state, while the index is read in the current one.
+name read at that state, while the index is read in the current one, and
+`(a + k)[i]` and `(a - k)[i]`, whose array is the name moved by `k` whole
+elements (`SurfaceArray::Step`), its offset typed where the array is read.
 Lowering resolves the name and the state its memory is read in
 (`lower_surface_array`) and reads the element there. A name read through
 an aggregate's entry value, `result`, and a name with no declared element
