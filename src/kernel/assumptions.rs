@@ -4802,13 +4802,9 @@ impl PureFactContext {
 
     pub(super) fn rebuild_null_pointer_offsets(&mut self) {
         self.null_pointer_offsets = crate::persistent::PersistentMap::default();
-        let facts = self
-            .condition_facts
-            .scan_for_upkeep()
-            .map(|(condition, value)| (condition.clone(), *value))
-            .collect::<Vec<_>>();
-        for (condition, value) in facts {
-            self.adjust_null_pointer_offset(&condition, value);
+        let facts = self.condition_facts.clone();
+        for (condition, value) in facts.scan_for_upkeep() {
+            self.adjust_null_pointer_offset(condition, *value);
         }
     }
 
@@ -4904,26 +4900,17 @@ impl PureFactContext {
         self.uint32_order_bounds = Default::default();
         self.uint64_order_bounds = Default::default();
         self.wide_order_edges = Default::default();
-        let facts = self
-            .condition_facts
-            .scan_for_upkeep()
-            .map(|(condition, value)| (condition.clone(), *value))
-            .collect::<Vec<_>>();
-        for (condition, value) in facts {
-            self.adjust_signed_order_bound(&condition, value);
+        let facts = self.condition_facts.clone();
+        for (condition, value) in facts.scan_for_upkeep() {
+            self.adjust_signed_order_bound(condition, *value);
         }
     }
 
     pub(super) fn rebuild_memory_load_condition_facts(&mut self) {
         self.memory_load_condition_facts = crate::persistent::PersistentMap::default();
-        let conditions = self
-            .condition_facts
-            .scan_for_upkeep()
-            .map(|(key, _)| key)
-            .cloned()
-            .collect::<Vec<_>>();
-        for condition in conditions {
-            self.adjust_memory_load_condition_index(&condition);
+        let conditions = self.condition_facts.clone();
+        for (condition, _) in conditions.scan_for_upkeep() {
+            self.adjust_memory_load_condition_index(condition);
         }
         self.equality_graph.admitted.scalar_evidence_inputs = Default::default();
         self.equality_graph.admitted.scalar_dependencies = Default::default();
@@ -4938,10 +4925,11 @@ impl PureFactContext {
             .wide_pointer_alias_endpoints_by_object = crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.exact_constant_equalities =
             crate::persistent::PersistentMap::default();
-        let conditions = self.condition_facts.clone();
-        for (condition, value) in conditions.scan_for_upkeep() {
-            self.adjust_scalar_evidence_input(condition, *value, None);
-            self.adjust_bitvector64_equality(condition, *value, None);
+        for (stored, value) in conditions.scan_stored_for_upkeep() {
+            let source = Proposition::condition_is(stored.clone(), *value);
+            let condition = stored.old_form();
+            self.adjust_scalar_evidence_input(condition, *value, Some(&source));
+            self.adjust_bitvector64_equality(condition, *value, Some(&source));
             self.adjust_exact_constant_equality(condition, *value);
         }
     }
@@ -5007,8 +4995,9 @@ impl PureFactContext {
         self.equality_graph.admitted.pointer_value_classes = Default::default();
         self.equality_graph.admitted.pointer_equalities = Default::default();
         let conditions = self.condition_facts.clone();
-        for (condition, value) in conditions.scan_for_upkeep() {
-            let source = Proposition::condition_is(condition.clone(), *value);
+        for (stored, value) in conditions.scan_stored_for_upkeep() {
+            let source = Proposition::condition_is(stored.clone(), *value);
+            let condition = stored.old_form();
             self.adjust_pointer_class_fact(&source);
             if matches!(condition, OldConditionTerm::PointerEqual(..)) {
                 self.adjust_pointer_equality(&source);
@@ -5652,7 +5641,7 @@ impl PureFactContext {
             };
             index = adjust_stated_index(&index, key, proposition);
         };
-        for (condition, value) in self.condition_facts.scan_for_upkeep() {
+        for (condition, value) in self.condition_facts.scan_stored_for_upkeep() {
             add(&Proposition::condition_is(condition.clone(), *value));
         }
         for proposition in self.prop_facts.scan_for_upkeep() {
@@ -8430,7 +8419,7 @@ impl PureFactContext {
         self.universals_by_conclusion = crate::persistent::PersistentMap::default();
         self.universal_equality_sources = Default::default();
         let conditions = self.condition_facts.clone();
-        for (condition, value) in conditions.scan_for_upkeep() {
+        for (condition, value) in conditions.scan_stored_for_upkeep() {
             self.adjust_atomic_connection_fact(&Proposition::condition_is(
                 condition.clone(),
                 *value,
@@ -13904,7 +13893,7 @@ mod shared_load_atom_comparison_tests {
             } else {
                 positive.clone()
             };
-            let context = PureFactContext::new().assume_proposition(input);
+            let mut context = PureFactContext::new().assume_proposition(input);
             let expected = Proposition::condition_is(comparison.clone(), !negated);
             let filed = context.shared_assumed_proposition(&expected).unwrap();
             let Proposition::ConditionIs(condition, truth) = filed.as_ref() else {
@@ -13912,12 +13901,15 @@ mod shared_load_atom_comparison_tests {
             };
             assert_eq!(*truth, !negated);
             assert_eq!(condition.root(), comparison.root());
-            assert!(
+            let has_order_source = |context: &PureFactContext| {
                 context
                     .order_condition_facts
                     .scan_for_upkeep()
                     .any(|(key, value)| key.root() == comparison.root() && value == truth)
-            );
+            };
+            assert!(has_order_source(&context));
+            context.rebuild_condition_match_indexes();
+            assert!(has_order_source(&context));
         }
     }
 
