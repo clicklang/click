@@ -1301,8 +1301,10 @@ their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
 
 ## Shared slice splitting
 
-`split_at` on a shared byte slice, `bytes.split_at(mid)`, calls the
-library's `slice::split_at<T>` at `u8`
+`split_at` on a shared slice of integers, `bytes.split_at(mid)` of a
+`&[u8]` or `words.split_at(mid)` of a `&[u32]`, calls the library's
+`slice::split_at<T>` at the element type, `slice::split_at<u8>` or
+`slice::split_at<u32>`
 ([library reference](library/index.md#slicesplit_att)), whose
 contract requires `mid <= s.len()` and returns the pair of subslices as one
 tuple value, `(&[T], &[T])` ([tuples](#tuples)):
@@ -1334,7 +1336,9 @@ copied and no authority is lent: a read through either half uses the
 receiver's `views`, and the compiler rejects writes through either shared
 result. Splitting at zero or at the length is valid, including an empty
 input; reading an empty result still fails its index check.
-`str::split_at` and a split of a slice of other than `u8` are refused;
+Every integer element width a slice parameter takes splits the same way
+([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
+`str::split_at` and a split of a slice of other than integers are refused;
 `split_at_mut` is [below](#mutable-slice-splitting). A tuple
 parameter holding slices is accepted at the boundary, but a body cannot yet
 read a slice component of a tuple whose value it does not know, as `p.0` of
@@ -1347,8 +1351,9 @@ indices, missing read authority, false values, and expanded proofs.
 
 ## Mutable slice splitting
 
-`split_at_mut` on a mutable byte slice, `bytes.split_at_mut(mid)`, calls the
-library's `slice::split_at_mut<T>` at `u8`
+`split_at_mut` on a mutable slice of integers, `bytes.split_at_mut(mid)` of a
+`&mut [u8]` or `values.split_at_mut(mid)` of a `&mut [i64]`, calls the
+library's `slice::split_at_mut<T>` at the element type
 ([library reference](library/index.md#slicesplit_at_mutt)), whose contract
 is the shared split's on mutable slices:
 
@@ -1381,7 +1386,9 @@ A retained pair, `let pair = bytes.split_at_mut(mid)`, reads and writes
 through its halves the same way: `pair.0.len()`, `pair.1[0]` and
 `pair.1[0] = 7`, which writes `bytes[mid]` under the caller's `owns *bytes`
 ([`retained.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/retained.click)).
-A split of a slice of other than `u8` is refused.
+A `&mut [i64]` splits, is written through and lends its halves the same way
+([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
+A split of a slice of other than integers is refused.
 
 ## Fixed arrays, copies, and checked indexing
 

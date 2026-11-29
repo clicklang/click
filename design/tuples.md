@@ -327,7 +327,7 @@ Design check
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   whatever the facts. A field read of the call's result selects the
   constructor the contract states, as for any enum value.
-- Failure: `str::split_at`, a split of a slice of other than `u8`, and a
+- Failure: `str::split_at`, a split of a slice of other than integers, and a
   tuple holding `&str` or another borrow at a function boundary are
   refused with the reason.
 ```
@@ -361,9 +361,6 @@ Not done:
   its field reads select the halves and never need it. For the same reason
   the contract is written `result == (s[..mid], s[mid..])`, not
   `result.0 == s[..mid]`.
-- A split of a slice of other than `u8`: the contract is generic, but the
-  importer passes a reborrowed shared slice on as a call argument only for
-  bytes (`call_steps`), so `slice::split_at<u32>` is refused, as before.
 - `str::split_at`.
 
 Spellings: no sidecar changed. The halves keep their source names, and
@@ -414,7 +411,7 @@ Design check
 - Slow: none.
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   and its halves to the same field reads whatever the facts.
-- Failure: a split of a slice of other than `u8` is refused with the
+- Failure: a split of a slice of other than integers is refused with the
   reason.
 ```
 
@@ -479,6 +476,50 @@ What users see: the programs above verify. No sidecar or diagnostic
 changes; `copies.rs`, whose `copied.1.len()` the old peephole read, has the
 same proof states (the raise-lower, fact-stability and expansion audits
 report the same counts before and after).
+
+#### Slices of other integer elements
+
+`<[T]>::split_at` of a `&[u32]` and `<[T]>::split_at_mut` of a `&mut [i64]`
+call the library's `slice::split_at<u32>` and `slice::split_at_mut<i64>`:
+the identity check accepts a split at any integer element, the receiver
+and halves at the type a slice parameter of that element has
+(`ScalarSlice`), and refuses any other element.
+
+The importer was not what refused them past the identity check. A
+reborrowed `&[u32]` already passes on as a call argument whole, as for
+any callee (`design/charon-trial/scalar-slices`). The gap was in the
+lowering: a tuple's slice component was taken apart in place only when it
+was a byte slice (`tuples::slice_component`), so a half of a `&[u32]` pair
+reached the slice-local case and was refused ("slice values must be local
+slice references"). A component that is a slice of another integer is now
+read in place at its element (`tuples::scalar_slice_component`, an arm of
+`indexed_parts`), as a slice local of that element is, and its index check
+is the slice's.
+
+```text
+Design check
+- Part: frontends (fast): the importer's identity check and the Rust
+  lowering of a tuple component's data pointer and length. No kernel,
+  fact-store, decision or search change.
+- Why this part: a half of a `&[u32]` is the T1 tuple's component at a
+  slice type the kernel already represents; reading it in place is what a
+  byte component and a `&[u32]` local already do.
+- Fast: the component's element is read once from the tuple's type; no
+  index is read and no scan is added; no scaling test, as no work grows
+  with anything new.
+- Slow: none.
+- Fact-stable: lowering reads no facts; a component lowers to the same
+  data pointer, length and element whatever the facts.
+- Failure: a split of a slice of other than integers is refused with the
+  reason.
+```
+
+What users see: these splits verify, reported as `Rust core:
+slice::split_at<u32>` or `slice::split_at_mut<i64>`. The refusal of a
+non-byte split, "split_at_mut of a slice of other than `u8`", is now
+"split_at_mut of a slice of other than integers"; a slice parameter of a
+non-integer element is refused before it is reached, as before. No sidecar
+or other message changes.
 
 #### Lending both halves without a proof
 

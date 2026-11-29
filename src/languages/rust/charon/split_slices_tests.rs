@@ -273,6 +273,143 @@ fn charon_split_at_mut_writes_through_both_halves() {
     }
 }
 
+const WIDTHS_ARTIFACT: &[u8] = include_bytes!(
+    "../../../../design/charon-trial/split-slices/.click/captures/widths/widths.rs.ullbc"
+);
+const WIDTHS_SOURCE: &[u8] =
+    include_bytes!("../../../../design/charon-trial/split-slices/widths.rs");
+#[cfg(not(feature = "fast-gate"))]
+const WIDTHS_CLAIM: &str =
+    include_str!("../../../../design/charon-trial/split-slices/widths.click");
+
+/// The split call of `word_halves`, the first function of `widths.rs`.
+fn first_split_call(krate: &mut a::TranslatedCrate) -> &mut a::Call {
+    let a::Body::Unstructured(body) = &mut krate.fun_decls[a::FunDeclId::ZERO].body else {
+        panic!()
+    };
+    let u::TerminatorKind::Call { call, .. } = &mut body.body[u::BlockId::ZERO].terminator.kind
+    else {
+        panic!()
+    };
+    call
+}
+
+/// A split of a `&[u32]` or a `&mut [i64]` calls the library's split at
+/// that element, `slice::split_at<u32>` or `slice::split_at_mut<i64>`, its
+/// halves are slices of that element, and the bodies reading and writing
+/// through them lower. A forged call at a non-integer element, or at an
+/// element other than the receiver's, is refused.
+#[test]
+fn charon_split_at_splits_slices_of_other_widths() {
+    let export = decode(WIDTHS_ARTIFACT, "widths.rs", WIDTHS_SOURCE).unwrap();
+    for (core_method, element, mutable) in [
+        ("slice::split_at", Type::U32, false),
+        ("slice::split_at_mut", Type::I64, true),
+    ] {
+        let half = Type::ScalarSlice {
+            element: Box::new(element),
+            mutable,
+        };
+        let split = export
+            .functions
+            .iter()
+            .find(|f| f.core_method.as_deref() == Some(core_method))
+            .unwrap_or_else(|| panic!("{core_method}"));
+        assert!(split.external);
+        assert_eq!(
+            split.return_type,
+            Type::Tuple {
+                components: vec![half.clone(); 2]
+            }
+        );
+        assert_eq!(split.parameters[0].value_type, half);
+    }
+    super::super::import::prepared_for_test(export).unwrap();
+    for (element, message) in [
+        (
+            a::TyKind::Scalar(a::ScalarTy::Bool),
+            "split_at of a slice of other than integers",
+        ),
+        (
+            a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(a::UIntTy::U64))),
+            "split_at argument types",
+        ),
+    ] {
+        let mut artifact: ExtractionArtifact = serde_json::from_slice(WIDTHS_ARTIFACT).unwrap();
+        let call = first_split_call(&mut artifact.data.translated);
+        let a::FnOperand::Regular(ptr) = &mut call.func else {
+            panic!()
+        };
+        assert!(matches!(
+            ptr.generics.types[0].kind(),
+            a::TyKind::Scalar(a::ScalarTy::Integer(a::IntegerTy::Unsigned(a::UIntTy::U32)))
+        ));
+        ptr.generics.types[0].with_kind_mut(|kind| *kind = element.clone());
+        let error = decode(
+            &serde_json::to_vec(&artifact).unwrap(),
+            "widths.rs",
+            WIDTHS_SOURCE,
+        )
+        .unwrap_err();
+        assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+/// Reads of both halves' lengths and elements and writes through a mutable
+/// half, directly, retained and lent to a callee, prove the receiver's
+/// values at `u32` and `i64`; false claims about them are refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies thirteen proofs"]
+fn charon_split_at_other_widths_prove_values() {
+    let export = decode(WIDTHS_ARTIFACT, "widths.rs", WIDTHS_SOURCE).unwrap();
+    let prepared = super::super::import::prepared_for_test(export).unwrap();
+    ProgramVerificationSession::new_program_prepared(WIDTHS_CLAIM, &prepared).unwrap();
+    for (correct, incorrect) in [
+        ("ensures result == words.len();", "ensures result == mid;"),
+        (
+            "ensures result == (words[0] ^ words[mid]);",
+            "ensures result == words[0];",
+        ),
+        (
+            "ensures result == words[mid];",
+            "ensures result == words[0];",
+        ),
+        (
+            "ensures values[mid] == 9i64;",
+            "ensures values[mid] == -1i64;",
+        ),
+        ("ensures result == 3i64;", "ensures result == 7i64;"),
+        (
+            "ensures values[mid] == -4i64;",
+            "ensures values[mid] == 3i64;",
+        ),
+        (
+            "ensures values[mid] == 7i64;",
+            "ensures values[mid] == 8i64;",
+        ),
+        (
+            "ensures values[mid] == 5i64;",
+            "ensures values[mid] == 6i64;",
+        ),
+        (
+            "ensures result == (words[..mid], words[mid..]);",
+            "ensures result == (words[mid..], words[..mid]);",
+        ),
+        (
+            "fn signed_pair(values: &mut [i64], mid: usize) -> (&mut [i64], &mut [i64]) {\n    requires mid <= values.len();",
+            "fn signed_pair(values: &mut [i64], mid: usize) -> (&mut [i64], &mut [i64]) {",
+        ),
+    ] {
+        assert_eq!(WIDTHS_CLAIM.matches(correct).count(), 1, "{correct}");
+        let bad = WIDTHS_CLAIM.replace(correct, incorrect);
+        assert!(
+            ProgramVerificationSession::new_program_prepared(&bad, &prepared).is_err(),
+            "{bad}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../../scaling_tests/languages/rust/charon/split_slices_tests.rs");

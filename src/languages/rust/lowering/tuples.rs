@@ -136,3 +136,18 @@ pub(super) fn slice_component(e: &E) -> bool {
     matches!(e, E::TupleField { components, index, .. }
         if matches!(components.get(*index), Some(Type::ByteSlice { .. })))
 }
+
+/// The element of `e` when it is a component of a tuple that is a slice,
+/// shared or mutable, of an integer other than `u8`, which a read takes
+/// apart in place at that element.
+pub(super) fn scalar_slice_component(e: &E) -> Option<&Type> {
+    match e {
+        E::TupleField {
+            components, index, ..
+        } => match components.get(*index) {
+            Some(Type::ScalarSlice { element, .. }) => Some(element),
+            _ => None,
+        },
+        _ => None,
+    }
+}
