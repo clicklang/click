@@ -84,6 +84,76 @@ mod tests {
     }
 
     #[test]
+    fn nested_equality_keeps_pointer_fields_and_mixed_call_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let model = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
+            ProgramType::Int32Pointer,
+        )]);
+        let pointers = [(); 2].map(|()| {
+            Pointer::new(
+                Address::symbolic(Variable(999710)),
+                ProgramType::Int32Pointer,
+            )
+        });
+        assert_eq!(pointers[0], pointers[1]);
+        assert_ne!(pointers[0].shared(), pointers[1].shared());
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(999711)).into();
+        let [field, argument] = pointers
+            .each_ref()
+            .map(|ptr| ProgramValue::Pointer(ptr.clone()));
+        let term = |node| {
+            Box::new(AlgebraicTerm {
+                node,
+                algebraic_type: model.algebraic_type.clone(),
+            })
+        };
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(OldConditionTerm::AlgebraicEqual(
+                term(AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![AlgebraicValue::Program(field)],
+                }),
+                term(AlgebraicTermNode::PureFunctionApplication {
+                    name: "ptr_and_integer".into(),
+                    arguments: vec![
+                        PureFunctionArgument::Value(argument),
+                        PureFunctionArgument::Integer(integer.clone()),
+                    ],
+                }),
+            )),
+            Box::new(OldConditionTerm::Constant(false)),
+        );
+        let stored = StoredConditionTerm::from(written);
+        let root = stored.root().expect("shared enclosing equality");
+        let OldConditionTerm::BoolEqual(condition, _) = KernelTermExport::condition(root).unwrap()
+        else {
+            panic!("expected Boolean equality")
+        };
+        let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
+            panic!("expected algebraic equality")
+        };
+        let AlgebraicTermNode::Constructor { fields, .. } = left.node else {
+            panic!("expected constructor")
+        };
+        let [AlgebraicValue::Program(ProgramValue::Pointer(field))] = fields.as_slice() else {
+            panic!("expected pointer field")
+        };
+        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = right.node else {
+            panic!("expected call")
+        };
+        let [
+            PureFunctionArgument::Value(ProgramValue::Pointer(argument)),
+            PureFunctionArgument::Integer(number),
+        ] = arguments.as_slice()
+        else {
+            panic!("expected pointer and integer arguments")
+        };
+        assert_eq!(field.shared(), pointers[0].shared());
+        assert_eq!(argument.shared(), pointers[1].shared());
+        assert_eq!(number.root(), integer.root());
+    }
+
+    #[test]
     fn algebraic_calls_keep_retained_match_argument_observation_types() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut native = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
