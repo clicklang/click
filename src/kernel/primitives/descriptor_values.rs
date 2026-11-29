@@ -771,6 +771,7 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
             Some(
                 KernelTermNode::Variable(_)
                 | KernelTermNode::BoolCompare { .. }
+                | KernelTermNode::BoolOverflow { .. }
                 | KernelTermNode::AddressEqual { .. }
                 | KernelTermNode::AddressOffsetEqual { .. },
             ) => condition
@@ -1341,6 +1342,25 @@ impl StoredConditionTerm {
                 ));
             }
         }
+        if let Some((format, op, operands)) = operand.overflow() {
+            if let Some(written) = self.root().and_then(KernelTerm::cached_condition_output) {
+                return read(written.identity());
+            }
+            let [left, right] = operands.map(|operand| match operand {
+                MachineOperandView::Old(value) => Some(std::borrow::Cow::Borrowed(value)),
+                MachineOperandView::Shared(root) => root
+                    .written_shallow_machine_arithmetic()
+                    .map(std::borrow::Cow::Owned),
+            });
+            if let (Some(left), Some(right)) = (left, right) {
+                return read(ConditionIdentity::Overflows {
+                    format,
+                    op,
+                    left: &left,
+                    right: &right,
+                });
+            }
+        }
         match self.pointer_equality() {
             Some(pair) => pair.with_written(|written| read(written.identity())),
             None => read(self.old_form().identity()),
@@ -1729,6 +1749,58 @@ mod protocol_value_tests {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(facts.stored_value(&stored), expected);
             assert!(root.cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
+    fn exact_overflow_membership_preserves_written_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let op = OverflowOperation::Subtract;
+        let word = OldMachineTerm::Variable(Variable(982870));
+        let mask = OldMachineTerm::Unary {
+            format: MachineIntegerType::UInt32,
+            op: MachineUnaryOp::BitwiseNot,
+            operand: Box::new(word.clone()),
+        };
+        let written = OldConditionTerm::Overflows {
+            format,
+            op,
+            left: Box::new(mask.clone()),
+            right: Box::new(word.clone()),
+        };
+        let facts = [(written.clone(), false)]
+            .into_iter()
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        let root = KernelTermImport::for_exact_field_inputs().condition(&written);
+        let stored = StoredConditionTerm::from_root(root).unwrap();
+        for (condition, expected) in [
+            (stored, Some(false)),
+            (
+                StoredConditionTerm::written_overflow(
+                    format,
+                    op,
+                    [&mask, &word].map(MachineOperandView::Old),
+                ),
+                Some(false),
+            ),
+            (
+                StoredConditionTerm::written_overflow(
+                    format,
+                    op,
+                    [&word, &mask].map(MachineOperandView::Old),
+                ),
+                None,
+            ),
+        ] {
+            assert_eq!(facts.stored_value(&condition), expected);
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
         }
     }
 
