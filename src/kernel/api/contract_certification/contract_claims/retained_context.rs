@@ -592,20 +592,16 @@ mod tests {
             None,
         )
         .unwrap();
-        let memory = prepared.caller_state.memory().clone();
+        let caller = prepared.caller_state.clone().begin_function_entry_memory();
         let address = Address::new("global:counter".into(), AddressOffset::constant(0));
         let extent = crate::kernel::AccessExtent::Bytes(4);
         let range = MemoryRange::of_access(&address, extent);
-        prepared.effect_facts = vec![crate::kernel::ExecutionPureFact::certified(
-            Proposition::MemoryMutatesOnly {
-                before: memory.clone(),
-                before_point: Default::default(),
-                after: memory,
-                after_point: Default::default(),
-                writes: vec![(address, extent)],
-            },
-        )]
-        .into();
+        let written = caller
+            .memory()
+            .clone()
+            .store(address, crate::kernel::api::int32(1));
+        prepared.exit_state = Some(caller.clone().with_memory(written));
+        prepared.caller_state = caller;
         assert!(matches!(
             check_effect_on_prepared_path(&function, &prepared, &prepared.assumptions),
             Err(ContractClosingRefusal::Range(actual)) if actual == range
