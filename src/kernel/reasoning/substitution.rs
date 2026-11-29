@@ -3512,7 +3512,8 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 }
             }
             KernelTermNode::Call { arguments, .. }
-                if root.ty() == &crate::kernel::KernelType::Bool =>
+                if root.ty() == &crate::kernel::KernelType::Bool
+                    && root.cached_condition_output().is_none() =>
             {
                 for argument in arguments {
                     if let Some(written) = argument.written_argument() {
