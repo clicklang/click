@@ -955,10 +955,41 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn pointer_offset_sides(
         &self,
     ) -> Option<(&AddressOffset, &AddressOffset)> {
-        if let Some([left, right]) = self.written_offset_operands() {
-            return Some((left, right));
+        if self.root().is_none() {
+            return self.old_form().pointer_offset_sides();
         }
-        self.old_form().pointer_offset_sides()
+        let sides = self.true_pointer_offset_sides()?;
+        if let Some(PointerEquality::Pointer([a, b])) = self.pointer_equality()
+            && !(a.condition_domains_equal(b) && a.condition_counts_equal(b))
+        {
+            return None;
+        }
+        Some(sides)
+    }
+
+    /// A true full-pointer equation implies equality of its same-block offsets.
+    pub(in crate::kernel) fn true_pointer_offset_sides(
+        &self,
+    ) -> Option<(&AddressOffset, &AddressOffset)> {
+        if self.root().is_none() {
+            return self.old_form().true_pointer_offset_sides();
+        }
+        let (left, right) = match self.pointer_equality()? {
+            PointerEquality::Address([a, b]) => (a, b),
+            PointerEquality::Pointer([a, b]) => (&a.node().address, &b.node().address),
+            PointerEquality::Offset([a, b]) => {
+                return Some((
+                    AddressOffset::try_from_ref(a).expect("written offset"),
+                    AddressOffset::try_from_ref(b).expect("written offset"),
+                ));
+            }
+        };
+        (left.atom() == right.atom()).then(|| {
+            (
+                &left.written().expect("written address").offset,
+                &right.written().expect("written address").offset,
+            )
+        })
     }
 
     pub(crate) fn pointer_equality(&self) -> Option<PointerEquality<'_>> {
