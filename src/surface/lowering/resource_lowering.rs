@@ -532,6 +532,7 @@ fn input_arguments(
 pub(in crate::surface) fn initial_call_state(
     requires: &[Requirement],
     parameters: &[crate::languages::interface::ImportedParameter],
+    globals: &crate::languages::interface::GlobalDeclarations,
     function: &ProgramFunction,
     composite_definitions: &[CompositeResourceDefinition],
     spec_definitions: SpecDefinitions<'_>,
@@ -640,8 +641,9 @@ pub(in crate::surface) fn initial_call_state(
     // Every pass below lowers one requirement at a time; the index lets each
     // read only the parameters that requirement names.
     let parameter_index = crate::surface::ParameterIndex::new(parameters);
-    let parameter_binding =
-        ParameterBinding::new(parameters, &arguments).with_index(&parameter_index);
+    let parameter_binding = ParameterBinding::new(parameters, &arguments)
+        .with_index(&parameter_index)
+        .with_globals(globals);
     let mut loadable_ranges = BTreeMap::new();
     for requirement in requires {
         if let Some((name, bytes)) = concrete_loadable_block(requirement, parameter_binding)? {
@@ -2158,6 +2160,7 @@ impl<'a> ClauseParameters<'a> {
                 arguments: &[],
                 index: self.index,
                 naming: None,
+                globals: None,
             };
             array_refs_for_values(binding, self.values, &self.state.program_point())
         })
@@ -4173,14 +4176,18 @@ fn requirement_proposition_and_facts_with_assumptions(
     // The requirement is elaborated as the contract elaborates it and
     // lowered by the kernel at the entry state with the parameters bound
     // (`requirement_lowering_state`).
-    // A call site's requirement does not yet carry the callee's declared
-    // globals; its lowering context is not checked against them.
+    // A function's requirement is elaborated from its declarations, which
+    // its own binding carries.
+    let globals = parameter_binding.globals.cloned().ok_or_else(|| {
+        ClickError::new("a requirement is lowered without its function's global declarations")
+            .with_kind(crate::surface::ClickErrorKind::Internal)
+    })?;
     let spec = crate::surface::lowering::elaborate_requirement_proposition(
         parameter_binding,
         state,
         proposition,
         spec_definitions,
-        None,
+        globals,
     )
     .map_err(ClickError::new)?;
     let (lowered, facts, obligations, _) =

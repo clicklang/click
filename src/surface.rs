@@ -8099,6 +8099,10 @@ pub(crate) struct ParameterBinding<'a> {
     /// built them: a diagnostic captured on every refused attempt keeps a
     /// handle to them instead of copying both lists.
     pub(crate) naming: Option<&'a std::sync::Arc<ParameterNaming>>,
+    /// The global and static objects the function declares, when the
+    /// binding is the function's own: its requirements are elaborated from
+    /// its declarations, as its contract is.
+    pub(crate) globals: Option<&'a crate::languages::interface::GlobalDeclarations>,
 }
 
 impl<'a> ParameterBinding<'a> {
@@ -8111,6 +8115,18 @@ impl<'a> ParameterBinding<'a> {
             arguments,
             index: None,
             naming: None,
+            globals: None,
+        }
+    }
+
+    /// This binding with the function's global declarations.
+    pub(crate) fn with_globals(
+        self,
+        globals: &'a crate::languages::interface::GlobalDeclarations,
+    ) -> Self {
+        Self {
+            globals: Some(globals),
+            ..self
         }
     }
 
