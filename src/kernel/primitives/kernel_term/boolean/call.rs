@@ -278,6 +278,26 @@ mod tests {
             assert!(root.0.machine_leaf.0.get().is_none());
             assert!(root.cached_condition_output().is_none());
         }
+        // Capture the admitted producer when another written call has the same fact key.
+        let mut context = crate::kernel::PureFactContext::new();
+        let admitted = StoredConditionTerm::from_root(roots[0].clone()).unwrap();
+        context.condition_facts = context.condition_facts.with_inserted(admitted, false);
+        let query = Proposition::ConditionIs(
+            StoredConditionTerm::from_root(roots[1].clone()).unwrap(),
+            false,
+        );
+        let (_, used) = crate::kernel::assumptions::collect_consulted_premises(|| {
+            crate::kernel::assumptions::record_consulted_premises(&context, &query)
+        });
+        assert!(
+            matches!(used.as_slice(), [Proposition::ConditionIs(source, false)]
+            if source.root() == Some(&roots[0]))
+        );
+        assert!(
+            roots
+                .iter()
+                .all(|root| root.cached_condition_output().is_none())
+        );
         for (root, application) in roots.iter().zip(&applications) {
             let query = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(facts.stored_value(&query), Some(false));

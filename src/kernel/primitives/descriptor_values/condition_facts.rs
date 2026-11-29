@@ -7,12 +7,6 @@ use std::cmp::Ordering;
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct WrittenConditionKey(pub(in crate::kernel) StoredConditionTerm);
 
-impl std::borrow::Borrow<OldConditionTerm> for WrittenConditionKey {
-    fn borrow(&self) -> &OldConditionTerm {
-        self.0.old_form()
-    }
-}
-
 #[derive(Clone, Copy)]
 enum WrittenFactKey<'a> {
     Atomic(ConditionIdentity<'a>),
@@ -95,6 +89,15 @@ impl ConditionFacts {
 
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
         condition.with_written_key(|key| self.get_key(key).copied())
+    }
+
+    pub(in crate::kernel) fn stored_premise(
+        &self,
+        query: &StoredConditionTerm,
+        truth: bool,
+    ) -> Option<Proposition> {
+        let (source, value) = self.0.get_key_value(&WrittenConditionKey(query.clone()))?;
+        (*value == truth).then(|| Proposition::ConditionIs(source.0.clone(), truth))
     }
 
     pub(super) fn get_atomic(&self, key: ConditionIdentity<'_>) -> Option<bool> {

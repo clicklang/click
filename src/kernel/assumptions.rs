@@ -1024,24 +1024,28 @@ pub(crate) fn record_consulted_premises(assumptions: &PureFactContext, propositi
     // context anyway. Shared observations select their existing source from
     // the comparison or direct-bound index. A query with no selected exact
     // source contributes no premise here; certificate planning spells the step.
-    let observed_source = match proposition {
-        Proposition::ConditionIs(condition, truth)
-            if !assumptions.contains_assumed_exact(proposition) =>
-        {
-            assumptions
-                .observation_comparisons
-                .source(condition.old_form(), *truth)
-                .cloned()
-                .or_else(|| {
-                    assumptions
-                        .checked_order_bounds
-                        .exact_observation_source(condition.old_form(), *truth)
-                })
-        }
+    let source = match proposition {
+        Proposition::ConditionIs(condition, truth) => assumptions
+            .condition_facts
+            .stored_premise(condition, *truth)
+            .or_else(|| {
+                if assumptions.prop_facts.contains(proposition) {
+                    return None;
+                }
+                assumptions
+                    .observation_comparisons
+                    .source(condition.old_form(), *truth)
+                    .cloned()
+                    .or_else(|| {
+                        assumptions
+                            .checked_order_bounds
+                            .exact_observation_source(condition.old_form(), *truth)
+                    })
+            }),
         _ => None,
     };
-    let premises = if let Some(source) = observed_source {
-        vec![source.clone()]
+    let premises = if let Some(source) = source {
+        vec![source]
     } else if assumptions.proves_exact(proposition) {
         vec![proposition.clone()]
     } else {
@@ -8267,9 +8271,7 @@ impl PureFactContext {
         // These scalar dependencies already live in the shared syntax index;
         // this fragment has no state, block, or algebraic dependencies.
         if let Proposition::ConditionIs(condition, _) = proposition
-            && self
-                .shared_condition_variables
-                .contains(condition.old_form())
+            && self.shared_condition_variables.contains(condition)
         {
             return;
         }
