@@ -501,8 +501,8 @@ impl FloatCondition {
     }
 }
 
-/// Constructor fields and call arguments in this fragment all use the algebraic
-/// importer, which retains each child's own type and schema.
+/// Algebraic children retain their own schemas. Pointer values and shared
+/// Integer arguments already carry the producer's operand handle.
 fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
@@ -511,18 +511,21 @@ fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
             AlgebraicTermNode::Variable(_) => {}
             AlgebraicTermNode::Constructor { fields, .. } => {
                 for field in fields {
-                    let AlgebraicValue::Algebraic(child) = field else {
-                        return false;
-                    };
-                    pending.push(child);
+                    match field {
+                        AlgebraicValue::Algebraic(child) => pending.push(child),
+                        AlgebraicValue::Program(ProgramValue::Pointer(_)) => {}
+                        _ => return false,
+                    }
                 }
             }
             AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
                 for argument in arguments {
-                    let PureFunctionArgument::Algebraic(child) = argument else {
-                        return false;
-                    };
-                    pending.push(child);
+                    match argument {
+                        PureFunctionArgument::Algebraic(child) => pending.push(child),
+                        PureFunctionArgument::Integer(_)
+                        | PureFunctionArgument::Value(ProgramValue::Pointer(_)) => {}
+                        _ => return false,
+                    }
                 }
             }
             _ => return false,
