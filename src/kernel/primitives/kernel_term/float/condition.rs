@@ -423,6 +423,11 @@ mod tests {
                         KernelFloatType::Float64 => OldConditionTerm::Float64(predicate),
                     };
                     let root = KernelTermImport::default().condition(&native);
+                    let nested = OldConditionTerm::BoolEqual(
+                        Box::new(native.clone()),
+                        Box::new(OldConditionTerm::Constant(false)),
+                    );
+                    let nested_stored = StoredConditionTerm::from(nested.clone());
                     if matches!(
                         value,
                         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
@@ -430,6 +435,14 @@ mod tests {
                         let stored = StoredConditionTerm::from(native.clone());
                         assert_eq!(stored.root(), Some(&root));
                         assert_eq!(stored.old_form(), &native);
+                        let nested_root = nested_stored
+                            .root()
+                            .expect("shared float predicate in equality");
+                        assert!(!nested_root.has_cached_native_argument());
+                        assert_eq!(KernelTermExport::condition(nested_root).unwrap(), nested);
+                    } else {
+                        assert!(nested_stored.root().is_none());
+                        assert_eq!(nested_stored.old_form(), &nested);
                     }
                     let before = KernelTermExport::machine_export_count();
                     assert!(
