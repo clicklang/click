@@ -1,57 +1,52 @@
 //! Selected native storage identity for retained Boolean value carriers.
 use super::*;
 
-impl KernelTerm {
-    /// Compare in the written condition's field order. Only a visited atomic
-    /// child needs its nested export spelling, which can differ from the
-    /// compatibility output retained by a standalone condition producer.
-    pub(in crate::kernel::primitives) fn cmp_written_connective(
-        &self,
-        written: &OldConditionTerm,
-        leaves: &mut std::collections::HashMap<u64, OldConditionTerm>,
-    ) -> std::cmp::Ordering {
-        use KernelTermNode as Node;
-        use OldConditionTerm as Old;
+impl<'a> BooleanOperandView<'a> {
+    /// Compare the written syntax of Boolean operands in field order. A
+    /// nested shared atom uses its exported spelling, even when its producer
+    /// supplies a different standalone compatibility output.
+    pub(in crate::kernel::primitives) fn cmp_written(self, other: Self) -> std::cmp::Ordering {
         use std::cmp::Ordering;
-
-        let mut pending = vec![(self, written)];
-        while let Some((root, written)) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            let order = match (root.node(), written) {
-                (
-                    Node::BoolIf { arguments },
-                    Old::BoolIf {
-                        condition,
-                        then_condition,
-                        else_condition,
-                    },
-                ) => {
-                    pending.extend(
-                        arguments
-                            .iter()
-                            .zip([condition.as_ref(), then_condition, else_condition])
-                            .rev(),
-                    );
-                    continue;
-                }
-                (Node::BoolEqual { arguments }, Old::BoolEqual(left, right)) => {
-                    pending.extend(arguments.iter().zip([left.as_ref(), right.as_ref()]).rev());
-                    continue;
-                }
-                // BoolEqual follows BoolIf, and both follow all atomic conditions.
-                (Node::BoolEqual { .. }, _) => Ordering::Greater,
-                (_, Old::BoolEqual(..)) => Ordering::Less,
-                (Node::BoolIf { .. }, _) => Ordering::Greater,
-                (_, Old::BoolIf { .. }) => Ordering::Less,
-                (Node::BoolLiteral(value), _) => Old::Constant(*value).cmp(written),
-                (Node::Variable(variable), _) => Old::Variable(*variable).cmp(written),
-                _ => {
-                    let leaf = leaves.entry(root.id()).or_insert_with(|| {
-                        KernelTermExport::condition(root).expect("written Boolean leaf")
-                    });
-                    (*leaf).cmp(written)
-                }
+        if let (Self::Native(left), Self::Native(right)) = (self, other) {
+            return if std::ptr::eq(left, right) {
+                Ordering::Equal
+            } else {
+                left.cmp(right)
             };
+        }
+        let mut pending = vec![(self, other)];
+        let mut seen = std::collections::HashSet::new();
+        let mut left_leaves = std::collections::HashMap::new();
+        let mut right_leaves = std::collections::HashMap::new();
+        while let Some((left, right)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let (Self::Shared(a), Self::Shared(b)) = (left, right)
+                && (a == b || !seen.insert((a.id(), b.id())))
+            {
+                continue;
+            }
+            // In written order BoolEqual follows BoolIf, which follows all atoms.
+            match (left.equality(), right.equality()) {
+                (Some(a), Some(b)) => {
+                    pending.extend(a.into_iter().zip(b).rev());
+                    continue;
+                }
+                (Some(_), None) => return Ordering::Greater,
+                (None, Some(_)) => return Ordering::Less,
+                _ => {}
+            }
+            match (left.conditional(), right.conditional()) {
+                (Some(a), Some(b)) => {
+                    pending.extend(a.into_iter().zip(b).rev());
+                    continue;
+                }
+                (Some(_), None) => return Ordering::Greater,
+                (None, Some(_)) => return Ordering::Less,
+                _ => {}
+            }
+            let a = left.written_atom(&mut left_leaves);
+            let b = right.written_atom(&mut right_leaves);
+            let order = a.cmp(b);
             if !order.is_eq() {
                 return order;
             }
@@ -59,6 +54,27 @@ impl KernelTerm {
         Ordering::Equal
     }
 
+    fn written_atom<'b>(
+        self,
+        leaves: &'b mut std::collections::HashMap<u64, OldConditionTerm>,
+    ) -> &'b OldConditionTerm
+    where
+        'a: 'b,
+    {
+        match self {
+            Self::Native(value) => value,
+            Self::Shared(root) => leaves
+                .entry(root.id())
+                .or_insert_with(|| match root.node() {
+                    KernelTermNode::BoolLiteral(value) => OldConditionTerm::Constant(*value),
+                    KernelTermNode::Variable(variable) => OldConditionTerm::Variable(*variable),
+                    _ => KernelTermExport::condition(root).expect("written Boolean leaf"),
+                }),
+        }
+    }
+}
+
+impl KernelTerm {
     /// A native constructor already produced this exact output. Reuse it in
     /// the existing compatibility slot; reading it must not export its operands
     /// again or change its canonical native spelling.

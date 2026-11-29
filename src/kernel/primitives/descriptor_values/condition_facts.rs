@@ -13,14 +13,26 @@ impl std::borrow::Borrow<OldConditionTerm> for WrittenConditionKey {
     }
 }
 
+impl StoredConditionTerm {
+    fn written_order_view(&self) -> BooleanOperandView<'_> {
+        if let Some(root) = self.root()
+            && matches!(
+                root.node(),
+                KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+            )
+            && root.cached_condition_output().is_none()
+        {
+            return BooleanOperandView::Shared(root);
+        }
+        BooleanOperandView::Native(self.old_form())
+    }
+}
+
 impl Ord for WrittenConditionKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        let (left, right) = (self.0.old_form(), other.0.old_form());
-        if std::ptr::eq(left, right) {
-            Ordering::Equal
-        } else {
-            left.cmp(right)
-        }
+        self.0
+            .written_order_view()
+            .cmp_written(other.0.written_order_view())
     }
 }
 impl PartialOrd for WrittenConditionKey {
@@ -43,18 +55,22 @@ impl ConditionFacts {
         Self(self.0.with_inserted(WrittenConditionKey(key), value))
     }
 
-    pub(in crate::kernel) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&bool>
-    where
-        OldConditionTerm: std::borrow::Borrow<Q>,
-    {
-        self.get_by_written(|stored| key.cmp(std::borrow::Borrow::borrow(stored)))
+    pub(in crate::kernel) fn get(&self, key: &OldConditionTerm) -> Option<&bool> {
+        self.get_written_view(BooleanOperandView::Native(key))
     }
 
-    pub(super) fn get_by_written(
-        &self,
-        mut compare: impl FnMut(&OldConditionTerm) -> Ordering,
-    ) -> Option<&bool> {
-        self.0.get_by(|key| compare(key.0.old_form()))
+    pub(super) fn get_written_view(&self, key: BooleanOperandView<'_>) -> Option<&bool> {
+        self.0
+            .get_by(|stored| key.cmp_written(stored.0.written_order_view()))
+    }
+
+    pub(super) fn get_atomic(&self, key: ConditionIdentity<'_>) -> Option<bool> {
+        self.0
+            .get_by(|stored| match stored.0.written_order_view() {
+                BooleanOperandView::Shared(_) => Ordering::Less,
+                BooleanOperandView::Native(value) => key.cmp(&value.identity()),
+            })
+            .copied()
     }
 
     pub(in crate::kernel) fn len(&self) -> usize {
