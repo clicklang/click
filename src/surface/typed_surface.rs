@@ -128,7 +128,7 @@ pub(crate) enum SurfaceTerm {
 }
 
 /// The array an element is read from: a C name, read here or at a state.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceArray {
     Name(String),
     /// `old(array)`: the array as it is at the function's entry.
@@ -138,6 +138,13 @@ pub(crate) enum SurfaceArray {
     At {
         selector: super::ProgramPointSelector,
         array: Box<SurfaceArray>,
+    },
+    /// `array + elements`, or `array - elements` when `backward`: the
+    /// array moved by whole elements, read where `array` is.
+    Step {
+        array: Box<SurfaceArray>,
+        elements: Box<SurfaceTerm>,
+        backward: bool,
     },
 }
 
