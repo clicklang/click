@@ -69,34 +69,21 @@ trait VariableSubstitution {
     /// A quantifier's binder and body, renamed away from the replacement.
     /// Held across one whole proposition.
     fn proposition_scope(&self) -> Option<SubstitutedMemoryScope>;
-
-    fn keeps_memory_effects(&self) -> bool {
-        false
-    }
 }
 
 struct BitvectorSubstitution<'a> {
     from: Variable,
     to: &'a OldMachineTerm,
-    keep_memory_effects: bool,
 }
 
 impl<'a> BitvectorSubstitution<'a> {
     fn new(from: Variable, to: &'a OldMachineTerm) -> Self {
-        Self {
-            from,
-            to,
-            keep_memory_effects: false,
-        }
+        Self { from, to }
     }
 }
 
 impl VariableSubstitution for BitvectorSubstitution<'_> {
     const SUBSTITUTES_CONDITION_EVIDENCE: bool = false;
-
-    fn keeps_memory_effects(&self) -> bool {
-        self.keep_memory_effects
-    }
 
     fn from(&self) -> Variable {
         self.from
@@ -316,7 +303,6 @@ pub(in crate::kernel) fn restate_loop_exit_scalar(
     walk_proposition(
         proposition,
         &BitvectorSubstitution {
-            keep_memory_effects: true,
             ..BitvectorSubstitution::new(from, to)
         },
     )
@@ -1584,45 +1570,6 @@ fn walk_proposition<S: VariableSubstitution + ?Sized>(
                 .map(|(pointer, bytes)| (s.pointer(pointer), *bytes))
                 .collect(),
         },
-        Proposition::MemoryEffectSummary { .. } if s.keeps_memory_effects() => proposition.clone(),
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::MemoryEffectSummary {
-            // Renaming respells the memory, not where on the path it is.
-            before: s.memory(before),
-            before_point: before_point.clone(),
-            after: s.memory(after),
-            after_point: after_point.clone(),
-            mutable_ranges: mutable_ranges
-                .iter()
-                .map(|range| walk_memory_range(range, s))
-                .collect(),
-        },
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::HeapAllocationFreed {
-            before_point: before_point.clone(),
-            after_point: after_point.clone(),
-            before: s.memory(before),
-            after: s.memory(after),
-            blocks: blocks
-                .iter()
-                .map(|(base, bytes)| (s.pointer(base), s.allocation_size(bytes)))
-                .collect(),
-            mutable_ranges: mutable_ranges
-                .iter()
-                .map(|range| walk_memory_range(range, s))
-                .collect(),
-        },
         Proposition::And(left, right) => Proposition::And(
             Box::new(walk_proposition(left, s)),
             Box::new(walk_proposition(right, s)),
@@ -1925,82 +1872,6 @@ fn walk_memory_range<S: VariableSubstitution + ?Sized>(range: &MemoryRange, s: &
 #[cfg(test)]
 mod resource_frame_substitution_tests {
     use super::*;
-
-    #[test]
-    fn heap_substitution_preserves_range_holes_and_shared_machine_operands() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let from = Variable(10998580);
-        let base = Address::symbolic(from);
-        let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer);
-        let layout = crate::kernel::SymbolicLayoutName::intern(
-            "range_substitution",
-            vec![("member".into(), ProgramType::Int32)],
-        );
-        let mut import = KernelTermImport::default();
-        let format = MachineIntegerType::UInt64;
-        let start = import.machine(format, &OldMachineTerm::uint64_constant(0));
-        let end = import.machine(format, &layout.size_term());
-        let size = import.machine(format, &OldMachineTerm::Variable(from));
-        let range = MemoryRange::from_retained_bounds(
-            &pointer,
-            ExecutionValue::Shared(start.clone()),
-            ExecutionValue::Shared(end.clone()),
-            1,
-        )
-        .unwrap()
-        .with_holes(vec![0]);
-        let fact = Proposition::HeapAllocationFreed {
-            before: SymbolicMemory::new(),
-            after: SymbolicMemory::new(),
-            before_point: Default::default(),
-            after_point: Default::default(),
-            blocks: vec![(
-                base.clone(),
-                AllocationSize::from_value(ExecutionValue::Shared(size.clone())).unwrap(),
-            )],
-            mutable_ranges: vec![range],
-        };
-
-        let target = SymbolicMemory::global_pointer("substituted");
-        let Proposition::HeapAllocationFreed {
-            blocks,
-            mutable_ranges,
-            ..
-        } = substitute_pointer_variable_in_proposition(&fact, from, &target)
-        else {
-            unreachable!()
-        };
-        let range = &mutable_ranges[0];
-        assert_eq!(range.base(), &target);
-        assert_eq!(blocks[0].0, target);
-        assert!(
-            matches!(blocks[0].1.byte_operand(), MachineOperandView::Shared(root) if root == &size)
-        );
-        assert_eq!(range.holes(), &[0]);
-        assert_eq!(range.retained_bounds().0.root(), Some(&start));
-        assert_eq!(range.retained_bounds().1.root(), Some(&end));
-        assert!(
-            [&start, &end, &size]
-                .iter()
-                .all(|root| !root.has_cached_native_argument())
-        );
-
-        let replacement = OldMachineTerm::constant(19);
-        let Proposition::HeapAllocationFreed {
-            blocks,
-            mutable_ranges,
-            ..
-        } = substitute_bitvector_variable_in_proposition(&fact, from, &replacement)
-        else {
-            unreachable!()
-        };
-        assert_eq!(blocks[0].1.bytes(), &replacement);
-        assert_eq!(blocks[0].1.kind(), AllocationSizeKind::UInt64);
-        assert_eq!(mutable_ranges[0].retained_bounds().0.root(), Some(&start));
-        assert_eq!(mutable_ranges[0].holes(), &[0]);
-        assert_eq!(mutable_ranges[0].symbolic_object(), Some(layout));
-        assert!(!size.has_cached_native_argument());
-    }
 
     #[test]
     fn pointer_substitution_in_condition_terms_preserves_each_declaration() {
@@ -2715,35 +2586,6 @@ fn collect_proposition_bound_variables_one(
             collect_memory_bound_variables(after, variables);
             for (pointer, _) in writes {
                 collect_pointer_bound_variables(pointer, variables);
-            }
-        }
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            ..
-        } => {
-            collect_memory_bound_variables(before, variables);
-            collect_memory_bound_variables(after, variables);
-            for range in mutable_ranges {
-                collect_memory_range_bound_variables(range, variables);
-            }
-        }
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            ..
-        } => {
-            collect_memory_bound_variables(before, variables);
-            collect_memory_bound_variables(after, variables);
-            for (base, bytes) in blocks {
-                collect_pointer_bound_variables(base, variables);
-                collect_machine_bound_variables(bytes.byte_operand(), variables);
-            }
-            for range in mutable_ranges {
-                collect_memory_range_bound_variables(range, variables);
             }
         }
         Proposition::And(left, right)
@@ -10992,58 +10834,6 @@ fn pointer_condition_freshness_reads_offsets_and_slice_counts() {
         collect_proposition_bound_variables(&proposition, &mut actual);
         assert_eq!(actual, expected.into_iter().map(Variable).collect());
         assert!(root.cached_condition_output().is_none());
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn heap_free_variables_read_stored_sizes_and_range_bounds() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let base = SymbolicMemory::global_pointer("shared-size");
-    let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer);
-    let fold = |id, format| {
-        crate::kernel::KernelTermImport::default().machine(
-            format,
-            &OldMachineTerm::RangeFold {
-                start: Box::new(OldMachineTerm::constant(0)),
-                end: Box::new(OldMachineTerm::Variable(Variable(id))),
-                initial: Box::new(OldMachineTerm::constant(0)),
-                accumulator: Variable(id + 1),
-                item: Variable(id + 2),
-                body: Box::new(OldMachineTerm::Variable(Variable(id + 1))),
-            },
-        )
-    };
-    let size = fold(100, MachineIntegerType::Int32);
-    let start = fold(200, MachineIntegerType::UInt64);
-    let end = fold(300, MachineIntegerType::UInt64);
-    let fact = Proposition::HeapAllocationFreed {
-        before: SymbolicMemory::new(),
-        before_point: Default::default(),
-        after: SymbolicMemory::new(),
-        after_point: Default::default(),
-        blocks: vec![(
-            base,
-            AllocationSize::from_value(ExecutionValue::Shared(size.clone())).unwrap(),
-        )],
-        mutable_ranges: vec![
-            MemoryRange::from_retained_bounds(
-                &pointer,
-                ExecutionValue::Shared(start.clone()),
-                ExecutionValue::Shared(end.clone()),
-                4,
-            )
-            .unwrap(),
-        ],
-    };
-    let mut free = BTreeSet::new();
-    collect_proposition_bitvector_variables(&fact, &mut free);
-    assert_eq!(free, [100, 200, 300].map(Variable).into());
-    let mut bound = BTreeSet::new();
-    collect_proposition_bound_variables(&fact, &mut bound);
-    assert_eq!(bound, [101, 102, 201, 202, 301, 302].map(Variable).into());
-    for root in [size, start, end] {
-        assert!(!root.has_cached_native_argument());
     }
 }
 

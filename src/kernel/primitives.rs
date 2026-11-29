@@ -15162,37 +15162,6 @@ pub enum KernelProposition {
         after_point: program_point::PathLink,
         writes: Vec<(Address, AccessExtent)>,
     },
-    /// Internal write bound expressed as [`MemoryRange`] descriptors, including
-    /// symbolic spans. Like [`Self::MemoryMutatesOnly`], this bounds possible
-    /// writes rather than claiming that every listed cell changed.
-    MemoryEffectSummary {
-        before: SymbolicMemory,
-        /// The point `before` is the state at. Not part of the fact's
-        /// equality, hashing or order ([`program_point::PathLink`]).
-        before_point: program_point::PathLink,
-        after: SymbolicMemory,
-        /// The point `after` is the state at.
-        after_point: program_point::PathLink,
-        mutable_ranges: Vec<MemoryRange>,
-    },
-    /// Frees of the heap blocks in `blocks`, each at its base with its size,
-    /// which keeps its format, so a 64-bit block's free reinstates a 64-bit
-    /// claim. Between `before` and `after` only these blocks and
-    /// `mutable_ranges` change: a `free` statement frees one block and
-    /// changes nothing else; a call's exit frees every block its allocation
-    /// effects retire, and its other effects (the claims it retires or
-    /// makes and the memory it produces) are its mutable ranges.
-    HeapAllocationFreed {
-        before: SymbolicMemory,
-        /// The point `before` is the state at; not part of the fact's
-        /// equality ([`program_point::PathLink`]).
-        before_point: program_point::PathLink,
-        after: SymbolicMemory,
-        /// The point `after` is the state at.
-        after_point: program_point::PathLink,
-        blocks: Vec<(Address, AllocationSize)>,
-        mutable_ranges: Vec<MemoryRange>,
-    },
     And(Box<KernelProposition>, Box<KernelProposition>),
     Or(Box<KernelProposition>, Box<KernelProposition>),
     Not(Box<KernelProposition>),
@@ -15464,28 +15433,6 @@ fn hash_atomic_proposition<H: Hasher>(atomic: &Proposition, state: &mut H) {
             before.hash(state);
             after.hash(state);
             writes.hash(state);
-        }
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            ..
-        } => {
-            before.hash(state);
-            after.hash(state);
-            mutable_ranges.hash(state);
-        }
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            ..
-        } => {
-            before.hash(state);
-            after.hash(state);
-            blocks.hash(state);
-            mutable_ranges.hash(state);
         }
         Proposition::And(..)
         | Proposition::Or(..)
@@ -15772,34 +15719,6 @@ fn clone_atomic_proposition(proposition: &Proposition) -> Proposition {
             before: before.clone(),
             after: after.clone(),
             writes: writes.clone(),
-        },
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::MemoryEffectSummary {
-            before: before.clone(),
-            before_point: before_point.clone(),
-            after: after.clone(),
-            after_point: after_point.clone(),
-            mutable_ranges: mutable_ranges.clone(),
-        },
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::HeapAllocationFreed {
-            before_point: before_point.clone(),
-            after_point: after_point.clone(),
-            before: before.clone(),
-            after: after.clone(),
-            blocks: blocks.clone(),
-            mutable_ranges: mutable_ranges.clone(),
         },
         Proposition::And(..)
         | Proposition::Or(..)

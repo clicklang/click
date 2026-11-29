@@ -870,46 +870,17 @@ fn execution_effect_diagnostics_omit_raw_memory_states() {
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(8));
     let before = SymbolicMemory::new().store(pointer.clone(), int32(1));
     let after = before.clone().store(pointer.clone(), int32(2));
-    let facts = vec![
-        ExecutionPureFact::new(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before.clone(),
-            after: after.clone(),
-            writes: vec![(pointer.clone(), crate::kernel::AccessExtent::from(4))],
-        }),
-        ExecutionPureFact::new(Proposition::MemoryEffectSummary {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before.clone(),
-            after: after.clone(),
-            mutable_ranges: vec![MemoryRange::new(
-                pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )],
-        }),
-        ExecutionPureFact::new(Proposition::HeapAllocationFreed {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before,
-            after,
-            blocks: vec![(
-                pointer,
-                crate::kernel::AllocationSize::int32(OldMachineTerm::constant(4)),
-            )],
-            mutable_ranges: Vec::new(),
-        }),
-    ];
+    let facts = vec![ExecutionPureFact::new(Proposition::MemoryMutatesOnly {
+        before_point: Default::default(),
+        after_point: Default::default(),
+        before: before.clone(),
+        after: after.clone(),
+        writes: vec![(pointer, crate::kernel::AccessExtent::from(4))],
+    })];
 
     let description = super::diagnostics::describe_execution_pure_facts(&facts);
 
     assert!(description.contains("changed between"), "{description}");
-    assert!(
-        description.contains("written range(s) between"),
-        "{description}"
-    );
-    assert!(description.contains("freed between"), "{description}");
     assert!(!description.contains("SymbolicMemory"), "{description}");
     assert!(
         !description.contains("diagnostic truncated"),

@@ -207,7 +207,7 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
                 .resources()
                 .synchronize_memory_equalities(&assumptions);
             let context = ThreadContext::new(state).unwrap();
-            let (context, handle, _) = context
+            let (context, handle) = context
                 .spawn(
                     &worker,
                     Some(&termination),

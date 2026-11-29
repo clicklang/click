@@ -6414,10 +6414,7 @@ impl PureFactContext {
 
     /// Files a memory effect fact under both of its memories.
     fn adjust_memory_effect_fact(&mut self, proposition: &Proposition) {
-        let (Proposition::MemoryEffectSummary { before, after, .. }
-        | Proposition::MemoryMutatesOnly { before, after, .. }
-        | Proposition::HeapAllocationFreed { before, after, .. }) = proposition
-        else {
+        let (Proposition::MemoryMutatesOnly { before, after, .. }) = proposition else {
             return;
         };
         for memory in [before, after] {

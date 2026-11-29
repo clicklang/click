@@ -208,12 +208,7 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     facts.persistent_facts().filtered(|fact| {
         fact.transport_theorem().is_some()
             || fact.reference_observation.is_some()
-            || matches!(
-                fact.proposition(),
-                Proposition::MemoryMutatesOnly { .. }
-                    | Proposition::MemoryEffectSummary { .. }
-                    | Proposition::HeapAllocationFreed { .. }
-            )
+            || matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. })
     })
 }
 
@@ -2223,14 +2218,10 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     // Invariant reading is pure. Keep the general merge's ordering if this
     // helper is later used with an effect-bearing fragment: post-effect facts
     // can supersede an entry-state condition, unlike a pure monotone extension.
-    let assumptions = if right_facts.iter().any(|fact| {
-        matches!(
-            fact.proposition(),
-            Proposition::MemoryMutatesOnly { .. }
-                | Proposition::MemoryEffectSummary { .. }
-                | Proposition::HeapAllocationFreed { .. }
-        )
-    }) {
+    let assumptions = if right_facts
+        .iter()
+        .any(|fact| matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. }))
+    {
         assumptions_with_path_context(base, &facts, &obligations)
     } else {
         count_context_rebuild_entries(changed_facts.len() + changed_obligations.len());

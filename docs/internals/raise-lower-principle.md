@@ -101,14 +101,13 @@ A call's mutex protocol steps, a
 helper's exchange and each typed use's forgetting, are steps of the call
 (`mutexes::ProtocolSite::InCall`): they read at the call's entry, where the
 callee's effects leave the protected footprint as it was, and stage their
-memory into the effect point. Their write bounds join the call's own in the
-call's one `MemoryEffectSummary`, from its entry to its effect point, built
-once that point exists.
+memory into the effect point, so the memory history between the call's entry
+and its effect point holds their writes beside the call's own.
 
 A fact that quotes a memory state also carries the point that memory is the
 state at, so it can be named by the point rather than by searching for its
-memory: `before_point` and `after_point` on `MemoryEffectSummary`,
-`MemoryMutatesOnly` and `HeapAllocationFreed`, and `point` on `MemoryLoads`,
+memory: `before_point` and `after_point` on `MemoryMutatesOnly`, and `point`
+on `MemoryLoads`,
 `MemoryCanStore`, `MemoryLoadable` and `ResourceViewable`. A point is a
 `PathLink`, which is not part of the fact's equality, so carrying it changes
 no reasoning. A fact built from a state takes `ExecutionState::memory_point`;
@@ -119,10 +118,8 @@ built from stands at one: a proof's entry, bound from a state on no path,
 starts at a function-entry point (`bind_program_function_arguments_impl`), as
 does a scratch state that evaluates a requirement segment's bounds. No fact quotes a staged
 state: `ExecutionState::memory_point` panics on one, as `program_point` does.
-A call's exit region records its frees in one `HeapAllocationFreed` from its
-effect point to its exit, whose `mutable_ranges` hold the region's other
-changes (the heap claims it retires or makes and the memory it produces), so
-the fact needs no memory between the two points. A distinct load case's
+A call's exit region records its frees and retirements as steps from its
+effect point to its exit. A distinct load case's
 memory, which drops only the undecided cell, is a view of the read's state
 and takes the read site's point. The memory queries (`proves_memory_loadable`,
 `proves_native_memory_loadable`, `proves_memory_loadable_for_memory_resolution`,

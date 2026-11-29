@@ -351,8 +351,8 @@ live allocations, keeps a tombstone only when every arm agrees that the
 allocation is retired, and forgets branch-local cell values behind a memory
 history barrier. It then checks that the exported resource expands to the
 allocation on the retaining arm and not on the freeing arm. A conditional
-`HeapAllocationFreed` fact is therefore validated inside the branch evidence
-but is not published as an unconditional free effect for the joined state.
+free is therefore checked inside the branch evidence but is not published as
+an unconditional free for the joined state.
 An unrelated resource cannot hide the lifetime difference.
 
 Every proposition claim closer records the kernel completion of its

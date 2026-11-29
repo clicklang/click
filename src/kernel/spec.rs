@@ -3086,27 +3086,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
         Proposition::MemoryMutatesOnly { writes, .. } => writes
             .iter()
             .any(|(pointer, _)| integer_carrier_in_pointer(pointer, variable)),
-        Proposition::MemoryEffectSummary { mutable_ranges, .. } => {
-            mutable_ranges.iter().any(|range| {
-                integer_carrier_in_bitvector(range.bound_terms().0, variable)
-                    || integer_carrier_in_bitvector(range.bound_terms().1, variable)
-                    || integer_carrier_in_pointer(&range.base, variable)
-            })
-        }
-        Proposition::HeapAllocationFreed {
-            blocks,
-            mutable_ranges,
-            ..
-        } => {
-            blocks.iter().any(|(base, bytes)| {
-                integer_carrier_in_bitvector(bytes.bytes(), variable)
-                    || integer_carrier_in_pointer(base, variable)
-            }) || mutable_ranges.iter().any(|range| {
-                integer_carrier_in_bitvector(range.bound_terms().0, variable)
-                    || integer_carrier_in_bitvector(range.bound_terms().1, variable)
-                    || integer_carrier_in_pointer(&range.base, variable)
-            })
-        }
         Proposition::And(left, right)
         | Proposition::Or(left, right)
         | Proposition::Implies(left, right) => {

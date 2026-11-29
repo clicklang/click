@@ -2835,6 +2835,7 @@ impl CellStore {
                 .eq_relative_to(&other.concrete, &base.concrete)
     }
 
+    #[cfg(test)]
     /// See [`HashedOrdMap::is_without`], over the logical maps: `self` is
     /// `before` with exactly the cells at `removed` gone, which is what the
     /// two stores' differing pointers say when each of them is absent here.

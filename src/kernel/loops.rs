@@ -845,32 +845,16 @@ fn execute_modeled_pthread_mutex_paths(
                     ))
                 } else if function_name == binding.mutex_lock_name {
                     (|| {
-                        let (fresh, ranges) = freshen_shared_mutex_payload(
+                        let (fresh, _) = freshen_shared_mutex_payload(
                             state,
                             mutex.address(),
                             &current,
                             environment,
                             budget,
                         )?;
-                        let before = state.memory.clone();
-                        let before_point = state.path_link().clone();
-                        let after = fresh.memory.clone();
-                        let after_point = fresh.path_link().clone();
                         let acquired = super::mutexes::MutexContext::new(fresh)
                             .acquire_current(mutex.address(), &current)
                             .map_err(|error| error.into_runtime_error(mutex.address()))?;
-                        if !ranges.is_empty() {
-                            path.facts.push(
-                                ExecutionPureFact::internal(Proposition::MemoryEffectSummary {
-                                    before,
-                                    before_point,
-                                    after,
-                                    after_point,
-                                    mutable_ranges: ranges,
-                                })
-                                .into_certified(),
-                            );
-                        }
                         Ok(acquired)
                     })()
                 } else if function_name == binding.mutex_unlock_name {
@@ -913,25 +897,13 @@ fn execute_modeled_pthread_mutex_paths(
                 if function_name != binding.mutex_unlock_name {
                     return Ok((next, evidence));
                 }
-                let (fresh, ranges) = freshen_shared_mutex_payload(
+                let (fresh, _) = freshen_shared_mutex_payload(
                     &next,
                     mutex.address(),
                     &current,
                     environment,
                     budget,
                 )?;
-                if !ranges.is_empty() {
-                    path.facts.push(
-                        ExecutionPureFact::internal(Proposition::MemoryEffectSummary {
-                            before: next.memory.clone(),
-                            before_point: next.path_link().clone(),
-                            after: fresh.memory.clone(),
-                            after_point: fresh.path_link().clone(),
-                            mutable_ranges: ranges,
-                        })
-                        .into_certified(),
-                    );
-                }
                 Ok((fresh, evidence))
             });
             match transition {
@@ -1198,7 +1170,7 @@ fn execute_modeled_pthread_create_paths(
                                 path.obligations.push(obligation);
                             }
                             let failure = prepared.failure();
-                            let (success, handle, _) = prepared.success();
+                            let (success, handle) = prepared.success();
                             let checked_failure_value =
                                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(0));
                             let slot = &path.values[0];
@@ -4609,7 +4581,6 @@ fn execute_program_loop_exit_paths(
     // published (D7); the loop's exit outcome stays `top_state`, so that read
     // authority never leaves the head.
     let guard_state = head.guard.clone();
-    let whole_loop_effect_summaries = head.summaries.clone();
     let (preservation_obligations, mut final_exit_paths, body_early_exits, iteration_writes) =
         if let Some(environment) = preservation_environment {
             let summary = collect_loop_preservation_summary(
@@ -4620,7 +4591,6 @@ fn execute_program_loop_exit_paths(
                     ..program_loop
                 },
                 &composite_resource_definitions,
-                &whole_loop_effect_summaries,
                 assumptions,
                 ExecutionContext::new(environment, execution_semantics),
                 budget,
@@ -4656,12 +4626,6 @@ fn execute_program_loop_exit_paths(
             &loop_check_obligations,
         );
     }
-    let whole_loop_effect_facts = whole_loop_effect_summaries
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::new)
-        .collect::<Vec<_>>();
-
     let initial_test = match condition {
         None => LoopConditionFeasibility::TrueOnly,
         Some(_) if final_exit_candidates.is_empty() => LoopConditionFeasibility::Both,
@@ -4792,7 +4756,7 @@ fn execute_program_loop_exit_paths(
         invariant_checks,
         &head.iterations,
         assumptions,
-        &whole_loop_effect_facts,
+        &[],
         &base_obligations,
         budget,
     )?;
@@ -5059,7 +5023,7 @@ fn execute_program_loop_exit_paths(
         }
         paths.push(StatementExecutionPath::new(
             StatementOutcome::VerificationDiverges,
-            whole_loop_effect_facts.into(),
+            ExecutionFacts::new(),
             obligations,
         ));
     }
@@ -5595,7 +5559,6 @@ pub(super) fn collect_loop_preservation_summary(
     head: &LoopHead,
     program_loop: LoopExecutionView<'_>,
     composite_resource_definitions: &[CompositeResourceDefinition],
-    whole_loop_effect_summaries: &[Proposition],
     assumptions: &PureFactContext,
     execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
@@ -5623,18 +5586,13 @@ pub(super) fn collect_loop_preservation_summary(
     // enclosing frame withheld is returned on the way out.
     let top_state = &head.body;
     let binders = loop_binders(resource_specs);
-    let whole_loop_effect_facts = whole_loop_effect_summaries
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::new)
-        .collect::<Vec<_>>();
     for (invariant_facts, invariant_obligations, _) in assume_invariant_checks(
         top_state,
         loop_entry_state,
         invariant_checks,
         &head.iterations,
         assumptions,
-        &whole_loop_effect_facts,
+        &[],
         &[],
         budget,
     )? {
@@ -6142,23 +6100,6 @@ fn evaluate_whole_loop_effect_ranges(
     Ok((ranges_by_summary, all_ranges_evaluable))
 }
 
-pub(super) fn collect_whole_loop_effect_summaries(
-    before_state: &ExecutionState,
-    after_state: &ExecutionState,
-    ranges_by_summary: &[Vec<MemoryRange>],
-) -> Vec<Proposition> {
-    ranges_by_summary
-        .iter()
-        .map(|ranges| Proposition::MemoryEffectSummary {
-            before: before_state.memory().clone(),
-            before_point: before_state.path_link().clone(),
-            after: after_state.memory().clone(),
-            after_point: after_state.path_link().clone(),
-            mutable_ranges: ranges.clone(),
-        })
-        .collect()
-}
-
 /// The abstract head of one loop.
 ///
 /// `top` is the state the enclosing frame continues from; `body` is the state
@@ -6184,7 +6125,6 @@ pub(super) struct LoopHead {
     /// invariant this head assumes reads `iterations` as `K`, and every back
     /// edge from it owes them at `K + 1`.
     pub(super) iterations: IntegerTerm,
-    pub(super) summaries: Vec<Proposition>,
     /// Why a declared loop resource could not be taken from the enclosing
     /// resource context. A non-empty list is a verification failure.
     pub(super) resource_failures: Vec<LoopResourceFailure>,
@@ -6521,8 +6461,8 @@ pub(super) fn prepare_loop_top_state(
         resources.havoc_owned_structural_witnesses();
         top_state = top_state.with_resource_context(resources);
     }
-    let mut summaries =
-        collect_whole_loop_effect_summaries(entry_state, &top_state, &effect_ranges);
+    // The loop's checked write ranges, one list per whole-loop effect.
+    let summaries = effect_ranges.clone();
 
     // Whole-loop effects are part of the induction hypothesis at the abstract
     // head and are checked independently at every back edge.
@@ -6566,10 +6506,7 @@ pub(super) fn prepare_loop_top_state(
             .and_then(|last| last.checked_mul(run.element_width()))
             .and_then(|last| last.checked_add(run.value_width()));
         let whole_stable = whole_bytes.is_some_and(|bytes| {
-            summaries.iter().any(|summary| {
-                let Proposition::MemoryEffectSummary { mutable_ranges, .. } = summary else {
-                    return false;
-                };
+            summaries.iter().any(|mutable_ranges| {
                 crate::kernel::memory_history::typed_ranges_disjoint_from_pointer_evidence(
                     mutable_ranges,
                     run.base(),
@@ -6634,10 +6571,7 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let is_stable = summaries.iter().any(|summary| {
-            let Proposition::MemoryEffectSummary { mutable_ranges, .. } = summary else {
-                return false;
-            };
+        let is_stable = summaries.iter().any(|mutable_ranges| {
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         }) || kept_by_function(
             pointer,
@@ -6652,10 +6586,7 @@ pub(super) fn prepare_loop_top_state(
         if pointer.base.is_local_block() {
             continue;
         }
-        let is_stable = summaries.iter().any(|summary| {
-            let Proposition::MemoryEffectSummary { mutable_ranges, .. } = summary else {
-                return false;
-            };
+        let is_stable = summaries.iter().any(|mutable_ranges| {
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         });
         if is_stable {
@@ -6675,7 +6606,6 @@ pub(super) fn prepare_loop_top_state(
             },
         );
         top_state = top_state.with_memory(framed_memory);
-        summaries = collect_whole_loop_effect_summaries(entry_state, &top_state, &effect_ranges);
     }
     // A loop binder takes the instance the enclosing context holds and gives
     // it fresh fields: the head is an arbitrary visit, so only the invariants
@@ -6899,7 +6829,6 @@ pub(super) fn prepare_loop_top_state(
         guard: guard_state,
         entry: entry_state,
         iterations,
-        summaries,
         resource_failures,
         borrow_requirements,
         effect_checks,
@@ -7989,19 +7918,24 @@ pub(super) fn collect_loop_effect_check_obligations(
     }
 
     let effective_assumptions = assumptions_with_path_context(assumptions, facts, path_obligations);
+    let recorded =
+        crate::kernel::RecordedWrites::between(before_state.path_link(), after_state.path_link());
     let mut writes = after_state
         .memory()
         .differing_cell_pointers(before_state.memory())
         .into_iter()
         .filter(is_loop_effect_relevant_pointer)
         .filter(|pointer| {
-            let has_disjoint_effect_summary = facts.fact_iter().any(|fact| {
-                matches!(
-                    fact.proposition(),
-                    Proposition::MemoryEffectSummary { mutable_ranges, .. }
-                        if effective_assumptions
-                            .ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
-                )
+            // Only a cell every recorded write range misses can still hold
+            // its value; the memory walk below decides whether it does.
+            let has_disjoint_effect_summary = recorded.as_ref().is_some_and(|writes| {
+                !writes.ranges.is_empty()
+                    && writes.ranges.iter().all(|(range, _)| {
+                        effective_assumptions.ranges_proven_disjoint_from_pointer(
+                            std::slice::from_ref(range),
+                            pointer,
+                        )
+                    })
             });
             // The cell is read at the kind it holds; a cell neither state
             // types stays a candidate.
@@ -8057,16 +7991,11 @@ pub(super) fn collect_loop_effect_check_obligations(
             .and_modify(|known| *known = (*known).max(*bytes))
             .or_insert(*bytes);
     }
-    let effect_summary_ranges = facts
-        .fact_iter()
-        .filter_map(|fact| match fact.proposition() {
-            Proposition::MemoryEffectSummary { mutable_ranges, .. } => {
-                Some(mutable_ranges.as_slice())
-            }
-            _ => None,
-        })
-        .flatten()
+    let effect_summary_ranges = recorded
+        .iter()
+        .flat_map(|writes| writes.ranges.iter().map(|(range, _)| range))
         .filter(|range| is_loop_effect_relevant_pointer(range.base()))
+        .cloned()
         .collect::<Vec<_>>();
 
     let mut obligations = Vec::new();
@@ -9506,7 +9435,7 @@ pub(super) fn collect_loop_modified_locals(
 /// every range of its summary; one dropped is only forgotten.
 fn run_slots_clear_of_loop_summaries(
     run: &crate::kernel::primitives::CellRun,
-    summaries: &[Proposition],
+    summaries: &[Vec<MemoryRange>],
     assumptions: &PureFactContext,
 ) -> Option<crate::kernel::primitives::CellRun> {
     use crate::kernel::primitives::IndexIntervals;
@@ -9514,10 +9443,7 @@ fn run_slots_clear_of_loop_summaries(
     let mut all = IndexIntervals::default();
     all.insert_range(0, count);
     let mut kept = IndexIntervals::default();
-    for summary in summaries {
-        let Proposition::MemoryEffectSummary { mutable_ranges, .. } = summary else {
-            continue;
-        };
+    for mutable_ranges in summaries {
         let mut kept_by_summary = all.clone();
         for range in mutable_ranges {
             crate::instrumentation::record_deterministic_work(1);
