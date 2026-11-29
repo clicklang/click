@@ -157,7 +157,8 @@ pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
 pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<Proposition>> {
     let cast = match value.numeric_value() {
         ProgramValue::Bool(word) => {
-            OldMachineTerm::bool_cast(MachineIntegerType::Int32, word.bool_cast_operand()?.clone())
+            word.bool_cast_operand()?;
+            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word)
         }
         crate::kernel::integer64_c_value!(term) if term.bool_cast_operand().is_some() => {
             term.clone()

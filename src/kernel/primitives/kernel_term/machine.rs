@@ -152,16 +152,15 @@ impl KernelTerm {
             operand,
         } = self.node()
         {
-            return Some(self.0.machine_leaf.get_or_init(|| {
-                OldMachineTerm::BoolCast {
-                    to: *destination,
-                    value: Box::new(
-                        BooleanOperandView::Shared(operand)
-                            .identity_leaf()
-                            .into_owned(),
-                    ),
-                }
-            }));
+            return Some(
+                self.0
+                    .machine_leaf
+                    .get_or_init(|| OldMachineTerm::BoolCast {
+                        to: *destination,
+                        value: StoredConditionTerm::from_root(operand.clone())
+                            .expect("Boolean cast operand"),
+                    }),
+            );
         }
         let KernelTermNode::IntegerToMachine {
             destination,
@@ -706,7 +705,7 @@ impl KernelTermImport {
             },
             Old::BoolCast { to, value } => KernelTermNode::BoolCast {
                 destination: *to,
-                operand: self.condition(value),
+                operand: self.stored_condition(value),
             },
             Old::IntegerToMachine { value, destination } => {
                 let operand = self.integer(value);
@@ -879,7 +878,7 @@ impl KernelTermImport {
             Old::Variable(variable) => Node::Variable(*variable),
             Old::BoolCast { to, value } => Node::BoolCast {
                 destination: *to,
-                operand: self.condition(value),
+                operand: self.stored_condition(value),
             },
             Old::IntegerToMachine { value, destination } => Node::IntegerToMachine {
                 destination: *destination,
@@ -995,10 +994,7 @@ impl KernelTermExport {
             Node::BoolCast {
                 destination,
                 operand,
-            } => Old::BoolCast {
-                to: *destination,
-                value: Box::new(Self::condition(operand)?),
-            },
+            } => Old::bool_cast_raw(*destination, Self::condition(operand)?),
             Node::IntegerToMachine {
                 destination,
                 operand,

@@ -219,15 +219,15 @@ mod storage_tests {
                     call.clone(),
                 ))],
             }),
-            ProgramValue::Bool(OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: Box::new(OldConditionTerm::Compare {
+            ProgramValue::Bool(OldMachineTerm::bool_cast_raw(
+                MachineIntegerType::UInt8,
+                OldConditionTerm::Compare {
                     format: MachineIntegerType::UInt32,
                     relation: CompareRelation::Equal,
                     left: Box::new(call),
                     right: Box::new(OldMachineTerm::uint32_constant(7)),
-                }),
-            }),
+                },
+            )),
         ];
         for value in values {
             let field = AlgebraicValue::Program(value);

@@ -162,7 +162,7 @@ fn collect_in(
                 } else if let OldMachineTerm::BoolCast { value, .. } = native {
                     // Ordinary common expressions retain their existing
                     // selection policy; migrating folds must not widen it.
-                    collect_condition_bitvector_atoms(value, atoms);
+                    collect_condition_bitvector_atoms(value.old_form(), atoms);
                 }
             }
         }

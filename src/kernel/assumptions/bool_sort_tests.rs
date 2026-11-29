@@ -377,7 +377,12 @@ fn a_bool_binder_takes_the_truth_of_its_instance() {
         flag,
         &OldMachineTerm::bool_cast(MachineIntegerType::UInt8, instance.clone()),
     );
-    assert_eq!(substituted.bool_cast_operand(), Some(&instance));
+    assert_eq!(
+        substituted
+            .bool_cast_operand()
+            .map(StoredConditionTerm::old_form),
+        Some(&instance)
+    );
 }
 #[cfg(test)]
 mod scaling_tests {

@@ -768,13 +768,13 @@ mod tests {
             }
         }
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-            let opaque = OldMachineTerm::BoolCast {
-                to: format,
-                value: Box::new(OldConditionTerm::signed_less_than(
+            let opaque = OldMachineTerm::bool_cast_raw(
+                format,
+                OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(990020)),
                     OldMachineTerm::constant(0),
-                )),
-            };
+                ),
+            );
             let leaf = || Box::new(SpecExpression::Value(wrap(format, opaque.clone())));
             let expression =
                 SpecExpression::Multiply(Box::new(SpecExpression::Add(leaf(), leaf())), leaf());

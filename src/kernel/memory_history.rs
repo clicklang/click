@@ -4869,7 +4869,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Term(value, depth + 1));
                 }
                 OldMachineTerm::BoolCast { value, .. } => {
-                    pending.push(Node::Condition(value, depth + 1));
+                    pending.push(Node::Condition(value.old_form(), depth + 1));
                 }
                 OldMachineTerm::If {
                     condition,
@@ -6458,7 +6458,9 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_) => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_memories(value, memories),
+        OldMachineTerm::BoolCast { value, .. } => {
+            collect_condition_memories(value.old_form(), memories)
+        }
         OldMachineTerm::AlgebraicMatch { arms, .. } => {
             for arm in arms {
                 collect_bitvector_memories(&arm.body, memories);
@@ -6908,14 +6910,10 @@ fn transport_framed_atomic_bitvector(
                     .collect::<Option<Vec<_>>>()?,
             )
         }
-        OldMachineTerm::BoolCast { to, value } => OldMachineTerm::BoolCast {
-            to: *to,
-            value: Box::new(transport_framed_atomic_condition(
-                value,
-                after,
-                assumptions,
-            )?),
-        },
+        OldMachineTerm::BoolCast { to, value } => OldMachineTerm::bool_cast_raw(
+            *to,
+            transport_framed_atomic_condition(value.old_form(), after, assumptions)?,
+        ),
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. }

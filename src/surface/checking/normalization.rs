@@ -395,7 +395,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         } => None,
         // Rule C1: a decided `Bool` casts to 1 or 0.
         OldMachineTerm::BoolCast { value, .. } => {
-            Some(u32::from(normalize_native_condition(value)?))
+            Some(u32::from(normalize_native_condition(value.old_form())?))
         }
 
         bits32_constant!(value) => Some(constant_u32(*value)),
@@ -505,10 +505,12 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         OldMachineTerm::ThreadHandle(_) => term.clone(),
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
-        OldMachineTerm::BoolCast { value, .. } => match normalize_native_condition(value) {
-            Some(value) => OldMachineTerm::constant(u32::from(value)),
-            None => term.clone(),
-        },
+        OldMachineTerm::BoolCast { value, .. } => {
+            match normalize_native_condition(value.old_form()) {
+                Some(value) => OldMachineTerm::constant(u32::from(value)),
+                None => term.clone(),
+            }
+        }
         binary_term!(Int32, Add, left, right) => {
             bitvector32_add(normalize_bitvector(left), normalize_bitvector(right))
         }

@@ -97,10 +97,10 @@ pub(in crate::kernel) fn map_index_with_fold_and_cache(
         descend,
         map_fold,
         |condition| {
-            let guard = OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: Box::new(crate::kernel::KernelTermExport::condition(condition).ok()?),
-            };
+            let guard = OldMachineTerm::bool_cast_raw(
+                MachineIntegerType::UInt8,
+                crate::kernel::KernelTermExport::condition(condition).ok()?,
+            );
             let mapped = map_leaf(&guard)?;
             Some(if mapped == guard {
                 condition.clone()

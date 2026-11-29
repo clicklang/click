@@ -277,10 +277,7 @@ mod tests {
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(ProgramValue::Bool(
-                    OldMachineTerm::BoolCast {
-                        to: MachineIntegerType::UInt8,
-                        value: Box::new(call),
-                    },
+                    OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, call),
                 ))],
             };
             StoredConditionTerm::algebraic_equal(&model, &variable)
@@ -311,7 +308,7 @@ mod tests {
                 else {
                     panic!("expected Boolean field")
                 };
-                let OldConditionTerm::BoolApplication(call) = value.as_ref() else {
+                let OldConditionTerm::BoolApplication(call) = value.old_form() else {
                     panic!("expected Boolean call")
                 };
                 assert!(matches!(

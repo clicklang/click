@@ -267,8 +267,8 @@ impl ExecutionValue {
                 if let Some(value) = term.algebraic_native_term() {
                     return ProgramValue::Parameter(Box::new(value.clone()));
                 }
-                if let Some(value) = term.old_boolean_value() {
-                    return value.clone();
+                if let Some(value) = term.boolean_value() {
+                    return value;
                 }
                 if let Some(value) = term.old_pointer_value() {
                     return value.clone();

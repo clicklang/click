@@ -200,7 +200,7 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
-    fn call_identity(self) -> Option<Arc<PureApplicationIdentity>> {
+    pub(in crate::kernel) fn call_identity(self) -> Option<Arc<PureApplicationIdentity>> {
         match self {
             Self::Shared(root)
                 if root.ty() == &KernelType::Bool
@@ -1228,10 +1228,7 @@ mod tests {
             ] {
                 let source = PureFunctionArgument::Value(super::super::machine::wrap_exact(
                     destination,
-                    OldMachineTerm::BoolCast {
-                        to: destination,
-                        value: Box::new(condition.clone()),
-                    },
+                    OldMachineTerm::bool_cast_raw(destination, condition.clone()),
                 ));
                 let term = KernelTermImport::default().argument(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));

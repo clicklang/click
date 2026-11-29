@@ -128,14 +128,11 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
             format: MachineIntegerType::UInt8,
             bits: 2,
         },
-        OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt16,
-            value: Box::new(OldConditionTerm::Variable(Variable(1008506))),
-        },
-        OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value: Box::new(OldConditionTerm::Constant(true)),
-        },
+        OldMachineTerm::bool_cast_raw(
+            MachineIntegerType::UInt16,
+            OldConditionTerm::Variable(Variable(1008506)),
+        ),
+        OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, OldConditionTerm::Constant(true)),
     ] {
         let source = PureFunctionArgument::Value(ProgramValue::Bool(word));
         let root = KernelTermImport::default().argument(&source);

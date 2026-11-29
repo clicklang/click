@@ -2297,7 +2297,7 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
         }
         OldMachineTerm::BoolCast { to, value } => {
             std::hash::Hash::hash(to, hasher);
-            hash_memory_blind_condition(value, hasher);
+            hash_memory_blind_condition(value.old_form(), hasher);
         }
 
         int32_constant!(value) => std::hash::Hash::hash(&constant_u32(*value), hasher),
@@ -2560,7 +2560,9 @@ fn collect_bitvector_memory_load_keys(
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_memory_load_keys(value, keys),
+        OldMachineTerm::BoolCast { value, .. } => {
+            collect_condition_memory_load_keys(value.old_form(), keys)
+        }
         term => {
             if let Some((_, left, right)) = term.as_binary() {
                 collect_bitvector_memory_load_keys(left, keys);
@@ -2993,7 +2995,7 @@ fn collect_bitvector_memory_loads_with_width(
             )
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_memory_loads(value, current_memory, loads, seen_integers)
+            collect_condition_memory_loads(value.old_form(), current_memory, loads, seen_integers)
         }
         OldMachineTerm::If {
             condition,

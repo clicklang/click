@@ -521,10 +521,10 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         };
         let has_load = has_load
             || if let KernelTermNode::MachineIf { arguments } = term.node() {
-                crate::kernel::eval::term_mentions_a_memory_load(&OldMachineTerm::BoolCast {
-                    to: T::UInt8,
-                    value: Box::new(KernelTermExport::condition(&arguments[0]).ok()?),
-                })
+                crate::kernel::eval::term_mentions_a_memory_load(&OldMachineTerm::bool_cast_raw(
+                    T::UInt8,
+                    KernelTermExport::condition(&arguments[0]).ok()?,
+                ))
             } else {
                 false
             };
@@ -532,10 +532,10 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         let value = match term.node() {
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => term.clone(),
             KernelTermNode::MachineIf { arguments } => {
-                let guard = OldMachineTerm::BoolCast {
-                    to: T::UInt8,
-                    value: Box::new(KernelTermExport::condition(&arguments[0]).ok()?),
-                };
+                let guard = OldMachineTerm::bool_cast_raw(
+                    T::UInt8,
+                    KernelTermExport::condition(&arguments[0]).ok()?,
+                );
                 let rewritten = crate::kernel::eval::canonical_term(&guard);
                 let guard = if rewritten == guard {
                     arguments[0].clone()
@@ -777,10 +777,10 @@ pub(super) fn rewrite(
                 }
             }
             KernelTermNode::MachineIf { arguments } => {
-                let guard = OldMachineTerm::BoolCast {
-                    to: T::UInt8,
-                    value: Box::new(KernelTermExport::condition(&arguments[0]).ok()?),
-                };
+                let guard = OldMachineTerm::bool_cast_raw(
+                    T::UInt8,
+                    KernelTermExport::condition(&arguments[0]).ok()?,
+                );
                 let rewritten = rewrite_leaf(&guard);
                 let guard = if rewritten == guard {
                     arguments[0].clone()

@@ -3153,7 +3153,9 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
             collect_bitvector_atoms(right, atoms);
         }
         crate::kernel::unary_machine_term!(value) => collect_bitvector_atoms(value, atoms),
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_bitvector_atoms(value, atoms),
+        OldMachineTerm::BoolCast { value, .. } => {
+            collect_condition_bitvector_atoms(value.old_form(), atoms)
+        }
         OldMachineTerm::If {
             condition,
             then_term,

@@ -244,10 +244,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             true,
         ),
         (
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: Box::new(condition),
-            },
+            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
             true,
         ),
         (
@@ -266,17 +263,17 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         ),
         (OldMachineTerm::Variable(Variable(999992)), false),
         (
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: Box::new(OldConditionTerm::Constant(true)),
-            },
+            OldMachineTerm::bool_cast_raw(
+                MachineIntegerType::UInt8,
+                OldConditionTerm::Constant(true),
+            ),
             false,
         ),
         (
-            OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt32,
-                value: Box::new(OldConditionTerm::Variable(Variable(999993))),
-            },
+            OldMachineTerm::bool_cast_raw(
+                MachineIntegerType::UInt32,
+                OldConditionTerm::Variable(Variable(999993)),
+            ),
             false,
         ),
     ];

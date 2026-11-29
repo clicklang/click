@@ -1887,9 +1887,7 @@ impl KernelTermImport {
                     OldMachineTerm::BoolCast {
                         to: MachineIntegerType::UInt8,
                         value,
-                    } if !matches!(value.as_ref(), OldConditionTerm::Constant(_)) => {
-                        self.condition(value)
-                    }
+                    } if value.operand_view().constant().is_none() => self.stored_condition(value),
                     // Other C-word carriers retain their original width and
                     // bits. Importing an argument must not normalize its truth.
                     _ => return None,
@@ -2535,8 +2533,8 @@ impl KernelTermExport {
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);
         }
-        if let Some(value) = term.old_boolean_argument() {
-            return Ok(value.clone());
+        if let Some(value) = term.boolean_value() {
+            return Ok(PureFunctionArgument::Value(value));
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.

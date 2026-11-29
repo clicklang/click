@@ -2710,7 +2710,7 @@ fn collect_bitvector_integer_variables_seen(
             collect_bitvector_integer_variables_seen(right, variables, seen);
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_integer_variables(value, variables, seen)
+            collect_condition_integer_variables(value.old_form(), variables, seen)
         }
         OldMachineTerm::If {
             condition,
@@ -3510,7 +3510,7 @@ pub(crate) fn collect_bitvector_variables(
             collect_bitvector_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_bitvector_variables(value, variables)
+            collect_stored_condition_bitvector_variables(value, variables)
         }
         OldMachineTerm::If {
             condition,
@@ -3606,7 +3606,7 @@ fn collect_bitvector_capture_variables_seen(
             collect_bitvector_capture_variables_seen(value, variables, integer_seen)
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_capture_variables(value, variables, integer_seen)
+            collect_condition_capture_variables(value.old_form(), variables, integer_seen)
         }
         OldMachineTerm::If {
             condition,
@@ -4729,7 +4729,9 @@ fn collect_bitvector_scope_summary(
         crate::kernel::unary_machine_term!(value) => {
             collect_bitvector_scope_summary(value, summaries)
         }
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_scope_summary(value, summaries),
+        OldMachineTerm::BoolCast { value, .. } => {
+            collect_condition_scope_summary(value.old_form(), summaries)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -5393,7 +5395,7 @@ fn collect_bitvector_binder_variables_seen(
             );
         }
         OldMachineTerm::BoolCast { value, .. } => collect_condition_binder_variables(
-            value,
+            value.old_form(),
             integer_variables,
             bitvector_variables,
             integer_seen,

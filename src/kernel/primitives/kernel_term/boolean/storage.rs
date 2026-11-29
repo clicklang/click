@@ -84,10 +84,7 @@ impl KernelTerm {
         }
         self.0.argument_leaf.get_or_init(|| {
             Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
-                OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::UInt8,
-                    value: Box::new(value),
-                },
+                OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, value),
             )))
         });
     }
@@ -102,7 +99,7 @@ impl KernelTerm {
         else {
             return None;
         };
-        Some(value)
+        Some(value.old_form())
     }
 
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
@@ -110,6 +107,21 @@ impl KernelTerm {
             unreachable!("Boolean storage descriptor")
         };
         Some(value)
+    }
+
+    pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
+        // This owned value may outlive its producer. Caching it on the call
+        // itself would make the node own itself.
+        if self.ty() == &KernelType::Bool
+            && matches!(self.node(), KernelTermNode::Call { .. })
+            && self.cached_condition_output().is_none()
+        {
+            return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: StoredConditionTerm::from_root(self.clone()).expect("logical call"),
+            }));
+        }
+        self.old_boolean_value().cloned()
     }
 
     pub(crate) fn old_boolean_argument(&self) -> Option<&PureFunctionArgument> {
@@ -144,10 +156,7 @@ impl KernelTerm {
                     // condition directly. Its storage wrapper needs no second
                     // constant-folding constructor.
                     let value = if matches!(self.node(), KernelTermNode::IntegerCompare { .. }) {
-                        OldMachineTerm::BoolCast {
-                            to: MachineIntegerType::UInt8,
-                            value: Box::new(condition),
-                        }
+                        OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition)
                     } else {
                         OldMachineTerm::bool_cast(MachineIntegerType::UInt8, condition)
                     };

@@ -6677,11 +6677,11 @@ fn apply_spec_cast(
     // Rule C1: a specification `Bool`'s integer value at the
     // target's format, `b as F`.
     if let ProgramValue::Bool(term) = &value
-        && let Some(condition) = term.bool_cast_operand()
+        && term.bool_cast_operand().is_some()
         && let Some(format) = MachineIntegerType::from_program_type(target_type)
         && let Some(cast) = program_value_from_bitvector_term(
             target_type,
-            OldMachineTerm::bool_cast(format, condition.clone()),
+            OldMachineTerm::bool_word_as(format, term),
         )
     {
         return vec![ExpressionPath {
@@ -8592,7 +8592,7 @@ fn evaluate_spec_pure_function_application_paths_in(
                 pure_pointer_result_class_from(pointer_result, |index| {
                     arguments
                         .get(index)
-                        .and_then(SpecCallArgument::native_descriptor)
+                        .and_then(SpecCallArgument::pointer_result_descriptor)
                 });
             let retained = arguments
                 .iter()
@@ -8641,7 +8641,7 @@ fn evaluate_spec_pure_function_application_paths_in(
             let (_, object_class) = pure_pointer_result_class_from(pointer_result, |index| {
                 arguments
                     .get(index)
-                    .and_then(SpecCallArgument::native_descriptor)
+                    .and_then(SpecCallArgument::pointer_result_descriptor)
             });
             let retained = arguments
                 .iter()

@@ -1039,10 +1039,7 @@ fn constructor_payload_variable(field: &AlgebraicValue) -> Option<Variable> {
         AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
             value,
-        })) => match value.as_ref() {
-            OldConditionTerm::Variable(variable) => Some(*variable),
-            _ => None,
-        },
+        })) => value.operand_view().variable().copied(),
         _ => None,
     }
 }

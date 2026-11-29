@@ -1763,14 +1763,14 @@ impl Printer<'_> {
             // `uint8`, which reads as the `Bool` itself; any other format is
             // the written cast `b as F`.
             B::BoolCast { to, value } => {
-                let condition = self.condition(value, true, depth)?;
+                let condition = self.condition(value.old_form(), true, depth)?;
                 if *to == crate::kernel::MachineIntegerType::UInt8 {
                     Some(condition)
                 } else {
                     // A cast of a comparison, `(x != 0) as int32`, keeps the
                     // comparison together.
                     let condition = if matches!(
-                        value.as_ref(),
+                        value.old_form(),
                         OldConditionTerm::Variable(_)
                             | OldConditionTerm::Constant(_)
                             | OldConditionTerm::BoolApplication(_)
