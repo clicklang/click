@@ -2758,9 +2758,6 @@ fn memory_states_match_for_resolution(
     {
         return true;
     }
-    if assumptions.memory_states_directly_proven_equal_for_memory_resolution(left, right, pointer) {
-        return true;
-    }
     if pointer.base.is_local_block() {
         return false;
     }
@@ -5260,69 +5257,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         .then_some(ProgramPoint::from(source).into_shared_memory())
 }
 
-/// The bounded-alias-only form of
-/// [`memories_match_for_pointer_load_under_assumptions`]: every differing
-/// cell must be provably distinct from the load through the memoized
-/// resolution check alone. Used as a pre-pass before the derivation-DAG
-/// walk, where paying the general composition-backed alias search per cell
-/// would dominate a simple step's budget; a miss here is not a negative
-/// answer, because the full comparison still runs later in the same query.
-pub(in crate::kernel) fn memories_match_for_pointer_load_bounded_alias(
-    left: &SymbolicMemory,
-    right: &SymbolicMemory,
-    pointer: &Address,
-    assumptions: &PureFactContext,
-) -> bool {
-    if memories_match_for_pointer_load(left, right, pointer) {
-        return true;
-    }
-    if pointer.base.is_local_block() {
-        return false;
-    }
-    if !state_objects_agree(left, right, pointer) {
-        return false;
-    }
-    let load_bytes = crate::kernel::load_access_width_at_address_or_widest(pointer);
-    left.differing_cell_pointers_meeting_load(right, pointer, load_bytes)
-        .into_iter()
-        .filter(|cell_pointer| cell_is_observable_by_load(cell_pointer, pointer))
-        .all(|cell_pointer| {
-            let value = left
-                .cells
-                .get(&cell_pointer)
-                .or_else(|| right.cells.get(&cell_pointer));
-            // A cell present on one side only, at the loaded pointer itself,
-            // whose value is that side's own materialization of the load
-            // (`load(source, p)` with `source` matching the other side at
-            // `p`) denotes the same loaded value: materialization changes
-            // which cells are concrete, not what the load means.
-            if cell_pointer == *pointer {
-                return value
-                    .and_then(|value| materialized_cell_source(&cell_pointer, &value))
-                    .is_some_and(|source| {
-                        memories_match_for_pointer_load(&source, left, pointer)
-                            || memories_match_for_pointer_load(&source, right, pointer)
-                            || crate::kernel::api::memories_canonically_equal(&source, left)
-                            || crate::kernel::api::memories_canonically_equal(&source, right)
-                    });
-            }
-            value.is_some_and(|value| {
-                cell_disjoint_from_load_by_constant_offset(&cell_pointer, &value, pointer)
-            }) || differing_cell_bytes_miss_the_load(
-                left,
-                right,
-                &cell_pointer,
-                pointer,
-                load_bytes,
-                assumptions,
-            ) && pointers_proven_distinct_for_memory_resolution(
-                &cell_pointer,
-                pointer,
-                assumptions,
-            )
-        })
-}
-
 pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
@@ -5364,14 +5298,6 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
                 },
             )
         })
-}
-
-pub(in crate::kernel) fn memory_matches_effect_summary_endpoint(
-    expected: &SymbolicMemory,
-    actual: &SymbolicMemory,
-    pointer: &Address,
-) -> bool {
-    expected == actual || memories_match_for_pointer_load(expected, actual, pointer)
 }
 
 #[cfg(test)]

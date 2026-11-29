@@ -567,10 +567,6 @@ impl<K: Ord + Clone + Hash> HashedOrdSet<K> {
             self.remove(&key);
         }
     }
-
-    pub(crate) fn clear(&mut self) {
-        *self = Self::new();
-    }
 }
 
 impl<K> Clone for HashedOrdSet<K> {

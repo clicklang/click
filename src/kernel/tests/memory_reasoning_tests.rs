@@ -7980,58 +7980,6 @@ fn a_token_inside_memory_finds_its_separation_without_scanning() {
 /// so every effect fact is a candidate, but no other proposition fact is.
 /// It once scanned every proposition fact; a miss now costs the same
 /// however many unrelated facts are held.
-#[test]
-fn state_equality_ignores_unrelated_propositions() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let target = Address::new("retained_state-target".into(), AddressOffset::constant(0));
-    let before = SymbolicMemory::new()
-        .store(
-            target.clone(),
-            ProgramValue::UInt32(OldMachineTerm::constant(1)),
-        )
-        .with_block("call-havoc:0", 0);
-    let after = before.clone().with_block("call-havoc:1", 0);
-    // The call may write the target itself, so the summary shows nothing.
-    let summary = Proposition::MemoryEffectSummary {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        mutable_ranges: vec![memory_range(target.clone(), 0, 1)],
-    };
-    let work = [16_usize, 64, 256]
-        .into_iter()
-        .map(|unrelated| {
-            let mut assumptions = PureFactContext::new().assume_proposition(summary.clone());
-            for index in 0..unrelated {
-                let unrelated = Address::new(
-                    format!("retained_state-unrelated-{index}").into(),
-                    AddressOffset::constant(0),
-                );
-                assumptions = assumptions.assume_proposition(Proposition::ResourceContains {
-                    parent: Box::new(Resource::Memory(memory_range(unrelated.clone(), 0, 2))),
-                    child: Box::new(Resource::Memory(memory_range(unrelated, 0, 1))),
-                });
-            }
-            // The first query warms per-session caches; measure the second.
-            assumptions.memory_states_directly_proven_equal_for_memory_resolution(
-                &before, &after, &target,
-            );
-            let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assumptions.memory_states_directly_proven_equal_for_memory_resolution(
-                    &before, &after, &target,
-                )
-            });
-            assert!(!equal);
-            work
-        })
-        .collect::<Vec<_>>();
-    assert!(work[0] > 0);
-    assert!(
-        work.windows(2).all(|pair| pair[0] == pair[1]),
-        "unrelated facts changed the state equality miss's work: {work:?}"
-    );
-}
 
 /// An existential obligation is certified from an assumed existential
 /// alpha-equal to it, read from its identity bucket. It once scanned every

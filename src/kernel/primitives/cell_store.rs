@@ -3015,14 +3015,6 @@ impl CellStore {
         blocks
     }
 
-    /// Keeps only the cells `keep` accepts, visiting every cell.
-    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Address, &ProgramValue) -> bool) {
-        self.reset();
-        self.concrete
-            .retain(|pointer, value| keep(pointer, value.native()));
-        self.retain_run_slots(false, None, keep);
-    }
-
     /// [`Self::retain`] with a whole-run answer from `run_rule`, as for
     /// [`Self::retain_only_candidates_by`]. Returns the run slots it dropped.
     pub(crate) fn retain_by(
@@ -3291,43 +3283,6 @@ impl CellStore {
             .cloned()
             .collect();
         (excluded, restored)
-    }
-
-    /// Asks `keep` of every live slot of the visited runs (the candidate
-    /// runs when `only_candidates`, else every run) and makes a hole of each
-    /// slot it rejects.
-    fn retain_run_slots(
-        &mut self,
-        only_candidates: bool,
-        candidates: Option<&AliasCandidates>,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
-    ) {
-        if self.runs.is_empty() {
-            return;
-        }
-        let mut visited = 0usize;
-        let mut updates = Vec::new();
-        let visited_runs = self.visited_runs(candidates.filter(|_| only_candidates));
-        for (key, mut run) in visited_runs {
-            let dropped = run
-                .live_indexes()
-                .filter(|index| {
-                    visited += 1;
-                    let pointer = run.slot_pointer(*index);
-                    let value = run.value(*index);
-                    !keep(&pointer, &value)
-                })
-                .collect::<Vec<_>>();
-            if dropped.is_empty() {
-                continue;
-            }
-            for index in dropped {
-                run.holes.insert(index);
-            }
-            updates.push((key, run));
-        }
-        crate::instrumentation::record_deterministic_work(visited);
-        self.apply_run_updates(updates);
     }
 
     /// Every cell rewritten by `map`, in canonical form. A run whose every
