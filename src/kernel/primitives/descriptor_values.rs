@@ -351,6 +351,12 @@ fn written_arithmetic_operand(
         Visit(MachineIntegerType, &'a OldMachineTerm),
         Binary(MachineIntegerType, MachineIntegerType, MachineBinaryOp),
         Unary(MachineIntegerType, MachineIntegerType, MachineUnaryOp),
+        Cast(
+            MachineIntegerType,
+            MachineCastSpelling,
+            MachineIntegerType,
+            MachineIntegerType,
+        ),
     }
     if is_shallow_machine_arithmetic(term) {
         return Some(import.machine(result, term));
@@ -379,6 +385,24 @@ fn written_arithmetic_operand(
                     crate::instrumentation::record_deterministic_work(1);
                     pending.push(Frame::Unary(result, *format, *op));
                     pending.push(Frame::Visit(*format, operand));
+                }
+                OldMachineTerm::Cast {
+                    spelling,
+                    from,
+                    to,
+                    value,
+                } => {
+                    // Export restores the fixed formats of a legacy spelling.
+                    // Keep a nonstandard written pair in its original carrier.
+                    if spelling
+                        .legacy_formats()
+                        .is_some_and(|pair| pair != (*from, *to))
+                    {
+                        return None;
+                    }
+                    crate::instrumentation::record_deterministic_work(1);
+                    pending.push(Frame::Cast(result, *spelling, *from, *to));
+                    pending.push(Frame::Visit(*from, value));
                 }
                 // A written variable keeps its name, including a registered
                 // load name. The parent supplies its result format.
@@ -411,6 +435,18 @@ fn written_arithmetic_operand(
                     KernelTermNode::MachineUnary {
                         format,
                         operator: op,
+                        operand,
+                    },
+                ));
+            }
+            Frame::Cast(result, encoding, source, destination) => {
+                let operand = operands.pop().expect("cast operand");
+                operands.push(KernelTerm::intern(
+                    KernelType::Program(result.program_type()),
+                    KernelTermNode::MachineCast {
+                        encoding,
+                        source,
+                        destination,
                         operand,
                     },
                 ));
@@ -488,7 +524,9 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     is_machine_atom(term)
                         || matches!(
                             term,
-                            OldMachineTerm::Unary { .. } | OldMachineTerm::Binary { .. }
+                            OldMachineTerm::Unary { .. }
+                                | OldMachineTerm::Binary { .. }
+                                | OldMachineTerm::Cast { .. }
                         )
                 }) {
                     return Self::from_native_input(value);
@@ -1582,6 +1620,60 @@ mod protocol_value_tests {
                 assert_eq!(KernelTermExport::condition(root).unwrap(), written);
                 assert_eq!(stored.old_form(), &written);
                 assert_eq!(hash(&stored), hash(&written));
+            }
+        }
+    }
+
+    #[test]
+    fn stored_machine_comparison_preserves_cast_spelling_and_carriers() {
+        use MachineCastSpelling as S;
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for spelling in [
+            S::Generic,
+            S::Int64From32,
+            S::UInt64From32,
+            S::UInt32From64,
+            S::Int64FromUInt32,
+            S::UInt64FromInt32,
+            S::UInt64FromInt64,
+        ] {
+            let (from, to) = spelling.legacy_formats().unwrap_or((T::Int8, T::UInt32));
+            let operand = OldMachineTerm::cast_node(
+                spelling,
+                from,
+                to,
+                OldMachineTerm::Variable(Variable(10994005)),
+            );
+            let condition = |value| OldConditionTerm::Compare {
+                format: T::Int64,
+                relation: CompareRelation::Equal,
+                left: Box::new(value),
+                right: Box::new(OldMachineTerm::int64_constant(3)),
+            };
+            for value in [
+                operand.clone(),
+                OldMachineTerm::cast_node(S::Generic, to, T::UInt64, operand),
+            ] {
+                let written = condition(value);
+                let stored = StoredConditionTerm::from(written.clone());
+                let root = stored.root().expect("shared cast comparison");
+                assert_eq!(
+                    root,
+                    &KernelTermImport::for_exact_field_inputs().condition(&written)
+                );
+                assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+            }
+            if spelling.legacy_formats().is_some() {
+                let written = condition(OldMachineTerm::Cast {
+                    spelling,
+                    from: T::UInt8,
+                    to,
+                    value: Box::new(OldMachineTerm::constant(3)),
+                });
+                let stored = StoredConditionTerm::from(written.clone());
+                assert_eq!(stored.old_form(), &written);
+                assert!(stored.root().is_none());
             }
         }
     }
