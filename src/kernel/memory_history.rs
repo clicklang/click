@@ -4869,6 +4869,11 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Term(value, depth + 1));
                 }
                 OldMachineTerm::BoolCast { value, .. } => {
+                    // A cached rewrite keyed by semantic call identity could return
+                    // a different producer's argument descriptors, even inside a cast.
+                    if value.root().is_some() && value.operand_view().is_bool_value_form() {
+                        return false;
+                    }
                     pending.push(Node::Condition(value.old_form(), depth + 1));
                 }
                 OldMachineTerm::If {

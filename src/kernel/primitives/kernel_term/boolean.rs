@@ -22,6 +22,16 @@ impl<'a> BooleanOperandView<'a> {
     /// Visit dependency-bearing Boolean leaves, sharing a common connective
     /// once. Call arguments and native opaque leaves keep the reader's rules.
     pub(crate) fn for_each_dependency_leaf(self, mut visit: impl FnMut(Self)) {
+        let _: Result<(), std::convert::Infallible> = self.try_for_each_dependency_leaf(|leaf| {
+            visit(leaf);
+            Ok(())
+        });
+    }
+
+    pub(crate) fn try_for_each_dependency_leaf<E>(
+        self,
+        mut visit: impl FnMut(Self) -> Result<(), E>,
+    ) -> Result<(), E> {
         let mut pending = vec![self];
         let mut seen = std::collections::HashSet::new();
         while let Some(view) = pending.pop() {
@@ -36,9 +46,10 @@ impl<'a> BooleanOperandView<'a> {
             } else if let Some(children) = view.equality() {
                 pending.extend(children.into_iter().rev());
             } else {
-                visit(view);
+                visit(view)?;
             }
         }
+        Ok(())
     }
 
     /// Exact native Boolean identity, without exporting connective trees or
