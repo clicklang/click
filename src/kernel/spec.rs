@@ -8573,28 +8573,16 @@ fn evaluate_spec_pure_function_application_paths_in(
             continue;
         }
         if result_type == ProgramType::Bool && !budget.machine_result_production_disabled {
-            if let Some(operands) = common_call_arguments(&arguments) {
-                results.push(SpecExpressionPath {
-                    value: KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands)
-                        .into(),
-                    facts,
-                    obligations,
-                });
-                continue;
-            }
-            let retained = arguments
-                .iter()
+            let mut importer = KernelTermImport::default();
+            let operands = arguments
+                .into_iter()
                 .map(|argument| match argument {
-                    SpecCallArgument::Shared(root) => Some(root.clone()),
-                    _ => None,
+                    SpecCallArgument::Shared(root) => root,
+                    SpecCallArgument::Native(descriptor) => importer.argument(&descriptor),
                 })
-                .collect::<Vec<_>>();
-            let application =
-                SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
+                .collect();
             results.push(SpecExpressionPath {
-                value: KernelTermImport::default()
-                    .boolean_call_with_retained(&application, &retained)
-                    .into(),
+                value: KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into(),
                 facts,
                 obligations,
             });

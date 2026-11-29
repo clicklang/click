@@ -118,12 +118,21 @@ interfaces require it even for a call already built as a typed Boolean root:
 Bring the Boolean argument-storage part of step 9 forward under **9a**.
 Its first acceptance case is a Boolean call used as an argument to another
 pure call alongside an opaque array-reference argument. That combination
-forces the descriptor path today. Preserve the inner root and the array
+forced the descriptor path at the deletion probe. Preserve the inner root and the array
 reference's state and element type through
 spec evaluation, argument storage and substitution, with successful raising
 and certificate replay. Then migrate the callers of the total old-condition
 accessor and rerun the step 4a deletion check. Step 4a stays open until the
 enum arm disappears and all targets compile.
+
+Step 9a, call construction: the spec evaluator now moves each shared operand
+into a Boolean result call and imports each native argument separately. The
+mixed-call test checks the inner root ID and its empty legacy output cache,
+and reads the state, value and element type from the opaque array descriptor.
+The remaining bitvector substitution path in
+`substitute_bitvector_variable_in_common_condition` still calls
+`identity_leaf` for Boolean calls. Exercise a substitution that changes a
+sibling and check that the untouched inner call keeps its original root.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

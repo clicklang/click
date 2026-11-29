@@ -832,3 +832,58 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         );
     }
 }
+
+#[test]
+fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let call = |name: &str, arguments| SpecExpression::PureFunctionApplication {
+        name: name.into(),
+        arguments,
+        result_type: ProgramType::Bool,
+        pointer_result: None,
+        result_object_class: None,
+    };
+    let inner = call("inner_array_guard", vec![]);
+    let pointer = int32(7);
+    let outer = call(
+        "outer_array_guard",
+        vec![
+            SpecPureFunctionArgument::Value(inner.clone()),
+            SpecPureFunctionArgument::ArrayRef {
+                point: SpecPoint::Current,
+                pointer: SpecExpression::Value(pointer.clone()),
+                element_type: ProgramType::UInt8,
+            },
+        ],
+    );
+    let evaluate = |expression: &SpecExpression| {
+        let mut execution = ExecutionBudget::new();
+        let path = evaluate_spec_expression_paths_with_bindings_in(
+            &state,
+            expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut SpecEvaluation::logical(&mut execution),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        path.value.shared().unwrap().clone()
+    };
+    let inner_root = evaluate(&inner);
+    let outer_root = evaluate(&outer);
+    let KernelTermNode::Call { arguments, .. } = outer_root.node() else {
+        panic!("expected the outer Boolean call");
+    };
+    assert_eq!(arguments[0].id(), inner_root.id());
+    assert!(inner_root.cached_condition_output().is_none());
+    assert_eq!(
+        arguments[1].written_argument(),
+        Some(&PureFunctionArgument::ArrayRef {
+            point: state.program_point(),
+            pointer,
+            element_type: ProgramType::UInt8,
+        })
+    );
+}
