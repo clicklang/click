@@ -767,10 +767,14 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
 
 impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
-        match condition.pointer_equality() {
-            Some(pair @ (PointerEquality::Address(_) | PointerEquality::Offset(_))) => {
-                pair.with_written(|written| written.exact_value(self))
-            }
+        match condition.root().map(KernelTerm::node) {
+            Some(
+                KernelTermNode::Variable(_)
+                | KernelTermNode::BoolCompare { .. }
+                | KernelTermNode::AddressEqual { .. }
+                | KernelTermNode::AddressOffsetEqual { .. },
+            ) => condition
+                .with_atomic_identity(|key| self.get(&key as &dyn BorrowedConditionKey).copied()),
             _ => self.get(condition.old_form()).copied(),
         }
     }
@@ -1694,6 +1698,37 @@ mod protocol_value_tests {
                 let facts = [(expected.clone(), truth)].into_iter().collect();
                 assert_eq!(pair.reversed_exact_value(&facts), Some(truth));
             }
+        }
+    }
+
+    #[test]
+    fn exact_membership_reads_shared_comparison_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldMachineTerm::Variable(Variable(982869));
+        let comparison = |format, left, right| OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::Equal,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let stated = comparison(
+            MachineIntegerType::Int32,
+            variable.clone(),
+            OldMachineTerm::constant(u32::MAX),
+        );
+        let facts = [(stated, false)]
+            .into_iter()
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        let bits = OldMachineTerm::uint32_constant(u32::MAX);
+        for (left, right, expected) in [
+            (variable.clone(), bits.clone(), Some(false)),
+            (bits, variable, None),
+        ] {
+            let query = comparison(MachineIntegerType::UInt32, left, right);
+            let root = KernelTermImport::for_exact_field_inputs().condition(&query);
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            assert_eq!(facts.stored_value(&stored), expected);
+            assert!(root.cached_condition_output().is_none());
         }
     }
 
