@@ -1504,6 +1504,13 @@ int32 compare_smart(uint8 bytes[]) {
 }
 
 #[test]
+fn implicit_discovery_keeps_library_dependency_proofs_outside_the_audited_source() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/unfolded_scalar_definedness_under_quantifier.md");
+    audit_all_sites(&path);
+}
+
+#[test]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn audit_expands_an_unnamed_witness_with_a_checked_return_pointer() {
     let directory =
