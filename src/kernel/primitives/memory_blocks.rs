@@ -68,6 +68,7 @@ impl MemoryBlocks {
             self.insert(key, value);
         }
     }
+    #[cfg(test)]
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&AddressBase, &MemoryBlock) -> bool) {
         // The existing whole-map operation charges each visited declaration.
         let scalars = &mut self.scalars;

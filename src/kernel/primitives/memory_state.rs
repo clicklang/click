@@ -3197,6 +3197,7 @@ impl CallKeptRanges {
     /// Whether one kept range holds every byte of the access, placed under
     /// `assumptions` and the recorded premises
     /// ([`PureFactContext::kept_range_holding_access`]).
+    #[cfg(test)]
     pub(in crate::kernel) fn holds_access(
         &self,
         pointer: &Address,

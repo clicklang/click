@@ -4478,53 +4478,6 @@ pub(crate) fn liveness_preserved_between_points(
         .or_else(|| left.visit_steps_since(right, preserves))
 }
 
-/// Address inequality frames a load only when the two typed accesses fit
-/// inside the gap it proves. Keep explicit range separation available even
-/// when an address-only comparison cannot establish that gap.
-pub(crate) fn write_access_is_disjoint_from_load(
-    write: &Address,
-    write_bytes: impl Into<crate::kernel::AccessExtent>,
-    read: &Address,
-    read_bytes: impl Into<crate::kernel::AccessExtent>,
-    assumptions: &PureFactContext,
-) -> bool {
-    let (write_extent, read_extent) = (write_bytes.into(), read_bytes.into());
-    let empty = crate::kernel::AccessExtent::Bytes(0);
-    if write_extent == empty || read_extent == empty {
-        return false;
-    }
-    if write.blocks_proven_distinct(read) {
-        return true;
-    }
-    use crate::kernel::reasoning::{AccessByteOverlap, access_byte_overlap};
-    let overlap = access_byte_overlap(write, write_extent, read, read_extent, assumptions);
-    if overlap == AccessByteOverlap::Overlaps {
-        return false;
-    }
-    // An object of abstract size is placed by the layout rule or a stated
-    // separation of its range, which the overlap answer above already read.
-    let (Some(write_bytes), Some(read_bytes)) = (write_extent.bytes(), read_extent.bytes()) else {
-        return overlap == AccessByteOverlap::Separate
-            || assumptions
-                .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
-                    &MemoryRange::of_access(write, write_extent),
-                    &MemoryRange::of_access(read, read_extent),
-                );
-    };
-    (overlap == AccessByteOverlap::Separate
-        && pointers_proven_distinct_for_memory_resolution(write, read, assumptions))
-        || assumptions.ranges_directly_disjoint_from_access(
-            &[MemoryRange::new_with_element_width(
-                write.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-                write_bytes,
-            )],
-            read,
-            read_bytes,
-        )
-}
-
 #[cfg(test)]
 thread_local! {
     /// The loadable facts the carried-loadability route of

@@ -6436,28 +6436,6 @@ impl PureFactContext {
         }
     }
 
-    /// Every memory effect fact once, charged one unit per filed entry. A
-    /// fact is filed under both of its memories; it is yielded from the
-    /// bucket of its `before` memory.
-    pub(in crate::kernel) fn memory_effect_fact_propositions(
-        &self,
-    ) -> impl Iterator<Item = &Proposition> {
-        self.memory_effect_facts.iter().flat_map(|(memory, facts)| {
-            facts
-                .iter()
-                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-                .filter(move |fact| {
-                    matches!(
-                        fact,
-                        Proposition::MemoryEffectSummary { before, .. }
-                        | Proposition::MemoryMutatesOnly { before, .. }
-                        | Proposition::HeapAllocationFreed { before, .. }
-                            if before == memory
-                    )
-                })
-        })
-    }
-
     /// Files a `ResourceContains` fact under its parent's key.
     fn adjust_resource_contains_fact(&mut self, proposition: &Proposition) {
         let Proposition::ResourceContains { parent, child } = proposition else {

@@ -2357,50 +2357,6 @@ fn exceptional_direct_rule_boundary_excludes_resource_transitions() {
 }
 
 #[test]
-fn effect_endpoint_comparison_ignores_function_local_cells() {
-    let local = Address::new("local:temporary".into(), AddressOffset::constant(0));
-    let before = SymbolicMemory::new().with_block("local:temporary", 4);
-    let after = before.clone().store(local, int32(7));
-
-    assert!(
-        crate::kernel::api::program_effect_memories_definitionally_equal(
-            &before,
-            &after,
-            &PureFactContext::new(),
-        )
-    );
-
-    let external = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let changed_external = after.store(external, int32(9));
-    assert!(
-        !crate::kernel::api::program_effect_memories_definitionally_equal(
-            &before,
-            &changed_external,
-            &PureFactContext::new(),
-        )
-    );
-}
-
-#[test]
-fn effect_endpoint_allows_resource_allocation_bookkeeping() {
-    let allocation = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(64));
-    let before = SymbolicMemory::new();
-    let after = before
-        .clone()
-        .with_heap_allocation_claim(allocation, AllocationSize::int32(16))
-        .expect("a fresh symbolic allocation claim should be registerable");
-
-    assert!(
-        crate::kernel::api::program_effect_memory_advances_over_internal_heap_state(
-            &before,
-            &after,
-            &before,
-            &PureFactContext::new(),
-        )
-    );
-}
-
-#[test]
 fn bool_cast_range_is_rule_c1_of_the_cast() {
     let flag = OldConditionTerm::Variable(Variable(1));
     let cast = OldMachineTerm::bool_cast(MachineIntegerType::Int32, flag.clone());

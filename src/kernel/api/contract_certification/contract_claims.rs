@@ -2116,6 +2116,9 @@ fn function_claim_holds_on_prepared_path(
     }
 }
 
+/// The writes the memory history records from the caller's point to the
+/// exit lie inside the contract's declared write ranges. Storage the
+/// function created itself is its own.
 fn check_effect_on_prepared_path(
     function: &ProgramFunction,
     path: &CertifiedFunctionClaimPath,
@@ -2126,10 +2129,14 @@ fn check_effect_on_prepared_path(
         exit_state,
         entry_state,
         checked_required_resources,
-        effect_facts,
         effect_projection,
         ..
     } = path;
+    let Some(exit_state) = exit_state else {
+        return Err(ContractClosingRefusal::Internal(
+            "the effect goal has no exit state".into(),
+        ));
+    };
     let independent_projection;
     let projection = if let Some(retained) = effect_projection {
         retained.as_ref().as_ref().map_err(|reason| {
@@ -2156,292 +2163,56 @@ fn check_effect_on_prepared_path(
         &independent_projection
     };
     let mutable_ranges = projection.ranges().to_vec();
-    // A footprint that reaches unnamed memory covers every write.
     let covers_everything = mutable_ranges
         .iter()
         .any(crate::kernel::MemoryRange::is_unnamed_footprint);
-    let mut effect_memory = caller_state.memory().clone();
-    let mut seen_transitions = Vec::<(SymbolicMemory, SymbolicMemory)>::new();
-    let is_function_fresh_heap_pointer = |pointer: &Address, current: &SymbolicMemory| {
-        let matches_allocation = |memory: &SymbolicMemory| {
-            memory.heap.live_allocations.keys().any(|base| {
-                // Freshness is a property of the allocation, not of
-                // the particular address selected within it. An
-                // interior pointer into a block live at entry must
-                // still be covered by the function's mutable frame.
-                base.base == pointer.base
-                    || base == pointer
-                    || crate::kernel::assumptions::pointers_equal_ignoring_memories(base, pointer)
-                    || pointers_proven_equal_for_memory_resolution(base, pointer, assumptions)
-            })
-        };
-        !matches_allocation(entry_state.memory())
-            && (matches!(pointer.base, AddressBase::Heap(_)) || matches_allocation(current))
-    };
-    effect_facts
-        .iter()
-        .try_for_each(|fact| match fact.proposition() {
-            Proposition::MemoryMutatesOnly {
-                before,
-                after,
-                writes,
-                ..
-            } => {
-                let repeats_transition =
-                    seen_transitions.iter().any(|(seen_before, seen_after)| {
-                        program_effect_memories_definitionally_equal(
-                            seen_before,
-                            before,
-                            assumptions,
-                        ) && program_effect_memories_definitionally_equal(
-                            seen_after,
-                            after,
-                            assumptions,
-                        )
-                    });
-                if !repeats_transition
-                    && !program_effect_memories_definitionally_equal(
-                        &effect_memory,
-                        before,
-                        assumptions,
-                    )
-                    && !program_effect_memory_advances_over_internal_heap_state(
-                        &effect_memory,
-                        before,
-                        entry_state.memory(),
-                        assumptions,
-                    )
-                {
-                    return Err(ContractClosingRefusal::Internal(
-                        "the recorded memory effects do not connect to one another".into(),
-                    ));
-                }
-                if !repeats_transition {
-                    effect_memory = after.clone();
-                    seen_transitions.push((before.clone(), after.clone()));
-                }
-                let uncovered = writes
-                    .iter()
-                    .filter(|(pointer, _)| !pointer.base.is_local_block())
-                    .find(|(pointer, bytes)| {
-                        !(covers_everything
-                            || is_function_fresh_heap_pointer(pointer, before)
-                            || mutable_ranges.iter().any(|range| match bytes {
-                                crate::kernel::AccessExtent::Bytes(bytes) => assumptions
-                                    .pointer_access_in_memory_range(pointer, *bytes, range),
-                                extent => crate::kernel::memory_range_covers(
-                                    range,
-                                    &MemoryRange::of_access(pointer, *extent),
-                                    assumptions,
-                                ),
-                            }))
-                    });
-                match uncovered {
-                    Some((pointer, extent)) => Err(ContractClosingRefusal::Range(
-                        MemoryRange::of_access(pointer, *extent),
-                    )),
-                    None => Ok(()),
-                }
-            }
-            Proposition::MemoryEffectSummary {
-                before,
-                after,
-                mutable_ranges: nested_ranges,
-                ..
-            } => {
-                let repeats_transition =
-                    seen_transitions.iter().any(|(seen_before, seen_after)| {
-                        program_effect_memories_definitionally_equal(
-                            seen_before,
-                            before,
-                            assumptions,
-                        ) && program_effect_memories_definitionally_equal(
-                            seen_after,
-                            after,
-                            assumptions,
-                        )
-                    });
-                if !repeats_transition
-                    && !program_effect_memories_definitionally_equal(
-                        &effect_memory,
-                        before,
-                        assumptions,
-                    )
-                    && !program_effect_memory_advances_over_internal_heap_state(
-                        &effect_memory,
-                        before,
-                        entry_state.memory(),
-                        assumptions,
-                    )
-                {
-                    return Err(ContractClosingRefusal::Internal(
-                        "the recorded memory effects do not connect to one another".into(),
-                    ));
-                }
-                if !repeats_transition {
-                    effect_memory = after.clone();
-                    seen_transitions.push((before.clone(), after.clone()));
-                }
-                let uncovered = nested_ranges.iter().find(|nested| {
-                    !(covers_everything
-                        || is_function_fresh_heap_pointer(nested.base(), before)
-                        || mutable_ranges
-                            .iter()
-                            .any(|allowed| memory_range_covers(allowed, nested, assumptions)))
-                });
-                match uncovered {
-                    Some(range) => Err(ContractClosingRefusal::Range(range.clone())),
-                    None => Ok(()),
-                }
-            }
-            // The kernel constructs each recorded free from the free it
-            // performed, so closing checks only that the effects connect.
-            Proposition::HeapAllocationFreed { before, after, .. } => {
-                let repeats_transition =
-                    seen_transitions.iter().any(|(seen_before, seen_after)| {
-                        program_effect_memories_definitionally_equal(
-                            seen_before,
-                            before,
-                            assumptions,
-                        ) && program_effect_memories_definitionally_equal(
-                            seen_after,
-                            after,
-                            assumptions,
-                        )
-                    });
-                if !repeats_transition
-                    && !program_effect_memories_definitionally_equal(
-                        &effect_memory,
-                        before,
-                        assumptions,
-                    )
-                    && !program_effect_memory_advances_over_internal_heap_state(
-                        &effect_memory,
-                        before,
-                        entry_state.memory(),
-                        assumptions,
-                    )
-                {
-                    return Err(ContractClosingRefusal::Internal(
-                        "the recorded memory effects do not connect to one another".into(),
-                    ));
-                }
-                if !repeats_transition {
-                    effect_memory = after.clone();
-                    seen_transitions.push((before.clone(), after.clone()));
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        })?;
-    let endpoint_matches = exit_state.as_ref().is_none_or(|exit_state| {
-        program_effect_memories_definitionally_equal(
-            &effect_memory,
-            exit_state.memory(),
-            assumptions,
-        ) || program_effect_memory_advances_over_internal_heap_state(
-            &effect_memory,
-            exit_state.memory(),
-            entry_state.memory(),
-            assumptions,
-        )
-    });
-    if !endpoint_matches {
-        return Err(ContractClosingRefusal::Internal(
-            "the recorded memory effects do not reach the function's return state".into(),
+    let mut settled = (*exit_state).clone();
+    settled.complete_staged_memory();
+    let writes =
+        crate::kernel::RecordedWrites::between(caller_state.path_link(), settled.path_link())
+            .ok_or_else(|| {
+                ContractClosingRefusal::Incomplete(
+                    "the exit is not reached from the function's entry".into(),
+                )
+            })?;
+    if writes.unbounded_loop {
+        return Err(ContractClosingRefusal::Incomplete(
+            "a loop's iterations do not record what they wrote".into(),
         ));
     }
-    Ok(())
-}
-
-pub(in crate::kernel) fn program_effect_memories_definitionally_equal(
-    left: &SymbolicMemory,
-    right: &SymbolicMemory,
-    assumptions: &PureFactContext,
-) -> bool {
-    let without_locals = |memory: &SymbolicMemory| {
-        let mut external = memory.clone();
-        std::sync::Arc::make_mut(&mut external.blocks).retain(|block, _| !block.is_local_block());
-        std::sync::Arc::make_mut(&mut external.cells)
-            .retain(|pointer, _| !pointer.base.is_local_block());
-        std::sync::Arc::make_mut(&mut external.forgotten)
-            .ended_local_blocks
-            .clear();
-        external.record_diagnostic_transform(
-            "project external effect memory",
-            vec![memory.clone()],
-            Vec::new(),
-        );
-        external
-    };
-    let left = without_locals(left);
-    let right = without_locals(right);
-    memories_definitionally_equal(&left, &right, assumptions)
-}
-
-/// Accepts internal heap bookkeeping between externally visible effects:
-/// newly allocated trusted blocks and the registration of an already-owned
-/// symbolic allocation before direct `free`. Removing only those additions
-/// leaves a memory that must still match the preceding endpoint exactly.
-pub(in crate::kernel) fn program_effect_memory_advances_over_internal_heap_state(
-    before: &SymbolicMemory,
-    after: &SymbolicMemory,
-    function_entry: &SymbolicMemory,
-    assumptions: &PureFactContext,
-) -> bool {
-    let fresh_blocks = after
-        .blocks
-        .keys()
-        .filter(|block| {
-            matches!(block, AddressBase::Heap(_))
-                && !before.blocks.contains_key(*block)
-                && !function_entry.blocks.contains_key(*block)
-        })
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let added_allocation_claims = after
-        .heap
-        .live_allocations
-        .keys()
-        .filter(|pointer| !before.heap.live_allocations.contains_key(*pointer))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    if fresh_blocks.is_empty() && added_allocation_claims.is_empty() {
-        return false;
-    }
-    let mut stripped = after.clone();
-    std::sync::Arc::make_mut(&mut stripped.blocks).retain(|block, _| !fresh_blocks.contains(block));
-    std::sync::Arc::make_mut(&mut stripped.cells)
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .live_allocations
-        .retain(|pointer, _| {
-            !fresh_blocks.contains(&pointer.base) && !added_allocation_claims.contains(pointer)
+    let own = |base: &AddressBase| base.is_local_block() || writes.created.contains(base);
+    for (pointer, extent) in &writes.accesses {
+        if own(&pointer.base) || covers_everything {
+            continue;
+        }
+        let covered = mutable_ranges.iter().any(|range| match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => {
+                assumptions.pointer_access_in_memory_range(pointer, *bytes, range)
+            }
+            extent => crate::kernel::memory_range_covers(
+                range,
+                &MemoryRange::of_access(pointer, *extent),
+                assumptions,
+            ),
         });
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .deallocated_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .pending_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .uninitialized_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_prefix_allocations
-        .retain(|pointer, _| !fresh_blocks.contains(&pointer.base));
-    std::sync::Arc::make_mut(&mut stripped.heap)
-        .zeroed_pending_allocations
-        .retain(|pointer| !fresh_blocks.contains(&pointer.base));
-    stripped.record_diagnostic_transform(
-        "remove internal heap bookkeeping",
-        vec![after.clone(), before.clone(), function_entry.clone()],
-        Vec::new(),
-    );
-    program_effect_memories_definitionally_equal(before, &stripped, assumptions)
+        if !covered {
+            return Err(ContractClosingRefusal::Range(MemoryRange::of_access(
+                pointer, *extent,
+            )));
+        }
+    }
+    for (range, _) in &writes.ranges {
+        if own(&range.base().base) || covers_everything {
+            continue;
+        }
+        if !mutable_ranges
+            .iter()
+            .any(|allowed| memory_range_covers(allowed, range, assumptions))
+        {
+            return Err(ContractClosingRefusal::Range(range.clone()));
+        }
+    }
+    Ok(())
 }
 
 /// The goal a proof closes to establish one proposition claim of a contract
@@ -3466,8 +3237,8 @@ mod checked_proposition_index_tests {
 mod heap_status_equality_tests {
     use super::*;
 
-    /// Outcome and effect equality share the same heap-status check, because
-    /// initialization state changes what a later load can return.
+    /// Outcome equality compares heap statuses, because initialization state
+    /// changes what a later load can return.
     #[test]
     fn outcome_equality_distinguishes_heap_statuses() {
         let block = Address::new(AddressBase::Heap(424_242), AddressOffset::constant(0));
@@ -3488,11 +3259,6 @@ mod heap_status_equality_tests {
         assert_ne!(base.heap, other.heap, "setup: the heap statuses differ");
         let assumptions = PureFactContext::new();
         assert!(!memories_definitionally_equal(&base, &other, &assumptions));
-        assert!(!program_effect_memories_definitionally_equal(
-            &base,
-            &other,
-            &assumptions,
-        ));
 
         let left = FunctionOutcome::Return {
             value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
