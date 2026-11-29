@@ -5180,6 +5180,7 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     .expect("expand the proof across terminal cleanup");
     assert!(!expanded.contains("__click_cpp_return_value"), "{expanded}");
     assert!(!expanded.contains("__click_cpp_nested_value"), "{expanded}");
+    assert!(!expanded.contains("<temporary storage>"), "{expanded}");
     assert!(
         !expanded.contains("__click_cpp_unwind_exception"),
         "{expanded}"

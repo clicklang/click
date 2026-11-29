@@ -1056,6 +1056,15 @@ fn reduce_contract_binary_expression(
     values.push(constructor(Box::new(left), Box::new(right)));
 }
 
+/// Whether `memory(base[i..j])` with this base reads back as a saved
+/// descriptor whatever its bounds: a base spelled at a point (`at`, `old`)
+/// or a recorded pointer source. A current base reads back only with
+/// current bounds.
+pub(in crate::surface) fn saved_memory_base_reads_back(base: &SyntaxTerm) -> bool {
+    matches!(base, SyntaxTerm::At { .. } | SyntaxTerm::Old(_))
+        || Parser::is_recorded_pointer_source(base)
+}
+
 struct Parser {
     reference_binding_functions: BTreeMap<String, crate::languages::interface::ImportedFunction>,
     reference_binding_layouts: BTreeMap<String, super::lowering::SourceExecutionLayout>,

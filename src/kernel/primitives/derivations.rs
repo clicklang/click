@@ -861,9 +861,7 @@ impl PointerOffsetCongruenceEvidence {
                 let Proposition::ConditionIs(condition, true) = premise.as_ref() else {
                     return false;
                 };
-                let Some((premise_left, premise_right)) =
-                    condition.old_form().pointer_offset_sides()
-                else {
+                let Some((premise_left, premise_right)) = condition.pointer_offset_sides() else {
                     return false;
                 };
                 assumptions.contains_assumed_exact(premise)

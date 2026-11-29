@@ -65,7 +65,35 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ),
         };
         let mut proof = search_input.clone();
-        for (selector, _) in records.recent(point_limit) {
+        // A returned read starts at the region whose recorded point the
+        // kernel names it at, as `try_store_read_rewrite` does: regions
+        // after it, such as a Rust call's operand storage markers, left its
+        // memory unchanged, and the region may be older than the recent
+        // points below.
+        let named = returned
+            .then(|| {
+                crate::surface::proof::smart_closures::region_naming_returned_read(
+                    search_input,
+                    records,
+                )
+            })
+            .flatten()
+            .map(|region| {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region,
+                    kind: ProgramPointKind::Exit,
+                })
+            });
+        let mut selectors: Vec<ProgramPointSelector> = named.iter().cloned().collect();
+        selectors.extend(
+            records
+                .recent(point_limit)
+                .into_iter()
+                .map(|(selector, _)| selector)
+                .filter(|selector| Some(*selector) != named.as_ref())
+                .cloned(),
+        );
+        for selector in &selectors {
             check_verification_deadline()?;
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region,
@@ -390,6 +418,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     view.fixed_state.state,
                     &std::collections::BTreeMap::new(),
                 )
+            else {
+                return Ok(None);
+            };
+            let Some(written) =
+                saved_footprint_member(view.fixed_state.recorded_states, footprint, written)
             else {
                 return Ok(None);
             };
@@ -829,4 +862,37 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         Ok(None)
     }
+}
+
+/// A written range whose bounds are not current C expressions, such as a
+/// dead local or a call's result, is a saved descriptor: `memory(base[i..j])`
+/// with a current base reads back only when the bounds are current. Its base
+/// is spelled at the exit of the region whose footprint it is, the point the
+/// range was written at, `memory(at(R.exit, base)[i..j])`; the bounds stay
+/// evaluated in the current state, as the descriptor's syntax reads them.
+/// One lookup of the footprint's region. A current descriptor, a single
+/// cell, or a range whose base already reads back is returned as it is.
+fn saved_footprint_member(
+    records: &RecordedStates,
+    footprint: &crate::kernel::RegionFootprint,
+    written: ResourceSubject,
+) -> Option<ResourceSubject> {
+    let ResourceSubject::SavedMemory { base, start, end } = written else {
+        return Some(written);
+    };
+    if end.is_none() || crate::surface::parser::saved_memory_base_reads_back(&base) {
+        return Some(ResourceSubject::SavedMemory { base, start, end });
+    }
+    let selector = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: records.footprint_region(footprint)?,
+        kind: ProgramPointKind::Exit,
+    });
+    Some(ResourceSubject::SavedMemory {
+        base: SyntaxTerm::At {
+            selector,
+            expression: Box::new(base),
+        },
+        start,
+        end,
+    })
 }

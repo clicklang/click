@@ -748,7 +748,10 @@ mod compound_observation_lookup_tests {
                 );
                 let parent = PureFactContext::new();
                 let mut child = parent.clone();
-                child.adjust_signed_order_bound(&native, truth);
+                let source_root = KernelTermImport::default().condition(&native);
+                let stored =
+                    crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
+                child.adjust_signed_order_bound(&native, truth, &stored);
                 let exports = KernelTermExport::machine_export_count();
                 let raw = comparison_view(&native, truth).unwrap();
                 let observed =
@@ -773,10 +776,12 @@ mod compound_observation_lookup_tests {
                         .each_ref()
                         .map(|operand| operand.operand_view().literal())
                 );
-                assert_eq!(
-                    child.selected_comparison_source(&query, truth),
-                    Some(&Proposition::condition_is(native.clone(), truth))
-                );
+                let source = child.selected_comparison_source(&query, truth).unwrap();
+                assert_eq!(source, &Proposition::condition_is(native.clone(), truth));
+                let Proposition::ConditionIs(condition, _) = source else {
+                    panic!("expected an order condition");
+                };
+                assert_eq!(condition.root(), Some(&source_root));
                 assert!(child.selected_comparison_source(&query, !truth).is_none());
                 assert!(parent.selected_comparison_source(&query, truth).is_none());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);

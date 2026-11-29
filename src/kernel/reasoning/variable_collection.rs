@@ -840,35 +840,6 @@ fn collect_proposition_bitvector_variables_one(
                 collect_pointer_bitvector_variables(pointer, variables);
             }
         }
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            ..
-        } => {
-            collect_memory_bitvector_variables(before, variables);
-            collect_memory_bitvector_variables(after, variables);
-            for range in mutable_ranges {
-                collect_memory_range_bitvector_variables(range, variables);
-            }
-        }
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            ..
-        } => {
-            collect_memory_bitvector_variables(before, variables);
-            collect_memory_bitvector_variables(after, variables);
-            for (base, bytes) in blocks {
-                collect_pointer_bitvector_variables(base, variables);
-                collect_machine_term_variables(bytes.byte_operand(), false, variables);
-            }
-            for range in mutable_ranges {
-                collect_memory_range_bitvector_variables(range, variables);
-            }
-        }
         Proposition::And(left, right)
         | Proposition::Or(left, right)
         | Proposition::Implies(left, right) => {

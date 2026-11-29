@@ -810,6 +810,7 @@ mod tests {
         .enumerate()
         {
             let other = Address::symbolic(Variable(999040));
+            let mut facts = crate::kernel::ConditionFacts::default();
             let mut numeric_roots = Vec::new();
             let stored = declarations.map(|(name, ty)| {
                 let owner = LocalFunctionId::new(None, format!("address_equal_{order}"));
@@ -843,6 +844,31 @@ mod tests {
                 let stored = StoredConditionTerm::address_equal(&local, &other);
                 let root = stored.root().unwrap();
                 assert!(!root.has_cached_native_argument());
+                let claim = crate::kernel::Proposition::condition_is(stored.clone(), false);
+                let forms = crate::kernel::proof::fact_reasoning::condition_polarity_forms(&claim);
+                let [
+                    _,
+                    _,
+                    crate::kernel::Proposition::ConditionIs(mirrored, false),
+                    _,
+                ] = forms.as_slice()
+                else {
+                    panic!("expected both orientations and polarities")
+                };
+                let Some(crate::kernel::PointerEquality::Address([left, right])) =
+                    mirrored.pointer_equality()
+                else {
+                    panic!("expected a mirrored address equality")
+                };
+                assert_eq!(left, other.shared());
+                let AddressBase::AutomaticLocal { binding, .. } = &right.written().unwrap().base
+                else {
+                    panic!("expected the original local on the right")
+                };
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+                assert!(!mirrored.root().unwrap().has_cached_native_argument());
+                assert!(!root.has_cached_native_argument());
                 let displaced = local.with_offset(AddressOffset::raw_add(
                     AddressOffset::constant(1),
                     AddressOffset::constant(-1),
@@ -863,10 +889,17 @@ mod tests {
                 assert_eq!(canonical.root(), Some(root));
                 assert!(!raw.has_cached_native_argument());
                 assert!(!root.has_cached_native_argument());
-                let native = StoredConditionTerm::from(OldConditionTerm::AddressEqual(
-                    Box::new(local),
-                    Box::new(other.clone()),
-                ));
+                let written =
+                    OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
+                if facts.is_empty() {
+                    facts = facts.with_inserted(
+                        StoredConditionTerm::from_native_input(written.clone()),
+                        false,
+                    );
+                }
+                assert_eq!(facts.stored_value(&stored), Some(false));
+                assert!(!root.has_cached_native_argument());
+                let native = StoredConditionTerm::from(written);
                 assert_eq!(native.root(), Some(root));
                 stored
             });
@@ -874,6 +907,18 @@ mod tests {
             let roots = stored.each_ref().map(|term| term.root().unwrap());
             assert_ne!(roots[0], roots[1]);
             assert_eq!(stored[0], stored[1]);
+            let first =
+                crate::kernel::ConditionFacts::default().with_inserted(stored[0].clone(), false);
+            let replaced = first.with_inserted(stored[1].clone(), true);
+            for (facts, expected, truth) in [(&first, roots[0], false), (&replaced, roots[1], true)]
+            {
+                assert_eq!(facts.len(), 1);
+                let (key, value) = facts.scan_stored_for_upkeep().next().unwrap();
+                assert_eq!(key.root(), Some(expected));
+                assert_eq!(*value, truth);
+                assert_eq!(facts.stored_value(&stored[0]), Some(truth));
+                assert_eq!(facts.stored_value(&stored[1]), Some(truth));
+            }
             let nested = stored.each_ref().map(|term| {
                 StoredConditionTerm::from(OldConditionTerm::BoolEqual(
                     Box::new(OldConditionTerm::Constant(false)),
@@ -887,6 +932,29 @@ mod tests {
                     panic!("expected a written Boolean equality");
                 };
                 assert_eq!(&arguments[1], exact_address_equality);
+            }
+            let branch = KernelMatch::test_scrutinee(vec![]);
+            for (term, guard) in stored.iter().zip(roots) {
+                let operand = AlgebraicTerm {
+                    algebraic_type: branch.algebraic_type.clone(),
+                    node: AlgebraicTermNode::If {
+                        condition: Box::new(term.old_form().clone()),
+                        then_term: Box::new(branch.clone()),
+                        else_term: Box::new(branch.clone()),
+                    },
+                };
+                let equality =
+                    OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
+                let nested = StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                    Box::new(equality),
+                    Box::new(OldConditionTerm::Constant(false)),
+                ));
+                let root = nested.root().expect("shared nested algebraic conditional");
+                let conditional = &root.children()[0].children()[0];
+                let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                    panic!("expected written conditional")
+                };
+                assert_eq!(&arguments[0], guard);
             }
             let locals = stored.each_ref().map(|term| {
                 let [local, _] = term.operand_view().pointer_addresses().unwrap();

@@ -1144,7 +1144,6 @@ struct CertifiedFunctionClaimPath {
     post_state: Option<ExecutionState>,
     post_resources: Option<ResourceContext>,
     assumptions: PureFactContext,
-    effect_facts: ExecutionFacts,
     checked_resource_claims: Vec<FunctionContractClaimKey>,
     checked_resource_transition: bool,
     effect_projection: Option<Arc<Result<FunctionMemoryEffectProjection, String>>>,
@@ -1457,7 +1456,6 @@ fn prepare_closing_path(
     crate::kernel::reasoning::path_facts::record_contract_path_context_entries(
         crate::kernel::reasoning::path_facts::context_rebuild_entries() - context_entries_before,
     );
-    let effect_facts = path.effect_facts.clone();
     if matches!(outcome, FunctionOutcome::VerificationDiverges) {
         if let Some(obligation) = path.obligations().iter().find(|obligation| {
             !assumptions.proves_exact(obligation.proposition())
@@ -1487,7 +1485,6 @@ fn prepare_closing_path(
             post_state: None,
             post_resources: None,
             assumptions,
-            effect_facts,
             checked_resource_claims,
             checked_resource_transition,
             effect_projection: entry.projection.clone(),
@@ -1712,7 +1709,6 @@ fn prepare_closing_path(
         post_state: Some(post_state),
         post_resources: Some(post_resources),
         assumptions,
-        effect_facts,
         checked_resource_claims,
         checked_resource_transition,
         effect_projection: entry.projection.clone(),

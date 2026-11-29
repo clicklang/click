@@ -111,8 +111,8 @@ fn charon_split_at_expand_right_first() {
 
 #[test]
 #[ignore = "requires the pinned live Charon/compiler; scripts/check.sh --charon-live"]
-fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
-    for name in ["split", "copies", "mutable"] {
+fn charon_split_at_live_refresh_and_rejected_non_integer_pairs() {
+    for name in ["split", "copies", "mutable", "retained", "widths"] {
         let p = project(name);
         p.refresh().unwrap();
         let prepared = p.prepared().unwrap();
@@ -122,8 +122,8 @@ fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
         )
         .unwrap();
         for source in [
-            "pub fn bad(values: &mut [u32], mid:usize)->usize { let pair=values.split_at_mut(mid); pair.0.len() }",
-            "pub fn bad(values: &[u32], mid:usize)->usize { let pair=values.split_at(mid); pair.0.len() }",
+            "pub fn bad(values: &mut [bool], mid:usize)->usize { let pair=values.split_at_mut(mid); pair.0.len() }",
+            "pub fn bad(values: &[bool], mid:usize)->usize { let pair=values.split_at(mid); pair.0.len() }",
         ] {
             fs::write(p.root.join(format!("{name}.rs")), source).unwrap();
             let artifact = fs::read(p.artifact(&format!("{name}.rs"))).unwrap();
@@ -163,6 +163,57 @@ fn charon_split_at_live_returned_pair() {
         assert!(
             ProgramVerificationSession::new_program_prepared(&incorrect, &prepared).is_err(),
             "{incorrect}"
+        );
+    }
+}
+
+/// A retained pair's halves are its components wherever they are read: a
+/// length or element of each shared or mutable half, through the reborrow
+/// or index temporary rustc copies the component into, a write through a
+/// mutable half, and the left half's byte after lending the right half to a
+/// callee (`design/tuples.md`, step T3). Each changed claim fails.
+#[test]
+fn charon_split_at_retained_pair_reads_and_writes_its_halves() {
+    const CLAIM: &str = include_str!("../../design/charon-trial/split-slices/retained.click");
+    let prepared = project("retained").prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(CLAIM, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (before, after, function) in [
+        (
+            "requires mid < bytes.len();\n    ensures result == bytes[mid];",
+            "requires mid < bytes.len();\n    ensures result == bytes[0];",
+            "shared_right_first",
+        ),
+        (
+            "ensures result == mid;\n}\n\nfn mutable_right_length",
+            "ensures result == bytes.len();\n}\n\nfn mutable_right_length",
+            "mutable_left_length",
+        ),
+        (
+            "owns *bytes;\n    ensures result == bytes[mid];",
+            "owns *bytes;\n    ensures result == bytes[0];",
+            "mutable_right_first",
+        ),
+        (
+            "ensures bytes[mid] == 7;",
+            "ensures bytes[mid] == 8;",
+            "mutable_write_right",
+        ),
+        (
+            "ensures result == old(bytes[0]);",
+            "ensures result == old(bytes[mid]);",
+            "lend_retained_right",
+        ),
+    ] {
+        assert_eq!(CLAIM.matches(before).count(), 1, "{before}");
+        let invalid = CLAIM.replacen(before, after, 1);
+        let error = verify_rust_function(&invalid, &prepared, function)
+            .err()
+            .unwrap_or_else(|| panic!("`{before}` -> `{after}` must fail"));
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{error:?}"
         );
     }
 }

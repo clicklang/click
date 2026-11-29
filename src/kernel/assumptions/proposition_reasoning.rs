@@ -551,7 +551,7 @@ impl PureFactContext {
                     || if premises {
                         self.proves_condition_from_premises(condition.old_form(), *value)
                     } else {
-                        self.condition_facts.get(condition.old_form()) == Some(value)
+                        self.condition_facts.stored_value(condition) == Some(*value)
                             || self.proves_condition_from_derived_order_facts(condition.old_form(), *value)
                     }
                     // A native 8- or 16-bit comparison holds as the signed
@@ -3166,9 +3166,11 @@ impl PureFactContext {
         };
         candidates.into_iter().find_map(|(condition, truth)| {
             crate::instrumentation::record_deterministic_work(1);
+            // This temporary query already has its exact written operands.
+            let key = crate::kernel::StoredConditionTerm::from_native_input(condition);
             let fact = self
                 .execution_fact_projection
-                .get(&ContextFactKey::Condition(condition))?;
+                .get(&ContextFactKey::Condition(key))?;
             let premise = fact.proposition();
             let Proposition::ConditionIs(_, polarity) = premise else {
                 return None;
@@ -3436,9 +3438,9 @@ impl PureFactContext {
     /// [`Self::proves_condition_from_facts`] over a step's explicit premises.
     fn proves_condition_from_premises(&self, condition: &OldConditionTerm, value: bool) -> bool {
         self.condition_facts
-            .scan_explicit_input()
+            .stored_explicit_input()
             .any(|(fact_condition, fact_value)| {
-                fact_value == &value && self.condition_matches(fact_condition, condition)
+                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
             })
             || self
                 .prop_facts
@@ -4910,10 +4912,7 @@ impl PureFactContext {
         // Keep this deliberately structural and one-hop. Callers use it only
         // to move an already-certified address equality between framed memory
         // states, never to synthesize a new alias relationship.
-        let matches = |condition: &OldConditionTerm| {
-            let OldConditionTerm::AddressOffsetEqual(fact_left, fact_right) = condition else {
-                return false;
-            };
+        let matches = |fact_left: &AddressOffset, fact_right: &AddressOffset| {
             self.address_offsets_state_equivalent(fact_left, left)
                 && self.address_offsets_state_equivalent(fact_right, right)
                 || self.address_offsets_state_equivalent(fact_left, right)
@@ -4927,13 +4926,15 @@ impl PureFactContext {
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-            .any(&matches);
+            .any(|[a, b]| matches(a, b));
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
             let scanned = self
                 .condition_facts
                 .scan_for_upkeep()
-                .any(|(condition, value)| *value && matches(condition));
+                .any(|(condition, value)| {
+                    *value && matches!(condition, OldConditionTerm::AddressOffsetEqual(a, b) if matches(a, b))
+                });
             assert_eq!(
                 indexed, scanned,
                 "the offset-shape index disagrees with the scan for {left:?} == {right:?}"

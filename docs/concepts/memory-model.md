@@ -492,9 +492,9 @@ memory-preserving edge, allowing existing loads and memory resource facts to cro
 unresolved state. Failed allocation removes that metadata and returns to the
 pre-allocation memory identity without producing allocation authority.
 Successful allocation starts from the pending memory but introduces only
-its fresh, uninitialized block. A successful `free` also emits a checked heap
-`HeapAllocationFreed` effect connecting the memory before and after it,
-exact base, and possibly symbolic byte size. This is deliberately distinct
+its fresh, uninitialized block. A successful `free` records a `HeapFreed`
+step in the memory history, with the block's exact base and possibly
+symbolic byte size. This is deliberately distinct
 from an owned byte range: deallocation changes which allocation identities
 are live, while an owned range bounds ordinary stores. Exact contract
 checking and modular call verification therefore use the same allocation

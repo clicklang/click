@@ -78,7 +78,7 @@ impl SharedPointer {
             && self.condition_counts_equal(other)
     }
 
-    fn condition_domains_equal(&self, other: &Self) -> bool {
+    pub(in crate::kernel::primitives) fn condition_domains_equal(&self, other: &Self) -> bool {
         let (a, b) = (self.node(), other.node());
         a.array.is_known() == b.array.is_known()
             && a.provenance.syntax_equal(&b.provenance)
@@ -312,6 +312,15 @@ mod tests {
                 let native =
                     OldConditionTerm::PointerEqual(Box::new(a.clone()), Box::new(b.clone()));
                 let root = KernelTermImport::default().condition(&native);
+                let shared_condition = StoredConditionTerm::from_root(root.clone()).unwrap();
+                assert_eq!(
+                    shared_condition.pointer_offset_sides(),
+                    native.pointer_offset_sides()
+                );
+                assert_eq!(
+                    shared_condition.true_pointer_offset_sides(),
+                    native.true_pointer_offset_sides()
+                );
                 let stored = StoredConditionTerm::from(native.clone());
                 assert_eq!(stored.root(), Some(&root));
                 let OldConditionTerm::PointerEqual(left, right) = stored.old_form() else {

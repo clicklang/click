@@ -76,7 +76,7 @@ pub(in crate::kernel) fn wrap_local_proof_facts(
 pub(in crate::kernel) fn wrap_ambient_proof_facts(
     proposition: Proposition,
     propositions: &crate::kernel::fact_collections::FactSet<Proposition>,
-    conditions: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
+    conditions: &crate::kernel::ConditionFacts,
 ) -> Proposition {
     let proposition = propositions
         .scan_for_upkeep()
@@ -86,7 +86,7 @@ pub(in crate::kernel) fn wrap_ambient_proof_facts(
         });
 
     conditions
-        .scan_for_upkeep()
+        .scan_stored_for_upkeep()
         .rev()
         .fold(proposition, |body, (condition, value)| {
             Proposition::Implies(
@@ -208,12 +208,7 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     facts.persistent_facts().filtered(|fact| {
         fact.transport_theorem().is_some()
             || fact.reference_observation.is_some()
-            || matches!(
-                fact.proposition(),
-                Proposition::MemoryMutatesOnly { .. }
-                    | Proposition::MemoryEffectSummary { .. }
-                    | Proposition::HeapAllocationFreed { .. }
-            )
+            || matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. })
     })
 }
 
@@ -2223,14 +2218,10 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     // Invariant reading is pure. Keep the general merge's ordering if this
     // helper is later used with an effect-bearing fragment: post-effect facts
     // can supersede an entry-state condition, unlike a pure monotone extension.
-    let assumptions = if right_facts.iter().any(|fact| {
-        matches!(
-            fact.proposition(),
-            Proposition::MemoryMutatesOnly { .. }
-                | Proposition::MemoryEffectSummary { .. }
-                | Proposition::HeapAllocationFreed { .. }
-        )
-    }) {
+    let assumptions = if right_facts
+        .iter()
+        .any(|fact| matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. }))
+    {
         assumptions_with_path_context(base, &facts, &obligations)
     } else {
         count_context_rebuild_entries(changed_facts.len() + changed_obligations.len());

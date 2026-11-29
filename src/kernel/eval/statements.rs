@@ -3269,7 +3269,6 @@ fn execute_program_heap_free_paths(
             .map(ProgramType::byte_width)
             .unwrap_or(ProgramType::Int32.byte_width());
         let before_free = state.memory.clone();
-        let before_free_point = state.memory_point();
         let mut working_memory = state.memory.clone();
         let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
             bytes.clone()
@@ -3473,16 +3472,6 @@ fn execute_program_heap_free_paths(
             .clone()
             .with_memory(memory.clone())
             .with_resource_context(resources);
-        facts.push(ExecutionPureFact::internal(
-            Proposition::HeapAllocationFreed {
-                before: before_free,
-                before_point: before_free_point,
-                after: memory,
-                after_point: next.memory_point(),
-                blocks: vec![(pointer.address().clone(), bytes.clone())],
-                mutable_ranges: Vec::new(),
-            },
-        ));
         if let Err(error) = next.retire_population_storage(&pointer.base) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(error),

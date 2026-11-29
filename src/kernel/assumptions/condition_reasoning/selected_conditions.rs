@@ -139,7 +139,10 @@ impl PureFactContext {
                         && facts.iter().any(|(fact, fact_value)| {
                             crate::instrumentation::record_deterministic_work(1);
                             *fact_value == value
-                                && self.condition_matches_after_memory_resolution(fact, condition)
+                                && self.condition_matches_after_memory_resolution(
+                                    fact.0.old_form(),
+                                    condition,
+                                )
                         })
                 }),
         )
@@ -730,7 +733,7 @@ impl SelectedFacts<'_> {
             == Some(false)
             || self
                 .condition_facts
-                .scan_explicit_input()
+                .stored_explicit_input()
                 .any(|(condition, value)| {
                     if *value {
                         return false;
@@ -740,7 +743,7 @@ impl SelectedFacts<'_> {
                         relation: CompareRelation::Equal,
                         left: fact_left,
                         right: fact_right,
-                    } = condition
+                    } = condition.old_form()
                     else {
                         return false;
                     };
@@ -818,10 +821,10 @@ impl SelectedFacts<'_> {
         // A slow-part scan: only `solve` reaches this, and a certificate
         // runs it again over the step's retained premises alone.
         self.condition_facts
-            .scan_explicit_input()
+            .stored_explicit_input()
             .any(|(fact, fact_value)| {
                 *fact_value == value
-                    && self.condition_matches_after_memory_resolution(fact, condition)
+                    && self.condition_matches_after_memory_resolution(fact.old_form(), condition)
             })
             || self.prop_facts.scan_explicit_input().any(|proposition| {
                 self.selected_proposition_proves_condition(proposition, condition, value)
@@ -936,17 +939,21 @@ impl SelectedFacts<'_> {
         addend == 1
             && self
                 .condition_facts
-                .scan_explicit_input()
+                .stored_explicit_input()
                 .any(|(condition, value)| {
                     *value
-                        && order_view_at_format(condition, true, MachineIntegerType::Int32)
-                            .is_some_and(|view| {
-                                view.relation == crate::kernel::machine_integer::Relation::Less
-                                    && self.selected_bitvector_terms_equal(
-                                        view.operands[0].operand_view(),
-                                        base,
-                                    )
-                            })
+                        && order_view_at_format(
+                            condition.old_form(),
+                            true,
+                            MachineIntegerType::Int32,
+                        )
+                        .is_some_and(|view| {
+                            view.relation == crate::kernel::machine_integer::Relation::Less
+                                && self.selected_bitvector_terms_equal(
+                                    view.operands[0].operand_view(),
+                                    base,
+                                )
+                        })
                 })
     }
 
@@ -963,19 +970,26 @@ impl SelectedFacts<'_> {
     }
 
     fn selected_bitvector_terms_equal(&self, left: V<'_>, right: V<'_>) -> bool {
+        use crate::kernel::machine_integer::comparison::{
+            structural_comparison_from_integer_operands, written_integer_comparison,
+        };
         if self.bitvector_terms_equal_for_transport_views(left, right) {
             return true;
         }
         self.condition_facts
-            .scan_explicit_input()
+            .stored_explicit_input()
             .any(|(condition, value)| {
                 if !*value {
                     return false;
                 }
-                let Some(view) =
-                    crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                        condition, true,
-                    )
+                let Some(view) = written_integer_comparison(condition.operand_view())
+                    .and_then(|(operator, operands)| {
+                        structural_comparison_from_integer_operands(
+                            operator,
+                            operands.each_ref(),
+                            true,
+                        )
+                    })
                     .filter(|view| {
                         matches!(
                             view.format,

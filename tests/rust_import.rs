@@ -1344,6 +1344,7 @@ fn charon_chunk_iterator_fields_expand_and_replay() {
     assert_ne!(expanded, sidecar);
     assert!(!expanded.contains("<chunk iterator "), "{expanded}");
     assert!(!expanded.contains("__rust_mir"), "{expanded}");
+    assert!(!expanded.contains(".temporary("), "{expanded}");
     click::surface::without_implicit_solve_for_claim(claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())
@@ -5635,8 +5636,8 @@ fn rust_split_at_rejects_unsupported_results_and_mutation() {
             "cannot assign",
         ),
         (
-            "pub fn bad(values: &mut [u32]) { let (left, right) = values.split_at_mut(1); }",
-            "does not support split_at_mut of a slice of other than `u8`",
+            "pub fn bad(values: &mut [bool]) { let (left, right) = values.split_at_mut(1); }",
+            "does not support slice elements other than integers",
         ),
     ] {
         let p = Project::new(source);

@@ -8,12 +8,14 @@ mod return_producer;
 pub(crate) use return_producer::CheckedReturnSeed;
 
 use super::{PersistentOrderedSet, PersistentSequence, PureFactStore, SharedValue};
+#[cfg(test)]
+use crate::kernel::MemoryRange;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
 };
 use crate::kernel::{
     Address, CompositeResourceDefinition, ConditionOutcome, ExecutionBudget, ExecutionLimit,
-    ExecutionPureFact, ExecutionState, FunctionExecutionCandidates, FunctionOutcome, MemoryRange,
+    ExecutionPureFact, ExecutionState, FunctionExecutionCandidates, FunctionOutcome,
     OldConditionTerm, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
     ProgramValue, ProofObligation, Proposition, PureFactContext, Resource, ResourceContext,
     ResourceFact, ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory,
@@ -3532,12 +3534,7 @@ fn matched_value_premise_instances(
     let mut instances = Vec::new();
     for fact in connected {
         crate::instrumentation::record_deterministic_work(1);
-        let premise = match fact {
-            crate::kernel::AtomicConnectedFact::Condition(condition, value) => {
-                Proposition::condition_is(condition.clone(), value)
-            }
-            crate::kernel::AtomicConnectedFact::Proposition(proposition) => proposition.clone(),
-        };
+        let premise = fact.to_proposition();
         if matches!(
             &premise,
             Proposition::Equal(
@@ -4109,7 +4106,10 @@ impl CheckedProofCaseJoin {
         resources.meet_structural_witnesses(arm_cores[1].reached_state().resources());
         let constructed_state = constructed_state.with_resource_context(resources);
         let joined_state = &constructed_state;
-        let conditional_heap_frees = conditional_heap_frees(arm_effect_facts);
+        let conditional_heap_frees = conditional_heap_frees(
+            &start_state,
+            [arm_cores[0].reached_state(), arm_cores[1].reached_state()],
+        );
         if !conditional_heap_frees.is_empty()
             && !interface_resources_guard_heap_frees(
                 function,
@@ -4939,7 +4939,10 @@ impl CheckedExecutionBranch {
         let [then_arm, else_arm] = checked_arms
             .try_into()
             .map_err(|_| "the checked interface branch does not have exactly two arms")?;
-        let conditional_heap_frees = conditional_heap_frees(arm_effect_facts);
+        let conditional_heap_frees = conditional_heap_frees(
+            &split.state,
+            [arms[0].reached_state(), arms[1].reached_state()],
+        );
         if !conditional_heap_frees.is_empty()
             && !interface_resources_guard_heap_frees(
                 function,
@@ -5136,42 +5139,6 @@ fn memory_diff_is_covered_by_writes(
         })
 }
 
-fn memory_diff_is_covered_by_ranges(
-    before: &SymbolicMemory,
-    after: &SymbolicMemory,
-    mutable_ranges: &[MemoryRange],
-    assumptions: &PureFactContext,
-) -> bool {
-    let erased_cells_are_call_havoc_bookkeeping = after.matches_call_memory_havoc_result(
-        before,
-        mutable_ranges,
-        assumptions,
-        crate::kernel::primitives::CallKeptOwnership::recorded_on(after, assumptions).as_ref(),
-    );
-    if erased_cells_are_call_havoc_bookkeeping {
-        return true;
-    }
-    before
-        .differing_cell_pointers(after)
-        .into_iter()
-        .filter(|pointer| !pointer.base.is_local_block())
-        .all(|diff_pointer| {
-            if !after.has_known_cell_at(&diff_pointer) {
-                return false;
-            }
-            mutable_ranges.iter().any(|range| {
-                assumptions.pointer_access_in_memory_range(
-                    &diff_pointer,
-                    after.known_value(&diff_pointer).map_or_else(
-                        crate::kernel::resource_tracker::widest_scalar_access_bytes,
-                        |value| value.byte_width(),
-                    ),
-                    range,
-                )
-            })
-        })
-}
-
 /// Whether the memory an arm's effects have produced so far is `recorded`,
 /// the memory the arm recorded at this point.
 ///
@@ -5223,12 +5190,7 @@ fn checked_interface_effect_facts(
 }
 
 fn is_memory_effect(proposition: &Proposition) -> bool {
-    matches!(
-        proposition,
-        Proposition::MemoryMutatesOnly { .. }
-            | Proposition::MemoryEffectSummary { .. }
-            | Proposition::HeapAllocationFreed { .. }
-    )
+    matches!(proposition, Proposition::MemoryMutatesOnly { .. })
 }
 
 /// Whether an arm's memory effects account for every memory change its walk
@@ -5255,9 +5217,7 @@ fn arm_effects_follow_memory_steps(
     let mut effects = effects
         .fact_iter()
         .filter_map(|fact| match fact.proposition() {
-            Proposition::MemoryMutatesOnly { before, after, .. }
-            | Proposition::MemoryEffectSummary { before, after, .. }
-            | Proposition::HeapAllocationFreed { before, after, .. } => Some((before, after)),
+            Proposition::MemoryMutatesOnly { before, after, .. } => Some((before, after)),
             _ => None,
         })
         .peekable();
@@ -5297,8 +5257,6 @@ fn checked_interface_effect_facts_along(
     arm_memory_steps: Option<[&[CheckedMemoryStep]; 2]>,
 ) -> Result<crate::kernel::ExecutionFacts, &'static str> {
     let mut writes = Vec::new();
-    let mut ranges = Vec::new();
-    let mut heap_frees = [Vec::new(), Vec::new()];
     for arm_index in 0..2 {
         let assumptions = arm_facts[arm_index].assumptions();
         // The arm's checked walk and exact effect stream already account
@@ -5350,61 +5308,6 @@ fn checked_interface_effect_facts_along(
                         }
                     }
                 }
-                Proposition::MemoryEffectSummary {
-                    before,
-                    after,
-                    mutable_ranges,
-                    ..
-                } => {
-                    if !fact.is_certified() {
-                        return Err("an interface arm contains an uncertified memory effect");
-                    }
-                    if !chained && !interface_chain_memory_matches(&memory, before, assumptions) {
-                        return Err(
-                            "an interface arm effect summary does not start at its current memory",
-                        );
-                    }
-                    if !chained
-                        && !fact.is_join_summary()
-                        && !memory_diff_is_covered_by_ranges(
-                            before,
-                            after,
-                            mutable_ranges,
-                            assumptions,
-                        )
-                    {
-                        return Err(
-                            "an interface arm memory effect does not cover its memory diff",
-                        );
-                    }
-                    memory = after.clone();
-                    for range in mutable_ranges {
-                        if !ranges.contains(range) {
-                            ranges.push(range.clone());
-                        }
-                    }
-                }
-                Proposition::HeapAllocationFreed {
-                    before,
-                    after,
-                    after_point,
-                    blocks,
-                    mutable_ranges,
-                    ..
-                } => {
-                    if !chained && !interface_chain_memory_matches(&memory, before, assumptions) {
-                        return Err(
-                            "an interface heap-free effect does not start at its current memory",
-                        );
-                    }
-                    memory = after.clone();
-                    heap_frees[arm_index].push((
-                        blocks.clone(),
-                        mutable_ranges.clone(),
-                        after.clone(),
-                        after_point.clone(),
-                    ));
-                }
                 _ if fact.is_certified() => {}
                 _ => return Err("an interface arm contains unchecked effect metadata"),
             }
@@ -5416,47 +5319,15 @@ fn checked_interface_effect_facts_along(
         }
     }
 
-    if writes.is_empty() && ranges.is_empty() {
-        if heap_frees[0] == heap_frees[1] && !heap_frees[0].is_empty() {
-            let facts = heap_frees[0]
-                .iter()
-                .map(|(blocks, mutable_ranges, after, after_point)| {
-                    ExecutionPureFact::certified(Proposition::HeapAllocationFreed {
-                        before: split_state.memory().clone(),
-                        before_point: split_state.memory_point(),
-                        after: after.clone(),
-                        after_point: after_point.clone(),
-                        blocks: blocks.clone(),
-                        mutable_ranges: mutable_ranges.clone(),
-                    })
-                })
-                .collect::<Vec<_>>();
-            return Ok(facts.into());
-        }
+    if writes.is_empty() {
         return Ok(common_non_memory_effect_facts(arm_effect_facts));
     }
-    let proposition = if ranges.is_empty() {
-        Proposition::MemoryMutatesOnly {
-            before: split_state.memory().clone(),
-            before_point: split_state.memory_point(),
-            after: joined_state.memory().clone(),
-            after_point: joined_state.memory_point(),
-            writes,
-        }
-    } else {
-        for (pointer, bytes) in writes {
-            let range = MemoryRange::of_access(&pointer, bytes);
-            if !ranges.contains(&range) {
-                ranges.push(range);
-            }
-        }
-        Proposition::MemoryEffectSummary {
-            before: split_state.memory().clone(),
-            before_point: split_state.path_link().clone(),
-            after: joined_state.memory().clone(),
-            after_point: joined_state.path_link().clone(),
-            mutable_ranges: ranges,
-        }
+    let proposition = Proposition::MemoryMutatesOnly {
+        before: split_state.memory().clone(),
+        before_point: split_state.memory_point(),
+        after: joined_state.memory().clone(),
+        after_point: joined_state.memory_point(),
+        writes,
     };
     let mut facts = vec![ExecutionPureFact::certified_join_summary(proposition)];
     facts.extend(common_non_memory_effect_facts(arm_effect_facts));
@@ -5464,16 +5335,33 @@ fn checked_interface_effect_facts_along(
 }
 
 fn conditional_heap_frees(
-    arm_effect_facts: [&(impl ExecutionFactSource + ?Sized); 2],
+    split_state: &ExecutionState,
+    arm_states: [&ExecutionState; 2],
 ) -> [Vec<(Address, crate::kernel::AllocationSize)>; 2] {
+    // Each arm's frees are the `HeapFreed` steps of its history from the
+    // split, each block sized by the memory it was freed from. An arm whose
+    // history does not reach the split frees nothing it can name, so its
+    // retained allocations stay unguarded by this rule's own check.
     std::array::from_fn(|arm_index| {
-        arm_effect_facts[arm_index]
-            .fact_iter()
-            .flat_map(|fact| match fact.proposition() {
-                Proposition::HeapAllocationFreed { blocks, .. } => blocks.clone(),
-                _ => Vec::new(),
-            })
-            .collect()
+        let mut frees = Vec::new();
+        let mut settled = arm_states[arm_index].clone();
+        settled.complete_staged_memory();
+        settled.path_link().visit_region_steps_since(
+            split_state.path_link(),
+            |_, step| {
+                if let crate::kernel::MemoryDerivation::HeapFreed {
+                    base,
+                    allocation_base,
+                    ..
+                } = step
+                    && let Some(bytes) = base.live_heap_block_size(allocation_base)
+                {
+                    frees.push((allocation_base.clone(), bytes.clone()));
+                }
+            },
+            |_| {},
+        );
+        frees
     })
 }
 
@@ -5541,12 +5429,7 @@ fn common_non_memory_effect_facts(
         .inspect(|_| crate::instrumentation::record_deterministic_work(1))
         .filter(|fact| {
             fact.is_certified()
-                && !matches!(
-                    fact.proposition(),
-                    Proposition::MemoryMutatesOnly { .. }
-                        | Proposition::MemoryEffectSummary { .. }
-                        | Proposition::HeapAllocationFreed { .. }
-                )
+                && !matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. })
                 && right.contains(fact)
         })
         .cloned()

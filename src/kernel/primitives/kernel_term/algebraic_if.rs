@@ -40,7 +40,82 @@ mod tests {
             IntegerTerm::var(Variable(999722)),
             IntegerTerm::constant_i64(0),
         );
+        let call = OldConditionTerm::BoolApplication(SharedPureApplication::intern(
+            "algebraic_guard".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::Variable(Variable(999723)),
+            ))],
+        ));
+        let word = OldMachineTerm::Variable(Variable(999724));
+        let limit = OldMachineTerm::uint32_constant(0x8000_0000);
+        let shifted = OldMachineTerm::Binary {
+            format: MachineIntegerType::UInt32,
+            op: MachineBinaryOp::ShiftRight,
+            left: Box::new(limit.clone()),
+            right: Box::new(word.clone()),
+        };
+        let inverted = OldMachineTerm::Unary {
+            format: MachineIntegerType::UInt32,
+            op: MachineUnaryOp::BitwiseNot,
+            operand: Box::new(word.clone()),
+        };
         for (condition, right) in [
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int64,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(OldMachineTerm::cast_node(
+                        MachineCastSpelling::Int64FromUInt32,
+                        MachineIntegerType::UInt32,
+                        MachineIntegerType::Int64,
+                        shifted.clone(),
+                    )),
+                    right: Box::new(OldMachineTerm::cast_node(
+                        MachineCastSpelling::Generic,
+                        MachineIntegerType::UInt32,
+                        MachineIntegerType::Int64,
+                        shifted.clone(),
+                    )),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(shifted.clone()),
+                    right: Box::new(inverted.clone()),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int32,
+                    op: OverflowOperation::Subtract,
+                    left: Box::new(inverted),
+                    right: Box::new(shifted),
+                },
+                right.clone(),
+            ),
+            (call, right.clone()),
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(word.clone()),
+                    right: Box::new(limit.clone()),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int32,
+                    op: OverflowOperation::Subtract,
+                    left: Box::new(limit),
+                    right: Box::new(word),
+                },
+                right.clone(),
+            ),
             (guard.clone(), right),
             (guard, left.clone()),
             (OldConditionTerm::Constant(true), left.clone()),
@@ -56,6 +131,25 @@ mod tests {
             let root = KernelTermImport::default().algebraic(&raw);
             assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
+            let nested = OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::AlgebraicEqual(
+                    Box::new(raw.clone()),
+                    Box::new(left.clone()),
+                )),
+                Box::new(OldConditionTerm::Constant(false)),
+            );
+            let stored = StoredConditionTerm::from(nested.clone());
+            let stored_root = stored
+                .root()
+                .expect("shared equality over an algebraic conditional");
+            let exact_guard = KernelTermImport::for_exact_field_inputs().condition(&condition);
+            let conditional = &stored_root.children()[0].children()[0];
+            let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                panic!("expected written conditional");
+            };
+            assert_eq!(arguments[0], exact_guard);
+            assert!(!stored_root.has_cached_native_argument());
+            assert_eq!(KernelTermExport::condition(stored_root).unwrap(), nested);
             let arguments = [
                 KernelTermImport::default().condition(&condition),
                 KernelTermImport::default().algebraic(&left),

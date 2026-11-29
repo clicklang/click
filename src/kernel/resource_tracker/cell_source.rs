@@ -224,7 +224,7 @@ pub(in crate::kernel) enum PointerInRangeEvidence {
     },
     ExactAlias {
         alias: Address,
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
         membership: Box<PointerInRangeEvidence>,
     },
     ShiftedExactAlias {
@@ -1293,8 +1293,7 @@ impl PointerInRangeEvidence {
                     .exact_pointer_aliases(pointer)
                     .find_map(|alias| {
                         let membership = Self::for_pointer_direct(alias, range, assumptions)?;
-                        let condition =
-                            OldConditionTerm::address_equal(pointer.clone(), alias.clone());
+                        let condition = StoredConditionTerm::address_equal(pointer, alias);
                         crate::kernel::record_implicit_consulted_premises(
                             assumptions,
                             &Proposition::condition_is(condition.clone(), true),
@@ -1322,7 +1321,7 @@ impl PointerInRangeEvidence {
                         crate::kernel::record_implicit_consulted_premises(
                             assumptions,
                             &Proposition::condition_is(
-                                OldConditionTerm::address_equal(base.clone(), range.base().clone()),
+                                StoredConditionTerm::address_equal(base, range.base()),
                                 true,
                             ),
                         );
@@ -1470,10 +1469,7 @@ impl PointerInRangeEvidence {
         } = self
         {
             return *pointer == base.offset_by_bytes(*bytes)
-                && assumptions.exact_condition_value(&OldConditionTerm::address_equal(
-                    base.clone(),
-                    alias.clone(),
-                )) == Some(true)
+                && assumptions.exact_address_equality_value(base, alias) == Some(true)
                 && matches!(
                     membership.as_ref(),
                     Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }
@@ -1486,8 +1482,8 @@ impl PointerInRangeEvidence {
             membership,
         } = self
         {
-            return *condition == OldConditionTerm::address_equal(pointer.clone(), alias.clone())
-                && assumptions.exact_condition_value(condition) == Some(true)
+            return *condition == StoredConditionTerm::address_equal(pointer, alias)
+                && assumptions.exact_address_equality_value(pointer, alias) == Some(true)
                 && matches!(
                     membership.as_ref(),
                     Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::kernel::MemorySegment;
-// Containment keys keep the domain, interface liveness stays wide, and
-// changed-cell framing dispatches to the native access rule.
+// Containment keys keep the domain, and interface liveness stays wide.
 #[test]
 fn wide_interface_and_memory_effect_readers_preserve_the_range_kind() {
     let base = Address::symbolic(Variable(984_600));
@@ -11,7 +10,7 @@ fn wide_interface_and_memory_effect_readers_preserve_the_range_kind() {
         OldMachineTerm::uint64_constant(1 << 33),
         4,
     );
-    let resource = ResourceFact::own_memory(wide.clone());
+    let resource = ResourceFact::own_memory(wide);
     let segment = MemorySegment::new(
         ProgramExpression::Value(ProgramValue::pointer(base.clone())),
         crate::kernel::program_expression::uint64_literal(0),
@@ -23,12 +22,5 @@ fn wide_interface_and_memory_effect_readers_preserve_the_range_kind() {
     assert!(matches!(
         interface_resource_intrinsic_fact(&spec, &resource, &state),
         Some(Proposition::MemoryLoadable { wide: true, .. })
-    ));
-    let after = before.clone().store(base, ProgramValue::Int32(7u32.into()));
-    assert!(memory_diff_is_covered_by_ranges(
-        &before,
-        &after,
-        &[wide],
-        &PureFactContext::new()
     ));
 }

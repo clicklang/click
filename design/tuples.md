@@ -327,7 +327,7 @@ Design check
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   whatever the facts. A field read of the call's result selects the
   constructor the contract states, as for any enum value.
-- Failure: `str::split_at`, a split of a slice of other than `u8`, and a
+- Failure: `str::split_at`, a split of a slice of other than integers, and a
   tuple holding `&str` or another borrow at a function boundary are
   refused with the reason.
 ```
@@ -352,16 +352,15 @@ Changes outside the importer:
 Not done:
 
 - A body cannot read a slice component of a tuple whose constructor is not
-  known, `p.0` of a parameter `p: (&[u8], &[u8])`: the one-variant
-  projection match has no retained form for a slice-valued arm (kernel
-  `AlgebraicMatch` evaluation takes only machine, `bool` and algebraic
-  arm values). The `split_at` contract states the result's constructor, so
+  known, `p.0` of a parameter `p: (&[u8], &[u8])` (step "no single
+  evaluation path"): the one-variant projection match has no retained form
+  for a slice-valued arm (kernel `AlgebraicMatch` evaluation takes only
+  machine, `bool` and algebraic arm values), and a contract's `p.0.len()`
+  of such a parameter does not type check ("cannot infer type argument T
+  for function `click::rust::slice::len`"). The `split_at` contract states the result's constructor, so
   its field reads select the halves and never need it. For the same reason
   the contract is written `result == (s[..mid], s[mid..])`, not
   `result.0 == s[..mid]`.
-- A split of a slice of other than `u8`: the contract is generic, but the
-  importer passes a reborrowed shared slice on as a call argument only for
-  bytes (`call_steps`), so `slice::split_at<u32>` is refused, as before.
 - `str::split_at`.
 
 Spellings: no sidecar changed. The halves keep their source names, and
@@ -412,7 +411,7 @@ Design check
 - Slow: none.
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   and its halves to the same field reads whatever the facts.
-- Failure: a split of a slice of other than `u8` is refused with the
+- Failure: a split of a slice of other than integers is refused with the
   reason.
 ```
 
@@ -422,23 +421,243 @@ by `slice_parts`), at the importer's function boundary
 (`boundary_tuple`) and in a sidecar `fn` signature, whose refusal now
 names `&str` and other references only.
 
-Not done:
-
-- A retained pair whose component is read through a reborrow, `let pair =
-  bytes.split_at_mut(mid); pair.0.len()`, is refused: the reborrow
-  temporary `&*pair.0` has no identity a binding gives it ("an unnamed
-  compiler local requires storage with no supported identity"). An
-  indexed read of a retained shared half, `pair.1[0]`, is refused the same
-  way.
-- The right half's address is the call's result, related to
-  `s.as_ptr() + mid` by the contract's equality. A frame across a call
-  that writes through it is therefore not found by the memory history walk,
-  which reads no equalities; a proof states it (`lend_halves` in
-  `design/charon-trial/split-slices/mutable.click`), where the C analog
-  with a written `p + mid` verifies without one.
-
 What users see: `split_at_mut` on a byte slice is accepted, reported as
 `Rust core: slice::split_at_mut<u8>`, an unproved midpoint is that
 contract's precondition, and a sidecar `fn` may take and return tuples of
 mutable slices. No existing spelling or message changes beyond the `fn`
 signature refusal, which no longer lists a mutable slice.
+
+#### Retained halves
+
+A retained pair's halves are its components wherever the body reads them:
+`let pair = bytes.split_at_mut(mid); pair.0.len()`, `pair.1[0]` of a
+shared or a mutable pair, and a write `pair.1[0] = 7`.
+`design/charon-trial/split-slices/retained.rs` checks a length and an
+element of each shared and mutable half and a write through a mutable
+half. These were refused with "an unnamed compiler local requires storage
+with no supported identity": to dereference a component, rustc copies it
+into an unnamed temporary first (`_t = copy pair.0; _r = &(*_t);
+len(move _r)`, `(*_t)[i]`), and that temporary had no binding. Only a
+shared half's returned length was read, by a peephole in
+`fold_returned_slice_lengths`, which this replaces.
+
+The importer now names that temporary's reads as the component place the
+source spells (`bind_component_places`): a slice temporary written once by
+a copy of a tuple component, `pair.0` or `t.0.1`, whose every other
+mention is a later assignment or the terminator of the same block, with
+nothing between that writes the tuple, borrows it or ends its storage, is
+`pair.0` at each read, and the temporary is gone. The reborrow is then the
+lowering's reborrow of a component (`slice_parts`), the index a component
+read in place, and a write's target `pair.1[0]`. The kernel gives
+`as_ptr()` of a component its element type from the tuple's declared type
+(`program_expression_field_type`), as it does for a slice local, so an
+element read steps by the element.
+
+```text
+Design check
+- Part: frontends (fast) for the importer pass and the lowering's
+  reborrow; evaluation (fast) for the static element type of a field.
+- Why this part: the temporary is an artifact of rustc's dereference, not
+  a source local, and the component it copies is a value the kernel
+  already holds and projects; no new term, fact or rule.
+- Fast: the pass counts each slice temporary's mentions once over the
+  body, then for each copy scans its block only until its last read. The
+  field type reads the tuple's declared type once per read. No index is
+  read; no scaling test, as no work grows with anything but the block and
+  the tuple.
+- Slow: none.
+- Fact-stable: the pass and the lowering read no facts; a read lowers to
+  the same field read whatever the facts.
+- Failure: a temporary read in another block or after a write to the tuple
+  keeps its local and is refused as before.
+```
+
+What users see: the programs above verify. No sidecar or diagnostic
+changes; `copies.rs`, whose `copied.1.len()` the old peephole read, has the
+same proof states (the raise-lower, fact-stability and expansion audits
+report the same counts before and after).
+
+#### Slices of other integer elements
+
+`<[T]>::split_at` of a `&[u32]` and `<[T]>::split_at_mut` of a `&mut [i64]`
+call the library's `slice::split_at<u32>` and `slice::split_at_mut<i64>`:
+the identity check accepts a split at any integer element, the receiver
+and halves at the type a slice parameter of that element has
+(`ScalarSlice`), and refuses any other element.
+
+The importer was not what refused them past the identity check. A
+reborrowed `&[u32]` already passes on as a call argument whole, as for
+any callee (`design/charon-trial/scalar-slices`). The gap was in the
+lowering: a tuple's slice component was taken apart in place only when it
+was a byte slice (`tuples::slice_component`), so a half of a `&[u32]` pair
+reached the slice-local case and was refused ("slice values must be local
+slice references"). A component that is a slice of another integer is now
+read in place at its element (`tuples::scalar_slice_component`, an arm of
+`indexed_parts`), as a slice local of that element is, and its index check
+is the slice's.
+
+```text
+Design check
+- Part: frontends (fast): the importer's identity check and the Rust
+  lowering of a tuple component's data pointer and length. No kernel,
+  fact-store, decision or search change.
+- Why this part: a half of a `&[u32]` is the T1 tuple's component at a
+  slice type the kernel already represents; reading it in place is what a
+  byte component and a `&[u32]` local already do.
+- Fast: the component's element is read once from the tuple's type; no
+  index is read and no scan is added; no scaling test, as no work grows
+  with anything new.
+- Slow: none.
+- Fact-stable: lowering reads no facts; a component lowers to the same
+  data pointer, length and element whatever the facts.
+- Failure: a split of a slice of other than integers is refused with the
+  reason.
+```
+
+What users see: these splits verify, reported as `Rust core:
+slice::split_at<u32>` or `slice::split_at_mut<i64>`. The refusal of a
+non-byte split, "split_at_mut of a slice of other than `u8`", is now
+"split_at_mut of a slice of other than integers"; a slice parameter of a
+non-integer element is refused before it is reached, as before. No sidecar
+or other message changes.
+
+#### Lending both halves without a proof
+
+`lend_halves` in `design/charon-trial/split-slices/mutable.click` passes
+each half to `set_first(x: &mut [u8])`, which `owns *x`, and claims
+`bytes[0] == 3` after the second call. It first needed a ten-line frame
+argument. It now verifies with no written proof.
+
+The cause was not the right half's address. The second call's write set
+is spelled over `bytes.as_ptr() + mid`, the same address form as the C
+call `set_first(p + mid, len - mid, 4)`. In both languages the kernel's
+one-hop walk does not frame `bytes[0]` across that call. The write set's
+bounds are 64-bit, so the forward-offset rule declines it. The caller kept
+`bytes[0..mid]`, but its residual has a second member with the same base,
+the empty `bytes[mid + (len - mid)..len]`, so the kept-range lookup, which
+selects only a unique member, finds none. The C analog verifies through
+the implicit closer instead. The closer's recorded-footprint preservation
+(`try_store_read_rewrite`) proves the call's written range separate from
+`p[0]`, then the footprint, and preserves `p[0]` across the call. For
+`lend_halves` that search never reached the call, for two reasons:
+
+- It chains footprints back from the current memory, and it requires the
+  newest region's exit memory to be that memory. At a function's exit the
+  locals' lifetimes have ended after the last region. Any local breaks
+  the chain. The plain-C reproduction is a `uint64 rest = len - mid;`
+  local passed as the second call's length
+  (`mdtests/a_byte_the_caller_kept_survives_a_lent_call_before_its_locals_end.md`).
+- It considers only the newest eight recorded points. Each region records
+  three points (entry, effect, exit), and a Rust call is followed by five
+  write-free regions, its operands' storage markers. So the call was
+  outside the window.
+
+The closer now starts a single cell read at the region whose memory the
+kernel names the read in. One index lookup by the read's own point
+(`RecordedStates::point_reading_load`) selects the newest recorded point
+with that memory. A bounded run of at most 32 write-free regions before it
+(complete, empty footprint, same memory before and after) is stepped back
+over to the region that wrote. The endpoint starts at that region's exit
+memory, so no lifetime end or no-op region needs its own preservation. The
+final `known` checks that the read at the current point is the read at
+that exit. A footprint member whose bounds are not current C expressions
+in the current state is raised as a saved descriptor,
+`memory(base[i..j])`. Examples are the dead local `rest`, spelled
+`at(region(1).exit, rest)`, and the `right.len()` call result
+`region(37).result`. With a current base the parser reads that form back
+only for current bounds, so `click expand` wrote text that did not parse.
+The member's base is now spelled at the exit of the region whose footprint
+it is, the existing saved-base form whose bounds stay in the surrounding
+state:
+`separate(memory(at(region(41).exit, ((bytes.as_ptr() + mid) as (uint8 *)))[0u64..region(37).result]), memory(bytes.as_ptr()[0]))`.
+A current descriptor, a single cell, or a base that already reads back
+(`at`, `old`, a recorded pointer source; `parser::saved_memory_base_reads_back`)
+is unchanged.
+
+```text
+Design check
+- Part: smart tactics (slow): the implicit closer's recorded-footprint
+  preservation, `try_store_read_rewrite`, and the member spelling of
+  `try_memory_footprint_separation`. No kernel, fact-store, decision,
+  memory-walk or lowering change.
+- Why this part: preserving a read across a call is a choice of which
+  region and separation to cite, and an explicit proof can state it
+  (`separate`, `preserve`). The fast walk stays one hop and its kept-range
+  lookup still refuses an ambiguous bucket.
+- Slow: runs under the closer's existing budgets. The start is one
+  `point_reading_load` lookup plus at most 32 footprint lookups (one
+  deterministic work unit each), and then the existing eight-point window.
+  A miss leaves the goal unproved with the closer's existing failure.
+  Expansion writes the same steps as for the C analog:
+  `have separate(<written range>, memory(bytes[0]))`, `have
+  separate(region(N).footprint, memory(bytes[0]))`, and `have
+  at(region(N).exit, bytes[0]) == at(region(N).entry, bytes[0])` by
+  `preserve`. All of these are existing explicit syntax. A written range
+  with non-current bounds gets its base spelled at its region's exit,
+  `memory(at(R.exit, base)[i..j])`, which the parser reads back.
+- Fast: none.
+- Fact-stable: no lowering change; `scripts/audit.sh fact-stability` on
+  `mutable.click` reports 0 failing before and after.
+- Failure: unchanged. A refused separation or preservation leaves the
+  ensures unproved with the closer's existing message.
+```
+
+On `mutable.click` the expansion audit reports 0 failing. The raise-lower
+audit's one entry for `lend_halves`, a `region(11).result` polarity, is the
+same before and after this change.
+
+#### Returning a kept half's element after a lent call
+
+`lend_retained_right` in `retained.click` (and its `i64` twin in
+`widths.click`) lends `pair.1` of `let pair = bytes.split_at_mut(mid)` to
+`set_first` and returns `pair.0[0]`, claiming `result == old(bytes[0])`.
+`lend_right_read_left` in `mutable.click` is the destructured form,
+`left[0]` after `set_first(right, 4)`. Both were refused with the goal
+`at(<state A>, bytes[0]) == old(bytes[0])`, `<state A>` the memory after the
+call. Neither the retained component nor its address was the cause: the
+explicit chain `click expand` now writes for `retained.click`
+
+```text
+have separate(memory(at(region(23).exit, ((bytes.as_ptr() + mid) as (uint8 *)))[region(27).result..region(19).result]), memory(bytes.as_ptr()[0]))
+have separate(region(23).footprint, memory(bytes.as_ptr()[0]))
+have at(region(23).exit, bytes[0]) == at(region(23).entry, bytes[0]) by preserve
+```
+
+closes each link with `close()`, and `at(region(23).entry, bytes[0])` reads
+the entry byte, since the pair's declaration writes no part of `bytes`.
+
+A goal naming `result` against an entry read is closed by the implicit
+closer's indexed read preservation (`try_indexed_read_preservation`), not
+by `try_store_read_rewrite`, which needs a read compared with a literal or
+a local. That search tried only the newest eight recorded points, the
+window `try_store_read_rewrite` used before it started at the read's
+region. A Rust call is followed by its operands' storage markers, and the
+return's index and bounds check come before it reads `pair.0[0]`, so the call was
+outside the window; in the C analog, `return p[0]` directly after the
+call, it is inside it.
+
+The search now starts the same way, at the region whose recorded point the
+kernel names the returned read in (`region_naming_returned_read`). Both
+sides of `result == old(bytes[0])` are reads; the entry read is named at
+function entry rather than at a region, so the one side named at a region
+selects it, and the same bounded step back over write-free regions reaches
+the call. The rest of the search is unchanged and the recent points follow.
+
+```text
+Design check
+- Part: smart tactics (slow): the implicit closer's indexed read
+  preservation for a returned read. No kernel, fact-store, decision,
+  memory-walk or lowering change.
+- Why this part: choosing which region to preserve the read across is a
+  search, and an explicit proof states it with `separate` and `preserve`.
+- Slow: runs under the closer's existing budgets: one `point_reading_load`
+  lookup per side and at most 32 footprint lookups, one deterministic work
+  unit each, then the existing eight-point window. Expansion writes the
+  existing chain above. A miss leaves the goal unproved with the closer's
+  existing failure.
+- Fast: none.
+- Fact-stable: no lowering change; the fact-stability audit reports 0
+  failing on `mutable.click`, `retained.click` and `widths.click` before
+  and after.
+- Failure: unchanged.
+```

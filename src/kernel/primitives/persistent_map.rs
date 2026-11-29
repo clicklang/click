@@ -216,6 +216,7 @@ impl<K: Ord, V: PartialEq> HashedOrdMap<K, V> {
         }
     }
 
+    #[cfg(test)]
     /// Whether `self` is exactly `before` with the entries at `removed` taken
     /// out. `removed` must be ascending keys of `before`. Walks only the
     /// paths the two maps do not share (see [`Self::diff`]).

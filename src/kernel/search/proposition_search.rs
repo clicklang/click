@@ -513,7 +513,7 @@ impl super::ProofSearch<PureFactContext> {
                         if !float
                             || (expected
                                 && matches!(
-                                    condition,
+                                    condition.old_form(),
                                     OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
                                 )) =>
                     {

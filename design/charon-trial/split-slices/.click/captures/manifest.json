@@ -53,22 +53,57 @@
             "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
           },
           "schema": 9,
-          "source": "efd18bfaa14b999c56af2c1b56a2fff1bbd2f9f7b1adf3d57a30a65762bd0cc7"
+          "source": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
         },
         "sources": {
           "mutable.rs": {
             "artifact": {
-              "bytes": 55779,
+              "bytes": 64920,
               "path": ".click/captures/mutable/mutable.rs.ullbc",
-              "sha256": "6e7bda01cdfba32f36ffa9f80d1d57ed0f131a1aea6c42cf6f2abe71bbe875f8"
+              "sha256": "356c5f893bce2d22fa24aa4f2ea45ab6171a929b31ac9e939e14962a384ed304"
             },
-            "identity": "c24249a542b1dec318cf39a96d0d8720076e2a9d2b303dea0fee10ef41d8fe84",
+            "identity": "01dc7b8988d57a4c657f21ebb8e71b71a68b42beeff884dd6ea166e2b68e086f",
             "inputs": {
-              "mutable.rs": "efd18bfaa14b999c56af2c1b56a2fff1bbd2f9f7b1adf3d57a30a65762bd0cc7"
+              "mutable.rs": "02a4446b8c4409074ba8c5b5dde3f47501c76c3f03aace0b39a276531f37191b"
             }
           }
         },
         "unit": "6d331e82c1668df2fbb5ec73783277fcf969d368e46f7d687116a7e0e05c5e62"
+      }
+    },
+    "retained": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
+        },
+        "sources": {
+          "retained.rs": {
+            "artifact": {
+              "bytes": 104736,
+              "path": ".click/captures/retained/retained.rs.ullbc",
+              "sha256": "299fb011f47b76c4f8116f6060f97db1f515d143c26963d54f52b93e5db5f02d"
+            },
+            "identity": "b7fcb3035986c587cb101b7005c6c1b13fd823d654a67672bfb9f5af634113f2",
+            "inputs": {
+              "retained.rs": "3c08d1a067e05051670f547a6f5b3603748a6109a37edfd1799e26c07e9c1660"
+            }
+          }
+        },
+        "unit": "1a6c6c68faa694c2698450a880f2c4cd7085141c179e75a9a78df092f66f4d87"
       }
     },
     "split": {
@@ -104,6 +139,41 @@
           }
         },
         "unit": "8b7c6eec1c9665f966b500277915ec2b939e1829545bb54b5d45722e0e3e7aef"
+      }
+    },
+    "widths": {
+      "language": "rust",
+      "lock": {
+        "envelope": 1,
+        "frontend": {
+          "identity": "df7480f0d0ff533c4239edccb00ca77727d5743387aaa485ac5aff933eabca9c",
+          "name": "charon"
+        },
+        "rust": {
+          "frontend": {
+            "click_version": "0.1.0",
+            "compiler_commit": "923c95cdf5ba65cea505aa2ea829f578e1506ed8",
+            "extractor_revision": "5d6b812e5f77dbf3d7f66c21b9b57091f0e084cb",
+            "extractor_version": "0.1.279",
+            "profile": "cd1ca7859f005e20d5211850322a37059b3c50e734584f64d53d513b0210fe76"
+          },
+          "schema": 9,
+          "source": "1158abf65d154d87fd67f4547861e1f1f74ba6648b3a7b8b761836c398a782c3"
+        },
+        "sources": {
+          "widths.rs": {
+            "artifact": {
+              "bytes": 135016,
+              "path": ".click/captures/widths/widths.rs.ullbc",
+              "sha256": "2a7648723d3a8a094ac40bdac8db75efd7ff92625f656fa64b1a8df89c7af460"
+            },
+            "identity": "980c365225e4e1dbac12125e5aefb37e138e1aa5aee6fd9e7547efa777212c6f",
+            "inputs": {
+              "widths.rs": "1158abf65d154d87fd67f4547861e1f1f74ba6648b3a7b8b761836c398a782c3"
+            }
+          }
+        },
+        "unit": "8e6cf48970c4deff8cba5e5de1610afd77dd14d74e67bf5eddbf4ce3ec9576dc"
       }
     }
   }

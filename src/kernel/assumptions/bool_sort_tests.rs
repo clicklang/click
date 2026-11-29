@@ -155,6 +155,35 @@ fn a_true_equality_carries_truth_between_its_operands_in_either_order() {
     assert_eq!(from_application.decide(&flag), Some(true));
 }
 
+#[test]
+fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
+    let _session = VerificationSession::enter();
+    let equation = bool_equal(applied("valid", 32), binder(33));
+    for stored in [
+        StoredConditionTerm::from(equation.clone()),
+        StoredConditionTerm::from_native_input(equation.clone()),
+    ] {
+        let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
+            unreachable!()
+        };
+        for polarity in [false, true] {
+            let mut context = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(stored.clone(), polarity));
+            let check = |context: &PureFactContext| {
+                for (query, other) in [(left, right), (right, left)] {
+                    let partners = context.bool_equation_partners.get(query.as_ref()).unwrap();
+                    let (partner, value) = partners.get_key_value(other.as_ref()).unwrap();
+                    assert!(std::ptr::eq(partner.written(), other.as_ref()));
+                    assert_eq!(*value, polarity);
+                }
+            };
+            check(&context);
+            context.rebuild_condition_match_indexes();
+            check(&context);
+        }
+    }
+}
+
 /// A chain of true equalities is one class, and a false equality between
 /// two of its members contradicts it.
 #[test]

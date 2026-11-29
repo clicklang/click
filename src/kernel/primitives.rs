@@ -183,6 +183,7 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
+pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
@@ -1525,8 +1526,8 @@ enum ConditionIdentity<'a> {
         left: &'a OldMachineTerm,
         right: &'a OldMachineTerm,
     },
-    Float32(&'a FloatCondition),
-    Float64(&'a FloatCondition),
+    Float32(FloatCondition<&'a OldMachineTerm>),
+    Float64(FloatCondition<&'a OldMachineTerm>),
     AddressOffsetEqual(&'a AddressOffset, &'a AddressOffset),
     AddressEqual(&'a Address, &'a Address),
     PointerEqual(&'a Pointer, &'a Pointer),
@@ -1546,6 +1547,27 @@ enum ConditionIdentity<'a> {
 }
 
 impl<'a> ConditionIdentity<'a> {
+    // An Integer comparison is one fact with the comparison of its
+    // sides read through their observations' value relations
+    // (rule W): `to_integer(x as int32) <= 7` and
+    // `to_integer(x) <= 7` share identity, hashing and order. The
+    // reading is cached on each side, O(1) after its first use.
+    fn integer_comparison(
+        operator: IntegerComparisonOperator,
+        left: &'a SharedIntegerTerm,
+        right: &'a SharedIntegerTerm,
+    ) -> Self {
+        let (left, right) = (left.read_through_ref(), right.read_through_ref());
+        match operator {
+            IntegerComparisonOperator::LessThan => Self::IntegerLessThan(left, right),
+            IntegerComparisonOperator::LessEqual => Self::IntegerLessEqual(left, right),
+            IntegerComparisonOperator::GreaterThan => Self::IntegerGreaterThan(left, right),
+            IntegerComparisonOperator::GreaterEqual => Self::IntegerGreaterEqual(left, right),
+            IntegerComparisonOperator::Equal => Self::IntegerEqual(left, right),
+            IntegerComparisonOperator::NotEqual => Self::IntegerNotEqual(left, right),
+        }
+    }
+
     fn comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
@@ -1725,33 +1747,28 @@ impl OldConditionTerm {
                 left,
                 right,
             },
-            Self::Float32(condition) => I::Float32(condition),
-            Self::Float64(condition) => I::Float64(condition),
+            Self::Float32(condition) => I::Float32(condition.map_operands(Box::as_ref)),
+            Self::Float64(condition) => I::Float64(condition.map_operands(Box::as_ref)),
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
-            // An Integer comparison is one fact with the comparison of its
-            // sides read through their observations' value relations
-            // (rule W): `to_integer(x as int32) <= 7` and
-            // `to_integer(x) <= 7` share identity, hashing and order. The
-            // reading is cached on each side, O(1) after its first use.
             Self::IntegerLessThan(left, right) => {
-                I::IntegerLessThan(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::LessThan, left, right)
             }
             Self::IntegerLessEqual(left, right) => {
-                I::IntegerLessEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::LessEqual, left, right)
             }
             Self::IntegerGreaterThan(left, right) => {
-                I::IntegerGreaterThan(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::GreaterThan, left, right)
             }
             Self::IntegerGreaterEqual(left, right) => {
-                I::IntegerGreaterEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::GreaterEqual, left, right)
             }
             Self::IntegerEqual(left, right) => {
-                I::IntegerEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::Equal, left, right)
             }
             Self::IntegerNotEqual(left, right) => {
-                I::IntegerNotEqual(left.read_through_ref(), right.read_through_ref())
+                I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
             Self::BoolApplication(application) => I::BoolApplication(application),
             Self::BoolIf {
@@ -4315,17 +4332,40 @@ pub enum FloatClassification {
     Nan,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum FloatCondition {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum FloatCondition<T = Box<OldMachineTerm>> {
     Comparison {
         operator: ComparisonOperator,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
+        left: T,
+        right: T,
     },
     Classification {
         classification: FloatClassification,
-        value: Box<OldMachineTerm>,
+        value: T,
     },
+}
+
+impl<T> FloatCondition<T> {
+    fn map_operands<'a, U>(&'a self, mut map: impl FnMut(&'a T) -> U) -> FloatCondition<U> {
+        match self {
+            Self::Comparison {
+                operator,
+                left,
+                right,
+            } => FloatCondition::Comparison {
+                operator: *operator,
+                left: map(left),
+                right: map(right),
+            },
+            Self::Classification {
+                classification,
+                value,
+            } => FloatCondition::Classification {
+                classification: *classification,
+                value: map(value),
+            },
+        }
+    }
 }
 
 impl FloatCondition {
@@ -4343,24 +4383,7 @@ impl FloatCondition {
         &self,
         mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        match self {
-            Self::Comparison {
-                operator,
-                left,
-                right,
-            } => Self::Comparison {
-                operator: *operator,
-                left: Box::new(map(left)),
-                right: Box::new(map(right)),
-            },
-            Self::Classification {
-                classification,
-                value,
-            } => Self::Classification {
-                classification: *classification,
-                value: Box::new(map(value)),
-            },
-        }
+        self.map_operands(|operand| Box::new(map(operand)))
     }
 
     pub(crate) fn try_map_bitvector_terms(
@@ -12603,20 +12626,6 @@ pub(super) enum ConditionMatchKey {
     OverflowAdd(OldMachineTerm, OldMachineTerm),
 }
 
-impl ConditionMatchKey {
-    /// The family of kinds a fact under this key can match: equalities,
-    /// offset equalities, or orders of the same signedness.
-    pub(super) fn family(&self) -> u8 {
-        match self {
-            Self::Equal(_, _) => 0,
-            Self::OffsetEqual(_, _) => 1,
-            Self::Order(_, _, _) => 2,
-            Self::UnsignedOrder(_, _, _) => 4,
-            Self::OverflowAdd(_, _) => 3,
-        }
-    }
-}
-
 /// The block and first symbolic atom (canonical) of a memory base; see
 /// `ResourceContextIndex::owned_memory_by_root`.
 pub(super) type MemoryBaseRoot = (AddressBase, Option<AddressOffset>);
@@ -15162,37 +15171,6 @@ pub enum KernelProposition {
         after_point: program_point::PathLink,
         writes: Vec<(Address, AccessExtent)>,
     },
-    /// Internal write bound expressed as [`MemoryRange`] descriptors, including
-    /// symbolic spans. Like [`Self::MemoryMutatesOnly`], this bounds possible
-    /// writes rather than claiming that every listed cell changed.
-    MemoryEffectSummary {
-        before: SymbolicMemory,
-        /// The point `before` is the state at. Not part of the fact's
-        /// equality, hashing or order ([`program_point::PathLink`]).
-        before_point: program_point::PathLink,
-        after: SymbolicMemory,
-        /// The point `after` is the state at.
-        after_point: program_point::PathLink,
-        mutable_ranges: Vec<MemoryRange>,
-    },
-    /// Frees of the heap blocks in `blocks`, each at its base with its size,
-    /// which keeps its format, so a 64-bit block's free reinstates a 64-bit
-    /// claim. Between `before` and `after` only these blocks and
-    /// `mutable_ranges` change: a `free` statement frees one block and
-    /// changes nothing else; a call's exit frees every block its allocation
-    /// effects retire, and its other effects (the claims it retires or
-    /// makes and the memory it produces) are its mutable ranges.
-    HeapAllocationFreed {
-        before: SymbolicMemory,
-        /// The point `before` is the state at; not part of the fact's
-        /// equality ([`program_point::PathLink`]).
-        before_point: program_point::PathLink,
-        after: SymbolicMemory,
-        /// The point `after` is the state at.
-        after_point: program_point::PathLink,
-        blocks: Vec<(Address, AllocationSize)>,
-        mutable_ranges: Vec<MemoryRange>,
-    },
     And(Box<KernelProposition>, Box<KernelProposition>),
     Or(Box<KernelProposition>, Box<KernelProposition>),
     Not(Box<KernelProposition>),
@@ -15464,28 +15442,6 @@ fn hash_atomic_proposition<H: Hasher>(atomic: &Proposition, state: &mut H) {
             before.hash(state);
             after.hash(state);
             writes.hash(state);
-        }
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            ..
-        } => {
-            before.hash(state);
-            after.hash(state);
-            mutable_ranges.hash(state);
-        }
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            ..
-        } => {
-            before.hash(state);
-            after.hash(state);
-            blocks.hash(state);
-            mutable_ranges.hash(state);
         }
         Proposition::And(..)
         | Proposition::Or(..)
@@ -15773,34 +15729,6 @@ fn clone_atomic_proposition(proposition: &Proposition) -> Proposition {
             after: after.clone(),
             writes: writes.clone(),
         },
-        Proposition::MemoryEffectSummary {
-            before,
-            after,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::MemoryEffectSummary {
-            before: before.clone(),
-            before_point: before_point.clone(),
-            after: after.clone(),
-            after_point: after_point.clone(),
-            mutable_ranges: mutable_ranges.clone(),
-        },
-        Proposition::HeapAllocationFreed {
-            before,
-            after,
-            blocks,
-            mutable_ranges,
-            before_point,
-            after_point,
-        } => Proposition::HeapAllocationFreed {
-            before_point: before_point.clone(),
-            after_point: after_point.clone(),
-            before: before.clone(),
-            after: after.clone(),
-            blocks: blocks.clone(),
-            mutable_ranges: mutable_ranges.clone(),
-        },
         Proposition::And(..)
         | Proposition::Or(..)
         | Proposition::Not(..)
@@ -15884,7 +15812,7 @@ pub struct Theorem {
 
 struct DeferredTheoremPremises {
     propositions: super::fact_collections::FactSet<Proposition>,
-    conditions: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    conditions: ConditionFacts,
     standalone: OnceLock<Proposition>,
 }
 
@@ -16356,13 +16284,15 @@ impl<T: Ord> Ord for SharedIndexFact<T> {
 
 /// Borrowed adjacency entries let selection deduplicate before cloning syntax.
 pub(crate) enum AtomicConnectedFact<'a> {
-    Condition(&'a OldConditionTerm, bool),
+    Condition(&'a StoredConditionTerm, bool),
     Proposition(&'a Proposition),
 }
 impl AtomicConnectedFact<'_> {
     pub(crate) fn identity(&self) -> (u8, usize) {
         match self {
-            Self::Condition(condition, _) => (0, *condition as *const OldConditionTerm as usize),
+            Self::Condition(condition, _) => {
+                (0, condition.old_form() as *const OldConditionTerm as usize)
+            }
             Self::Proposition(proposition) => (1, *proposition as *const Proposition as usize),
         }
     }
@@ -16375,7 +16305,7 @@ impl AtomicConnectedFact<'_> {
     pub(crate) fn matches(&self, goal: &Proposition) -> bool {
         match self {
             Self::Condition(condition, value) => {
-                matches!(goal, Proposition::ConditionIs(c,v) if c.old_form() == *condition && v == value)
+                matches!(goal, Proposition::ConditionIs(c,v) if c.old_form() == condition.old_form() && v == value)
             }
             Self::Proposition(proposition) => *proposition == goal,
         }
@@ -16465,28 +16395,28 @@ pub struct PureFactContext {
         crate::kernel::proof::PropositionIdentityKey,
         (std::sync::Arc<Proposition>, bool),
     >,
-    pub(super) condition_facts: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    pub(super) condition_facts: ConditionFacts,
     pub(super) signed_variable_chains: super::assumptions::variable_chains::VariableChains,
     /// Incremental adjacency for conditions whose variables can be read
     /// without inspecting a state.
     pub(super) shared_condition_variables: super::assumptions::shared_condition_variables::Index,
     pub(super) condition_facts_by_variable: crate::persistent::PersistentMap<
         Variable,
-        crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     /// MemoryState-dependent conditions use the complete collector only when
     /// smart premise selection asks for them. Scalar updates share the cache.
     pub(super) state_condition_variable_base: crate::persistent::PersistentMap<
         Variable,
-        crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     pub(super) state_condition_variable_changes:
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     pub(super) state_condition_variables: std::sync::Arc<
         std::sync::OnceLock<
             crate::persistent::PersistentMap<
                 Variable,
-                crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+                crate::persistent::PersistentMap<WrittenConditionKey, bool>,
             >,
         >,
     >,
@@ -16501,34 +16431,21 @@ pub struct PureFactContext {
     /// Derived incrementally from `condition_facts`.
     pub(super) condition_facts_by_sides: crate::persistent::PersistentMap<
         ConditionMatchKey,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     /// Stage 5, rule L-Eq: each `Bool` equality fact `a == b` filed under
     /// both operands, with the fact's truth, so a decision of one operand
     /// reads its partners without visiting any other fact.
     pub(super) bool_equation_partners: crate::persistent::PersistentMap<
-        OldConditionTerm,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
-    >,
-    /// The facts of `condition_facts_by_sides` with a side that is not an
-    /// atom (a constant, or a variable that no load names): a load, a sum,
-    /// a conditional. `condition_matches` can prove such a side equal to a
-    /// query side by reasoning its key does not spell (a load's stored
-    /// value, additive rearrangement), so a query that misses every key
-    /// still asks these. A fact of two atoms is matched only through its
-    /// key.
-    /// Keyed by the family of kinds that can match one another
-    /// ([`ConditionMatchKey::family`]).
-    pub(super) open_condition_facts: crate::persistent::PersistentMap<
-        u8,
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        super::assumptions::BoolEquationOperand,
+        crate::persistent::PersistentMap<super::assumptions::BoolEquationOperand, bool>,
     >,
     /// The signed-order condition facts (`<`, `<=`, `>`, `>=`, either
     /// value) of `condition_facts`, in its order: what
     /// `condition_order_facts` collects, so collecting reads only order
     /// facts instead of every condition fact. Derived incrementally with
     /// the condition-match indexes.
-    pub(super) order_condition_facts: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    pub(super) order_condition_facts: super::fact_collections::FactMap<StoredConditionTerm, bool>,
     /// Difference logic over `condition_facts`
     /// (`docs/internals/verification-efficiency.md`), the fast path condition evaluation
     /// asks before the general decision.
@@ -16537,8 +16454,7 @@ pub struct PureFactContext {
     /// assumed (`assumptions/contradictions.rs`).
     pub(super) contradictions: super::assumptions::contradictions::ContextContradictions,
     /// What an exact fact says about the null-ness of a pointer, keyed by
-    /// that pointer's offset term and carrying the block the fact named
-    /// together with the fact itself. Derived incrementally from
+    /// that pointer's offset term and carrying its block and polarity. Derived incrementally from
     /// `condition_facts`: every equality against the null pointer files its
     /// other side here. A comparison of two pointers in one block is a
     /// `AddressOffsetEqual` that no longer names the block, so this index is
@@ -16548,7 +16464,7 @@ pub struct PureFactContext {
     /// `right` are different offsets whatever block the query came from.
     pub(super) null_pointer_offsets: crate::persistent::PersistentMap<
         AddressOffset,
-        crate::persistent::PersistentMap<(AddressBase, bool), OldConditionTerm>,
+        crate::persistent::PersistentSet<(AddressBase, bool)>,
     >,
     /// Trusted persistent equality closure for pointers, offsets, and int32
     /// terms. Appended on insertion; restriction rebuilds from exact equality
@@ -16587,7 +16503,7 @@ pub struct PureFactContext {
     /// (`offset_state_shape`), the candidates
     /// `has_pointer_offset_state_fact` checks.
     pub(super) address_offset_equalities_by_shape:
-        crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<OldConditionTerm>>,
+        crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<[AddressOffset; 2]>>,
     pub(super) observation_comparisons:
         super::assumptions::observation_comparisons::ObservationComparisons,
     pub(super) checked_scalar_facts: super::assumptions::checked_scalar_facts::CheckedScalarFacts,

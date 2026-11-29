@@ -1301,8 +1301,10 @@ their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
 
 ## Shared slice splitting
 
-`split_at` on a shared byte slice, `bytes.split_at(mid)`, calls the
-library's `slice::split_at<T>` at `u8`
+`split_at` on a shared slice of integers, `bytes.split_at(mid)` of a
+`&[u8]` or `words.split_at(mid)` of a `&[u32]`, calls the library's
+`slice::split_at<T>` at the element type, `slice::split_at<u8>` or
+`slice::split_at<u32>`
 ([library reference](library/index.md#slicesplit_att)), whose
 contract requires `mid <= s.len()` and returns the pair of subslices as one
 tuple value, `(&[T], &[T])` ([tuples](#tuples)):
@@ -1319,7 +1321,9 @@ the call's result is the tuple local the source names or a temporary.
 Local destructuring, `let (left, right) = bytes.split_at(mid)`, reads the
 two components of that result; a retained pair, `let pair =
 bytes.split_at(mid)`, copies and reassigns whole, and `pair.0` and
-`pair.1` are its halves. A function may return the pair,
+`pair.1` are its halves wherever they are read: `pair.0.len()` and
+`pair.1[0]` read the component, though rustc copies it into an unnamed
+temporary to dereference it. A function may return the pair,
 `-> (&[u8], &[u8])`, and its contract states it as the library's does. The
 call is reported among the caller's assumptions as `Rust core:
 slice::split_at<u8>`, and an unproved midpoint is refused as the call's
@@ -1332,7 +1336,9 @@ copied and no authority is lent: a read through either half uses the
 receiver's `views`, and the compiler rejects writes through either shared
 result. Splitting at zero or at the length is valid, including an empty
 input; reading an empty result still fails its index check.
-`str::split_at` and a split of a slice of other than `u8` are refused;
+Every integer element width a slice parameter takes splits the same way
+([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
+`str::split_at` and a split of a slice of other than integers are refused;
 `split_at_mut` is [below](#mutable-slice-splitting). A tuple
 parameter holding slices is accepted at the boundary, but a body cannot yet
 read a slice component of a tuple whose value it does not know, as `p.0` of
@@ -1345,8 +1351,9 @@ indices, missing read authority, false values, and expanded proofs.
 
 ## Mutable slice splitting
 
-`split_at_mut` on a mutable byte slice, `bytes.split_at_mut(mid)`, calls the
-library's `slice::split_at_mut<T>` at `u8`
+`split_at_mut` on a mutable slice of integers, `bytes.split_at_mut(mid)` of a
+`&mut [u8]` or `values.split_at_mut(mid)` of a `&mut [i64]`, calls the
+library's `slice::split_at_mut<T>` at the element type
 ([library reference](library/index.md#slicesplit_at_mutt)), whose contract
 is the shared split's on mutable slices:
 
@@ -1368,19 +1375,20 @@ precondition. Destructuring, `let (left, right) = bytes.split_at_mut(mid)`,
 binds two `&mut [u8]` locals, and a function may return the pair,
 `-> (&mut [u8], &mut [u8])`, with the library's `ensures`.
 
-The right half's address is the call's result, equal to `bytes.as_ptr() +
-mid` by the contract, not that expression itself. Direct writes through
-both halves verify without a proof. After a call that writes through the
-right half, a byte of the left half keeps its value only through a written
-frame argument: the halves are adjacent ranges of `bytes`
-(`separation::separate_adjacent_ranges`, `separation::contains_rebase`), the
-call's footprint is inside the right one, and `preserve` carries the byte
-across the call
+Direct writes through both halves verify without a proof, and so does
+lending each half to a callee: after a call that writes through the right
+half, a byte of the left half keeps its value with no written proof
 ([`lend_halves`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/mutable.click)).
-A retained pair whose component is read through a reborrow, `let pair =
-bytes.split_at_mut(mid); pair.0.len()`, is refused for want of the
-reborrow temporary's identity, as an indexed read of a retained shared
-half, `pair.1[0]`, is. A split of a slice of other than `u8` is refused.
+The implicit closer proves the call's written range, `bytes[mid..]`,
+separate from the byte and preserves it across the call, as for a C call
+lent `p + mid`.
+A retained pair, `let pair = bytes.split_at_mut(mid)`, reads and writes
+through its halves the same way: `pair.0.len()`, `pair.1[0]` and
+`pair.1[0] = 7`, which writes `bytes[mid]` under the caller's `owns *bytes`
+([`retained.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/retained.click)).
+A `&mut [i64]` splits, is written through and lends its halves the same way
+([`widths.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/widths.click)).
+A split of a slice of other than integers is refused.
 
 ## Fixed arrays, copies, and checked indexing
 

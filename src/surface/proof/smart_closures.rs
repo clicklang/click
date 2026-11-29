@@ -5919,6 +5919,7 @@ fn operation_identities_order_dependencies_with_multiple_roots() {
 
 // Source spelling adapters for the kernel ProofSearch interface.
 mod search;
+pub(in crate::surface::proof) use search::region_naming_returned_read;
 
 impl<'a> Proof<'a> {
     /// The recorded spellings premises are read from: a pure theorem's

@@ -3356,7 +3356,9 @@ impl PureFactContext {
                 facts.iter().any(|(fact, value)| {
                     crate::instrumentation::record_deterministic_work(1);
                     super::count_condition_fact_visit();
-                    *value && std::mem::discriminant(fact) == std::mem::discriminant(condition)
+                    *value
+                        && std::mem::discriminant(fact.0.old_form())
+                            == std::mem::discriminant(condition)
                 })
             })
     }

@@ -162,7 +162,7 @@ fn spawn(
     termination: &VerifiedFunctionTerminationRule,
     budget: &mut ExecutionBudget,
 ) -> (ThreadContext, ThreadHandle) {
-    let (next, handle, _) = context
+    let (next, handle) = context
         .spawn(
             worker,
             Some(termination),
@@ -1089,7 +1089,7 @@ fn thread_empty_or_ambiguous_worker_frontier_is_a_refusal() {
 fn thread_guarantees_are_withheld_until_join() {
     let (worker, termination) = worker();
     let original = ThreadContext::new(parent(1)).unwrap();
-    let (spawned, handle, effect) = original
+    let (spawned, handle) = original
         .spawn(
             &worker,
             Some(&termination),
@@ -1100,10 +1100,6 @@ fn thread_guarantees_are_withheld_until_join() {
         )
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        effect.proposition(),
-        Proposition::MemoryEffectSummary { .. }
-    ));
     assert!(!spawned.parent().resources().satisfies_fact(
         &ResourceFact::own_memory(range(0, 0, 1)),
         &PureFactContext::new(),
@@ -1279,7 +1275,7 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
     let original = ThreadContext::new(state).unwrap();
     for reverse in [false, true] {
         let mut budget = ExecutionBudget::new();
-        let (first, a, _) = original
+        let (first, a) = original
             .spawn(
                 &reader,
                 Some(&termination),
@@ -1298,7 +1294,7 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
             .local_view_binding(&view)
             .unwrap()
             .clone();
-        let (second, b, _) = first
+        let (second, b) = first
             .spawn(
                 &reader,
                 Some(&termination),
@@ -1711,7 +1707,7 @@ fn thread_local_view_blocks_writes_and_all_scope_exits_until_join() {
         .with_memory(declared.memory().clone().store(local.clone(), int32(7)));
     let declared_resources = declared.resources().facts().to_vec();
     let original = ThreadContext::new(declared).unwrap();
-    let (active, handle, _) = original
+    let (active, handle) = original
         .spawn(
             &reader,
             Some(&termination),

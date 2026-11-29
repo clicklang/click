@@ -3179,6 +3179,7 @@ impl CallKeptRanges {
         )
     }
 
+    #[cfg(test)]
     /// The kept memory recorded on the call havoc edge that derived `after`,
     /// if that edge is one: what a call's effect summary may keep beside its
     /// declared write set.
@@ -3372,6 +3373,7 @@ impl CallKeptOwnership {
         }
     }
 
+    #[cfg(test)]
     /// The kept ownership a call havoc recorded on the edge that derived
     /// `after`, for a checker that re-derives that havoc without the caller's
     /// resources: the recorded ranges and premises stand in for the opened
@@ -5946,6 +5948,7 @@ impl SymbolicMemory {
         Ok(self)
     }
 
+    #[cfg(test)]
     /// Checks that `self` is exactly the cell-and-marker result produced by a
     /// call havoc from `before`. This is deliberately a structural producer
     /// check rather than a second alias approximation: erased cells are

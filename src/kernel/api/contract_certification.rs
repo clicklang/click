@@ -3226,14 +3226,8 @@ fn pointer_offsets_equal_with_resolved_atoms(
     };
     let atoms_match = |left: &AddressOffset, right: &AddressOffset| {
         if left == right
-            || assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-                left.clone(),
-                right.clone(),
-            )) == Some(true)
-            || assumptions.exact_condition_value(&OldConditionTerm::address_offset_equal(
-                right.clone(),
-                left.clone(),
-            )) == Some(true)
+            || assumptions.exact_address_offset_equality_value(left, right) == Some(true)
+            || assumptions.exact_address_offset_equality_value(right, left) == Some(true)
         {
             return true;
         }

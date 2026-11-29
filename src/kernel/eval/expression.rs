@@ -4234,10 +4234,47 @@ fn program_expression_slice_element(
         ProgramExpression::Value(value) => value.program_type(),
         ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
         ProgramExpression::Cast { target_type, .. } => *target_type,
+        ProgramExpression::EnumField {
+            value,
+            variant,
+            index,
+        } => program_expression_field_type(state, value, variant, *index)?,
         expression => program_expression_lvalue_type(state, expression)?,
     };
     match slice_type {
         ProgramType::SlicePointer(element) => Some(element),
+        _ => None,
+    }
+}
+
+/// The declared program type of field `index` of `variant` of the value
+/// `value` names, a local or a field of one: the type a tuple's `pair.0`
+/// has. `None` for a value whose type is not declared or a field that is
+/// not a program value.
+fn program_expression_field_type(
+    state: &ExecutionState,
+    value: &ProgramExpression,
+    variant: &str,
+    index: usize,
+) -> Option<ProgramType> {
+    let value_type = match value {
+        ProgramExpression::EnumField {
+            value,
+            variant,
+            index,
+        } => program_expression_field_type(state, value, variant, *index)?,
+        value => program_expression_lvalue_type(state, value)?,
+    };
+    let ProgramType::Parameter(name) = value_type else {
+        return None;
+    };
+    let algebraic_type = name.algebraic_type();
+    let declared = algebraic_type
+        .variants
+        .iter()
+        .find(|declared| declared.name == variant)?;
+    match declared.fields.get(index)? {
+        AlgebraicValueType::Program(field) => Some(*field),
         _ => None,
     }
 }

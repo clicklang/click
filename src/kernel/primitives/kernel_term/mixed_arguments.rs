@@ -373,5 +373,13 @@ fn literal_integer_comparison_reads_a_written_integer_argument() {
         ),
         Some(true)
     );
+    let facts = [(
+        OldConditionTerm::IntegerEqual(literal.clone(), literal),
+        false,
+    )]
+    .into_iter()
+    .collect::<crate::kernel::ConditionFacts>();
+    let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+    assert_eq!(facts.stored_value(&query), Some(false));
     assert!(!root.has_cached_native_argument());
 }

@@ -3784,17 +3784,17 @@ pub(super) fn decode_crate(
                     u32::try_from(local.index.index())
                         .map_err(|_| unsupported("local index exceeds u32"))?,
                 );
-                match &local.name {
-                    Some(name) => {
-                        spellings.insert(generated.clone(), name.clone());
-                        spelled.insert(local.index);
-                    }
-                    None => {
-                        temporaries.insert(generated.clone());
-                    }
+                if let Some(name) = &local.name {
+                    spellings.insert(generated.clone(), name.clone());
+                    spelled.insert(local.index);
                 }
                 generated
             };
+            // Record the capture's provenance independently of the identity
+            // chosen above. The return place has its own typed identity.
+            if local.index.index() != 0 && local.name.is_none() {
+                temporaries.insert(n.clone());
+            }
             if !local_names.insert(n.clone()) {
                 return Err(unsupported("local identity collision"));
             }
@@ -4060,6 +4060,7 @@ pub(super) fn decode_crate(
             .map(|parameter| (parameter.name.clone(), parameter.value_type.clone()))
             .collect();
         temporaries::substitute_literals(&mut locals, &mut blocks, &temporaries, &parameter_types);
+        temporaries::bind_component_places(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,
@@ -5198,8 +5199,9 @@ mod tests {
         }).unwrap();
         // A source local named `result` is independent of the return ID.
         body.locals.locals[a::LocalId::from_usize(1)].name = Some("result".into());
-        body.locals.locals[a::LocalId::from_usize(7)].name = Some("__rust_mir_8".into());
-        let export = decode(
+        // `tail` survives lowering and is used for the return value.
+        body.locals.locals[a::LocalId::from_usize(4)].name = Some("__rust_mir_8".into());
+        let mut export = decode(
             &serde_json::to_vec(&artifact).unwrap(),
             "nested.rs",
             NESTED_SOURCE,
@@ -5226,6 +5228,35 @@ mod tests {
             out::return_place_id()
         );
         assert!(names.iter().any(|n| **n == MirLocalId::Compiler(8)));
+        assert!(
+            names
+                .iter()
+                .any(|n| n.source_name() == Some("__rust_mir_8"))
+        );
+        super::super::lowering::lower(&export).unwrap();
+
+        let function = export
+            .functions
+            .iter_mut()
+            .find(|f| f.name == "nested")
+            .unwrap();
+        let mir = function.mir.as_mut().unwrap();
+        let saved_value = MirLocalId::from("saved_value");
+        mir.locals.push(out::Place {
+            name: saved_value.clone(),
+            value_type: Type::I32,
+            span: function.span.clone(),
+        });
+        mir.unnamed_locals.insert(saved_value);
+        let Err(error) = super::super::lowering::lower(&export) else {
+            panic!("an invented spelling passed as a source declaration");
+        };
+        assert!(
+            error.contains(
+                "unsupported Rust construct: an unnamed compiler local has a source spelling"
+            ),
+            "{error}"
+        );
     }
 
     #[test]
