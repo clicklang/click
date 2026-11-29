@@ -407,6 +407,13 @@ Every proof clause of a function is elaborated by the proof driver. Only a
 fixed-state proof built with no position, as unit tests build one, has its
 clauses elaborated in lowering.
 
+A loop's invariants are elaborated once, before the function is lowered
+(`elaborate_loop_invariants`). They are elaborated at the loop's head, from
+the function's declarations and the C names the parser records there, with
+the loop's `iterations` bound, and `loop_invariant_checks` lowers that
+Surface. A Rust loop invariant's locals are typed from the Rust front end's
+spelled locals, where lowering's own elaboration left them untyped.
+
 `Declarations` reads names' C types from kernel states (the entry state, the
 entry values, and the state that declares the clause's locals) for names that
 no C scope resolved, which is most names in function contracts and fixed-state

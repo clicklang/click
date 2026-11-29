@@ -852,6 +852,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             capture_referenced_names: None,
             source_bindings: None,
             structural_clauses: StructuralClauses::empty(),
+            elaborated_loop_invariants: BTreeMap::new(),
             implicit_contract_mutable_segments: &[],
             loop_resources: BTreeMap::new(),
             inherits_resource_derived_frame: false,
@@ -924,6 +925,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -1017,6 +1019,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -1545,6 +1548,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments,
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: shape.resource_derived_mutable_frame,
@@ -1576,6 +1580,11 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         retained_states: None,
         loop_records: None,
     };
+    lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
+        lowerer.structural_clauses,
+        parsed_function,
+        spec_definitions,
+    )?;
     let lowered = lowerer.lower_statement(loop_statement, parsed_function.control_targets())?;
     let quantifiers_after = lowerer.next_quantifier_variable;
     let bindings_empty_after =
@@ -2035,6 +2044,7 @@ fn annotate_function(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments,
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: resource_derived_mutable_frame,
@@ -2109,6 +2119,11 @@ fn annotate_function(
         retained_states: None,
         loop_records: record_loops.then(Vec::new),
     };
+    lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
+        lowerer.structural_clauses,
+        parsed_function,
+        spec_definitions,
+    )?;
     let parsed_kernel_function = parsed_function.to_kernel_function();
     match pointer_element_types {
         Some(types) => Arc::make_mut(&mut lowerer.pointer_element_types)
@@ -2385,6 +2400,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -2468,6 +2484,7 @@ fn fixed_state_elaboration<'a>(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
+        elaborated_loop_invariants: BTreeMap::new(),
         spec_definitions,
         entry_state,
         result_type: result
@@ -2970,6 +2987,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -3063,6 +3081,7 @@ pub(in crate::surface) fn function_contract_summary(
         capture_referenced_names: None,
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
+        elaborated_loop_invariants: BTreeMap::new(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -3514,6 +3533,62 @@ fn collect_local_pointer_element_types(
     }
 }
 
+/// Each loop invariant of `clauses`, by loop and item, elaborated where it
+/// is written: at its loop's head, from the function's declarations and the
+/// C names in scope there, with the loop's `iterations` bound
+/// (`design/typed-surface.md`).
+fn elaborate_loop_invariants<'a>(
+    clauses: &'a StructuralClauses,
+    parsed_function: &crate::languages::interface::ImportedFunction,
+    spec_definitions: SpecDefinitions<'_>,
+) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause<'a>>, ClickError> {
+    let mut elaborated = BTreeMap::new();
+    if !clauses.any_loop() {
+        return Ok(elaborated);
+    }
+    let layout = match parsed_function.prelowered_kernel_function() {
+        None => Some(SourceExecutionLayout::for_function(parsed_function)?),
+        Some(_) => None,
+    };
+    let loops = clauses
+        .into_iter()
+        .filter_map(|clause| match clause.region() {
+            CodeRegion::Loop(loop_index) => Some(*loop_index),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    for loop_index in loops {
+        let bindings = layout.as_ref().and_then(|layout| {
+            let head = layout
+                .execution_region_entry(CodeRegion::Loop(loop_index))
+                .ok()?;
+            layout.site(head)?.source_bindings()
+        });
+        let context = SpecElaborationContext::for_loop_invariant(loop_index);
+        for (item_index, item) in clauses
+            .for_loop(loop_index)
+            .into_iter()
+            .flat_map(StructuralClause::items)
+            .enumerate()
+        {
+            elaborated.insert(
+                (loop_index, item_index),
+                elaborate_proof_clause(
+                    item.proposition(),
+                    parsed_function,
+                    bindings,
+                    &context.integer_values,
+                    &BTreeMap::new(),
+                    false,
+                    None,
+                    spec_definitions,
+                ),
+            );
+        }
+    }
+    Ok(elaborated)
+}
+
 /// Lowers each loop's `owns` and `views` clauses once for the function.
 ///
 /// A loop declaration is the same contract shape as a callee's: the owned
@@ -3658,6 +3733,9 @@ struct AnnotationLowerer<'a> {
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
     source_bindings: Option<syntax::CSourceBindings>,
     structural_clauses: &'a StructuralClauses,
+    /// Each loop invariant of `structural_clauses`, by loop and item, as it
+    /// was elaborated where it is written (`elaborate_loop_invariants`).
+    elaborated_loop_invariants: BTreeMap<(usize, usize), ElaboratedProofClause<'a>>,
     implicit_contract_mutable_segments: &'a [MemorySegment],
     /// Resources declared by each loop, keyed by loop index. A loop with a
     /// declaration has the shape of a callee contract: its body executes
@@ -4816,19 +4894,29 @@ impl AnnotationLowerer<'_> {
             .flat_map(StructuralClause::items)
             .enumerate()
             .map(|(item_index, item)| {
-                let proposition = item.proposition().clone();
-                Ok(LoopInvariantCheck::new(
-                    self.click_proposition_to_spec_proposition(
-                        &proposition,
-                        &SpecElaborationContext::for_loop_invariant(loop_index),
-                    )
-                    .map_err(|message| {
+                let context = SpecElaborationContext::for_loop_invariant(loop_index);
+                // Every invariant was elaborated where it is written before
+                // the function was lowered (`elaborate_loop_invariants`).
+                let clause = self
+                    .elaborated_loop_invariants
+                    .get(&(loop_index, item_index))
+                    .cloned()
+                    .ok_or_else(|| {
                         ClickError::new(format!(
-                            "loop {loop_index} {}: {message}",
+                            "loop {loop_index} {} was not elaborated before lowering",
                             item.title(item_index)
                         ))
-                        .with_proof_refusal(crate::surface::ProofRefusal::Contract)
-                    })?,
+                        .with_kind(ClickErrorKind::Internal)
+                    })?;
+                Ok(LoopInvariantCheck::new(
+                    self.lower_elaborated_proof_clause(&clause, &context)
+                        .map_err(|message| {
+                            ClickError::new(format!(
+                                "loop {loop_index} {}: {message}",
+                                item.title(item_index)
+                            ))
+                            .with_proof_refusal(crate::surface::ProofRefusal::Contract)
+                        })?,
                     Some(format!(
                         "loop {loop_index} {} entry",
                         item.title(item_index)

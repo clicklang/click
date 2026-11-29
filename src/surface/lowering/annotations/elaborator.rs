@@ -1361,6 +1361,7 @@ impl Elaborator<'_> {
 /// declarations at its position, with the type-inference failure the
 /// elaboration recorded, if any. Lowering lowers this Surface instead of
 /// elaborating the clause itself (`design/typed-surface.md`).
+#[derive(Clone)]
 pub(in crate::surface) struct ElaboratedProofClause<'s> {
     pub(super) surface: SurfaceProposition<'s>,
     pub(super) failure: Option<String>,
@@ -1380,7 +1381,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
     result_in_scope: bool,
-    retained_states: &RecordedStates,
+    retained_states: Option<&RecordedStates>,
     definitions: SpecDefinitions<'_>,
 ) -> ElaboratedProofClause<'s> {
     let mut declarations = Declarations::of_function(function);
@@ -1404,7 +1405,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     let elaborator = Elaborator {
         declarations: declarations.clone(),
         definitions,
-        retained_states: Some(retained_states),
+        retained_states,
         capture_referenced_names: Some(Arc::new(referenced)),
         type_inference_failure: std::cell::RefCell::new(None),
     };
