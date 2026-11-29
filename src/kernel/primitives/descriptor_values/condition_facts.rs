@@ -7,9 +7,20 @@ use std::cmp::Ordering;
 #[derive(Clone, Debug)]
 pub(in crate::kernel) struct WrittenConditionKey(pub(in crate::kernel) StoredConditionTerm);
 
+impl std::borrow::Borrow<OldConditionTerm> for WrittenConditionKey {
+    fn borrow(&self) -> &OldConditionTerm {
+        self.0.old_form()
+    }
+}
+
 impl Ord for WrittenConditionKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0.old_form().cmp(other.0.old_form())
+        let (left, right) = (self.0.old_form(), other.0.old_form());
+        if std::ptr::eq(left, right) {
+            Ordering::Equal
+        } else {
+            left.cmp(right)
+        }
     }
 }
 impl PartialOrd for WrittenConditionKey {

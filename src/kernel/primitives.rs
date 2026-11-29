@@ -16400,21 +16400,21 @@ pub struct PureFactContext {
     pub(super) shared_condition_variables: super::assumptions::shared_condition_variables::Index,
     pub(super) condition_facts_by_variable: crate::persistent::PersistentMap<
         Variable,
-        crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     /// MemoryState-dependent conditions use the complete collector only when
     /// smart premise selection asks for them. Scalar updates share the cache.
     pub(super) state_condition_variable_base: crate::persistent::PersistentMap<
         Variable,
-        crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     >,
     pub(super) state_condition_variable_changes:
-        crate::persistent::PersistentMap<OldConditionTerm, bool>,
+        crate::persistent::PersistentMap<WrittenConditionKey, bool>,
     pub(super) state_condition_variables: std::sync::Arc<
         std::sync::OnceLock<
             crate::persistent::PersistentMap<
                 Variable,
-                crate::persistent::PersistentMap<SharedIndexFact<OldConditionTerm>, bool>,
+                crate::persistent::PersistentMap<WrittenConditionKey, bool>,
             >,
         >,
     >,

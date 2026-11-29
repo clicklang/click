@@ -7,7 +7,7 @@
 use super::*;
 use crate::persistent::{PersistentMap, PersistentSet};
 
-type Fact = SharedIndexFact<OldConditionTerm>;
+type Fact = WrittenConditionKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Key {
@@ -184,14 +184,19 @@ impl Index {
         self.sources.insert(fact, source);
     }
 
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) -> bool {
+    pub(super) fn adjust(
+        &mut self,
+        condition: &OldConditionTerm,
+        fact: &Fact,
+        value: bool,
+    ) -> bool {
         if self.contains(condition) {
             return true;
         }
         let Some(source) = Self::source(condition, value) else {
             return false;
         };
-        self.add_source(Fact::new(condition.clone()), source);
+        self.add_source(fact.clone(), source);
         true
     }
     pub(super) fn contains(&self, condition: &OldConditionTerm) -> bool {
@@ -205,7 +210,7 @@ impl Index {
             .get(&Key::Variable(variable))
             .into_iter()
             .flat_map(|node| node.witnesses.iter())
-            .map(|fact| (fact.as_ref(), self.sources.get(fact).unwrap().value))
+            .map(|fact| (fact.0.old_form(), self.sources.get(fact).unwrap().value))
     }
     pub(super) fn facts(&self, variable: Variable) -> BTreeMap<&OldConditionTerm, bool> {
         let mut pending = vec![Key::Variable(variable)];
@@ -222,7 +227,7 @@ impl Index {
             pending.extend(node.parents.iter().copied());
             for fact in node.facts.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                facts.insert(fact.as_ref(), self.sources.get(fact).unwrap().value);
+                facts.insert(fact.0.old_form(), self.sources.get(fact).unwrap().value);
             }
         }
         facts

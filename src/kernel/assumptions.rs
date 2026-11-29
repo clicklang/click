@@ -10,6 +10,7 @@ mod retained_folds;
 mod retained_matches;
 use super::execution_facts::ContextFactKey;
 use super::prelude::*;
+use super::primitives::WrittenConditionKey;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
@@ -5010,7 +5011,7 @@ impl PureFactContext {
                 self.adjust_pointer_equality(&source);
             }
             self.adjust_scalar_evidence_input(condition, *value, Some(&source));
-            self.adjust_condition_variable_index(condition, *value, false);
+            self.adjust_condition_variable_index(condition, stored, *value, false);
             self.adjust_condition_side_indexes(condition, *value, &source);
             self.adjust_address_base_alias(condition, *value);
             self.adjust_pointer_offset_alias(condition, *value);
@@ -5086,8 +5087,7 @@ impl PureFactContext {
         }
     }
 
-    /// Files one condition fact under its match key and, when
-    /// a side is not an atom, among the open facts of its family.
+    /// File the admitted source under its variables, operands, and proof indexes.
     fn adjust_condition_match_indexes(
         &mut self,
         condition: &OldConditionTerm,
@@ -5097,7 +5097,10 @@ impl PureFactContext {
         if matches!(condition, OldConditionTerm::PointerEqual(..)) {
             self.adjust_pointer_equality(proposition);
         }
-        self.adjust_condition_variable_index(condition, value, true);
+        let Proposition::ConditionIs(stored, _) = proposition else {
+            unreachable!("condition fact source");
+        };
+        self.adjust_condition_variable_index(condition, stored, value, true);
         self.adjust_condition_side_indexes(condition, value, proposition);
         self.adjust_comparison_view(proposition);
         self.adjust_atomic_connection_fact(proposition);
@@ -5106,6 +5109,7 @@ impl PureFactContext {
     fn adjust_condition_variable_index(
         &mut self,
         condition: &OldConditionTerm,
+        stored: &StoredConditionTerm,
         value: bool,
         entry_charged: bool,
     ) {
@@ -5118,7 +5122,11 @@ impl PureFactContext {
         if !entry_charged {
             crate::instrumentation::record_deterministic_work(1);
         }
-        if self.shared_condition_variables.adjust(condition, value) {
+        let indexed = WrittenConditionKey(stored.clone());
+        if self
+            .shared_condition_variables
+            .adjust(condition, &indexed, value)
+        {
             return;
         }
         let mut variables = BTreeSet::new();
@@ -5135,11 +5143,10 @@ impl PureFactContext {
             }
             self.state_condition_variable_changes = self
                 .state_condition_variable_changes
-                .with_inserted(condition.clone(), value);
+                .with_inserted(indexed, value);
             self.state_condition_variables = std::sync::Arc::new(std::sync::OnceLock::new());
         } else {
             crate::instrumentation::record_deterministic_work(variables.len().saturating_sub(1));
-            let indexed = SharedIndexFact::new(condition.clone());
             for variable in variables {
                 let facts = self
                     .condition_facts_by_variable
@@ -5147,12 +5154,9 @@ impl PureFactContext {
                     .cloned()
                     .unwrap_or_default();
                 let facts = facts.with_inserted(indexed.clone(), value);
-                self.condition_facts_by_variable = if facts.is_empty() {
-                    self.condition_facts_by_variable.without_key(&variable)
-                } else {
-                    self.condition_facts_by_variable
-                        .with_inserted(variable, facts)
-                };
+                self.condition_facts_by_variable = self
+                    .condition_facts_by_variable
+                    .with_inserted(variable, facts);
             }
         }
     }
@@ -5216,10 +5220,7 @@ impl PureFactContext {
                 .get(&key)
                 .cloned()
                 .unwrap_or_default()
-                .with_inserted(
-                    crate::kernel::primitives::WrittenConditionKey(stored.clone()),
-                    value,
-                );
+                .with_inserted(WrittenConditionKey(stored.clone()), value);
             self.condition_facts_by_sides = self.condition_facts_by_sides.with_inserted(key, facts);
         }
     }
@@ -8435,7 +8436,7 @@ impl PureFactContext {
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter())
-            .map(|(fact, value)| (fact.as_ref(), *value))
+            .map(|(fact, value)| (fact.0.old_form(), *value))
             .peekable();
         // Preserve source order without materializing the ordinary native bucket.
         std::iter::from_fn(
@@ -8473,7 +8474,7 @@ impl PureFactContext {
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter().take(2))
-            .map(|(fact, value)| (fact.as_ref(), *value))
+            .map(|(fact, value)| (fact.0.old_form(), *value))
             .chain(self.shared_condition_variables.witnesses(variable));
         let first = witnesses.next()?;
         witnesses.all(|next| next == first).then_some(first)
@@ -8577,13 +8578,12 @@ impl PureFactContext {
                     return None;
                 }
                 let mut variables = BTreeSet::new();
-                collect_condition_bitvector_variables(condition, &mut variables);
-                let indexed = SharedIndexFact::new(condition.clone());
+                collect_condition_bitvector_variables(condition.0.old_form(), &mut variables);
                 for variable in variables {
                     crate::instrumentation::record_deterministic_work(1);
                     let facts = index.get(&variable).cloned().unwrap_or_default();
-                    index =
-                        index.with_inserted(variable, facts.with_inserted(indexed.clone(), *value));
+                    index = index
+                        .with_inserted(variable, facts.with_inserted(condition.clone(), *value));
                 }
             }
             if reasoning_interrupted() {
@@ -8598,7 +8598,7 @@ impl PureFactContext {
                     .get(&variable)
                     .into_iter()
                     .flat_map(|facts| facts.iter())
-                    .map(|(condition, value)| (condition.as_ref(), *value)),
+                    .map(|(condition, value)| (condition.0.old_form(), *value)),
             ),
         )
     }
