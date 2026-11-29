@@ -88,7 +88,7 @@ impl Elaborator<'_> {
     }
 
     /// What a scope at another program point is built from.
-    fn point_inputs(&self) -> PointInputs<'_> {
+    pub(super) fn point_inputs(&self) -> PointInputs<'_> {
         PointInputs {
             entry_values: &self.declarations.entry_values,
             entry_point: self

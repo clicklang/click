@@ -4221,6 +4221,15 @@ fn construct_integer_operation(
     Ok(SpecIntegerExpression::Term(value.as_ref().clone()))
 }
 
+/// The context a state reference reads its operand in.
+enum PointScope<'e> {
+    /// A context of its own, or this one.
+    At(std::borrow::Cow<'e, SpecElaborationContext>),
+    /// The entry of the loop whose invariant reads it, which the kernel
+    /// resolves.
+    LoopEntry,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ResolvedProgramPoint {
     Current,
@@ -9058,8 +9067,24 @@ impl AnnotationLowerer<'_> {
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
+        match self.native_point_scope(selector, environment)? {
+            PointScope::At(scope) => self.lower_contract_expression_to_spec(expression, &scope),
+            PointScope::LoopEntry => Ok(SpecExpression::LoopEntryState(Box::new(
+                self.lower_contract_expression_to_spec(expression, environment)?,
+            ))),
+        }
+    }
+
+    /// Where a native `at(selector, ..)` reads its operand: in a recorded
+    /// state's context, in this one, at the function entry, or at the entry
+    /// of the loop whose invariant this is.
+    fn native_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<PointScope<'e>, String> {
         if let Some(retained_state) = self.point_environment(selector, environment)? {
-            return self.lower_contract_expression_to_spec(expression, &retained_state);
+            return Ok(PointScope::At(std::borrow::Cow::Owned(retained_state)));
         }
         if self.retained_states.is_none()
             && let ProgramPointSelector::Mark(name) = selector
@@ -9071,23 +9096,43 @@ impl AnnotationLowerer<'_> {
         }
         match self.resolve_visit_selector(selector, environment)? {
             ResolvedProgramPoint::Current => {
-                self.lower_contract_expression_to_spec(expression, environment)
+                Ok(PointScope::At(std::borrow::Cow::Borrowed(environment)))
             }
-            ResolvedProgramPoint::FunctionEntry => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_contract_expression_to_spec(expression, &old_environment)
-            }
+            ResolvedProgramPoint::FunctionEntry => Ok(PointScope::At(std::borrow::Cow::Owned(
+                self.entry_scope(environment)?,
+            ))),
             ResolvedProgramPoint::LoopEntry(loop_index) => {
                 if environment.current_loop_entry != Some(loop_index) {
                     return Err(format!(
                         "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
                     ));
                 }
-                Ok(SpecExpression::LoopEntryState(Box::new(
-                    self.lower_contract_expression_to_spec(expression, environment)?,
-                )))
+                Ok(PointScope::LoopEntry)
             }
+        }
+    }
+
+    /// The context `old(..)` reads its operand in: the function entry's.
+    fn entry_scope(
+        &self,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecElaborationContext, String> {
+        environment.old_state(&self.entry_values, Some(&self.entry_state.program_point()))
+    }
+
+    /// A native `at(selector, operand)` whose operand elaboration typed at
+    /// that point.
+    fn lower_surface_native_at(
+        &mut self,
+        selector: &ProgramPointSelector,
+        operand: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        match self.native_point_scope(selector, environment)? {
+            PointScope::At(scope) => self.lower_surface_native(operand, &scope),
+            PointScope::LoopEntry => Ok(SpecExpression::LoopEntryState(Box::new(
+                self.lower_surface_native(operand, environment)?,
+            ))),
         }
     }
 

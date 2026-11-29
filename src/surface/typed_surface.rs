@@ -104,6 +104,15 @@ pub(crate) enum SurfaceTerm {
         element_width: u32,
         backward: bool,
     },
+    /// `old(operand)`: the operand read at the function's entry, typed in
+    /// the entry's scope.
+    Old { operand: Box<SurfaceTerm> },
+    /// `at(selector, operand)`: the operand read at the recorded state
+    /// `selector` names, typed in that point's scope.
+    At {
+        selector: super::ProgramPointSelector,
+        operand: Box<SurfaceTerm>,
+    },
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),

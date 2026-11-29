@@ -317,7 +317,7 @@ impl AnnotationLowerer<'_> {
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
     /// region read. An `Untyped` term is lowered by that Syntax lowering.
-    fn lower_surface_native(
+    pub(super) fn lower_surface_native(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -326,6 +326,13 @@ impl AnnotationLowerer<'_> {
         match term {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_expression_to_spec(syntax, environment)
+            }
+            SurfaceTerm::Old { operand } => {
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_native(operand, &entry)
+            }
+            SurfaceTerm::At { selector, operand } => {
+                self.lower_surface_native_at(selector, operand, environment)
             }
             SurfaceTerm::IntegerLiteral {
                 text,
@@ -443,6 +450,9 @@ impl AnnotationLowerer<'_> {
         match term {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_integer_to_spec(syntax, environment)
+            }
+            SurfaceTerm::Old { .. } | SurfaceTerm::At { .. } => {
+                unreachable!("only native operands elaborate state references so far: {term:?}")
             }
             // As the Syntax lowering reaches a literal: one unit of integer
             // work, then the shared literal lowering.
@@ -773,6 +783,59 @@ impl Elaborator<'_> {
                 },
                 Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
             },
+            // A state reference's operand is typed where it is read, in
+            // that point's scope; one lowering would refuse stays
+            // `Untyped`, so lowering reports it.
+            SyntaxTerm::Old(operand) => {
+                if self
+                    .refuse_untyped_pointer_access(&SyntaxTerm::Old(operand.clone()), typing)
+                    .is_err()
+                {
+                    return SurfaceTerm::Untyped(SyntaxTerm::Old(operand));
+                }
+                // Where the entry has no scope of its own here, the operand
+                // is typed in this one: its names' types do not depend on
+                // the point, and lowering resolves the point itself.
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let operand = match &entry {
+                    Some(entry) => self.native_surface_term(*operand, &typing.over(&**entry)),
+                    None => self.native_surface_term(*operand, typing),
+                };
+                SurfaceTerm::Old {
+                    operand: Box::new(operand),
+                }
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let term = SyntaxTerm::At {
+                    selector,
+                    expression,
+                };
+                if self.refuse_untyped_pointer_access(&term, typing).is_err() {
+                    return SurfaceTerm::Untyped(term);
+                }
+                let SyntaxTerm::At {
+                    selector,
+                    expression,
+                } = term
+                else {
+                    unreachable!("rebuilt above");
+                };
+                let scope = typing
+                    .at_point(&selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let operand = match &scope {
+                    Some(scope) => self.native_surface_term(*expression, &typing.over(&**scope)),
+                    None => self.native_surface_term(*expression, typing),
+                };
+                SurfaceTerm::At {
+                    selector,
+                    operand: Box::new(operand),
+                }
+            }
             term => SurfaceTerm::Untyped(term),
         }
     }

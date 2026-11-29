@@ -408,3 +408,43 @@ fn a_range_with_a_uint64_endpoint_ranges_over_uint64() {
     // native operand stays `Untyped`, as lowering's own elaboration leaves it.
     assert_eq!(left, SurfaceTerm::Untyped(c_variable("k")));
 }
+
+#[test]
+fn a_state_reference_types_its_operand_where_it_is_read() {
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let entry = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Entry,
+    });
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Old(Box::new(c_variable("x"))),
+        ComparisonOperator::Equal,
+        SyntaxTerm::At {
+            selector: entry.clone(),
+            expression: Box::new(c_variable("x")),
+        },
+    );
+    let x = || {
+        Box::new(SurfaceTerm::Name {
+            name: "x".into(),
+            ty: LeafType::Program(ProgramType::Int32),
+        })
+    };
+    // With no recorded state for the point here, the operand is typed in
+    // this scope: its names' types do not depend on the point.
+    assert_eq!(
+        surface,
+        Ok(SurfaceProposition::Comparison {
+            kind: ComparisonKind::Native,
+            left: SurfaceTerm::Old { operand: x() },
+            operator: ComparisonOperator::Equal,
+            right: SurfaceTerm::At {
+                selector: entry,
+                operand: x(),
+            },
+        })
+    );
+}
