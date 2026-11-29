@@ -16469,7 +16469,7 @@ pub struct PureFactContext {
     /// `condition_order_facts` collects, so collecting reads only order
     /// facts instead of every condition fact. Derived incrementally with
     /// the condition-match indexes.
-    pub(super) order_condition_facts: super::fact_collections::FactMap<OldConditionTerm, bool>,
+    pub(super) order_condition_facts: super::fact_collections::FactMap<StoredConditionTerm, bool>,
     /// Difference logic over `condition_facts`
     /// (`docs/internals/verification-efficiency.md`), the fast path condition evaluation
     /// asks before the general decision.

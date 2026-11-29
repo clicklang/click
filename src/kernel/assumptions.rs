@@ -5209,9 +5209,12 @@ impl PureFactContext {
         if retained_order_bounds::order_view(condition, value)
             .is_some_and(|view| view.format == MachineIntegerType::Int32)
         {
+            let Proposition::ConditionIs(stored, _) = source else {
+                unreachable!("order index source is a condition fact");
+            };
             self.order_condition_facts = self
                 .order_condition_facts
-                .with_inserted(condition.clone(), value);
+                .with_inserted(stored.clone(), value);
         }
         if let Some(key) = condition_match_key(condition) {
             let family = key.family();
@@ -13909,6 +13912,12 @@ mod shared_load_atom_comparison_tests {
             };
             assert_eq!(*truth, !negated);
             assert_eq!(condition.root(), comparison.root());
+            assert!(
+                context
+                    .order_condition_facts
+                    .scan_for_upkeep()
+                    .any(|(key, value)| key.root() == comparison.root() && value == truth)
+            );
         }
     }
 
