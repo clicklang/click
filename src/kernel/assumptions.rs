@@ -11777,7 +11777,10 @@ mod dynamic_current_load_tests {
         };
         let memory = SymbolicMemory::new();
         let refusal = "opaque Click function may hide a current memory load";
-        for guard in [Term::Condition(written.into()), Term::Condition(stored)] {
+        for guard in [
+            Term::Condition(StoredConditionTerm::from_native_input(written)),
+            Term::Condition(stored),
+        ] {
             assert_eq!(
                 current_memory_loads_in_term(&guard, &memory).unwrap_err(),
                 refusal
