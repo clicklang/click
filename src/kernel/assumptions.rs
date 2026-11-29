@@ -4955,7 +4955,7 @@ impl PureFactContext {
             crate::persistent::PersistentMap::default();
         let conditions = self.condition_facts.clone();
         for (condition, value) in conditions.scan_for_upkeep() {
-            self.adjust_scalar_evidence_input(condition, *value);
+            self.adjust_scalar_evidence_input(condition, *value, None);
             self.adjust_bitvector64_equality(condition, *value);
             self.adjust_exact_constant_equality(condition, *value);
         }
@@ -5026,21 +5026,19 @@ impl PureFactContext {
         self.equality_graph.admitted.pointer_equalities = Default::default();
         let conditions = self.condition_facts.clone();
         for (condition, value) in conditions.scan_for_upkeep() {
-            self.adjust_pointer_class_fact(&Proposition::condition_is(condition.clone(), *value));
+            let source = Proposition::condition_is(condition.clone(), *value);
+            self.adjust_pointer_class_fact(&source);
             if matches!(condition, OldConditionTerm::PointerEqual(..)) {
-                self.adjust_pointer_equality(&Proposition::condition_is(condition.clone(), *value));
+                self.adjust_pointer_equality(&source);
             }
-            self.adjust_scalar_evidence_input(condition, *value);
+            self.adjust_scalar_evidence_input(condition, *value, Some(&source));
             self.adjust_condition_variable_index(condition, *value, false);
-            self.adjust_condition_side_indexes(condition, *value);
+            self.adjust_condition_side_indexes(condition, *value, &source);
             self.adjust_address_base_alias(condition, *value);
             self.adjust_pointer_offset_alias(condition, *value);
             self.adjust_int32_graph_equality(condition, *value);
             self.adjust_uint64_graph_equality(condition, *value);
-            self.adjust_algebraic_graph_equality(&Proposition::condition_is(
-                condition.clone(),
-                *value,
-            ));
+            self.adjust_algebraic_graph_equality(&source);
             if self.equality_graph.add_condition(condition, *value) {
                 self.equality_graph
                     .admitted
@@ -5112,15 +5110,19 @@ impl PureFactContext {
 
     /// Files one condition fact under its match key and, when
     /// a side is not an atom, among the open facts of its family.
-    fn adjust_condition_match_indexes(&mut self, condition: &OldConditionTerm, value: bool) {
+    fn adjust_condition_match_indexes(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        proposition: &Proposition,
+    ) {
         if matches!(condition, OldConditionTerm::PointerEqual(..)) {
-            self.adjust_pointer_equality(&Proposition::condition_is(condition.clone(), value));
+            self.adjust_pointer_equality(proposition);
         }
-        let proposition = Proposition::condition_is(condition.clone(), value);
         self.adjust_condition_variable_index(condition, value, true);
-        self.adjust_condition_side_indexes(condition, value);
-        self.adjust_comparison_view(&proposition);
-        self.adjust_atomic_connection_fact(&proposition);
+        self.adjust_condition_side_indexes(condition, value, proposition);
+        self.adjust_comparison_view(proposition);
+        self.adjust_atomic_connection_fact(proposition);
     }
 
     fn adjust_condition_variable_index(
@@ -5177,13 +5179,18 @@ impl PureFactContext {
         }
     }
 
-    fn adjust_condition_side_indexes(&mut self, condition: &OldConditionTerm, value: bool) {
+    fn adjust_condition_side_indexes(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        source: &Proposition,
+    ) {
         self.difference_graph.assume(condition, value);
 
         self.checked_scalar_facts.adjust(condition, value);
         self.observation_comparisons.adjust(condition, value);
         self.observation_comparisons
-            .adjust_native_equality(condition, value);
+            .adjust_native_equality(condition, value, source);
         self.contradictions.adjust(condition, value);
         if let (OldConditionTerm::AddressOffsetEqual(left, right), true) = (condition, value) {
             for shape in [offset_state_shape(left), offset_state_shape(right)] {
@@ -5545,21 +5552,22 @@ impl PureFactContext {
         self.equality_graph.recorded_uint64_equals(term)
     }
 
-    /// [`Self::adjust_scalar_evidence_input_spelled`] for the fact, and for a native 8- or
-    /// 16-bit comparison also for the `int32` comparison of its widenings,
-    /// the same fact (rule K8), which the index reads.
-    fn adjust_scalar_evidence_input(&mut self, condition: &OldConditionTerm, value: bool) {
-        self.adjust_scalar_evidence_input_spelled(condition, value);
+    /// File the original evidence and, for a narrow comparison, its widened
+    /// spelling (rule K8). Each spelling retains its own premise.
+    fn adjust_scalar_evidence_input(
+        &mut self,
+        condition: &OldConditionTerm,
+        value: bool,
+        source: Option<&Proposition>,
+    ) {
+        self.equality_graph
+            .adjust_scalar_evidence_input(condition, value, source);
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
         {
-            self.adjust_scalar_evidence_input_spelled(&widened, value);
+            self.equality_graph
+                .adjust_scalar_evidence_input(&widened, value, None);
         }
-    }
-
-    fn adjust_scalar_evidence_input_spelled(&mut self, condition: &OldConditionTerm, value: bool) {
-        self.equality_graph
-            .adjust_scalar_evidence_input(condition, value);
     }
 
     /// The members of `term`'s recorded-equality class other than `term`:
@@ -8032,11 +8040,11 @@ impl PureFactContext {
             self.composition_object_resources
                 .advance_memory_equalities(&self);
         }
-        self.adjust_scalar_evidence_input(&condition, value);
+        self.adjust_scalar_evidence_input(&condition, value, Some(&proposition));
         self.adjust_bitvector64_equality(&condition, value);
         self.adjust_exact_constant_equality(&condition, value);
 
-        self.adjust_condition_match_indexes(&condition, value);
+        self.adjust_condition_match_indexes(&condition, value, &proposition);
         if self.equality_graph.add_condition(&condition, value) {
             self.equality_graph
                 .admitted

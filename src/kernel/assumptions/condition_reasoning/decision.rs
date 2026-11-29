@@ -3735,7 +3735,7 @@ mod shared_offset_evidence_tests {
         );
         facts
             .equality_graph
-            .adjust_scalar_evidence_input(&source, true);
+            .adjust_scalar_evidence_input(&source, true, None);
         assert!(
             facts
                 .equality_graph

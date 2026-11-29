@@ -382,7 +382,12 @@ pub(in crate::kernel) struct ObservationComparisons {
 }
 
 impl ObservationComparisons {
-    pub(super) fn adjust_native_equality(&mut self, condition: &OldConditionTerm, truth: bool) {
+    pub(super) fn adjust_native_equality(
+        &mut self,
+        condition: &OldConditionTerm,
+        truth: bool,
+        source: &Proposition,
+    ) {
         if !matches!(
             condition,
             OldConditionTerm::Compare {
@@ -394,13 +399,12 @@ impl ObservationComparisons {
         }
         let view = comparison_view(condition, truth).expect("native equality");
         let key = key(&view);
-        let source = Proposition::condition_is(condition.clone(), truth);
         let sources = self
             .selected_native_equalities
             .get(&key)
             .cloned()
             .unwrap_or_default();
-        let sources = sources.with_value(source);
+        let sources = sources.with_value(source.clone());
         self.selected_native_equalities = if sources.is_empty() {
             self.selected_native_equalities.without_key(&key)
         } else {
