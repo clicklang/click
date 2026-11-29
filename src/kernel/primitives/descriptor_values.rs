@@ -513,14 +513,38 @@ fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
     }
 }
 
+/// These predicates round-trip through the ordinary exact-field importer.
+fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
+    match value {
+        OldConditionTerm::Constant(_)
+        | OldConditionTerm::Variable(_)
+        | OldConditionTerm::AddressEqual(..)
+        | OldConditionTerm::AddressOffsetEqual(..)
+        | OldConditionTerm::PointerEqual(..)
+        | crate::kernel::integer_comparison_condition!(_, _) => true,
+        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
+            predicate.has_only_literals_and_variables()
+        }
+        _ => false,
+    }
+}
+
 /// Algebraic children retain their own schemas. Pointer values and shared
 /// Integer arguments already carry the producer's operand handle.
-fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
+fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         match &term.node {
             AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::If {
+                condition,
+                then_term,
+                else_term,
+            } if has_exact_condition_import(condition) => {
+                pending.push(else_term);
+                pending.push(then_term);
+            }
             AlgebraicTermNode::Constructor { fields, .. } => {
                 for field in fields {
                     match field {
@@ -561,12 +585,7 @@ fn written_predicate_root(
 ) -> Option<KernelTerm> {
     match value {
         OldConditionTerm::BoolApplication(application) => Some(import.boolean_call(application)),
-        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate)
-            if predicate.has_only_literals_and_variables() =>
-        {
-            Some(import.condition(value))
-        }
-        crate::kernel::integer_comparison_condition!(_, _) => Some(import.condition(value)),
+        _ if has_exact_condition_import(value) => Some(import.condition(value)),
         OldConditionTerm::Overflows {
             format,
             op,
@@ -603,14 +622,9 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 let mut import = KernelTermImport::for_exact_field_inputs();
                 let root = value.fold_bool_connectives(
                     |leaf| match leaf {
-                        OldConditionTerm::Constant(_)
-                        | OldConditionTerm::Variable(_)
-                        | OldConditionTerm::AddressEqual(..)
-                        | OldConditionTerm::AddressOffsetEqual(..)
-                        | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
                         OldConditionTerm::AlgebraicEqual(left, right)
-                            if is_algebraic_constructor_or_call_tree(left)
-                                && is_algebraic_constructor_or_call_tree(right) =>
+                            if has_exact_algebraic_import(left)
+                                && has_exact_algebraic_import(right) =>
                         {
                             Some(import.condition(leaf))
                         }
