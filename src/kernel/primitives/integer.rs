@@ -110,9 +110,9 @@ pub struct SharedPureApplication(Arc<SharedPureApplicationNode>);
 /// The original name remains available for users of the Integer term API.
 pub type SharedIntegerApplication = SharedPureApplication;
 
-#[derive(Eq, PartialEq, Hash)]
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) struct PureApplicationIdentity {
-    id: u64,
+    pub(super) id: u64,
 }
 
 struct SharedPureApplicationNode {
@@ -131,6 +131,24 @@ struct PreparedApplicationArguments {
 enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
     Other(PureFunctionArgument),
+    BooleanCall(Arc<PureApplicationIdentity>),
+}
+
+impl PureApplicationArgumentKey {
+    fn from_descriptor(argument: &PureFunctionArgument) -> Self {
+        if let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value,
+        })) = argument
+            && let OldConditionTerm::BoolApplication(application) = value.as_ref()
+        {
+            return Self::BooleanCall(application.identity());
+        }
+        match argument.machine_identity() {
+            Some(value) => Self::Machine(value),
+            None => Self::Other(argument.clone()),
+        }
+    }
 }
 
 fn application_argument_keys(
@@ -138,10 +156,7 @@ fn application_argument_keys(
 ) -> Vec<PureApplicationArgumentKey> {
     arguments
         .iter()
-        .map(|argument| match argument.machine_identity() {
-            Some(value) => PureApplicationArgumentKey::Machine(value),
-            None => PureApplicationArgumentKey::Other(argument.clone()),
-        })
+        .map(PureApplicationArgumentKey::from_descriptor)
         .collect()
 }
 
@@ -298,6 +313,26 @@ impl SharedPureApplication {
         arguments: &[PureFunctionArgument],
     ) -> Arc<PureApplicationIdentity> {
         Self::intern_identity(name, application_argument_keys(arguments))
+    }
+
+    pub(crate) fn identity_for_boolean_call(
+        name: &str,
+        arguments: &[KernelTerm],
+        mut nested_call: impl FnMut(&KernelTerm) -> Option<Arc<PureApplicationIdentity>>,
+    ) -> Arc<PureApplicationIdentity> {
+        let keys = arguments
+            .iter()
+            .map(|arg| {
+                if let Some(identity) = nested_call(arg) {
+                    return PureApplicationArgumentKey::BooleanCall(identity);
+                }
+                let descriptor = arg
+                    .boolean_call_argument_descriptor()
+                    .expect("Boolean call argument");
+                PureApplicationArgumentKey::from_descriptor(&descriptor)
+            })
+            .collect();
+        Self::intern_identity(name, keys)
     }
 
     pub(super) fn identity_for_machine_roots(

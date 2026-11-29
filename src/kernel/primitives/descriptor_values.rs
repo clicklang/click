@@ -1301,13 +1301,9 @@ impl StoredConditionTerm {
         match root.node() {
             KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
             KernelTermNode::Variable(variable) => read(ConditionIdentity::Variable(variable)),
-            KernelTermNode::Call { .. } => {
-                let application = root
-                    .written_boolean_application()
-                    .or_else(|| root.boolean_application_key())
-                    .expect("logical Boolean call");
-                read(ConditionIdentity::BoolApplication(application))
-            }
+            KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(
+                root.condition_storage_key().call_identity().id,
+            )),
             KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
                 root.with_float_condition_identity(read)
             }

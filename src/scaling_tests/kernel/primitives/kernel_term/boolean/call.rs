@@ -79,6 +79,12 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                 assert_eq!(arguments, &[root.clone(), root]);
                 root = next;
             }
+            let key = root.condition_storage_key();
+            assert_eq!(key, root.condition_storage_key());
+            let KernelTermNode::Call { arguments, .. } = root.node() else {
+                unreachable!()
+            };
+            assert!(arguments[0].cached_condition_output().is_none());
             let mapped =
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &root,

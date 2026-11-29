@@ -1537,7 +1537,7 @@ enum ConditionIdentity<'a> {
     IntegerGreaterEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerNotEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
-    BoolApplication(&'a SharedPureApplication),
+    BoolApplication(u64),
     BoolIf {
         condition: &'a OldConditionTerm,
         then_condition: &'a OldConditionTerm,
@@ -1770,7 +1770,7 @@ impl OldConditionTerm {
             Self::IntegerNotEqual(left, right) => {
                 I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
-            Self::BoolApplication(application) => I::BoolApplication(application),
+            Self::BoolApplication(application) => I::BoolApplication(application.id()),
             Self::BoolIf {
                 condition,
                 then_condition,

@@ -73,6 +73,11 @@ impl<'a> BooleanOperandView<'a> {
                 }
                 continue;
             }
+            match (left.call_identity(), right.call_identity()) {
+                (Some(a), Some(b)) if a == b => continue,
+                (None, None) => {}
+                _ => return false,
+            }
             match (left.conditional(), right.conditional()) {
                 (Some(a), Some(b)) => {
                     pending.extend(a.into_iter().zip(b));
@@ -193,6 +198,19 @@ impl<'a> BooleanOperandView<'a> {
             }
         }
         true
+    }
+
+    fn call_identity(self) -> Option<Arc<PureApplicationIdentity>> {
+        match self {
+            Self::Shared(root)
+                if root.ty() == &KernelType::Bool
+                    && matches!(root.node(), KernelTermNode::Call { .. }) =>
+            {
+                Some(root.condition_storage_key().call_identity())
+            }
+            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.identity()),
+            _ => None,
+        }
     }
 
     /// Keep numeric call arguments as typed handles for semantic identity.

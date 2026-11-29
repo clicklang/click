@@ -124,6 +124,7 @@ enum ConditionShape {
     Atom(OldConditionTerm),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
+    Call(Arc<PureApplicationIdentity>),
 }
 impl ConditionStorageKey {
     fn new(shape: ConditionShape) -> Self {
@@ -143,12 +144,40 @@ impl ConditionStorageKey {
             KernelTermNode::BoolEqual { arguments } => Self::new(ConditionShape::Equal(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
+            KernelTermNode::Call { name, arguments } => {
+                let identity = if let Some(identity) = root.cached_boolean_call_identity() {
+                    identity
+                } else if let Some(application) = root.written_boolean_application() {
+                    application.identity()
+                } else {
+                    let identity =
+                        SharedPureApplication::identity_for_boolean_call(name, arguments, |arg| {
+                            uses_nested_call_key(arg)
+                                .then(|| arg.condition_storage_key().call_identity())
+                        });
+                    root.retain_boolean_call_identity(identity)
+                };
+                Self::new(ConditionShape::Call(identity))
+            }
             _ => Self::native(&BooleanOperandView::Shared(root).identity_leaf()),
         }
     }
+    pub(in crate::kernel) fn call_identity(&self) -> Arc<PureApplicationIdentity> {
+        let ConditionShape::Call(identity) = &self.0.shape else {
+            unreachable!("Boolean call key")
+        };
+        identity.clone()
+    }
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         term.fold_bool_connectives(
-            |term| Some(Self::new(ConditionShape::Atom(term.clone()))),
+            |term| {
+                Some(Self::new(match term {
+                    OldConditionTerm::BoolApplication(call) => {
+                        ConditionShape::Call(call.identity())
+                    }
+                    other => ConditionShape::Atom(other.clone()),
+                }))
+            },
             |arguments| Self::new(ConditionShape::If(arguments)),
             |arguments| Self::new(ConditionShape::Equal(arguments)),
         )
@@ -158,6 +187,7 @@ impl ConditionStorageKey {
 impl ConditionShape {
     fn rank(&self) -> u8 {
         match self {
+            Self::Call(_) => 16,
             Self::If(_) => 17,
             Self::Equal(_) => 18,
             Self::Atom(value) => match value {
@@ -177,7 +207,7 @@ impl ConditionShape {
                 OldConditionTerm::IntegerGreaterEqual(..) => 13,
                 OldConditionTerm::IntegerEqual(..) => 14,
                 OldConditionTerm::IntegerNotEqual(..) => 15,
-                OldConditionTerm::BoolApplication(_) => 16,
+                OldConditionTerm::BoolApplication(_) => unreachable!("projected call"),
                 OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
                     unreachable!("projected connective")
                 }
@@ -216,6 +246,12 @@ impl Ord for ConditionStorageKey {
             }
             match (&a.0.shape, &b.0.shape) {
                 (ConditionShape::Atom(a), ConditionShape::Atom(b)) => {
+                    let order = a.cmp(b);
+                    if !order.is_eq() {
+                        return order;
+                    }
+                }
+                (ConditionShape::Call(a), ConditionShape::Call(b)) => {
                     let order = a.cmp(b);
                     if !order.is_eq() {
                         return order;
@@ -403,7 +439,7 @@ impl Drop for ConditionStorageKey {
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
                     ConditionShape::Equal(children) => pending.extend(children),
-                    ConditionShape::Atom(_) => {}
+                    ConditionShape::Atom(_) | ConditionShape::Call(_) => {}
                 }
             }
         }
@@ -437,6 +473,14 @@ pub(in crate::kernel) fn clear_session_key_memos() {
     algebraic::clear_session_key_memos();
     pointer::clear_session_key_memos();
 }
+// A previously supplied Boolean word can carry the producer's exact spelling.
+// Only a call that would produce its own word takes the direct identity path.
+fn uses_nested_call_key(root: &KernelTerm) -> bool {
+    root.ty() == &KernelType::Bool
+        && matches!(root.node(), KernelTermNode::Call { .. })
+        && root.cached_condition_output().is_none()
+}
+
 pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionStorageKey {
     CONDITION_KEYS.with(|keys| {
         let mut pending = vec![(source, false)];
@@ -454,6 +498,20 @@ pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionSto
                     KernelTermNode::BoolEqual { arguments } => {
                         pending.push((root, true));
                         pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                        continue;
+                    }
+                    KernelTermNode::Call { arguments, .. }
+                        if root.cached_boolean_call_identity().is_none()
+                            && root.written_boolean_application().is_none() =>
+                    {
+                        pending.push((root, true));
+                        pending.extend(
+                            arguments
+                                .iter()
+                                .rev()
+                                .filter(|arg| uses_nested_call_key(arg))
+                                .map(|child| (child, false)),
+                        );
                         continue;
                     }
                     _ => {}
