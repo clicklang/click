@@ -254,12 +254,21 @@ guard can match the cited whole byte cast before its arguments are examined.
 Otherwise rewrite the selected producer's written arguments in the exact
 substitution scope, keeping the guard on refusal or when the call is unchanged.
 Compound guards and other predicate families still use written substitution.
+This merged in [PR 4726](https://github.com/clicklang/click/pull/4726).
 
 Step 4a, resource diagnostics: resource reads for a proposition, a condition
 term or a guard within a machine or Integer conditional use the same Boolean
 operand visitor. It traverses connective leaves in order, treats calls as
 opaque, and keeps any existing written producer for a stored condition.
-The separate recursive old-condition resource reader is gone.
+The separate recursive old-condition resource reader is gone
+([PR 4727](https://github.com/clicklang/click/pull/4727)).
+
+Step 4a, memory dependencies: memory-history candidates, float transport keys
+and current-state load checking traverse written Boolean connectives with the
+same dependency visitor used for shared terms. Candidates and transport keys
+ignore opaque calls. Current-state checking refuses them, including inside
+Boolean casts. Candidate discovery keeps the first occurrence order of memory
+states. Stored conditions prefer their own supplied spelling.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

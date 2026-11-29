@@ -6192,7 +6192,7 @@ pub(crate) fn program_condition_fact_memories(fact: &Proposition) -> Vec<Symboli
         return Vec::new();
     };
     let mut memories = Vec::new();
-    collect_condition_memories(condition.old_form(), &mut memories);
+    collect_condition_operand_memories(condition.producer_view(), &mut memories);
     memories
         .into_iter()
         .map(|memory| memory.as_ref().clone())
@@ -6204,14 +6204,9 @@ fn collect_condition_operand_memories(
     memories: &mut Vec<SharedMemory>,
 ) {
     condition.for_each_dependency_leaf(|leaf| {
-        if let crate::kernel::BooleanOperandView::Shared(root) = leaf
-            && matches!(
-                root.node(),
-                crate::kernel::KernelTermNode::BoolLiteral(_)
-                    | crate::kernel::KernelTermNode::Variable(_)
-                    | crate::kernel::KernelTermNode::Call { .. }
-            )
-        {
+        // Connectives were opened by the walk. A call's arguments are
+        // opaque to memory candidate selection in either representation.
+        if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
             return;
         }
 
@@ -6274,84 +6269,36 @@ fn collect_condition_operand_memories(
                 }
             });
         } else {
-            // In particular preserve the structural classifier's restricted
-            // Integer-comparison admission; do not turn this into a new rule.
-            collect_condition_memories(&leaf.native(), memories);
+            let written = leaf.native();
+            match written.as_ref() {
+                OldConditionTerm::AlgebraicEqual(left, right) => {
+                    let mut seen = BTreeSet::new();
+                    for term in [left, right] {
+                        term.for_each_machine_operand(|view| {
+                            collect_operand_memories(view, memories, &mut seen)
+                        });
+                    }
+                }
+                OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
+                    float
+                        .for_each_bitvector_term(|term| collect_bitvector_memories(term, memories));
+                }
+                crate::kernel::integer_comparison_condition!(_, _) => {
+                    if let Some(view) =
+                        crate::kernel::machine_integer::comparison::structural_comparison_view(
+                            &written,
+                        )
+                    {
+                        let mut seen = BTreeSet::new();
+                        for operand in &view.operands {
+                            collect_operand_memories(operand.operand_view(), memories, &mut seen);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     });
-}
-
-fn collect_condition_memories(condition: &OldConditionTerm, memories: &mut Vec<SharedMemory>) {
-    let mut collect_binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        collect_bitvector_memories(left, memories);
-        collect_bitvector_memories(right, memories);
-    };
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => {
-            for pointer in left.pointers().chain(right.pointers()) {
-                if let AddressBase::PureFunctionApplication(application) = &pointer.base
-                    && let Some(bits) = application.integer_address_bits()
-                {
-                    collect_bitvector_memories(bits, memories);
-                }
-                collect_pointer_offset_memories(&pointer.offset, memories);
-            }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                collect_bitvector_memories(count, memories);
-            }
-        }
-
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            let mut seen = BTreeSet::new();
-            left.for_each_machine_operand(|view| {
-                collect_operand_memories(view, memories, &mut seen)
-            });
-            right.for_each_machine_operand(|view| {
-                collect_operand_memories(view, memories, &mut seen)
-            });
-        }
-        crate::kernel::binary_bitvector_condition!(left, right) => collect_binary(left, right),
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition
-                .for_each_bitvector_term(|term| collect_bitvector_memories(term, memories));
-        }
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            collect_pointer_offset_memories(left, memories);
-            collect_pointer_offset_memories(right, memories);
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            for pointer in [left, right] {
-                collect_equality_address_base_memories(&pointer.base, memories);
-                collect_pointer_offset_memories(&pointer.offset, memories);
-            }
-        }
-        crate::kernel::integer_comparison_condition!(_, _) => {
-            if let Some(view) =
-                crate::kernel::machine_integer::comparison::structural_comparison_view(condition)
-            {
-                let mut seen = BTreeSet::new();
-                for operand in &view.operands {
-                    collect_operand_memories(operand.operand_view(), memories, &mut seen);
-                }
-            }
-        }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        // As a word-valued Click application.
-        OldConditionTerm::BoolApplication(_) => {}
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_memories(condition, memories);
-            }
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_memories(left, memories);
-            collect_condition_memories(right, memories);
-        }
-    }
 }
 
 fn collect_equality_address_base_memories(block: &AddressBase, memories: &mut Vec<SharedMemory>) {
@@ -6439,7 +6386,7 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
             then_term,
             else_term,
         } => {
-            collect_condition_memories(condition, memories);
+            collect_condition_operand_memories(BooleanOperandView::Native(condition), memories);
             collect_bitvector_memories(then_term, memories);
             collect_bitvector_memories(else_term, memories);
         }
@@ -6464,7 +6411,7 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
         | OldMachineTerm::PureApplicationCount(_) => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_memories(value.old_form(), memories)
+            collect_condition_operand_memories(value.producer_view(), memories)
         }
         OldMachineTerm::AlgebraicMatch { arms, .. } => {
             for arm in arms {
@@ -9066,10 +9013,13 @@ mod retained_boolean_dependency_tests {
 
     #[test]
     fn common_boolean_memories_keep_state_order_and_call_opacity() {
-        use crate::kernel::{BooleanOperandView, KernelTermImport, SharedPureApplication};
+        use crate::kernel::{BooleanOperandView, KernelTermImport};
         let first = crate::kernel::intern_memory(SymbolicMemory::new());
         let second = crate::kernel::intern_memory(
             SymbolicMemory::new().with_block(AddressBase::Concrete("boolean_memory".into()), 8),
+        );
+        let hidden = crate::kernel::intern_memory(
+            SymbolicMemory::new().with_block(AddressBase::Concrete("hidden_memory".into()), 8),
         );
         let read = |memory| {
             crate::kernel::OldMachineTerm::read_named(
@@ -9085,20 +9035,26 @@ mod retained_boolean_dependency_tests {
                 left: Box::new(read(ProgramPoint::at(&first))),
                 right: Box::new(read(ProgramPoint::at(&second))),
             }),
-            Box::new(OldConditionTerm::BoolApplication(
-                SharedPureApplication::intern(
-                    "opaque_memory_dependency".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
-                        ProgramPoint::at(&second),
-                    )))],
-                ),
+            Box::new(OldConditionTerm::bool_application(
+                "opaque_memory_dependency",
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+                    ProgramPoint::at(&hidden),
+                )))],
             )),
         );
         let root = KernelTermImport::default().condition(&source);
         let mut native = Vec::new();
         let mut common = Vec::new();
-        collect_condition_memories(&source, &mut native);
+        collect_condition_operand_memories(BooleanOperandView::Native(&source), &mut native);
         collect_condition_operand_memories(BooleanOperandView::Shared(&root), &mut common);
+        let cast = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: StoredConditionTerm::from_root(root.clone()).unwrap(),
+        };
+        let mut cast_memories = Vec::new();
+        collect_bitvector_memories(&cast, &mut cast_memories);
+        assert_eq!(cast_memories, common);
+        assert!(root.cached_condition_output().is_none());
         assert_eq!(native, vec![first, second]);
         assert_eq!(common, native);
     }
@@ -9345,7 +9301,7 @@ mod common_boolean_read_tests {
         let root = crate::kernel::KernelTermImport::default().condition(&source);
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_memories(&source, &mut expected);
+        collect_condition_operand_memories(BooleanOperandView::Native(&source), &mut expected);
         collect_condition_operand_memories(
             crate::kernel::BooleanOperandView::Shared(&root),
             &mut actual,

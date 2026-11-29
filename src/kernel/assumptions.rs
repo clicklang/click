@@ -14,7 +14,7 @@ use super::primitives::WrittenConditionKey;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::{CompareRelation, OverflowOperation, StoredConditionTerm};
+use crate::kernel::{BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -2417,15 +2417,22 @@ fn collect_stored_condition_memory_load_keys(
     condition: &StoredConditionTerm,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
-    if let Some(written) = condition.available_written() {
-        collect_condition_memory_load_keys(written, keys);
-    } else {
-        let root = condition.root().expect("unwritten condition is shared");
-        float_conversions::collect_load_keys(root, keys);
+    match condition.producer_view() {
+        BooleanOperandView::Native(written) => collect_condition_memory_load_keys(written, keys),
+        BooleanOperandView::Shared(root) => float_conversions::collect_load_keys(root, keys),
     }
 }
 
 fn collect_condition_memory_load_keys(
+    condition: &OldConditionTerm,
+    keys: &mut BTreeSet<(AddressBase, u64)>,
+) {
+    BooleanOperandView::Native(condition).for_each_dependency_leaf(|leaf| {
+        collect_condition_atom_load_keys(leaf.native_leaf().expect("written dependency leaf"), keys)
+    });
+}
+
+fn collect_condition_atom_load_keys(
     condition: &OldConditionTerm,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
@@ -2468,23 +2475,8 @@ fn collect_condition_memory_load_keys(
             collect_pointer_offset_memory_load_keys(&left.offset, keys);
             collect_pointer_offset_memory_load_keys(&right.offset, keys);
         }
-        crate::kernel::integer_comparison_condition!(_, _) => {}
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        // As a word-valued Click application's: its arguments are not keyed.
-        OldConditionTerm::BoolApplication(_) => {}
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_memory_load_keys(condition, keys);
-            }
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_memory_load_keys(left, keys);
-            collect_condition_memory_load_keys(right, keys);
-        }
+        // The index only keys float reads reachable through the shapes above.
+        _ => {}
     }
 }
 
@@ -2651,14 +2643,8 @@ fn collect_condition_operand_memory_loads(
     loads: &mut Vec<(Address, u32)>,
     seen_integers: &mut BTreeSet<u64>,
 ) -> Result<(), String> {
-    use crate::kernel::BooleanOperandView;
-    if let BooleanOperandView::Native(condition) = condition {
-        return collect_condition_memory_loads(condition, current_memory, loads, seen_integers);
-    }
     condition.try_for_each_dependency_leaf(|leaf| {
-        if let BooleanOperandView::Shared(root) = leaf
-            && matches!(root.node(), KernelTermNode::Call { .. })
-        {
+        if leaf.is_bool_value_form() {
             return Err("opaque Click function may hide a current memory load".into());
         }
         if let Some((
@@ -2684,7 +2670,12 @@ fn collect_condition_operand_memory_loads(
                     )
                 })
         } else {
-            collect_condition_memory_loads(&leaf.native(), current_memory, loads, seen_integers)
+            collect_condition_atom_memory_loads(
+                &leaf.native(),
+                current_memory,
+                loads,
+                seen_integers,
+            )
         }
     })
 }
@@ -2740,7 +2731,7 @@ fn collect_term_memory_loads(
     }
 }
 
-fn collect_condition_memory_loads(
+fn collect_condition_atom_memory_loads(
     condition: &OldConditionTerm,
     current_memory: &SymbolicMemory,
     loads: &mut Vec<(Address, u32)>,
@@ -2821,23 +2812,7 @@ fn collect_condition_memory_loads(
             collect_integer_memory_loads(right, current_memory, loads, seen_integers)
         }
         OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => Ok(()),
-        OldConditionTerm::BoolApplication(_) => {
-            Err("opaque Click function may hide a current memory load".into())
-        }
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_memory_loads(condition, current_memory, loads, seen_integers)?;
-            }
-            Ok(())
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_memory_loads(left, current_memory, loads, seen_integers)?;
-            collect_condition_memory_loads(right, current_memory, loads, seen_integers)
-        }
+        _ => Err("unrecognized condition may hide a current memory load".into()),
     }
 }
 
@@ -3020,15 +2995,23 @@ fn collect_bitvector_memory_loads_with_width(
                 seen_integers,
             )
         }
-        OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_memory_loads(value.old_form(), current_memory, loads, seen_integers)
-        }
+        OldMachineTerm::BoolCast { value, .. } => collect_condition_operand_memory_loads(
+            value.producer_view(),
+            current_memory,
+            loads,
+            seen_integers,
+        ),
         OldMachineTerm::If {
             condition,
             then_term,
             else_term,
         } => {
-            collect_condition_memory_loads(condition, current_memory, loads, seen_integers)?;
+            collect_condition_operand_memory_loads(
+                BooleanOperandView::Native(condition),
+                current_memory,
+                loads,
+                seen_integers,
+            )?;
             collect_bitvector_memory_loads_with_width(
                 then_term,
                 current_memory,
@@ -3273,7 +3256,12 @@ fn collect_algebraic_memory_loads(
             then_term,
             else_term,
         } => {
-            collect_condition_memory_loads(condition, current_memory, loads, seen_integers)?;
+            collect_condition_operand_memory_loads(
+                BooleanOperandView::Native(condition),
+                current_memory,
+                loads,
+                seen_integers,
+            )?;
             collect_algebraic_memory_loads(then_term, current_memory, loads, seen_integers)?;
             collect_algebraic_memory_loads(else_term, current_memory, loads, seen_integers)
         }
@@ -3517,7 +3505,12 @@ fn collect_integer_node_memory_loads(
             then_term,
             else_term,
         } => {
-            collect_condition_memory_loads(condition, current_memory, loads, seen_integers)?;
+            collect_condition_operand_memory_loads(
+                BooleanOperandView::Native(condition),
+                current_memory,
+                loads,
+                seen_integers,
+            )?;
             collect_integer_memory_loads_with_width(
                 then_term,
                 current_memory,
@@ -11766,6 +11759,45 @@ mod dynamic_current_load_tests {
             "opaque integer function may hide a current memory load"
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn opaque_boolean_call_refuses_current_loads_in_guard_and_cast() {
+        use crate::kernel::{KernelTermImport, StoredConditionTerm, VerificationSession};
+        let _session = VerificationSession::enter();
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(OldConditionTerm::Constant(false)),
+            Box::new(OldConditionTerm::bool_application("hidden_read", vec![])),
+        );
+        let root = KernelTermImport::default().condition(&written);
+        let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let cast = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: stored.clone(),
+        };
+        let memory = SymbolicMemory::new();
+        let refusal = "opaque Click function may hide a current memory load";
+        for guard in [
+            Term::Condition(StoredConditionTerm::from_native_input(written)),
+            Term::Condition(stored),
+        ] {
+            assert_eq!(
+                current_memory_loads_in_term(&guard, &memory).unwrap_err(),
+                refusal
+            );
+        }
+        assert_eq!(
+            collect_bitvector_memory_loads(
+                &cast,
+                &memory,
+                &mut vec![],
+                Some(1),
+                &mut BTreeSet::new()
+            )
+            .unwrap_err(),
+            refusal
+        );
+        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]

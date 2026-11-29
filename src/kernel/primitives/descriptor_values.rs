@@ -1117,13 +1117,18 @@ impl StoredConditionTerm {
         }
     }
 
+    /// Inspect a stored condition at its producer boundary. Prefer its exact
+    /// supplied spelling and leave an unwritten shared root intact.
+    pub(in crate::kernel) fn producer_view(&self) -> BooleanOperandView<'_> {
+        self.available_written()
+            .map(BooleanOperandView::Native)
+            .unwrap_or_else(|| self.operand_view())
+    }
+
     /// The written operands needed by machine and mathematical Integer
     /// comparison rules. Testing another kind leaves its output cache alone.
     pub(in crate::kernel) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
-        let view = self
-            .available_written()
-            .map(BooleanOperandView::Native)
-            .unwrap_or_else(|| self.operand_view());
+        let view = self.producer_view();
         (view.comparison().is_some() || view.is_integer_comparison()).then(|| self.old_form())
     }
 
