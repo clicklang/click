@@ -4992,8 +4992,6 @@ impl PureFactContext {
         self.equality_graph.clear_condition_pointer_facts();
         self.equality_graph.reset_closure();
         self.equality_graph.admitted.algebraic_graph_equalities = Default::default();
-        self.equality_graph.admitted.congruence_conditions =
-            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.int32_graph_equalities =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.typed_pointer_read_definitions =
@@ -5024,12 +5022,7 @@ impl PureFactContext {
             self.adjust_int32_graph_equality(condition, *value);
             self.adjust_uint64_graph_equality(condition, *value);
             self.adjust_algebraic_graph_equality(&source);
-            if self.equality_graph.add_condition(condition, *value) {
-                self.equality_graph
-                    .admitted
-                    .congruence_conditions
-                    .insert(condition.clone(), *value);
-            }
+            self.equality_graph.add_condition(condition, *value);
         }
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
@@ -7973,12 +7966,7 @@ impl PureFactContext {
         self.adjust_exact_constant_equality(&condition, value);
 
         self.adjust_condition_match_indexes(&condition, value, &proposition);
-        if self.equality_graph.add_condition(&condition, value) {
-            self.equality_graph
-                .admitted
-                .congruence_conditions
-                .insert(condition.clone(), value);
-        }
+        self.equality_graph.add_condition(&condition, value);
         // A `Bool` value's binders take the truths their own facts gave them
         // (rule L-Eq): those facts may predate the value's classes.
         if condition.is_bool_value_form() {
@@ -7997,13 +7985,8 @@ impl PureFactContext {
         while let Some(condition) = pending.pop() {
             match condition {
                 OldConditionTerm::Variable(_) => {
-                    if let Some(value) = self.condition_facts.get(condition).copied()
-                        && self.equality_graph.add_condition(condition, value)
-                    {
-                        self.equality_graph
-                            .admitted
-                            .congruence_conditions
-                            .insert(condition.clone(), value);
+                    if let Some(value) = self.condition_facts.get(condition).copied() {
+                        self.equality_graph.add_condition(condition, value);
                     }
                 }
                 condition => pending.extend(condition.bool_children()),

@@ -192,6 +192,8 @@ contradiction path. Owned, shared and negated proposition inputs use the
 stored lookup. The execution-variable ceiling queue now shares the admitted
 proposition with execution publication, including when a program point makes
 the variable check deferred. Its separate old condition payload is gone.
+Equality-graph admission and rebuilding also drop the write-only
+`congruence_conditions` map while still adding the same facts to closure.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
