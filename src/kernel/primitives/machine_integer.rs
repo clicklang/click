@@ -963,8 +963,8 @@ mod tests {
     #[test]
     fn an_algebraic_read_is_its_load_decoded_at_its_algebraic_type() {
         use crate::kernel::{
-            AccessExtent, Address, AddressBase, AddressOffset, AlgebraicTermNode, AlgebraicType,
-            LoadKind, ProgramPoint, ProgramValue, SymbolicMemory, TypeParameterName,
+            Address, AddressBase, AddressOffset, AlgebraicTermNode, AlgebraicType, LoadKind,
+            ProgramPoint, ProgramValue, SymbolicMemory, TypeParameterName,
         };
         use std::cmp::Ordering;
         use std::hash::{Hash, Hasher};

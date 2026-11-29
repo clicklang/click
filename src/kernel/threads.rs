@@ -28,7 +28,7 @@ use super::{
     VerifiedFunctionTerminationRule,
 };
 #[cfg(test)]
-use super::{ExecutionPureFact, Proposition};
+use super::Proposition;
 
 pub(super) use super::ThreadHandleId as ThreadHandle;
 

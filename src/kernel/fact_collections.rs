@@ -129,13 +129,6 @@ impl<K: Ord, V> FactMap<K, V> {
         self.0.is_empty()
     }
 
-    pub(crate) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
-    where
-        K: std::borrow::Borrow<Q>,
-    {
-        self.0.get(key)
-    }
-
     pub(crate) fn get_by(&self, compare: impl FnMut(&K) -> std::cmp::Ordering) -> Option<&V> {
         self.0.get_by(compare)
     }
@@ -406,7 +399,7 @@ mod tests {
         let set = (0..16u64).collect::<FactSet<_>>();
         take_scan_sites();
         let ((), lookups) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(map.get(&7), Some(&true));
+            assert_eq!(map.get_by(|key| 7.cmp(key)), Some(&true));
             assert!(set.contains(&7));
         });
         assert_eq!(lookups, 0);

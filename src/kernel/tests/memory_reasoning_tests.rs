@@ -7758,11 +7758,6 @@ fn a_token_inside_memory_finds_its_separation_without_scanning() {
     );
 }
 
-/// SymbolicMemory state equality for a load matches memories up to the load's pointer,
-/// so every effect fact is a candidate, but no other proposition fact is.
-/// It once scanned every proposition fact; a miss now costs the same
-/// however many unrelated facts are held.
-
 /// An existential obligation is certified from an assumed existential
 /// alpha-equal to it, read from its identity bucket. It once scanned every
 /// proposition fact, so its work grew with unrelated facts of other kinds

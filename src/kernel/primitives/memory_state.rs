@@ -11895,9 +11895,8 @@ pub(crate) fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>)
 /// The declaration a storage block belongs to. Typed blocks carry this
 /// directly; legacy blocks retain their original prefix grammar.
 fn local_block_object_name(block: &AddressBase) -> Option<BindingName> {
-    match block {
-        AddressBase::AutomaticLocal { binding, .. } => return Some(binding.clone().into()),
-        _ => {}
+    if let AddressBase::AutomaticLocal { binding, .. } = block {
+        return Some(binding.clone().into());
     }
     let rest = block.strip_prefix("local:")?;
     match rest.split_once(':') {

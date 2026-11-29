@@ -84,7 +84,7 @@ fn goal_comparison_reads(
         };
         matches!(load, OldMachineTerm::MemoryLoad(..)).then_some(load)
     };
-    Some((load(&left), load(&right)))
+    Some((load(left), load(right)))
 }
 
 /// The region whose exit or effect is the newest recorded point with the
