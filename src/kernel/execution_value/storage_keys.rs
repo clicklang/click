@@ -147,45 +147,12 @@ impl ConditionStorageKey {
         }
     }
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
-        enum Task<'a> {
-            Enter(&'a OldConditionTerm),
-            If,
-            Equal,
-        }
-        let mut pending = vec![Task::Enter(term)];
-        let mut values = Vec::new();
-        while let Some(task) = pending.pop() {
-            match task {
-                Task::Enter(OldConditionTerm::BoolIf {
-                    condition,
-                    then_condition,
-                    else_condition,
-                }) => {
-                    pending.push(Task::If);
-                    pending.extend(
-                        [else_condition, then_condition, condition].map(|v| Task::Enter(v)),
-                    );
-                }
-                Task::Enter(OldConditionTerm::BoolEqual(a, b)) => {
-                    pending.push(Task::Equal);
-                    pending.push(Task::Enter(b));
-                    pending.push(Task::Enter(a));
-                }
-                Task::Enter(term) => values.push(Self::new(ConditionShape::Atom(term.clone()))),
-                Task::If => {
-                    let no = values.pop().unwrap();
-                    let yes = values.pop().unwrap();
-                    let guard = values.pop().unwrap();
-                    values.push(Self::new(ConditionShape::If([guard, yes, no])));
-                }
-                Task::Equal => {
-                    let b = values.pop().unwrap();
-                    let a = values.pop().unwrap();
-                    values.push(Self::new(ConditionShape::Equal([a, b])));
-                }
-            }
-        }
-        values.pop().expect("condition key")
+        term.fold_bool_connectives(
+            |term| Some(Self::new(ConditionShape::Atom(term.clone()))),
+            |arguments| Self::new(ConditionShape::If(arguments)),
+            |arguments| Self::new(ConditionShape::Equal(arguments)),
+        )
+        .expect("every Boolean leaf has a storage key")
     }
 }
 impl ConditionShape {
