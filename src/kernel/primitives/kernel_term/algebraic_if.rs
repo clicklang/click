@@ -62,6 +62,25 @@ mod tests {
         for (condition, right) in [
             (
                 OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int64,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(OldMachineTerm::cast_node(
+                        MachineCastSpelling::Int64FromUInt32,
+                        MachineIntegerType::UInt32,
+                        MachineIntegerType::Int64,
+                        shifted.clone(),
+                    )),
+                    right: Box::new(OldMachineTerm::cast_node(
+                        MachineCastSpelling::Generic,
+                        MachineIntegerType::UInt32,
+                        MachineIntegerType::Int64,
+                        shifted.clone(),
+                    )),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::LessThan,
                     left: Box::new(shifted.clone()),
