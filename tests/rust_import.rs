@@ -1344,6 +1344,7 @@ fn charon_chunk_iterator_fields_expand_and_replay() {
     assert_ne!(expanded, sidecar);
     assert!(!expanded.contains("<chunk iterator "), "{expanded}");
     assert!(!expanded.contains("__rust_mir"), "{expanded}");
+    assert!(!expanded.contains(".temporary("), "{expanded}");
     click::surface::without_implicit_solve_for_claim(claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())

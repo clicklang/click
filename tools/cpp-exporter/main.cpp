@@ -2674,6 +2674,11 @@ private:
 
   bool remember_local_declaration(const clang::FunctionDecl *function,
                                   const clang::VarDecl *local) {
+    if (local->isImplicit() || local->getIdentifier() == nullptr) {
+      fail(local->getLocation(),
+           "unsupported C++ construct: a compiler local has no written declaration");
+      return false;
+    }
     unsigned &count = local_declaration_counts_[function->getCanonicalDecl()];
     if (count == kMaxLocalDeclarations) {
       fail(local->getLocation(),

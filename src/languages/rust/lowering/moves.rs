@@ -129,6 +129,24 @@ pub(super) fn lower(
     if mir.blocks.is_empty() {
         return Err("MIR body has no entry block".into());
     }
+    // The capture records which locals had no written name independently of
+    // the binding table. A later lowering step may give these storage, but
+    // it cannot turn them into source declarations by supplying a spelling.
+    if let Some(name) = mir
+        .unnamed_locals
+        .iter()
+        .find(|name| !matches!(name, MirLocalId::Compiler(_)) || mir.spellings.contains_key(*name))
+    {
+        let span = mir
+            .locals
+            .iter()
+            .find(|local| &local.name == name)
+            .map_or(&f.span, |local| &local.span);
+        return Err(format!(
+            "{}:{}:{}: unsupported Rust construct: an unnamed compiler local has a source spelling",
+            cx.source, span.line, span.column
+        ));
+    }
     let flow = flow::Flow::analyze(f, mir)?;
     // Loop reconstruction can evaluate its test before the header statements.
     // Ordinary branches run immediately after their block's statements.

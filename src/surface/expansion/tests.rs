@@ -2130,6 +2130,8 @@ int32 caller() {
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("call-havoc"), "{expanded}");
     assert!(!expanded.contains("symbolic-pointer"), "{expanded}");
+    assert!(!expanded.contains("__click_call_result"), "{expanded}");
+    assert!(!expanded.contains("<temporary storage>"), "{expanded}");
     verify_c_sources(&expanded, &sources)
         .expect("the expanded public fact chain should independently re-verify");
 }
