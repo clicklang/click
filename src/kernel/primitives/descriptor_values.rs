@@ -318,17 +318,18 @@ struct NativeConditionInput {
     value: OldConditionTerm,
     connective_key: std::sync::OnceLock<ConditionStorageKey>,
 }
+fn is_machine_atom(term: &OldMachineTerm) -> bool {
+    matches!(
+        term,
+        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
+    )
+}
+
 impl FloatCondition {
     fn has_only_literals_and_variables(&self) -> bool {
-        let is_atom = |term: &OldMachineTerm| {
-            matches!(
-                term,
-                OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
-            )
-        };
         match self {
-            Self::Comparison { left, right, .. } => is_atom(left) && is_atom(right),
-            Self::Classification { value, .. } => is_atom(value),
+            Self::Comparison { left, right, .. } => is_machine_atom(left) && is_machine_atom(right),
+            Self::Classification { value, .. } => is_machine_atom(value),
         }
     }
 }
@@ -374,12 +375,7 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
             OldConditionTerm::Compare { left, right, .. }
-                if (left.as_machine_constant().is_some()
-                    && right.as_machine_constant().is_some())
-                    || matches!(
-                        (left.as_ref(), right.as_ref()),
-                        (OldMachineTerm::Variable(_), OldMachineTerm::Variable(_))
-                    ) =>
+                if is_machine_atom(left) && is_machine_atom(right) =>
             {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
@@ -1402,6 +1398,18 @@ mod protocol_value_tests {
         let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
         let wide = OldMachineTerm::uint64_constant(u64::MAX);
         for (format, relation, left, right) in [
+            (
+                MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                unsigned.clone(),
+                OldMachineTerm::Variable(Variable(10993893)),
+            ),
+            (
+                MachineIntegerType::UInt64,
+                CompareRelation::GreaterThan,
+                OldMachineTerm::Variable(Variable(10993894)),
+                wide.clone(),
+            ),
             (
                 MachineIntegerType::UInt64,
                 CompareRelation::LessEqual,
