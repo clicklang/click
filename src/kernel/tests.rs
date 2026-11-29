@@ -61,22 +61,30 @@ pub(in crate::kernel) fn explicit_frame(
     after: &SymbolicMemory,
     address: &Address,
     ty: ProgramType,
-    effects: &[Proposition],
+    facts: &PureFactContext,
+) -> Option<(ProgramValue, ProgramValue, Proposition)> {
+    let entry = ExecutionState::new()
+        .with_memory(before.clone())
+        .begin_function_entry_memory();
+    let exit = entry.clone().with_memory(after.clone());
+    explicit_frame_between(&entry, &exit, address, ty, facts)
+}
+
+/// [`explicit_frame`] over a transition between two recorded states: the
+/// footprint is what the memory history records between them.
+pub(in crate::kernel) fn explicit_frame_between(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    address: &Address,
+    ty: ProgramType,
     facts: &PureFactContext,
 ) -> Option<(ProgramValue, ProgramValue, Proposition)> {
     use crate::kernel::eval::typed_reads::ReadScope;
-    let entry = ExecutionState::new().with_memory(before.clone());
-    let exit = entry.clone().with_memory(after.clone());
-    let effects = effects
-        .iter()
-        .cloned()
-        .map(ExecutionPureFact::certified)
-        .collect::<Vec<_>>();
+    let (entry, exit) = (entry.clone(), exit.clone());
     let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
         "selected transition".into(),
         &entry,
         &exit,
-        &effects,
     ));
     let kept = Resource::Memory(MemoryRange::new_with_element_width(
         address.clone(),

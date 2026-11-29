@@ -753,22 +753,8 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
     let assumptions = PureFactContext::new()
         .assume_condition(OldConditionTerm::equal(i.clone(), j.clone()), false);
     let assumptions = explicit_signed_elements(base, ProgramType::UInt8, i, j, assumptions);
-    let effect = Proposition::MemoryMutatesOnly {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        writes: vec![(written, crate::kernel::AccessExtent::from(1))],
-    };
-    let (_, _, equality) = explicit_frame(
-        &before,
-        &after,
-        &read,
-        ProgramType::UInt8,
-        std::slice::from_ref(&effect),
-        &assumptions,
-    )
-    .expect("distinct byte cells have an explicit frame");
+    let (_, _, equality) = explicit_frame(&before, &after, &read, ProgramType::UInt8, &assumptions)
+        .expect("distinct byte cells have an explicit frame");
     assert!(
         assumptions
             .clone()
@@ -776,15 +762,7 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
             .contains_known(&equality)
     );
     assert!(
-        explicit_frame(
-            &before,
-            &after,
-            &read,
-            ProgramType::Int32,
-            std::slice::from_ref(&effect),
-            &assumptions
-        )
-        .is_none(),
+        explicit_frame(&before, &after, &read, ProgramType::Int32, &assumptions).is_none(),
         "unequal byte indices do not separate an overlapping four-byte read"
     );
     assert!(
@@ -793,7 +771,6 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
             &after,
             &read,
             ProgramType::UInt8,
-            &[effect],
             &PureFactContext::new()
         )
         .is_none(),
@@ -1771,16 +1748,6 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         &execution_memory,
         &owner_data_cell,
         ProgramType::Int32,
-        &[Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: base_memory.clone(),
-            after: execution_memory.clone(),
-            writes: vec![(
-                SymbolicMemory::local_pointer("data"),
-                crate::kernel::AccessExtent::from(4),
-            )],
-        }],
         &assumptions,
     )
     .expect("initializing the local preserves the owner's data field");
@@ -1915,13 +1882,6 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         &after_memory,
         &metadata_cell,
         ProgramType::Int32,
-        &[Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: execution_memory.clone(),
-            after: after_memory.clone(),
-            writes: vec![(written_cell, crate::kernel::AccessExtent::from(4))],
-        }],
         &assumptions,
     )
     .expect("the selected data element is separate from owner metadata");

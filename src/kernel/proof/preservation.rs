@@ -540,7 +540,6 @@ mod tests {
             &crate::kernel::program_return(ProgramExpression::Value(int32(0))),
             &state,
             &state,
-            &ExecutionFacts::new(),
         );
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
@@ -606,12 +605,8 @@ mod tests {
             Address::symbolic(Variable(8_430_000)),
             ProgramValue::Int32(1u32.into()),
         ));
-        let footprint = crate::kernel::RegionFootprint::transition(
-            "selected".into(),
-            &before,
-            &after,
-            &Vec::<ExecutionPureFact>::new(),
-        );
+        let footprint =
+            crate::kernel::RegionFootprint::transition("selected".into(), &before, &after);
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Memory(MemoryRange::new_with_element_width(
@@ -789,12 +784,8 @@ mod tests {
         // A supplied frame premise relates these symbolic endpoint values.
         // As with the memory fixture, establishing the premise is a separate
         // obligation, never performed by preservation application.
-        let footprint = crate::kernel::RegionFootprint::transition(
-            "selected".into(),
-            &before,
-            &after,
-            &Vec::<ExecutionPureFact>::new(),
-        );
+        let footprint =
+            crate::kernel::RegionFootprint::transition("selected".into(), &before, &after);
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(footprint)),
             right: Box::new(Resource::Instance(kept)),
@@ -890,7 +881,6 @@ mod tests {
             "selected".into(),
             &before,
             &after,
-            &Vec::<ExecutionPureFact>::new(),
         ));
         (preservation, goal)
     }
@@ -1000,12 +990,7 @@ mod tests {
         let exit = entry.clone().with_memory(after.clone());
         let separation = Proposition::ResourceSeparate {
             left: Box::new(Resource::Footprint(
-                crate::kernel::RegionFootprint::transition(
-                    "selected".into(),
-                    &entry,
-                    &exit,
-                    &Vec::<ExecutionPureFact>::new(),
-                ),
+                crate::kernel::RegionFootprint::transition("selected".into(), &entry, &exit),
             )),
             right: resource(address.clone(), C_POINTER_BYTE_WIDTH),
         };
@@ -1352,12 +1337,8 @@ mod tests {
         let before_read = read(&before);
         let after_read = read(&after);
         assert_eq!(before_read, after_read);
-        let footprint = crate::kernel::RegionFootprint::transition(
-            "signed store".into(),
-            &before,
-            &after,
-            &Vec::<ExecutionPureFact>::new(),
-        );
+        let footprint =
+            crate::kernel::RegionFootprint::transition("signed store".into(), &before, &after);
         let comparison = match bytes {
             1 | 2 => MachineIntegerType::Int32,
             8 => MachineIntegerType::Int64,
@@ -1482,7 +1463,6 @@ mod tests {
                         "wrong endpoint".into(),
                         &entry,
                         &exit,
-                        &Vec::<ExecutionPureFact>::new(),
                     ));
                 }
                 assert!(

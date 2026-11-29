@@ -11216,14 +11216,14 @@ impl ExecutionState {
         self.point = self.point.after(shared, steps);
     }
 
-    /// Moves this loop exit past a record of what the loop's iterations
-    /// wrote, at a new point with the same memory.
-    pub(in crate::kernel) fn record_loop_iterations(
+    /// Moves this state past a record of writes whose steps lie on no path
+    /// to it, at a new point with the same memory.
+    pub(in crate::kernel) fn record_point_writes(
         &mut self,
-        iterations: super::program_point::LoopIterations,
+        writes: super::program_point::PointWrites,
     ) {
         self.complete_staged_memory();
-        self.point = self.point.after_loop_iterations(iterations);
+        self.point = self.point.after_point_writes(writes);
     }
 
     /// Ends a contract call's value effects: the state moves to the call's

@@ -1738,7 +1738,6 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
         .with_block("call-havoc:0", 0);
     let after = before.clone().with_block("call-havoc:1", 0);
     let loaded = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let elsewhere = Address::new("other-memory".into(), AddressOffset::constant(0));
     let condition = |memory: &SymbolicMemory| {
         OldConditionTerm::equal(
             OldMachineTerm::Variable(Variable(77)),
@@ -1769,23 +1768,11 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
 
     // With an effect summary whose mutable range misses the loaded pointer,
     // the two states provably agree there and the forms match.
-    let effect = Proposition::MemoryEffectSummary {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        mutable_ranges: vec![MemoryRange::new(
-            elsewhere,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )],
-    };
     let (_, _, equality) = explicit_frame(
         &before,
         &after,
         &loaded,
         ProgramType::Int32,
-        &[effect],
         &PureFactContext::new(),
     )
     .expect("the selected call footprint is separate");
@@ -4082,19 +4069,11 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
     });
     // The explicit join summary names the common write footprint of both arms.
     // Comparing the distant states alone no longer searches their histories.
-    let effect = Proposition::MemoryEffectSummary {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.memory().clone(),
-        after: joined.memory().clone(),
-        mutable_ranges: vec![MemoryRange::new(beside, 0u32.into(), 1u32.into())],
-    };
     let (old, new, equality) = super::explicit_frame(
         before.memory(),
         joined.memory(),
         q.address(),
         ProgramType::Int32Pointer,
-        &[effect],
         &facts,
     )
     .expect("the selected join footprint preserves the complete pointer");
@@ -4679,23 +4658,11 @@ fn an_abstract_value_fact_carries_across_states_only_with_frame_evidence() {
         "an unframed call havoc must not carry the value"
     );
 
-    let effect = Proposition::MemoryEffectSummary {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.clone(),
-        mutable_ranges: vec![MemoryRange::new(
-            Address::new("other-memory".into(), AddressOffset::constant(0)),
-            0u32.into(),
-            1u32.into(),
-        )],
-    };
     let (_, _, equality) = super::explicit_frame(
         &before,
         &after,
         &field,
         ProgramType::Parameter(parameter),
-        &[effect],
         &PureFactContext::new(),
     )
     .expect("the explicit footprint preserves the abstract typed read");

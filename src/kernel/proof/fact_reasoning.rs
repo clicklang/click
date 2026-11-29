@@ -2301,29 +2301,21 @@ mod tests {
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
-        use crate::kernel::{ExecutionPureFact, ExecutionState};
+        use crate::kernel::ExecutionState;
         let actual = Address::symbolic(Variable(96_140));
         let named = Address::symbolic(Variable(96_141));
         let kept = Address::symbolic(Variable(96_142));
-        let before = ExecutionState::new();
+        let before = ExecutionState::new().begin_function_entry_memory();
         let after = before.clone().with_memory(
             before
                 .memory()
                 .clone()
                 .store(actual.clone(), crate::kernel::uint8(1u32)),
         );
-        let effect = ExecutionPureFact::certified(Proposition::MemoryMutatesOnly {
-            before: before.memory().clone(),
-            before_point: Default::default(),
-            after: after.memory().clone(),
-            after_point: Default::default(),
-            writes: vec![(actual.clone(), crate::kernel::AccessExtent::from(1))],
-        });
         let footprint = Resource::Footprint(crate::kernel::RegionFootprint::transition(
             "byte store".into(),
             &before,
             &after,
-            &vec![effect],
         ));
         let range = |pointer, bytes: u32| {
             Resource::Memory(MemoryRange::new_with_element_width(

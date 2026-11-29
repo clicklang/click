@@ -8624,7 +8624,6 @@ impl ExecutionProofCore {
                 statement,
                 before,
                 after,
-                execution_facts,
             )
         });
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
@@ -10651,7 +10650,6 @@ impl ExecutionProofCore {
             format!("region({}).footprint", self.frontier.next_statement_index),
             state,
             &after_state,
-            &ExecutionFacts::new(),
         ));
         let end = CheckedAutomaticLifetimeEnd {
             before_state: state.clone(),

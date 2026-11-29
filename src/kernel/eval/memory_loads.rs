@@ -9404,13 +9404,6 @@ mod tests {
             &after,
             &field,
             ProgramType::UInt64,
-            &[Proposition::MemoryMutatesOnly {
-                before: before.clone(),
-                before_point: Default::default(),
-                after: after.clone(),
-                after_point: Default::default(),
-                writes: vec![],
-            }],
             &PureFactContext::new(),
         )
         .expect("the explicit empty footprint preserves the numeric word");
@@ -10178,13 +10171,6 @@ mod tests {
                         &exit,
                         &slot,
                         ProgramType::Int64Pointer,
-                        &[Proposition::MemoryMutatesOnly {
-                            before: entry.clone(),
-                            before_point: Default::default(),
-                            after: exit.clone(),
-                            after_point: Default::default(),
-                            writes: vec![(write, crate::kernel::AccessExtent::from(8))],
-                        }],
                         &explicit,
                     )
                     .expect("one explicitly supplied separated write");

@@ -494,7 +494,7 @@ them without losing every pair the DAG does not connect.
 
 | Site | Class | Note |
 | --- | --- | --- |
-| `memory_load_is_directly_unchanged`, `memories_directly_match_for_pointer_load` `src/kernel/memory_history.rs` | disagrees | The transport rule. It already asks the tracker as one disjunct — two states that name the cell by one point hold the same cell — and the rest reads `MemoryMutatesOnly`, `MemoryEffectSummary` and `HeapAllocationFreed` over *stated* endpoints. Its per-write ladder is the same four predicates the rule's `Store` arm uses, applied to a stated write list. |
+| `memory_load_is_directly_unchanged`, `memories_directly_match_for_pointer_load` `src/kernel/memory_history.rs` | disagrees | The transport rule. It already asks the tracker as one disjunct — two states that name the cell by one point hold the same cell — and otherwise compares the two memories directly; it no longer reads memory-effect facts over stated endpoints. |
 | `memories_match_for_pointer_load` `src/kernel/reasoning/memory_resolution.rs` | disagrees | Assumption-free structural agreement about one load: the same forgotten-source identity; equal sizes for every object the load may designate plus equal havoc markers; agreement about retirement tombstones and all load-observable heap lifetime, initialization and implicit-zero metadata; and equal cells and union cells under `observable_by_load`. Decides pairs with no common ancestor. |
 | `memory_states_match_for_resolution`, `memory_states_proven_equal_at_pointer`, `memories_match_for_pointer_load_bounded_alias`, `memories_match_for_pointer_load_under_assumptions` `src/kernel/reasoning/memory_resolution.rs` | disagrees | The same question with assumptions: every cell the two states differ on must both miss the load's bytes and be proven distinct from the load. All refuse a load whose own block is `local:`, and all select the cells to check with `cell_is_observable_by_load`, the one filter — *not*, as they used to, by dropping every differing `local:` cell unasked. See below. The second is a thin name for the first, so that a caller asking "are these two states one state as far as this pointer is concerned" reads as that question rather than as a resolution internal. |
 | `state_objects_agree`, `retirements_agree_for_load` | separation | The object half, as against the values in the cells: a size is what says an object is there and how big it is, and a tombstone is the only record that an automatic object's lifetime ended once its cells are gone. The first is the assumption-carrying comparisons' size check, and the only sizes it leaves out are the ones `local_block_no_pointer_can_reach` allows. The second is the tombstone check, which all four comparisons ask, and it allows a difference only where the load's block is proven distinct from the retired object or no pointer value in the program designates it — two exclusions, each catching what the other does not. A load through a stale alias is exactly the load these comparisons are asked about, which is why neither half may be skipped on a representation. |
@@ -997,10 +997,9 @@ things make it the narrow claim it is.
   querying route the answer is re-derived per query, keyed by the context
   (`resolution_query_memo_id`), and never written onto an interned edge.
 
-It sits **last**, after every cheaper check, at the four places the
-store-versus-load question is asked: the tracker's `Store` arm, the two
-transport sites in `memory_history` (`memories_directly_match_for_pointer_load`
-and the `MemoryMutatesOnly` arm of `memory_load_is_directly_unchanged`), and
+It sits **last**, after every cheaper check, at the three places the
+store-versus-load question is asked: the tracker's `Store` arm, the transport
+site in `memory_history` (`memories_directly_match_for_pointer_load`), and
 `SymbolicMemory::without_possible_aliasing_cells`. The last of those is the one that
 decides `c_contract_executes_acquire`, and it is not optional: once a store has
 dropped a cell, the two states differ *at the read's own address*, and no
