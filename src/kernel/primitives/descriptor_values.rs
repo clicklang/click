@@ -329,13 +329,14 @@ fn is_machine_atom(term: &OldMachineTerm) -> bool {
     is_literal_or_variable(term) || matches!(term, OldMachineTerm::ThreadHandle(_))
 }
 
-fn is_shallow_machine_arithmetic(term: &OldMachineTerm) -> bool {
+fn is_shallow_machine_arithmetic(
+    term: &OldMachineTerm,
+    accepts_atom: impl Fn(&OldMachineTerm) -> bool,
+) -> bool {
     match term {
-        OldMachineTerm::Unary { operand, .. } => is_machine_atom(operand),
-        OldMachineTerm::Binary { left, right, .. } => {
-            is_machine_atom(left) && is_machine_atom(right)
-        }
-        _ => is_machine_atom(term),
+        OldMachineTerm::Unary { operand, .. } => accepts_atom(operand),
+        OldMachineTerm::Binary { left, right, .. } => accepts_atom(left) && accepts_atom(right),
+        _ => accepts_atom(term),
     }
 }
 
@@ -358,7 +359,7 @@ fn written_arithmetic_operand(
             MachineIntegerType,
         ),
     }
-    if is_shallow_machine_arithmetic(term) {
+    if is_shallow_machine_arithmetic(term, is_machine_atom) {
         return Some(import.machine(result, term));
     }
     let mut pending = vec![Frame::Visit(result, term)];
@@ -529,8 +530,9 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         | crate::kernel::integer_comparison_condition!(_, _) => true,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             [left, right].into_iter().all(|word| {
-                is_written_scalar_atom(word)
-                    || matches!(word.as_ref(), OldMachineTerm::ThreadHandle(_))
+                is_shallow_machine_arithmetic(word, |atom| {
+                    is_written_scalar_atom(atom) || matches!(atom, OldMachineTerm::ThreadHandle(_))
+                })
             })
         }
         OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
