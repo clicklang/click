@@ -11068,7 +11068,7 @@ pub(super) fn conditional_spec_value(
 
 // A single-condition probe retains the producer handles. Only consumers that
 // need the native spelling pay for the operand trees.
-enum SingleCondition {
+pub(super) enum SingleCondition {
     Stored(StoredConditionTerm),
     AlgebraicEqual(StoredAlgebraicTerm, StoredAlgebraicTerm),
 }
@@ -11089,21 +11089,25 @@ impl SingleCondition {
         }
     }
 
-    fn into_native(self) -> OldConditionTerm {
+    /// Borrow the producer's written condition when one is already available.
+    pub(super) fn written(&self) -> std::borrow::Cow<'_, OldConditionTerm> {
+        use std::borrow::Cow;
         match self {
             Self::Stored(condition) => match condition.root().map(KernelTerm::node) {
-                Some(KernelTermNode::Variable(variable)) => OldConditionTerm::Variable(*variable),
-                _ => condition.old_form().clone(),
+                Some(KernelTermNode::Variable(variable)) => {
+                    Cow::Owned(OldConditionTerm::Variable(*variable))
+                }
+                _ => Cow::Borrowed(condition.old_form()),
             },
-            Self::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
+            Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
                 Box::new(left.old_form().clone()),
                 Box::new(right.old_form().clone()),
-            ),
+            )),
         }
     }
 }
 
-fn single_condition(proposition: &Proposition) -> Option<(SingleCondition, bool)> {
+pub(super) fn single_condition(proposition: &Proposition) -> Option<(SingleCondition, bool)> {
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
             Some((SingleCondition::Stored(condition.clone()), *truth))
@@ -11144,7 +11148,7 @@ pub(super) fn proposition_as_stored_single_condition(
 pub(super) fn proposition_as_single_condition(
     proposition: &Proposition,
 ) -> Option<(OldConditionTerm, bool)> {
-    single_condition(proposition).map(|(leaf, truth)| (leaf.into_native(), truth))
+    single_condition(proposition).map(|(leaf, truth)| (leaf.written().into_owned(), truth))
 }
 
 /// The truth value a lowered specification condition establishes on its own,

@@ -1206,9 +1206,9 @@ pub(crate) fn listed_comparison_fact_is_available(
         {
             return true;
         }
-        let flatten = crate::kernel::spec::proposition_as_single_condition;
+        let flatten = crate::kernel::spec::single_condition;
         if let (Some((a, av)), Some((b, bv))) = (flatten(fact), flatten(required))
-            && retained_comparison_equivalent(&a, av, &b, bv, true)
+            && retained_comparison_equivalent(&a.written(), av, &b.written(), bv, true)
         {
             return true;
         }
@@ -1221,11 +1221,10 @@ pub(crate) fn listed_equality_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
 ) -> bool {
-    let Some((condition, _)) = crate::kernel::spec::proposition_as_single_condition(required)
-    else {
+    let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition)
+    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition.written())
         .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
@@ -1458,12 +1457,13 @@ fn polarity_equivalent_by(
     // A negated condition fact is the same total boolean condition with the
     // opposite expected value; flattening lets one form compare against
     // the other and against the canonical order form of either.
-    let flatten = crate::kernel::spec::proposition_as_single_condition;
+    let flatten = crate::kernel::spec::single_condition;
     let (Some((left_condition, left_value)), Some((right_condition, right_value))) =
         (flatten(left), flatten(right))
     else {
         return false;
     };
+    let (left_condition, right_condition) = (left_condition.written(), right_condition.written());
     if left_condition == right_condition && left_value == right_value {
         return true;
     }
@@ -1485,7 +1485,7 @@ fn polarity_equivalent_by(
                 left: bl,
                 right: bb,
             },
-        ) = (&left_condition, &right_condition)
+        ) = (left_condition.as_ref(), right_condition.as_ref())
         && (af, ar) == (bf, br)
         && [(al, bl), (ab, bb)].into_iter().all(|(a, b)| {
             a == b
