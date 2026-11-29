@@ -182,7 +182,9 @@ fn exact_predecessor_equal_zero_base(
     }
 }
 
-pub(super) fn canonical_contradiction_condition(condition: &OldConditionTerm) -> OldConditionTerm {
+pub(super) fn normalized_contradiction_condition(
+    condition: &OldConditionTerm,
+) -> Option<OldConditionTerm> {
     fn ordered<T: Ord + Clone>(left: &T, right: &T) -> (T, T) {
         if left <= right {
             (left.clone(), right.clone())
@@ -191,7 +193,7 @@ pub(super) fn canonical_contradiction_condition(condition: &OldConditionTerm) ->
         }
     }
 
-    match condition {
+    Some(match condition {
         OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             relation: CompareRelation::Equal,
@@ -221,8 +223,13 @@ pub(super) fn canonical_contradiction_condition(condition: &OldConditionTerm) ->
             left,
             right,
         } => OldConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
-        _ => condition.clone(),
-    }
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+fn canonical_contradiction_condition(condition: &OldConditionTerm) -> OldConditionTerm {
+    normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone())
 }
 
 /// Lazily instantiate a constant-bounded universal. Each requested instance
@@ -5176,7 +5183,7 @@ impl PureFactContext {
                 .index(|| {
                     self.condition_facts
                         .scan_stored_for_upkeep()
-                        .map(|(condition, value)| (condition.old_form(), *value))
+                        .map(|(condition, value)| (condition, *value))
                         .collect()
                 })
                 .is_contradictory()

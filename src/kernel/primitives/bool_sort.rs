@@ -28,6 +28,18 @@
 use super::{OldConditionTerm, Proposition, PureFunctionArgument};
 use crate::kernel::SharedPureApplication;
 
+impl SharedPureApplication {
+    pub(in crate::kernel) fn map_arguments(
+        &self,
+        map: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
+    ) -> Self {
+        Self::intern(
+            self.name().to_owned(),
+            self.arguments().iter().map(map).collect(),
+        )
+    }
+}
+
 impl OldConditionTerm {
     /// Whether this is one of the `Bool` value forms that are not
     /// comparisons. One match on the root.
@@ -187,14 +199,11 @@ impl OldConditionTerm {
     pub(crate) fn map_bool_value_form(
         &self,
         mut child: impl FnMut(&OldConditionTerm) -> OldConditionTerm,
-        mut argument: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
+        argument: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
     ) -> Option<OldConditionTerm> {
         Some(match self {
             Self::BoolApplication(application) => {
-                Self::BoolApplication(SharedPureApplication::intern(
-                    application.name().to_owned(),
-                    application.arguments().iter().map(&mut argument).collect(),
-                ))
+                Self::BoolApplication(application.map_arguments(argument))
             }
             Self::BoolIf {
                 condition,
