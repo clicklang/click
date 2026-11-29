@@ -1079,6 +1079,12 @@ mod tests {
                 KernelTermNode::IntegerLiteral(_)
             ));
             assert!(distinct.insert(term.clone()));
+            let facts = [(source.clone(), false)]
+                .into_iter()
+                .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+            let query = StoredConditionTerm::from_root(term.clone()).unwrap();
+            assert_eq!(facts.stored_value(&query), Some(false));
+            assert!(term.cached_condition_output().is_none());
             let stored = StoredConditionTerm::from(source.clone());
             assert_eq!(stored.root(), Some(&term));
             assert_eq!(stored.old_form(), &source);
