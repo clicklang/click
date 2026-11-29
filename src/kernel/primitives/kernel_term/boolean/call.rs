@@ -82,17 +82,45 @@ impl KernelTerm {
         .then_some(application)
     }
 
-    pub(in crate::kernel::primitives) fn boolean_application_key(
-        &self,
-    ) -> Option<&SharedPureApplication> {
-        if self.ty() != &KernelType::Bool {
-            return None;
+    pub(crate) fn cached_boolean_call_identity(&self) -> Option<Arc<PureApplicationIdentity>> {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::BooleanApplication { identity, .. } => Some(identity.clone()),
+            _ => None,
         }
+    }
+
+    pub(crate) fn retain_boolean_call_identity(
+        &self,
+        identity: Arc<PureApplicationIdentity>,
+    ) -> Arc<PureApplicationIdentity> {
+        let leaf = self
+            .0
+            .machine_leaf
+            .0
+            .get_or_init(|| MachineLeaf::BooleanApplication {
+                identity,
+                output: OnceLock::new(),
+            });
+        let MachineLeaf::BooleanApplication { identity, .. } = leaf else {
+            unreachable!("logical Boolean call");
+        };
+        identity.clone()
+    }
+
+    pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
         };
-        let leaf = self.0.machine_leaf.0.get_or_init(|| {
-            let arguments = arguments
+        if self.ty() != &KernelType::Bool {
+            return None;
+        }
+        let identity = self.condition_storage_key().call_identity();
+        self.retain_boolean_call_identity(identity);
+        let MachineLeaf::BooleanApplication { output, .. } = self.0.machine_leaf.0.get()? else {
+            unreachable!("logical Boolean call");
+        };
+        Some(output.get_or_init(|| {
+            let descriptors = arguments
                 .iter()
                 .map(|operand| {
                     operand
@@ -100,33 +128,66 @@ impl KernelTerm {
                         .expect("Boolean call argument")
                 })
                 .collect();
-            MachineLeaf::BooleanApplication {
-                application: SharedPureApplication::intern(name.clone(), arguments),
-                output: OnceLock::new(),
-            }
-        });
-        match leaf {
-            MachineLeaf::BooleanApplication { application, .. } => Some(application),
-            MachineLeaf::Old(OldMachineTerm::BoolCast { value, .. }) => match value.as_ref() {
-                OldConditionTerm::BoolApplication(application) => Some(application),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
-        self.boolean_application_key()?;
-        let OldMachineTerm::BoolCast { value, .. } = self.0.machine_leaf.0.get()?.old_term() else {
-            unreachable!("Boolean call descriptor");
-        };
-        Some(value)
+            Box::new(OldConditionTerm::BoolApplication(
+                SharedPureApplication::intern(name.clone(), descriptors),
+            ))
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nested_boolean_call_keys_match_native_order_and_preserve_word_width() {
+        use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let inner = KernelTerm::checked_call(KernelType::Bool, "key_inner".into(), vec![]);
+        let outer = KernelTerm::checked_call(
+            KernelType::Bool,
+            "key_outer".into(),
+            vec![inner.clone(), inner.clone()],
+        );
+        let application = SharedPureApplication::intern("key_inner".into(), vec![]);
+        let native = |width| {
+            let word = PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+                width,
+                OldConditionTerm::BoolApplication(application.clone()),
+            )));
+            OldConditionTerm::bool_application("key_outer", vec![word.clone(), word])
+        };
+        let written = native(MachineIntegerType::UInt8);
+        let wide = native(MachineIntegerType::UInt32);
+        let key = outer.condition_storage_key();
+        fn hash(value: &impl Hash) -> u64 {
+            let mut hash = DefaultHasher::new();
+            value.hash(&mut hash);
+            hash.finish()
+        }
+        assert_eq!(
+            hash(&AtomicConditionKey::Call(key.call_identity())),
+            hash(&written)
+        );
+        assert_eq!(hash(&key), hash(&ConditionStorageKey::native(&written)));
+        for other in [&wide, &written, &OldConditionTerm::Constant(false)] {
+            assert_eq!(
+                key.cmp(&ConditionStorageKey::native(other)),
+                written.cmp(other)
+            );
+        }
+        assert_ne!(wide, written);
+        assert!(
+            BooleanOperandView::Shared(&outer).syntax_equal(BooleanOperandView::Native(&written))
+        );
+        for root in [&inner, &outer] {
+            assert!(root.cached_condition_output().is_none());
+            assert!(matches!(root.0.machine_leaf.0.get(),
+                Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()));
+        }
+        assert_eq!(outer.old_boolean_call(), Some(&written));
+    }
+
     #[test]
     fn pointer_substitution_folds_comparisons_used_as_boolean_arguments() {
         let _session = crate::kernel::VerificationSession::enter();

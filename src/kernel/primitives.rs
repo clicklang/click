@@ -1537,13 +1537,40 @@ enum ConditionIdentity<'a> {
     IntegerGreaterEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerNotEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
-    BoolApplication(&'a SharedPureApplication),
+    BoolApplication(u64),
     BoolIf {
         condition: &'a OldConditionTerm,
         then_condition: &'a OldConditionTerm,
         else_condition: &'a OldConditionTerm,
     },
     BoolEqual(&'a OldConditionTerm, &'a OldConditionTerm),
+}
+
+/// Storage keys hash and order every atom by its written condition identity.
+/// A retained call needs only its application identity to supply that view.
+#[derive(Debug)]
+pub(crate) enum AtomicConditionKey {
+    Written(OldConditionTerm),
+    Call(Arc<PureApplicationIdentity>),
+}
+
+impl AtomicConditionKey {
+    fn identity(&self) -> ConditionIdentity<'_> {
+        match self {
+            Self::Written(term) => term.identity(),
+            Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
+        }
+    }
+
+    pub(super) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.identity().cmp(&other.identity())
+    }
+}
+
+impl std::hash::Hash for AtomicConditionKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.identity().hash(state)
+    }
 }
 
 impl<'a> ConditionIdentity<'a> {
@@ -1770,7 +1797,7 @@ impl OldConditionTerm {
             Self::IntegerNotEqual(left, right) => {
                 I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
-            Self::BoolApplication(application) => I::BoolApplication(application),
+            Self::BoolApplication(application) => I::BoolApplication(application.id()),
             Self::BoolIf {
                 condition,
                 then_condition,

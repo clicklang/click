@@ -121,7 +121,7 @@ struct ConditionKeyData {
 }
 #[derive(Debug, Hash)]
 enum ConditionShape {
-    Atom(OldConditionTerm),
+    Atom(AtomicConditionKey),
     If([ConditionStorageKey; 3]),
     Equal([ConditionStorageKey; 2]),
 }
@@ -143,12 +143,40 @@ impl ConditionStorageKey {
             KernelTermNode::BoolEqual { arguments } => Self::new(ConditionShape::Equal(
                 arguments.each_ref().map(KernelTerm::condition_storage_key),
             )),
+            KernelTermNode::Call { name, arguments } => {
+                let identity = if let Some(identity) = root.cached_boolean_call_identity() {
+                    identity
+                } else if let Some(application) = root.written_boolean_application() {
+                    application.identity()
+                } else {
+                    let identity =
+                        SharedPureApplication::identity_for_boolean_call(name, arguments, |arg| {
+                            uses_nested_call_key(arg)
+                                .then(|| arg.condition_storage_key().call_identity())
+                        });
+                    root.retain_boolean_call_identity(identity)
+                };
+                Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
+            }
             _ => Self::native(&BooleanOperandView::Shared(root).identity_leaf()),
         }
     }
+    pub(in crate::kernel) fn call_identity(&self) -> Arc<PureApplicationIdentity> {
+        let ConditionShape::Atom(AtomicConditionKey::Call(identity)) = &self.0.shape else {
+            unreachable!("Boolean call key")
+        };
+        identity.clone()
+    }
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         term.fold_bool_connectives(
-            |term| Some(Self::new(ConditionShape::Atom(term.clone()))),
+            |term| {
+                Some(Self::new(ConditionShape::Atom(match term {
+                    OldConditionTerm::BoolApplication(call) => {
+                        AtomicConditionKey::Call(call.identity())
+                    }
+                    other => AtomicConditionKey::Written(other.clone()),
+                })))
+            },
             |arguments| Self::new(ConditionShape::If(arguments)),
             |arguments| Self::new(ConditionShape::Equal(arguments)),
         )
@@ -158,30 +186,9 @@ impl ConditionStorageKey {
 impl ConditionShape {
     fn rank(&self) -> u8 {
         match self {
-            Self::If(_) => 17,
-            Self::Equal(_) => 18,
-            Self::Atom(value) => match value {
-                OldConditionTerm::Constant(_) => 0,
-                OldConditionTerm::Variable(_) => 1,
-                OldConditionTerm::AlgebraicEqual(..) => 2,
-                OldConditionTerm::Compare { .. } => 3,
-                OldConditionTerm::Overflows { .. } => 4,
-                OldConditionTerm::Float32(_) => 5,
-                OldConditionTerm::Float64(_) => 6,
-                OldConditionTerm::AddressOffsetEqual(..) => 7,
-                OldConditionTerm::AddressEqual(..) => 8,
-                OldConditionTerm::PointerEqual(..) => 9,
-                OldConditionTerm::IntegerLessThan(..) => 10,
-                OldConditionTerm::IntegerLessEqual(..) => 11,
-                OldConditionTerm::IntegerGreaterThan(..) => 12,
-                OldConditionTerm::IntegerGreaterEqual(..) => 13,
-                OldConditionTerm::IntegerEqual(..) => 14,
-                OldConditionTerm::IntegerNotEqual(..) => 15,
-                OldConditionTerm::BoolApplication(_) => 16,
-                OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-                    unreachable!("projected connective")
-                }
-            },
+            Self::Atom(_) => 0,
+            Self::If(_) => 1,
+            Self::Equal(_) => 2,
         }
     }
 }
@@ -399,7 +406,9 @@ impl Drop for ConditionStorageKey {
             if let Some(data) = Arc::get_mut(&mut key.0) {
                 match std::mem::replace(
                     &mut data.shape,
-                    ConditionShape::Atom(OldConditionTerm::Constant(false)),
+                    ConditionShape::Atom(AtomicConditionKey::Written(OldConditionTerm::Constant(
+                        false,
+                    ))),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
                     ConditionShape::Equal(children) => pending.extend(children),
@@ -437,6 +446,14 @@ pub(in crate::kernel) fn clear_session_key_memos() {
     algebraic::clear_session_key_memos();
     pointer::clear_session_key_memos();
 }
+// A previously supplied Boolean word can carry the producer's exact spelling.
+// Only a call that would produce its own word takes the direct identity path.
+fn uses_nested_call_key(root: &KernelTerm) -> bool {
+    root.ty() == &KernelType::Bool
+        && matches!(root.node(), KernelTermNode::Call { .. })
+        && root.cached_condition_output().is_none()
+}
+
 pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionStorageKey {
     CONDITION_KEYS.with(|keys| {
         let mut pending = vec![(source, false)];
@@ -454,6 +471,20 @@ pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionSto
                     KernelTermNode::BoolEqual { arguments } => {
                         pending.push((root, true));
                         pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                        continue;
+                    }
+                    KernelTermNode::Call { arguments, .. }
+                        if root.cached_boolean_call_identity().is_none()
+                            && root.written_boolean_application().is_none() =>
+                    {
+                        pending.push((root, true));
+                        pending.extend(
+                            arguments
+                                .iter()
+                                .rev()
+                                .filter(|arg| uses_nested_call_key(arg))
+                                .map(|child| (child, false)),
+                        );
                         continue;
                     }
                     _ => {}
