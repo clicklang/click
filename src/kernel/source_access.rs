@@ -45,10 +45,7 @@ impl StatementAssignSource {
             return None;
         }
         let mut fact = ExecutionPureFact::certified(Proposition::condition_is(
-            OldConditionTerm::AddressEqual(
-                Box::new(parent.address().clone()),
-                Box::new(child.address().clone()),
-            ),
+            StoredConditionTerm::written_address_equal(parent.address(), child.address()),
             true,
         ));
         fact.public = false;
@@ -197,7 +194,13 @@ impl ReferenceObservationSource {
             ReferenceObservation::Read { source: _, pointer: expected, retained_state, at: expected_point, value_type: expected_type } => matches!(proposition,
                 Proposition::MemoryReadDefined { memory, pointer, value_type, at, .. }
                 if expected_point == at && *retained_state == MemoryStateIdentity::of(memory) && expected == pointer && expected_type == value_type),
-            ReferenceObservation::Borrow(birth) => matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(left, right), _)) if (left.as_ref() == &birth.pointer && right.as_ref() == &birth.pointer))),
+            ReferenceObservation::Borrow(birth) => {
+                let Proposition::ConditionIs(condition, true) = proposition else {
+                    return false;
+                };
+                matches!(condition.pointer_equality(), Some(PointerEquality::Address(pair))
+                    if pair.iter().all(|address| address.syntax_equal(birth.pointer.shared())))
+            }
         })
     }
 }
@@ -333,12 +336,17 @@ mod tests {
     #[test]
     fn source_reference_rewritten_birth_discards_its_observation() {
         let fact = borrow_fact();
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+            panic!("expected a positive borrow equation");
+        };
+        let root = condition.root().expect("shared borrow equation");
         assert!(
             fact.clone()
                 .with_proposition(fact.proposition().clone())
                 .reference_observation
                 .is_borrow()
         );
+        assert!(root.cached_condition_output().is_none());
         assert!(
             !fact
                 .with_proposition(Proposition::condition_is(
