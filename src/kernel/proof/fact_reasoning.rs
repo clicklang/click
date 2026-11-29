@@ -848,8 +848,8 @@ fn constant_comparison_subject(condition: &OldConditionTerm) -> Option<ConstantC
         OldConditionTerm::IntegerEqual(left, right)
         | OldConditionTerm::IntegerNotEqual(left, right) => integer(left, right),
         _ => match order_condition_parts(condition)?.1 {
-            OrderOperands::Machine(_, left, right) => machine(&left, &right),
-            OrderOperands::Integer(left, right) => integer(&left, &right),
+            OrderOperands::Machine(_, left, right) => machine(left, right),
+            OrderOperands::Integer(left, right) => integer(left, right),
         },
     }
 }
@@ -1005,38 +1005,49 @@ pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposi
 /// other spelling) probe an exact index for these; the planners and
 /// availability paths keep [`condition_polarity_forms`].
 pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
-    let mut forms = polarity_forms_by(proposition, canonical_order_claim);
-    if let Some((wide, operator, left, right, value)) = float_comparison_parts(proposition) {
-        crate::instrumentation::record_deterministic_work(1);
-        let comparison = FloatCondition::Comparison {
-            operator: mirrored_float_operator(operator),
-            left: Box::new(right.clone()),
-            right: Box::new(left.clone()),
-        };
-        let condition = if wide {
-            OldConditionTerm::Float64(comparison)
-        } else {
-            OldConditionTerm::Float32(comparison)
-        };
-        forms.push(Proposition::condition_is(condition.clone(), value));
-        forms.push(Proposition::Not(Box::new(Proposition::condition_is(
-            condition, !value,
-        ))));
-    }
-    forms
+    let Some((source, value)) = condition_claim(proposition) else {
+        return polarity_forms_by(proposition, canonical_order_claim);
+    };
+    let view = super::fact_keys::written_float_condition(source.operand_view());
+    let Some((format, operator, [left, right])) = view.float_comparison() else {
+        return polarity_forms_by(proposition, canonical_order_claim);
+    };
+    crate::instrumentation::record_deterministic_work(1);
+    let operator = mirrored_float_operator(operator);
+    let mirrored = match (left, right) {
+        (FloatOperandView::Shared(left), FloatOperandView::Shared(right)) => {
+            let root = KernelTerm::float_compare(format, operator, [right.clone(), left.clone()])
+                .expect("reversing a float comparison preserves operand types");
+            StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
+        }
+        (FloatOperandView::Native(_, left), FloatOperandView::Native(_, right)) => {
+            let comparison = FloatCondition::Comparison {
+                operator,
+                left: Box::new(right.clone()),
+                right: Box::new(left.clone()),
+            };
+            match format {
+                KernelFloatType::Float32 => OldConditionTerm::Float32(comparison),
+                KernelFloatType::Float64 => OldConditionTerm::Float64(comparison),
+            }
+            .into()
+        }
+        _ => unreachable!("one comparison supplies both operands"),
+    };
+    [source.clone(), mirrored]
+        .into_iter()
+        .flat_map(|condition| explicit_polarity_forms(condition, value))
+        .collect()
 }
 
-/// Float orders have mirrored spellings, but NaNs forbid complementing an
-/// order when its truth polarity changes. Keep width and polarity exact.
-fn float_comparison_parts(
-    mut proposition: &Proposition,
-) -> Option<(
-    bool,
-    ComparisonOperator,
-    &OldMachineTerm,
-    &OldMachineTerm,
-    bool,
-)> {
+fn explicit_polarity_forms(condition: StoredConditionTerm, value: bool) -> [Proposition; 2] {
+    [
+        Proposition::condition_is(condition.clone(), value),
+        Proposition::Not(Box::new(Proposition::condition_is(condition, !value))),
+    ]
+}
+
+fn condition_claim(mut proposition: &Proposition) -> Option<(&StoredConditionTerm, bool)> {
     let mut negated = false;
     while let Proposition::Not(body) = proposition {
         proposition = body;
@@ -1045,20 +1056,33 @@ fn float_comparison_parts(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
-    let (wide, comparison) = match condition.old_form() {
-        OldConditionTerm::Float32(comparison) => (false, comparison),
-        OldConditionTerm::Float64(comparison) => (true, comparison),
-        _ => return None,
+    Some((condition, *value ^ negated))
+}
+
+/// Float orders have mirrored spellings, but NaNs forbid complementing an
+/// order when its truth polarity changes. Keep width and polarity exact.
+fn mirrored_float_claims_match(left: &Proposition, right: &Proposition) -> bool {
+    let Some((left, lv)) = condition_claim(left) else {
+        return false;
     };
-    let FloatCondition::Comparison {
-        operator,
-        left,
-        right,
-    } = comparison
+    let Some((lf, lo, [a, b])) =
+        super::fact_keys::written_float_condition(left.operand_view()).float_comparison()
     else {
-        return None;
+        return false;
     };
-    Some((wide, *operator, left, right, *value ^ negated))
+    let Some((right, rv)) = condition_claim(right) else {
+        return false;
+    };
+    let Some((rf, ro, [c, d])) =
+        super::fact_keys::written_float_condition(right.operand_view()).float_comparison()
+    else {
+        return false;
+    };
+    lf == rf
+        && lv == rv
+        && mirrored_float_operator(lo) == ro
+        && a.same_written_operand(d)
+        && b.same_written_operand(c)
 }
 
 fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
@@ -1073,10 +1097,66 @@ fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
     }
 }
 
+/// An Integer equality or disequality in the original direction, then in
+/// reverse. In each direction the opposite predicate has the opposite truth.
+fn shared_integer_equality_forms(
+    source: &StoredConditionTerm,
+    value: bool,
+) -> Option<Vec<Proposition>> {
+    use IntegerComparisonOperator::{Equal, NotEqual};
+    let root = source.root()?;
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    let opposite = match operator {
+        Equal => NotEqual,
+        NotEqual => Equal,
+        _ => return None,
+    };
+    if root.cached_condition_output().is_some() {
+        return None;
+    }
+    let comparison = |op, args| {
+        let root =
+            KernelTerm::integer_comparison(op, args).expect("typed Integer equality operands");
+        if root.cached_condition_output().is_some() {
+            return None;
+        }
+        StoredConditionTerm::from_root(root)
+    };
+    let complement = comparison(opposite, arguments.clone())?;
+    let reversed_args = [arguments[1].clone(), arguments[0].clone()];
+    let mirrored = comparison(*operator, reversed_args.clone())?;
+    let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
+    forms.extend(explicit_polarity_forms(complement, !value));
+    if &mirrored != source {
+        let mirrored_complement = comparison(opposite, reversed_args)?;
+        forms.extend(explicit_polarity_forms(mirrored, value));
+        forms.extend(explicit_polarity_forms(mirrored_complement, !value));
+    }
+    Some(forms)
+}
+
 fn polarity_forms_by(
     proposition: &Proposition,
-    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition>,
+    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
+    if let Some((source, value)) = condition_claim(proposition) {
+        if let Some(forms) = shared_integer_equality_forms(source, value) {
+            return forms;
+        }
+        if let Some(mirrored) = source.mirrored_shared_equality() {
+            let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
+            if &mirrored != source {
+                forms.extend(explicit_polarity_forms(mirrored, value));
+            }
+            return forms;
+        }
+    }
     let Some((condition, value)) =
         crate::kernel::spec::proposition_as_single_condition(proposition)
     else {
@@ -1088,19 +1168,19 @@ fn polarity_forms_by(
     {
         // The four spellings of one order claim: the canonical direction at
         // both polarities, and the mirrored direction at both polarities.
-        let mirrored = operands.clone().mirrored();
+        let mirrored = operands.mirrored();
         let mut equivalent = if strict {
             vec![
-                (operands.clone().condition(OrderOperator::LessThan), true),
+                (operands.condition(OrderOperator::LessThan), true),
                 (operands.condition(OrderOperator::GreaterEqual), false),
-                (mirrored.clone().condition(OrderOperator::LessEqual), false),
+                (mirrored.condition(OrderOperator::LessEqual), false),
                 (mirrored.condition(OrderOperator::GreaterThan), true),
             ]
         } else {
             vec![
-                (operands.clone().condition(OrderOperator::LessEqual), true),
+                (operands.condition(OrderOperator::LessEqual), true),
                 (operands.condition(OrderOperator::GreaterThan), false),
-                (mirrored.clone().condition(OrderOperator::LessThan), false),
+                (mirrored.condition(OrderOperator::LessThan), false),
                 (mirrored.condition(OrderOperator::GreaterEqual), true),
             ]
         };
@@ -1206,9 +1286,9 @@ pub(crate) fn listed_comparison_fact_is_available(
         {
             return true;
         }
-        let flatten = crate::kernel::spec::proposition_as_single_condition;
+        let flatten = crate::kernel::spec::single_condition;
         if let (Some((a, av)), Some((b, bv))) = (flatten(fact), flatten(required))
-            && retained_comparison_equivalent(&a, av, &b, bv, true)
+            && retained_comparison_equivalent(&a.written(), av, &b.written(), bv, true)
         {
             return true;
         }
@@ -1221,11 +1301,10 @@ pub(crate) fn listed_equality_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
 ) -> bool {
-    let Some((condition, _)) = crate::kernel::spec::proposition_as_single_condition(required)
-    else {
+    let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition)
+    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition.written())
         .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
@@ -1402,7 +1481,7 @@ pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Propo
 /// availability path and planner accepts; [`order_claim_equivalent`] extends
 /// it to the other order families for the explicit closers.
 pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if left == right {
+    if shared_machine_orders_match(left, right, true) || left == right {
         return true;
     }
     // Compound membership descends through its leaves. Do not normalize
@@ -1436,21 +1515,45 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
 pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if polarity_equivalent_by(left, right, canonical_order_claim) {
-        return true;
-    }
-    match (float_comparison_parts(left), float_comparison_parts(right)) {
-        (Some((lw, lo, ll, lr, lv)), Some((rw, ro, rl, rr, rv))) => {
-            lw == rw && lv == rv && mirrored_float_operator(lo) == ro && ll == rr && lr == rl
+    shared_machine_orders_match(left, right, false)
+        || mirrored_float_claims_match(left, right)
+        || polarity_equivalent_by(left, right, canonical_order_claim)
+}
+
+/// Matching shared children certify the same written operands. A separately
+/// supplied written output is checked by the existing written comparison.
+fn shared_machine_orders_match(left: &Proposition, right: &Proposition, word32_only: bool) -> bool {
+    let key = |claim: &Proposition| {
+        let (condition, value) = condition_claim(claim)?;
+        let root = condition.root()?;
+        let KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        if root.cached_condition_output().is_some()
+            || !matches!(format.format().bits(), 8 | 16 | 32 | 64)
+            || word32_only && format.format().bits() != 32
+        {
+            return None;
         }
-        _ => false,
-    }
+        let (reverse, strict) = OrderOperator::from_relation(*relation)?.direction(value);
+        let mut operands = arguments.each_ref().map(KernelTerm::id);
+        if reverse {
+            operands.swap(0, 1);
+        }
+        Some((*format, operands, strict))
+    };
+    key(left).is_some_and(|left| key(right) == Some(left))
 }
 
 fn polarity_equivalent_by(
     left: &Proposition,
     right: &Proposition,
-    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition>,
+    canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> bool {
     if left == right {
         return true;
@@ -1458,12 +1561,13 @@ fn polarity_equivalent_by(
     // A negated condition fact is the same total boolean condition with the
     // opposite expected value; flattening lets one form compare against
     // the other and against the canonical order form of either.
-    let flatten = crate::kernel::spec::proposition_as_single_condition;
+    let flatten = crate::kernel::spec::single_condition;
     let (Some((left_condition, left_value)), Some((right_condition, right_value))) =
         (flatten(left), flatten(right))
     else {
         return false;
     };
+    let (left_condition, right_condition) = (left_condition.written(), right_condition.written());
     if left_condition == right_condition && left_value == right_value {
         return true;
     }
@@ -1485,7 +1589,7 @@ fn polarity_equivalent_by(
                 left: bl,
                 right: bb,
             },
-        ) = (&left_condition, &right_condition)
+        ) = (left_condition.as_ref(), right_condition.as_ref())
         && (af, ar) == (bf, br)
         && [(al, bl), (ab, bb)].into_iter().all(|(a, b)| {
             a == b
@@ -1612,18 +1716,40 @@ enum OrderOperator {
     GreaterEqual,
 }
 
+impl OrderOperator {
+    fn from_relation(relation: CompareRelation) -> Option<Self> {
+        Some(match relation {
+            CompareRelation::LessThan => Self::LessThan,
+            CompareRelation::LessEqual => Self::LessEqual,
+            CompareRelation::GreaterThan => Self::GreaterThan,
+            CompareRelation::GreaterEqual => Self::GreaterEqual,
+            CompareRelation::Equal => return None,
+        })
+    }
+
+    /// Whether to swap the operands, and whether the resulting lower bound is strict.
+    fn direction(self, value: bool) -> (bool, bool) {
+        match (self, value) {
+            (Self::LessThan, true) | (Self::GreaterEqual, false) => (false, true),
+            (Self::LessThan, false) | (Self::GreaterEqual, true) => (true, false),
+            (Self::LessEqual, true) | (Self::GreaterThan, false) => (false, false),
+            (Self::LessEqual, false) | (Self::GreaterThan, true) => (true, true),
+        }
+    }
+}
+
 /// The two sides of an order condition, tagged with the order they are
 /// compared in. Every family the kernel lowers an order to is here: a
 /// machine order at its format (`int32`, `uint32`, `int64`, `uint64`), and
 /// the mathematical `Integer` order. Sides from different families are never
 /// one claim.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum OrderOperands {
-    Machine(MachineIntegerType, Box<OldMachineTerm>, Box<OldMachineTerm>),
-    Integer(SharedIntegerTerm, SharedIntegerTerm),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderOperands<'a> {
+    Machine(MachineIntegerType, &'a OldMachineTerm, &'a OldMachineTerm),
+    Integer(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
 }
 
-impl OrderOperands {
+impl OrderOperands<'_> {
     /// The same sides read from the other end: `b ? a` for `a ? b`.
     fn mirrored(self) -> Self {
         match self {
@@ -1644,13 +1770,21 @@ impl OrderOperands {
                     GreaterThan => CompareRelation::GreaterThan,
                     GreaterEqual => CompareRelation::GreaterEqual,
                 },
-                left,
-                right,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
             },
-            (Self::Integer(l, r), LessThan) => OldConditionTerm::IntegerLessThan(l, r),
-            (Self::Integer(l, r), LessEqual) => OldConditionTerm::IntegerLessEqual(l, r),
-            (Self::Integer(l, r), GreaterThan) => OldConditionTerm::IntegerGreaterThan(l, r),
-            (Self::Integer(l, r), GreaterEqual) => OldConditionTerm::IntegerGreaterEqual(l, r),
+            (Self::Integer(l, r), LessThan) => {
+                OldConditionTerm::IntegerLessThan(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), LessEqual) => {
+                OldConditionTerm::IntegerLessEqual(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), GreaterThan) => {
+                OldConditionTerm::IntegerGreaterThan(l.clone(), r.clone())
+            }
+            (Self::Integer(l, r), GreaterEqual) => {
+                OldConditionTerm::IntegerGreaterEqual(l.clone(), r.clone())
+            }
         }
     }
 }
@@ -1661,14 +1795,16 @@ impl OrderOperands {
 /// same claim exactly when their canonical forms are equal. This is a
 /// normalization of the condition at hand, not a search.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct CanonicalOrderCondition {
-    operands: OrderOperands,
+struct CanonicalOrderCondition<'a> {
+    operands: OrderOperands<'a>,
     strict: bool,
 }
 
 /// Splits an order condition into its operator and typed sides; `None` for
 /// any condition that is not an order (equalities, overflow checks, ...).
-fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator, OrderOperands)> {
+fn order_condition_parts(
+    condition: &OldConditionTerm,
+) -> Option<(OrderOperator, OrderOperands<'_>)> {
     use OrderOperator::*;
     Some(match condition {
         OldConditionTerm::Compare {
@@ -1685,27 +1821,13 @@ fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator,
             left: l,
             right: r,
         } => (
-            match relation {
-                CompareRelation::LessThan => LessThan,
-                CompareRelation::LessEqual => LessEqual,
-                CompareRelation::GreaterThan => GreaterThan,
-                CompareRelation::GreaterEqual => GreaterEqual,
-                CompareRelation::Equal => return None,
-            },
-            OrderOperands::Machine(*format, l.clone(), r.clone()),
+            OrderOperator::from_relation(*relation)?,
+            OrderOperands::Machine(*format, l, r),
         ),
-        OldConditionTerm::IntegerLessThan(l, r) => {
-            (LessThan, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerLessEqual(l, r) => {
-            (LessEqual, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerGreaterThan(l, r) => {
-            (GreaterThan, OrderOperands::Integer(l.clone(), r.clone()))
-        }
-        OldConditionTerm::IntegerGreaterEqual(l, r) => {
-            (GreaterEqual, OrderOperands::Integer(l.clone(), r.clone()))
-        }
+        OldConditionTerm::IntegerLessThan(l, r) => (LessThan, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerLessEqual(l, r) => (LessEqual, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerGreaterThan(l, r) => (GreaterThan, OrderOperands::Integer(l, r)),
+        OldConditionTerm::IntegerGreaterEqual(l, r) => (GreaterEqual, OrderOperands::Integer(l, r)),
         _ => return None,
     })
 }
@@ -1718,7 +1840,7 @@ fn order_condition_parts(condition: &OldConditionTerm) -> Option<(OrderOperator,
 fn canonical_order_condition(
     condition: &OldConditionTerm,
     value: bool,
-) -> Option<CanonicalOrderCondition> {
+) -> Option<CanonicalOrderCondition<'_>> {
     canonical_order_claim(condition, value).filter(|claim| {
         matches!(
             claim.operands,
@@ -1731,35 +1853,18 @@ fn canonical_order_condition(
 fn canonical_order_claim(
     condition: &OldConditionTerm,
     value: bool,
-) -> Option<CanonicalOrderCondition> {
+) -> Option<CanonicalOrderCondition<'_>> {
     let (operator, operands) = order_condition_parts(condition)?;
     // A false `a < b` is `b <= a`, and a true `a >= b` is `b <= a`: each
     // operator at each polarity names one direction and one strictness.
-    Some(match (operator, value) {
-        (OrderOperator::LessThan, true) | (OrderOperator::GreaterEqual, false) => {
-            CanonicalOrderCondition {
-                operands,
-                strict: true,
-            }
-        }
-        (OrderOperator::LessThan, false) | (OrderOperator::GreaterEqual, true) => {
-            CanonicalOrderCondition {
-                operands: operands.mirrored(),
-                strict: false,
-            }
-        }
-        (OrderOperator::LessEqual, true) | (OrderOperator::GreaterThan, false) => {
-            CanonicalOrderCondition {
-                operands,
-                strict: false,
-            }
-        }
-        (OrderOperator::LessEqual, false) | (OrderOperator::GreaterThan, true) => {
-            CanonicalOrderCondition {
-                operands: operands.mirrored(),
-                strict: true,
-            }
-        }
+    let (reverse, strict) = operator.direction(value);
+    Some(CanonicalOrderCondition {
+        operands: if reverse {
+            operands.mirrored()
+        } else {
+            operands
+        },
+        strict,
     })
 }
 
@@ -2128,6 +2233,166 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn integer_equality_premise_forms_keep_operands_and_complement_polarity() {
+        use super::*;
+        use IntegerComparisonOperator::{Equal, NotEqual};
+        let _session = VerificationSession::enter();
+        let [a, b] =
+            [895151, 895152].map(|id| KernelTerm::variable(KernelType::Integer, Variable(id)));
+        for right in [&a, &b] {
+            for (op, opposite) in [(Equal, NotEqual), (NotEqual, Equal)] {
+                let root = KernelTerm::integer_comparison(op, [a.clone(), right.clone()]).unwrap();
+                for truth in [true, false] {
+                    let source = Proposition::Not(Box::new(Proposition::condition_is(
+                        StoredConditionTerm::from_root(root.clone()).unwrap(),
+                        !truth,
+                    )));
+                    let forms = condition_polarity_forms(&source);
+                    assert_eq!(forms.len(), if right == &a { 4 } else { 8 });
+                    for (i, pair) in forms.chunks_exact(2).enumerate() {
+                        let args = if i < 2 {
+                            [a.clone(), right.clone()]
+                        } else {
+                            [right.clone(), a.clone()]
+                        };
+                        let expected = KernelTerm::integer_comparison(
+                            if i % 2 == 0 { op } else { opposite },
+                            args,
+                        )
+                        .unwrap();
+                        for form in pair {
+                            let (stored, actual) = condition_claim(form).unwrap();
+                            assert_eq!(stored.root(), Some(&expected));
+                            assert_eq!(actual, truth ^ (i % 2 == 1));
+                        }
+                        assert!(expected.cached_condition_output().is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirrored_word_equality_forms_preserve_the_written_format() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let [left, right] = [895041, 895042].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [left.clone(), right.clone()],
+            );
+            let expected =
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, [right, left]);
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let source = Proposition::condition_is(stored, false);
+            let forms = condition_polarity_forms(&source);
+            if format == MachineIntegerType::UInt64 {
+                assert_eq!(forms.len(), 2);
+                continue;
+            }
+            let [_, _, Proposition::ConditionIs(mirrored, false), _] = forms.as_slice() else {
+                panic!("expected both orientations")
+            };
+            assert_eq!(mirrored.root(), Some(&expected));
+            assert!(expected.cached_condition_output().is_none());
+            assert!(root.cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
+    fn mirrored_float_order_forms_keep_shared_operands_and_truth() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let [a, b] = [895011, 895012].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let root = KernelTerm::float_compare(
+                format,
+                ComparisonOperator::LessThan,
+                [a.clone(), b.clone()],
+            )
+            .unwrap();
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let expected =
+                KernelTerm::float_compare(format, ComparisonOperator::GreaterThan, [b, a]).unwrap();
+            for value in [false, true] {
+                let forms = order_claim_forms(&Proposition::Not(Box::new(
+                    Proposition::condition_is(stored.clone(), !value),
+                )));
+                let [direct, not_direct, mirrored, not_mirrored] = forms.as_slice() else {
+                    panic!("four float spellings")
+                };
+                assert!(order_claim_equivalent(direct, not_mirrored));
+                assert!(order_claim_equivalent(not_direct, mirrored));
+                assert!(!mirrored_float_claims_match(
+                    direct,
+                    &Proposition::Not(Box::new(mirrored.clone()))
+                ));
+                for (actual, target) in [
+                    (direct, &root),
+                    (not_direct, &root),
+                    (mirrored, &expected),
+                    (not_mirrored, &expected),
+                ] {
+                    let (condition, truth) = condition_claim(actual).unwrap();
+                    assert_eq!(condition.root(), Some(target));
+                    assert_eq!(truth, value);
+                }
+            }
+            assert!(root.cached_condition_output().is_none());
+            assert!(expected.cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
+    fn shared_order_mirrors_respect_format_and_polarity_without_written_outputs() {
+        use super::*;
+        let _session = VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let [a, b] = [853711, 853712].map(|id| {
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id))
+            });
+            let less = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessThan,
+                [a.clone(), b.clone()],
+            );
+            let reverse =
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, [b, a]);
+            let claim = |root: &KernelTerm, truth| {
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(root.clone()).unwrap(),
+                    truth,
+                )
+            };
+            let left = claim(&less, true);
+            let right = Proposition::Not(Box::new(claim(&reverse, true)));
+            assert!(!shared_machine_orders_match(
+                &left,
+                &claim(&reverse, true),
+                false
+            ));
+            assert_eq!(
+                shared_machine_orders_match(&left, &right, true),
+                format == MachineIntegerType::Int32
+            );
+            assert!(order_claim_equivalent(&left, &right));
+            assert!(less.cached_condition_output().is_none());
+            assert!(reverse.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn listed_signed_order_chain_requires_connected_edges_and_strictness() {

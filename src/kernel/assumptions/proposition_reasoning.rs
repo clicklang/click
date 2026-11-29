@@ -3438,9 +3438,9 @@ impl PureFactContext {
     /// [`Self::proves_condition_from_facts`] over a step's explicit premises.
     fn proves_condition_from_premises(&self, condition: &OldConditionTerm, value: bool) -> bool {
         self.condition_facts
-            .scan_explicit_input()
+            .stored_explicit_input()
             .any(|(fact_condition, fact_value)| {
-                fact_value == &value && self.condition_matches(fact_condition, condition)
+                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
             })
             || self
                 .prop_facts

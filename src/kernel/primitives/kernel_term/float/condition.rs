@@ -86,13 +86,12 @@ impl KernelTerm {
     pub(in crate::kernel::primitives) fn float_condition_identity(
         &self,
     ) -> Option<ConditionIdentity<'_>> {
-        fn word(root: &KernelTerm) -> Option<&OldMachineTerm> {
-            FloatOperandView::Shared(root)
-                .old_form()
-                .or_else(|| FloatOperandView::from_value(root.float_native_value()?)?.old_form())
-        }
         let (format, predicate) = self
-            .read_float_condition(|operand| word(operand).ok_or("expected written float operand"))
+            .read_float_condition(|root| {
+                FloatOperandView::Shared(root)
+                    .written_operand()
+                    .ok_or("expected written float operand")
+            })
             .ok()?;
         Some(match format {
             KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
@@ -366,6 +365,28 @@ impl<'a> BooleanOperandView<'a> {
             *classification,
             FloatOperandView::Native(format, value),
         ))
+    }
+}
+
+impl<'a> FloatOperandView<'a> {
+    fn written_operand(self) -> Option<&'a OldMachineTerm> {
+        self.old_form().or_else(|| {
+            let Self::Shared(root) = self else {
+                return None;
+            };
+            Self::from_value(root.float_native_value()?)?.old_form()
+        })
+    }
+
+    pub(crate) fn same_written_operand(self, other: Self) -> bool {
+        if let (Self::Shared(left), Self::Shared(right)) = (self, other)
+            && left == right
+        {
+            return true;
+        }
+        self.written_operand()
+            .zip(other.written_operand())
+            .is_some_and(|(left, right)| left == right)
     }
 }
 

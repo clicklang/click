@@ -83,12 +83,10 @@ impl ConditionFacts {
     }
 
     #[track_caller]
-    pub(in crate::kernel) fn scan_explicit_input(
+    pub(in crate::kernel) fn stored_explicit_input(
         &self,
-    ) -> impl DoubleEndedIterator<Item = (&OldConditionTerm, &bool)> {
-        self.0
-            .scan_explicit_input()
-            .map(|(key, v)| (key.0.old_form(), v))
+    ) -> impl DoubleEndedIterator<Item = (&StoredConditionTerm, &bool)> {
+        self.0.scan_explicit_input().map(|(key, v)| (&key.0, v))
     }
 
     #[track_caller]
