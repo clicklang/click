@@ -888,6 +888,29 @@ mod tests {
                 };
                 assert_eq!(&arguments[1], exact_address_equality);
             }
+            let branch = KernelMatch::test_scrutinee(vec![]);
+            for (term, guard) in stored.iter().zip(roots) {
+                let operand = AlgebraicTerm {
+                    algebraic_type: branch.algebraic_type.clone(),
+                    node: AlgebraicTermNode::If {
+                        condition: Box::new(term.old_form().clone()),
+                        then_term: Box::new(branch.clone()),
+                        else_term: Box::new(branch.clone()),
+                    },
+                };
+                let equality =
+                    OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
+                let nested = StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                    Box::new(equality),
+                    Box::new(OldConditionTerm::Constant(false)),
+                ));
+                let root = nested.root().expect("shared nested algebraic conditional");
+                let conditional = &root.children()[0].children()[0];
+                let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                    panic!("expected written conditional")
+                };
+                assert_eq!(&arguments[0], guard);
+            }
             let locals = stored.each_ref().map(|term| {
                 let [local, _] = term.operand_view().pointer_addresses().unwrap();
                 local
