@@ -8229,6 +8229,29 @@ every other element unchanged.
 
 **Verified use:** [`tests/rust_import/core_methods.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/core_methods.rs) verifies `exchange`, `swap_bytes` and `reverse_three` in [`design/charon-trial/core-methods/methods.rs`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.rs), and refuses a `swap` index not shown in bounds.
 
+### `slice::split_at<T>`
+
+```click
+fn slice::split_at<T>(s: &[T], mid: usize) -> (&[T], &[T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+**Meaning:** `<[T]>::split_at(s, mid)` on a shared slice requires the
+midpoint in bounds, as Rust panics otherwise, and returns the pair of
+subslices `s[..mid]` and `s[mid..]`, one value of the tuple `(&[T], &[T])`
+([tuples](../rust.md#tuples)). A shared slice owns nothing, so the call
+reads no memory and lends none: a read through either half needs the
+caller's `views` of the source, as a read of `s[..mid]` does. The
+importer calls it for `split_at` on a shared byte slice
+(`slice::split_at<u8>`); `split_at_mut`, which would lend each half its own
+`owns`, is not supported.
+
+**Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
+
+**Verified use:** [`tests/rust_import/split_slices.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import/split_slices.rs) verifies [`design/charon-trial/split-slices`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/split.rs) in `charon_split_at_original_tools_agree`, and `charon_split_at_empty_endpoints_and_full_width_lengths` refuses a midpoint past the end.
+
 ### `Option::take<T>`
 
 ```click

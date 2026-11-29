@@ -1439,13 +1439,21 @@ impl Adapter<'_> {
 }
 
 /// Refuses a tuple a function takes or returns unless its components are
-/// integers and `bool`s, which a contract's `fn` signature spells
-/// (`design/tuples.md`, step T2). A tuple holding a borrow, as the pair of
-/// slices `split_at` returns, stays inside a body.
+/// integers, `bool`s and shared slices of integers, which a contract's `fn`
+/// signature spells (`design/tuples.md`, steps T2 and T3). A shared slice
+/// owns nothing, so a pair of them, as `split_at` returns, crosses a
+/// boundary as a pair of integers does. A tuple holding any other borrow
+/// stays inside a body.
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
+    let component = |component: &Type| {
+        component.is_scalar()
+            || matches!(component, Type::ByteSlice { mutable: false })
+            || matches!(component, Type::ScalarSlice { element, mutable: false } if element.is_integer())
+    };
     match ty {
-        Type::Tuple { components } if !components.iter().all(Type::is_scalar) => Err(unsupported(
-            "a tuple of other than integers and `bool`s at a function boundary",
+        Type::Tuple { components } if !components.iter().all(component) => Err(unsupported(
+            "a tuple of other than integers, `bool`s and shared slices of integers at a \
+             function boundary",
         )),
         _ => Ok(()),
     }
@@ -1520,9 +1528,6 @@ impl BodyAdapter<'_, '_> {
                     taken: None,
                 }
             }));
-        }
-        if let Some(statement) = self.split_slice_call(t)? {
-            return Ok(Some(statement));
         }
         if let Some(statement) = self.enumerate_call(t)? {
             return Ok(Some(statement));
@@ -2778,6 +2783,11 @@ impl BodyAdapter<'_, '_> {
                             Some(function) => Some(function),
                             None => match self.adapter.slice_method_call(callee, ptr, call)? {
                                 Some(function) => Some(function),
+                                None if let Some(function) =
+                                    self.adapter.slice_split_at_call(callee, ptr, call)? =>
+                                {
+                                    Some(function)
+                                }
                                 None if let Some(function) =
                                     self.adapter.str_method_call(callee, ptr, call)? =>
                                 {
@@ -4060,7 +4070,6 @@ pub(super) fn decode_crate(
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::bind_split_slice_results(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
         temporaries::return_values(&mut locals, &mut blocks, &return_place);
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);

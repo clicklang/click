@@ -5,11 +5,10 @@ functions. The sidecar proves the lengths of both results and the original
 byte values read through each result, for variable split points. The split
 copies metadata only; reads retain the original input's byte views.
 
-The compiler-resolved `SliceSplit` operation evaluates the receiver before the
-midpoint, evaluates the midpoint once, and checks `mid <= bytes.len()` at full
-`usize` width. Pointer formation additionally requires `mid <= INT32_MAX` in
-the current memory model. Lengths remain 64-bit. Endpoint and empty splits
-are legal; an indexed read still requires a nonempty result.
+The split calls the library's `slice::split_at<u8>`, whose contract requires
+`mid <= bytes.len()` and returns the pair `(bytes[..mid], bytes[mid..])`; the
+call is reported as a `Rust core` assumption. Lengths remain 64-bit. Endpoint
+and empty splits are legal; an indexed read still requires a nonempty result.
 
 This example destructures the pair into two plain bindings from a local
 `&[u8]`; a retained pair is a tuple value (`design/charon-trial/split-slices/copies.rs`).

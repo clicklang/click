@@ -1715,14 +1715,25 @@ impl Parser {
             self.position += 2;
             return Ok(scalar(InterfaceType::Void));
         }
-        // A tuple of integers and `bool`s, `(u32, bool)`, is the value of
-        // Click's tuple datatype at those types (`design/tuples.md`, step
-        // T2), as the Rust importer reads a tuple program value.
+        // A tuple of integers, `bool`s and shared slices of scalars, `(u32,
+        // bool)` or `(&[u8], &[u8])`, is the value of Click's tuple datatype
+        // at those types (`design/tuples.md`, steps T2 and T3), as the Rust
+        // importer reads a tuple program value. A shared slice owns nothing,
+        // so a component that is one is the wide value a slice parameter is.
         if self.peek() == Some(&Token::LParen) {
             let at = self.error_context();
-            let components = self.parse_tuple_components(|parser| parser.parse_rust_type())?;
-            let mut kernel_components = Vec::with_capacity(components.len());
-            for component in &components {
+            let components = self.parse_tuple_components(|parser| {
+                if parser.peek() == Some(&Token::Amp) {
+                    let lifetime =
+                        usize::from(matches!(parser.peek_next(), Some(Token::Lifetime(_))));
+                    let referent = parser.tokens.get(parser.position + 1 + lifetime);
+                    let shared = referent != Some(&Token::Ident("mut".into()))
+                        && referent != Some(&Token::Ident("str".into()));
+                    if let Some(slice) = parser.take_rust_slice_value_type()? {
+                        return Ok(shared.then(|| slice.to_kernel_type()));
+                    }
+                }
+                let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
                 let scalar_component = matches!(
                     interface_type,
@@ -1736,16 +1747,19 @@ impl Parser {
                         | InterfaceType::UInt64(_)
                         | InterfaceType::Bool
                 );
-                if component.reference || component.struct_name.is_some() || !scalar_component {
-                    return Err(self.error_at(
-                        at,
-                        "a tuple in a `fn` signature holds integers and `bool`s only: a \
-                         reference, slice, struct, enum or tuple component is not supported \
-                         yet",
-                    ));
-                }
-                kernel_components.push(interface_type.to_kernel_type());
-            }
+                Ok(
+                    (!component.reference && component.struct_name.is_none() && scalar_component)
+                        .then(|| interface_type.to_kernel_type()),
+                )
+            })?;
+            let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {
+                return Err(self.error_at(
+                    at,
+                    "a tuple in a `fn` signature holds integers, `bool`s and shared slices \
+                     only: a mutable slice, `&str`, reference, struct, enum or tuple component \
+                     is not supported yet",
+                ));
+            };
             return Ok(scalar(InterfaceType::Parameter(
                 crate::kernel::TypeParameterName::of(&crate::surface::tuples::program_kernel_type(
                     &kernel_components,

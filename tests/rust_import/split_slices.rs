@@ -124,7 +124,6 @@ fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
         for source in [
             "pub fn bad(bytes: &mut [u8], mid:usize)->usize { let pair=bytes.split_at_mut(mid); pair.0.len() }",
             "pub fn bad(values: &[u32], mid:usize)->usize { let pair=values.split_at(mid); pair.0.len() }",
-            "pub fn bad(bytes: &[u8], mid:usize)->(&[u8], &[u8]) { bytes.split_at(mid) }",
         ] {
             fs::write(p.root.join(format!("{name}.rs")), source).unwrap();
             let artifact = fs::read(p.artifact(&format!("{name}.rs"))).unwrap();
@@ -136,5 +135,34 @@ fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
             );
             assert_eq!(fs::read(p.lock_file()).unwrap(), lock);
         }
+    }
+}
+
+/// A function returns the pair of halves whole, and its contract states it
+/// as the library's `slice::split_at<T>` does.
+#[test]
+#[ignore = "requires the pinned live Charon/compiler; scripts/check.sh --charon-live"]
+fn charon_split_at_live_returned_pair() {
+    let p = project("split");
+    let source =
+        "pub fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { bytes.split_at(mid) }";
+    let claim = "verifying \"split.rs\"; fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { requires mid <= bytes.len(); ensures result == (bytes[..mid], bytes[mid..]); }";
+    fs::write(p.root.join("split.rs"), source).unwrap();
+    fs::write(p.root.join("borrow.click"), claim).unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(claim, &prepared)
+        .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    for incorrect in [
+        claim.replace("requires mid <= bytes.len(); ", ""),
+        claim.replace(
+            "(bytes[..mid], bytes[mid..])",
+            "(bytes[mid..], bytes[..mid])",
+        ),
+    ] {
+        assert!(
+            ProgramVerificationSession::new_program_prepared(&incorrect, &prepared).is_err(),
+            "{incorrect}"
+        );
     }
 }

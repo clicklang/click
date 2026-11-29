@@ -472,9 +472,10 @@ the same types.
 A pure function, predicate, theorem or contract may use Click's tuples,
 `(u32, u32)`, `(a, b)` and `t.0`
 ([grammar](language/grammar.md#tuples)). A `fn` signature takes and
-returns a tuple of integers and `bool`s, `fn swap(p: (u32, u32)) -> (u32,
-u32)`, which is the program's tuple value ([tuples](#tuples)); a tuple
-holding a reference, slice, struct, enum or tuple is refused there.
+returns a tuple of integers, `bool`s and shared slices, `fn swap(p: (u32,
+u32)) -> (u32, u32)` or `-> (&[u8], &[u8])`, which is the program's tuple
+value ([tuples](#tuples)); a tuple holding a mutable slice, `&str`, a
+reference, struct, enum or tuple is refused there.
 
 A pure function may take a slice of scalars, `bytes: &[u8]`. The body reads
 `bytes[k]`, `bytes.len()` and `*bytes`. Each slice is one argument of a call:
@@ -1300,30 +1301,42 @@ their names. The UTF-8 validity of a `&str`'s bytes is not modeled.
 
 ## Shared slice splitting
 
-The standard shared byte-slice method returns the pair of halves as a
-tuple value, `(&[u8], &[u8])` ([tuples](#tuples)). The importer checks the
-resolved core slice method. Local destructuring, `let (left, right) =
-bytes.split_at(mid)`, binds the two halves directly (a `SliceSplit`
-operation); a retained pair, `let pair = bytes.split_at(mid)`, is a tuple
-local whose `pair.0` and `pair.1` are its halves, and it copies and
-reassigns whole. The receiver must be a local `&[u8]`. Wildcard patterns,
-direct array receivers, mutable slice receivers, `split_at_mut`, and a pair
-of slices passed to or returned from a function remain unsupported.
+`split_at` on a shared byte slice, `bytes.split_at(mid)`, calls the
+library's `slice::split_at<T>` at `u8`
+([library reference](library/index.md#slicesplit_att)), whose
+contract requires `mid <= s.len()` and returns the pair of subslices as one
+tuple value, `(&[T], &[T])` ([tuples](#tuples)):
 
-The receiver's pointer and length are captured before evaluating the midpoint,
-which is evaluated once. Execution checks `mid <= bytes.len()` at the full
-64-bit `usize` width. The left slice keeps the original pointer and length
-`mid`; the right starts at `bytes.as_ptr() + mid` and has length `bytes.len() - mid`.
-No bytes are copied and no write authority is created. Subsequent reads use
-the original input's `views` authority; the compiler rejects writes through
-either shared result. Both results work with existing slice aliases,
-indexing, `.len()`, and direct slice calls.
+```text
+fn slice::split_at<T>(s: &[T], mid: usize) -> (&[T], &[T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
 
-Pointer formation currently requires a checked `mid <= INT32_MAX` bound,
-before narrowing the offset into the shared memory model. The original and
-result lengths retain all 64 bits: metadata-only contracts can use larger
-lengths when the midpoint fits. Splitting at zero or at the length is valid,
-including an empty input; reading an empty result still fails its index check.
+The importer checks the resolved core slice method and its signature, and
+the call's result is the tuple local the source names or a temporary.
+Local destructuring, `let (left, right) = bytes.split_at(mid)`, reads the
+two components of that result; a retained pair, `let pair =
+bytes.split_at(mid)`, copies and reassigns whole, and `pair.0` and
+`pair.1` are its halves. A function may return the pair,
+`-> (&[u8], &[u8])`, and its contract states it as the library's does. The
+call is reported among the caller's assumptions as `Rust core:
+slice::split_at<u8>`, and an unproved midpoint is refused as the call's
+precondition.
+
+The left half has the receiver's data pointer and length `mid`; the right
+starts at `bytes.as_ptr() + mid` and has length `bytes.len() - mid`, at the
+full 64-bit `usize` width. A shared slice owns nothing, so no bytes are
+copied and no authority is lent: a read through either half uses the
+receiver's `views`, and the compiler rejects writes through either shared
+result. Splitting at zero or at the length is valid, including an empty
+input; reading an empty result still fails its index check.
+`split_at_mut`, which would lend each half its own `owns`, `str::split_at`,
+and a split of a slice of other than `u8` are refused. A tuple
+parameter holding slices is accepted at the boundary, but a body cannot yet
+read a slice component of a tuple whose value it does not know, as `p.0` of
+such a parameter.
 
 The [split fixture](https://github.com/clicklang/click/tree/master/examples/rust-split-at)
 proves both result lengths and reads through each slice for variable split
@@ -2193,9 +2206,11 @@ its components' types ([grammar](language/grammar.md#tuples)): the program's
 A body builds a tuple, copies it whole, destructures it with `let (a, b) =
 t` and reads its fields; a component is an integer, a `bool`, a shared
 slice or a shared reference to an integer, `(k, &xs[k])`, whose
-`*t.1` reads the element. A function takes and returns a tuple of integers and `bool`s, and
-its contract spells it in Rust syntax: `fn swap(p: (u32, u32)) -> (u32,
-u32)` with `ensures result == (p.1, p.0)`. A field of a parameter whose
+`*t.1` reads the element. A function takes and returns a tuple of
+integers, `bool`s and shared slices, and its contract spells it in Rust
+syntax: `fn swap(p: (u32, u32)) -> (u32, u32)` with `ensures result ==
+(p.1, p.0)`, or `-> (&[u8], &[u8])` with `ensures result == (bytes[..mid],
+bytes[mid..])` ([shared slice splitting](#shared-slice-splitting)). A field of a parameter whose
 value is not known is its projection, so a body's `p.0` and the contract's
 `p.0` are one value, which diagnostics print as `p.0`. The `()` type is
 the unit. `design/charon-trial/tuples/` checks construction, copies,
@@ -2205,7 +2220,7 @@ The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
 `for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
 read the index and the element. A tuple component that is an enum, a tuple
 or a mutable reference, a borrow of a scalar parameter in a tuple, and a
-tuple of slices or references at a function boundary, are refused. The pair
+tuple of mutable slices or references at a function boundary, are refused. The pair
 of borrows `assert_eq!` builds is still read by its panic form, not as a
 tuple value.
 

@@ -21,31 +21,35 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
         include_str!("../../../../examples/rust-split-at/split.click")
     );
     let export = decode(ARTIFACT, "split.rs", SOURCE).unwrap();
-    for f in &export.functions {
+    // The split is a call of the library's `slice::split_at<u8>`, whose
+    // contract returns the pair, and the destructured halves are its
+    // components.
+    let split_at = export
+        .functions
+        .iter()
+        .find(|f| f.core_method.as_deref() == Some("slice::split_at"))
+        .unwrap();
+    assert!(split_at.external);
+    assert_eq!(
+        split_at.return_type,
+        Type::Tuple {
+            components: vec![Type::ByteSlice { mutable: false }; 2]
+        }
+    );
+    for f in export.functions.iter().filter(|f| !f.external) {
         let mir = f.mir.as_ref().unwrap();
-        let split = mir
-            .blocks
-            .iter()
-            .flat_map(|b| &b.statements)
-            .find_map(|s| match s {
-                S::SliceSplit { left, right, .. } => Some((left, right)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(split.0, &MirLocalId::from("left"));
-        assert_eq!(split.1, &MirLocalId::from("right"));
         assert!(
-            mir.locals
-                .iter()
-                .all(|p| !matches!(p.value_type, Type::Tuple { .. })),
-            "{} retained split tuple storage",
+            mir.blocks.iter().any(|b| matches!(&b.terminator,
+                T::Call { function, .. } if function.source_name() == Some(split_at.name.as_str()))),
+            "{} does not call the library split",
             f.name
         );
-        for name in [split.0, split.1] {
+        for name in ["left", "right"] {
             assert!(
-                mir.locals.iter().any(
-                    |p| p.name == *name && p.value_type == (Type::ByteSlice { mutable: false })
-                )
+                mir.locals.iter().any(|p| p.name == MirLocalId::from(name)
+                    && p.value_type == (Type::ByteSlice { mutable: false })),
+                "{}: {name}",
+                f.name
             );
         }
     }

@@ -717,6 +717,14 @@ fn instantiate(
             .get(name)
             .and_then(|argument| argument.value())
             .cloned(),
+        // `Slice<T>` is the slice of `T`'s argument, as `subslice<T>`'s
+        // result is: never the declaration's own `Slice<T>`.
+        ClickType::Program(InterfaceType::Slice(crate::kernel::SliceElement::Parameter(name)))
+            if parameters.iter().any(|parameter| parameter == name.name()) =>
+        {
+            let element = substitution.get(name.name())?.value()?;
+            crate::surface::generics::slice_of_element(element).map(ClickType::Program)
+        }
         ClickType::Algebraic(application) => Some(ClickType::Algebraic(AlgebraicTypeApplication {
             rigid: application.rigid,
             name: application.name.clone(),

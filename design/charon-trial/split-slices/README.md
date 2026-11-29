@@ -11,13 +11,13 @@ reads.
 split, and exercises source names that collide with component storage names.
 Its three contracts verify without compiler-local observations.
 
-The adapter recognizes the resolved shared byte `core::slice::split_at`
-method. Its result is a tuple value of two shared slices (`design/tuples.md`,
-step T2): a retained pair is a tuple local, copied and reassigned whole, and
-`pair.0`/`pair.1` are its fields; a pair destructured at once binds its two
-halves directly. Both forms reuse the existing checked split operation.
-Pairs of slices at function boundaries, borrowed tuples, mutable splits, and
-non-byte splits remain unsupported.
+The adapter recognizes the resolved shared `core::slice::split_at` method
+and calls the library's `slice::split_at<u8>`, whose contract returns the
+pair of halves as one tuple value (`design/tuples.md`, step T3): a retained
+pair is a tuple local, copied and reassigned whole, and `pair.0`/`pair.1`
+are its fields; a pair destructured at once reads both fields of the call's
+result. Borrowed tuples, mutable splits, and splits of slices of other than
+integers remain unsupported.
 
 To refresh and verify from the repository root, with the pinned tools active:
 

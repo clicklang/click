@@ -2,8 +2,9 @@
 
 Status: T1 implemented (specification and contract tuples). T2's first
 two increments implemented (tuple program values, `split_at`, `fn`
-signatures; shared-reference components and the `enumerate` pair); the
-`assert_eq!` pair, the rest of T2 and T3 are planned below.
+signatures; shared-reference components and the `enumerate` pair). T3
+implemented for shared `split_at`, a library contract. The `assert_eq!`
+pair, the rest of T2 and `split_at_mut` are planned below.
 
 Click had no tuple type. A Rust program's tuples were read as special cases
 in the importer (`split_at` destructuring through `MirLocalId::SliceComponent`,
@@ -281,12 +282,97 @@ Left for later increments:
   `x`, is refused for the same reason; a local, `let y = x; (&y, flag)`,
   is accepted.
 - Tuple components that are enums, tuples or mutable references, and
-  tuples of slices or references at a function boundary.
+  tuples of references at a function boundary (T3 admits shared slices
+  there).
 
 ### T3: `split_at` as a library contract
 
-`split_at` becomes a library function whose contract returns `(&[T], &[T])`
-with `result.0` and `result.1` as the two subslices, and the importer's
-`split_at` special case goes away. Per-component ownership in contracts,
-`owns *result.0`, which `split_at_mut` needs, is separately approved later
-work.
+Status: implemented for shared `split_at`. `split_at_mut` needs
+per-component ownership in contracts, `owns *result.0`, which is
+separately approved later work.
+
+`<[T]>::split_at` on a shared byte slice is a call of the library's
+`slice::split_at<T>` (`library/rust/core.interface.click`), mapped by a
+name-table entry (`standard_library::LIBRARY_FUNCTIONS`) and an identity
+check of the resolved core method (`charon/split_slices.rs`), as
+`slice::swap<T>` is:
+
+```text
+fn slice::split_at<T>(s: &[T], mid: usize) -> (&[T], &[T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+A shared slice owns nothing, so no contract feature is new: the contract
+names no resource, the call reads no memory and lends none, and a read
+through a half uses the caller's `views` of the receiver. The importer's
+special case is gone: `SliceSplit`, `SliceSplitTuple`, the
+`bind_split_slice_results` peephole and the lowering's `split_halves` and
+`slice_split_slots`. The call's result is the tuple local Charon names;
+`let (left, right) = bytes.split_at(mid)` reads its two components, a
+retained pair copies whole, and a function may return the pair.
+
+```text
+Design check
+- Part: frontends (fast): the Rust importer's name table and identity
+  check, the sidecar `fn` signature parser, and constructor type inference.
+  No kernel, fact-store, decision or search change.
+- Why this part: `split_at` is a library call with a contract, which every
+  core method already is; a tuple of shared slices is the T1 datatype at
+  slice types, which the kernel already represents.
+- Fast: the identity check reads the callee once; the call is an ordinary
+  contract call. Inference substitutes a generic call's `Slice<T>` result
+  once per call, as it does a `T` result. No index is read and no scan is
+  added; no scaling test, as no operation's work grows with anything new.
+- Slow: none.
+- Fact-stable: lowering reads no facts; the call lowers to the same call
+  whatever the facts. A field read of the call's result selects the
+  constructor the contract states, as for any enum value.
+- Failure: `split_at_mut`, `str::split_at`, a split of a slice of other
+  than `u8`, and a tuple holding a mutable slice, `&str` or another
+  borrow at a function boundary are refused with the reason.
+```
+
+Changes outside the importer:
+
+- **Signatures.** A sidecar `fn` and the importer's function boundary take
+  and return a tuple whose components are integers, `bool`s and shared
+  slices, `-> (&[u8], &[u8])`. A mutable slice and `&str` are
+  refused.
+- **Inference.** A generic specification function whose result is
+  `Slice<T>`, `click::rust::slice::subslice<T>`, now gives a call the slice
+  of the argument's element type, `Slice<uint8>`, in constructor inference
+  and in contract type checking; before, the declaration's own `Slice<T>`
+  leaked into a tuple constructor's type, so `(s[..mid], s[mid..])` lowered
+  to no path in a program contract (`T*` results were already excluded).
+- **Array receivers.** A shared array coerced to a slice as a call's first
+  argument, `bytes.split_at(1)` on a `&[u8; 4]`, is that argument's
+  operand (`fold_slice_coercion_operands`), as it already was for a call's
+  sole argument and for the old split statement.
+
+Not done:
+
+- A body cannot read a slice component of a tuple whose constructor is not
+  known, `p.0` of a parameter `p: (&[u8], &[u8])`: the one-variant
+  projection match has no retained form for a slice-valued arm (kernel
+  `AlgebraicMatch` evaluation takes only machine, `bool` and algebraic
+  arm values). The `split_at` contract states the result's constructor, so
+  its field reads select the halves and never need it. For the same reason
+  the contract is written `result == (s[..mid], s[mid..])`, not
+  `result.0 == s[..mid]`.
+- A split of a slice of other than `u8`: the contract is generic, but the
+  importer passes a reborrowed shared slice on as a call argument only for
+  bytes (`call_steps`), so `slice::split_at<u32>` is refused, as before.
+- `str::split_at` and `split_at_mut`.
+
+Spellings: no sidecar changed. The halves keep their source names, and
+`examples/rust-split-at`, `design/charon-trial/split-slices` and
+`design/charon-trial/tuples` verify unchanged. The `adler2` incremental and
+resumed clients fail on master and here alike, before verification, on
+their old pointer spelling of a slice local (`prefix + k`).
+
+What users see: an unproved midpoint is now the library contract's
+precondition, `precondition clause 1 of slice::split_at<u8>`, where it was
+the labeled `Rust split_at panic check`; verification reports the call
+among the caller's assumptions as `Rust core: slice::split_at<u8>`.

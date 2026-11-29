@@ -4295,11 +4295,15 @@ pub(super) fn infer_contract_expression_type(
                 }
             }
             // A generic function's result over its own type parameter,
-            // `as_ptr<T>(s: Slice<T>) -> T*`, has a C type only at the
-            // instance the arguments select, which the algebraic check
-            // infers; its declared `T*` is no C type of the call.
+            // `as_ptr<T>(s: Slice<T>) -> T*` or `subslice<T>(..) ->
+            // Slice<T>`, has a C type only at the instance the arguments
+            // select, which the algebraic check infers; its declared `T*` or
+            // `Slice<T>` is no C type of the call.
             let return_type = function.return_type.interface_type();
-            if let Some(InterfaceType::ParameterPointer(parameter)) = return_type
+            if let Some(
+                InterfaceType::ParameterPointer(parameter)
+                | InterfaceType::Slice(crate::kernel::SliceElement::Parameter(parameter)),
+            ) = return_type
                 && function
                     .type_parameters
                     .iter()

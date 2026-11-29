@@ -2745,6 +2745,10 @@ id = "library.rust.isize::wrapping_sub"
 path = "reference/library/index.md#integer-wrapping-arithmetic"
 
 [[item]]
+id = "library.rust.slice::split_at"
+path = "reference/library/index.md#slicesplit_att"
+
+[[item]]
 id = "library.rust.slice::swap"
 path = "reference/library/index.md#sliceswapt"
 

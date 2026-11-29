@@ -5166,8 +5166,14 @@ fn rust_split_at_metadata_and_reads_verify() {
             .map_err(|error| error.report())
     })
     .unwrap();
-    assert!(prepared.export().functions.iter().flat_map(|f| f.mir.as_ref().unwrap().blocks.iter()).flat_map(|b| &b.statements).any(|s|
-        matches!(s, click::languages::rust::schema::MirStatement::SliceSplit { left, right, .. } if left != right)));
+    // The split calls the library's `slice::split_at<u8>` contract.
+    assert!(
+        prepared
+            .export()
+            .functions
+            .iter()
+            .any(|f| f.external && f.core_method.as_deref() == Some("slice::split_at"))
+    );
     for incorrect in [
         sidecar.replace("ensures result == mid;", "ensures result == 0u64;"),
         sidecar.replace(
@@ -5571,7 +5577,8 @@ fn rust_split_at_checks_its_bound_at_full_width() {
             "verifying \"borrow.rs\"; fn length(bytes: &[u8], mid: usize) -> usize {{ requires bytes.len() == {length}u64; requires mid == {midpoint}u64; ensures result == result; }}"
         )
     };
-    // A midpoint past the length panics, whatever its width.
+    // A midpoint past the length panics, whatever its width: the library
+    // contract's precondition is unmet.
     for (length, midpoint) in [(0u64, 1u64), (4, 5), (4, 4294967296)] {
         let error =
             ProgramVerificationSession::new_program_prepared(&sidecar(length, midpoint), &prepared)
@@ -5579,7 +5586,7 @@ fn rust_split_at_checks_its_bound_at_full_width() {
                 .expect("invalid split must fail");
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
         assert!(
-            error.message().contains("Rust split_at panic check"),
+            error.message().contains("precondition clause 1 of"),
             "{}",
             error.message()
         );

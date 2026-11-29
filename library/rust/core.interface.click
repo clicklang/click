@@ -57,6 +57,14 @@ fn slice::swap<T>(s: &mut [T], a: usize, b: usize) {
     ensures forall (k: usize) { k < s.len() and k != a and k != b implies s[k] == old(s[k]) };
 }
 
+// `<[T]>::split_at(s, mid)`: Rust panics unless `mid <= s.len()`, and the
+// result is the pair of subslices `s[..mid]` and `s[mid..]`. A shared slice
+// owns nothing, so the call reads no memory and lends none.
+fn slice::split_at<T>(s: &[T], mid: usize) -> (&[T], &[T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+
 // `Option::unwrap(o)` and `Option::expect(o, message)`: Rust panics unless
 // `o` is `Some`, whose payload is the result. `expect`'s message serves the
 // panic alone and is not passed.
