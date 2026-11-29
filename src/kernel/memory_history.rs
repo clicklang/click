@@ -4910,11 +4910,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 | OldMachineTerm::IntegerToMachine { .. } => {}
             },
             Node::Condition(condition, depth) => match condition {
-                OldConditionTerm::PointerEqual(_, _) => return false,
-
-                OldConditionTerm::AlgebraicEqual(_, _) => return false,
                 OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-                crate::kernel::integer_comparison_condition!(_, _) => return false,
                 crate::kernel::binary_bitvector_condition!(left, right) => {
                     pending.push(Node::Term(right, depth + 1));
                     pending.push(Node::Term(left, depth + 1));
@@ -4933,26 +4929,17 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Offset(right, depth + 1));
                     pending.push(Node::Offset(left, depth + 1));
                 }
-                OldConditionTerm::AddressEqual(left, right) => {
-                    pending.push(Node::Offset(&right.offset, depth + 1));
-                    pending.push(Node::Offset(&left.offset, depth + 1));
+                OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
+                    pending.extend(
+                        condition
+                            .bool_children()
+                            .map(|child| Node::Condition(child, depth + 1)),
+                    );
                 }
-                // As a word-valued Click application, whose arguments are
-                // keyed by the application's interned identity.
-                OldConditionTerm::BoolApplication(_) => {}
-                OldConditionTerm::BoolIf {
-                    condition,
-                    then_condition,
-                    else_condition,
-                } => {
-                    pending.push(Node::Condition(else_condition, depth + 1));
-                    pending.push(Node::Condition(then_condition, depth + 1));
-                    pending.push(Node::Condition(condition, depth + 1));
-                }
-                OldConditionTerm::BoolEqual(left, right) => {
-                    pending.push(Node::Condition(right, depth + 1));
-                    pending.push(Node::Condition(left, depth + 1));
-                }
+                // Whole-term structural equality forgets the producing declaration
+                // of an address and the argument descriptors of a Boolean call.
+                // Rebuild these guards from the term being queried.
+                _ => return false,
             },
             Node::Offset(offset, depth) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {}
