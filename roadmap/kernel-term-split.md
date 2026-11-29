@@ -136,8 +136,9 @@ call keeps its original root. The source fixture instantiates a quantified
 nested call with a valid array. Pointer-variable substitution also visits the call arguments directly,
 reserving binder variables before it rewrites them. Tests check the captured
 point and element type after a pointer changes, numeric comparison folding at
-a Boolean argument, and a quantified pointer instance. The round-trip census also covers raising the
-instantiated array argument at its captured point.
+a Boolean argument, and a quantified pointer instance. The round-trip census
+also covers raising the instantiated array argument at its captured point.
+Pointer substitution merged in [PR 4706](https://github.com/clicklang/click/pull/4706).
 
 Step 4a, Boolean call identity: fact hashing, condition storage keys and
 Boolean syntax equality now read the application identity directly. Nested
