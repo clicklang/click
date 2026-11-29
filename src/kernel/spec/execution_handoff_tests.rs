@@ -894,6 +894,13 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         );
     };
     check(&outer_root, pointer);
+    let guard = StoredConditionTerm::from_root(outer_root.clone()).unwrap();
+    assert_eq!(spec_if_comparison_retention(&guard, false), (false, false));
+    assert_eq!(
+        constant_spec_condition_value(&Proposition::condition_is(guard, true)),
+        None
+    );
+    assert!(outer_root.cached_condition_output().is_none());
     let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
         &outer_root,
         variable,
