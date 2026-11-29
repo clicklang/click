@@ -891,6 +891,25 @@ mod tests {
                 assert!(!root.has_cached_native_argument());
                 let written =
                     OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
+                let guarded = OldMachineTerm::If {
+                    condition: Box::new(written.clone()),
+                    then_term: Box::new(OldMachineTerm::constant(1)),
+                    else_term: Box::new(OldMachineTerm::constant(0)),
+                };
+                let OldMachineTerm::If { condition, .. } = crate::kernel::canonical_term(&guarded)
+                else {
+                    panic!("expected a guarded word")
+                };
+                let OldConditionTerm::AddressEqual(left, _) = condition.as_ref() else {
+                    panic!("expected the address guard")
+                };
+                let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
+                    panic!("expected the local block")
+                };
+                assert_eq!(
+                    (binding.spelling(), binding.program_type()),
+                    (Some(name), Some(ty))
+                );
                 if facts.is_empty() {
                     facts = facts.with_inserted(
                         StoredConditionTerm::from_native_input(written.clone()),
