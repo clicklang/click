@@ -56,6 +56,35 @@ impl KernelTerm {
         Some(MachineOperandView::Shared(self).retain(format))
     }
 
+    /// A call assembled from one producer's complete, ordered argument list
+    /// already has its exact application. Retained replacements may instead
+    /// belong to another call or occupy a different slot.
+    pub(crate) fn written_boolean_application(&self) -> Option<&SharedPureApplication> {
+        let KernelTermNode::Call { name, arguments } = self.node() else {
+            return None;
+        };
+        let mut slots = arguments.iter().map(|root| match root.node() {
+            KernelTermNode::CallArgument(slot)
+            | KernelTermNode::ImportedScalar(KernelImportedScalar {
+                source: ImportedScalarSource::Call { argument: slot, .. },
+                ..
+            }) => Some(slot),
+            _ => None,
+        });
+        let first = slots.next()??;
+        let application = &first.application;
+        (first.index == 0
+            && name == application.name()
+            && arguments.len() == application.arguments().len()
+            && slots.enumerate().all(|(index, slot)| {
+                slot.is_some_and(|slot| {
+                    slot.index == index + 1
+                        && slot.application.payload_id() == application.payload_id()
+                })
+            }))
+        .then_some(application)
+    }
+
     pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
         if self.ty() != &KernelType::Bool {
             return None;
@@ -112,11 +141,29 @@ mod tests {
             .each_ref()
             .map(|application| KernelTermImport::default().boolean_call(application));
         assert_ne!(roots[0], roots[1]);
-        assert!(
-            BooleanOperandView::Shared(&roots[0])
-                .syntax_equal(BooleanOperandView::Shared(&roots[1]))
-        );
+        let facts = [(
+            OldConditionTerm::BoolApplication(applications[0].clone()),
+            false,
+        )]
+        .into_iter()
+        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        let exact_roots = applications.each_ref().map(|application| {
+            KernelTermImport::for_exact_field_inputs().boolean_call(application)
+        });
+        for (root, application) in exact_roots.iter().zip(&applications) {
+            let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+            assert_eq!(facts.stored_value(&query), Some(false));
+            assert_eq!(
+                root.written_boolean_application().unwrap().payload_id(),
+                application.payload_id()
+            );
+            assert!(root.0.machine_leaf.0.get().is_none());
+            assert!(root.cached_condition_output().is_none());
+        }
         for (root, application) in roots.iter().zip(&applications) {
+            let query = StoredConditionTerm::from_root(root.clone()).unwrap();
+            assert_eq!(facts.stored_value(&query), Some(false));
+            assert!(root.cached_condition_output().is_none());
             assert_eq!(
                 format!("{:?}", KernelTermExport::condition(root).unwrap()),
                 format!(
@@ -129,6 +176,19 @@ mod tests {
                 root.old_boolean_call().unwrap()
             ));
         }
+        assert!(
+            BooleanOperandView::Shared(&roots[0])
+                .syntax_equal(BooleanOperandView::Shared(&roots[1]))
+        );
+        let renamed = KernelTerm::checked_call(
+            KernelType::Bool,
+            "other_boolean_call".into(),
+            exact_roots[0].children().to_vec(),
+        );
+        let query = StoredConditionTerm::from_root(renamed.clone()).unwrap();
+        assert!(renamed.written_boolean_application().is_none());
+        assert_eq!(facts.stored_value(&query), None);
+        assert!(renamed.cached_condition_output().is_none());
         let stored = applications.each_ref().map(|application| {
             StoredConditionTerm::from(OldConditionTerm::BoolApplication(application.clone()))
         });

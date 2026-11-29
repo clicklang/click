@@ -770,9 +770,12 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
         match condition.root().map(KernelTerm::node) {
             Some(
                 KernelTermNode::Variable(_)
+                | KernelTermNode::Call { .. }
                 | KernelTermNode::BoolCompare { .. }
                 | KernelTermNode::BoolOverflow { .. }
                 | KernelTermNode::IntegerCompare { .. }
+                | KernelTermNode::AlgebraicEqual { .. }
+                | KernelTermNode::PointerEqual(_)
                 | KernelTermNode::AddressEqual { .. }
                 | KernelTermNode::AddressOffsetEqual { .. },
             ) => condition
@@ -1314,6 +1317,21 @@ impl StoredConditionTerm {
     /// The same ordering and hash as the written condition. Address comparisons
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
+        if let Some(root) = self.root()
+            && matches!(root.node(), KernelTermNode::Call { .. })
+        {
+            if let Some(written) = root.cached_condition_output() {
+                return read(written.identity());
+            }
+            if let Some(application) = root.written_boolean_application() {
+                return read(ConditionIdentity::BoolApplication(application));
+            }
+            return read(
+                root.old_boolean_call()
+                    .expect("logical Boolean call")
+                    .identity(),
+            );
+        }
         let operand = self.operand_view();
         if let Some(value) = operand.constant() {
             return read(ConditionIdentity::Constant(value));
@@ -1700,6 +1718,17 @@ mod protocol_value_tests {
         let b = Address::symbolic(Variable(982862));
         let p = Pointer::new(a.clone(), ProgramType::Int32Pointer);
         let q = Pointer::new(b.clone(), ProgramType::Int32Pointer);
+        let facts = [(
+            OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(q.clone())),
+            false,
+        )]
+        .into_iter()
+        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        for (pair, expected) in [([&p, &q], Some(false)), ([&q, &p], None)] {
+            let query = WrittenPointerEquality::Pointer(pair).stored();
+            assert_eq!(facts.stored_value(&query), expected);
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+        }
         let x = AddressOffset::variable(Variable(982863));
         let y = AddressOffset::constant(3);
         let z = AddressOffset::constant(4);
