@@ -8816,7 +8816,7 @@ impl PureFactContext {
     pub(super) fn includes(&self, required: &Self) -> bool {
         required
             .condition_facts
-            .scan_explicit_input()
+            .stored_explicit_input()
             .all(|(condition, value)| {
                 self.contains_assumed_exact(&Proposition::condition_is(condition.clone(), *value))
             })
