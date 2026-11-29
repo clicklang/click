@@ -360,6 +360,26 @@ pub(in crate::kernel) fn stored_logical_comparison(
     ))
 }
 
+/// The truth value specification lowering gives a written top-level 32- or
+/// 64-bit comparison of these operands, when lowering decides it (`0u64 <= k`
+/// is `true`). This is [`stored_logical_comparison`] itself, as
+/// `SpecValue::comparison_in` reaches it outside a conditional guard, so a caller
+/// that folds by it folds exactly what lowering folds: literal and identical
+/// operands stay retained. Exact rewriting folds a rebuilt goal comparison by
+/// it so that the goal raises to Surface text that lowers back to it.
+pub(crate) fn logical_comparison_decision(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    if !matches!(format.format().bits(), 32 | 64) || retains_int32_match(format, operands) {
+        return None;
+    }
+    stored_logical_comparison(format, relation, operands, false)
+        .operand_view()
+        .constant()
+}
+
 fn logical_comparison(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
