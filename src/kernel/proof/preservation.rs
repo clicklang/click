@@ -512,7 +512,7 @@ mod tests {
             );
             let root = KernelTermImport::default().condition(&written);
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
-            for condition in [StoredConditionTerm::from(written), stored] {
+            let check = |condition: StoredConditionTerm| {
                 let goal = Proposition::condition_is(condition.clone(), true);
                 let comparison = read_type(&goal).unwrap();
                 assert_eq!(comparison, ReadType::Integer(T::Int32));
@@ -522,8 +522,10 @@ mod tests {
                     read_type(&Proposition::condition_is(condition, false)),
                     None
                 );
-            }
+            };
+            check(stored);
             assert!(!root.has_cached_native_argument());
+            check(StoredConditionTerm::from(written));
         }
     }
 

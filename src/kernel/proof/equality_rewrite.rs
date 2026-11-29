@@ -3393,13 +3393,7 @@ mod tests {
                     KernelTermImport::default().machine(format, &literal),
                 ],
             );
-            for premise in [
-                Proposition::condition_is(written, true),
-                Proposition::condition_is(
-                    StoredConditionTerm::from_root(root.clone()).unwrap(),
-                    true,
-                ),
-            ] {
+            let check = |premise| {
                 let result = signed_byte_equality_as_byte_equality(&premise).unwrap();
                 let Some((
                     OldConditionTerm::Compare {
@@ -3415,8 +3409,13 @@ mod tests {
                 };
                 assert_eq!(**left, operand);
                 assert_eq!(right.as_const(), Some(255));
-            }
+            };
+            check(Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
+                true,
+            ));
             assert!(!root.has_cached_native_argument());
+            check(Proposition::condition_is(written, true));
         }
     }
 
