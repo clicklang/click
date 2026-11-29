@@ -1082,7 +1082,20 @@ mod tests {
             let stored = StoredConditionTerm::from(source.clone());
             assert_eq!(stored.root(), Some(&term));
             assert_eq!(stored.old_form(), &source);
-            drop(source);
+            let nested = OldConditionTerm::BoolEqual(
+                Box::new(source),
+                Box::new(OldConditionTerm::Constant(false)),
+            );
+            let nested_stored = StoredConditionTerm::from(nested.clone());
+            let nested_root = nested_stored.root().expect("shared Boolean equality");
+            let KernelTermNode::BoolEqual { arguments } = nested_root.node() else {
+                panic!("expected Boolean equality");
+            };
+            assert_eq!(arguments[0], term);
+            assert!(!nested_root.has_cached_native_argument());
+            assert_eq!(KernelTermExport::condition(nested_root).unwrap(), nested);
+            drop(nested);
+            drop(nested_stored);
             drop(stored);
             let restored = KernelTermExport::condition(&term).unwrap();
             // Reconstructed old objects may have new allocation IDs; the

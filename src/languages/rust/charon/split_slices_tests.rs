@@ -7,6 +7,14 @@ const ARTIFACT: &[u8] = include_bytes!(
 );
 const SOURCE: &[u8] = include_bytes!("../../../../design/charon-trial/split-slices/split.rs");
 const CLAIM: &str = include_str!("../../../../design/charon-trial/split-slices/split.click");
+const MUTABLE_ARTIFACT: &[u8] = include_bytes!(
+    "../../../../design/charon-trial/split-slices/.click/captures/mutable/mutable.rs.ullbc"
+);
+const MUTABLE_SOURCE: &[u8] =
+    include_bytes!("../../../../design/charon-trial/split-slices/mutable.rs");
+#[cfg(not(feature = "fast-gate"))]
+const MUTABLE_CLAIM: &str =
+    include_str!("../../../../design/charon-trial/split-slices/mutable.click");
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -165,6 +173,102 @@ fn charon_split_at_rejects_forged_declarations_and_tuple_projections() {
         assert!(
             decode(&serde_json::to_vec(&artifact).unwrap(), "split.rs", SOURCE).is_err(),
             "mutation {mutation}"
+        );
+    }
+}
+
+/// `split_at_mut` on a mutable byte slice calls the library's
+/// `slice::split_at_mut<u8>`, whose contract returns the pair of mutable
+/// halves; destructured, they are `&mut [u8]` locals.
+#[test]
+fn charon_split_at_mut_calls_the_library_split() {
+    let export = decode(MUTABLE_ARTIFACT, "mutable.rs", MUTABLE_SOURCE).unwrap();
+    let split_at_mut = export
+        .functions
+        .iter()
+        .find(|f| f.core_method.as_deref() == Some("slice::split_at_mut"))
+        .unwrap();
+    assert!(split_at_mut.external);
+    let half = Type::ByteSlice { mutable: true };
+    assert_eq!(
+        split_at_mut.return_type,
+        Type::Tuple {
+            components: vec![half.clone(); 2]
+        }
+    );
+    assert_eq!(split_at_mut.parameters[0].value_type, half);
+    for name in ["write_halves", "lend_halves"] {
+        let f = export
+            .functions
+            .iter()
+            .find(|f| f.name.ends_with(name))
+            .unwrap();
+        let mir = f.mir.as_ref().unwrap();
+        for local in ["left", "right"] {
+            assert!(
+                mir.locals
+                    .iter()
+                    .any(|p| p.name == MirLocalId::from(local) && p.value_type == half),
+                "{name}: {local}"
+            );
+        }
+    }
+    // A `split_at_mut` declared over a shared receiver is not the core
+    // method.
+    let mut artifact: ExtractionArtifact = serde_json::from_slice(MUTABLE_ARTIFACT).unwrap();
+    let krate = &mut artifact.data.translated;
+    let id = krate
+        .fun_decls
+        .iter_indexed()
+        .find(|(_, f)| matches!(f.item_meta.name.name.last(), Some(a::PathElem::Ident(name, _)) if name == "split_at_mut"))
+        .unwrap()
+        .0;
+    krate.fun_decls[id].signature.inputs[0].with_kind_mut(|kind| {
+        let a::TyKind::Ref(_, _, mutability) = kind else {
+            panic!()
+        };
+        *mutability = a::RefKind::Shared;
+    });
+    assert!(
+        decode(
+            &serde_json::to_vec(&artifact).unwrap(),
+            "mutable.rs",
+            MUTABLE_SOURCE
+        )
+        .is_err()
+    );
+}
+
+/// Writes through both halves, directly and by lending each to a callee,
+/// prove the receiver's contents; false claims about them are refused.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 6.3s in a debug test build"]
+fn charon_split_at_mut_writes_through_both_halves() {
+    let export = decode(MUTABLE_ARTIFACT, "mutable.rs", MUTABLE_SOURCE).unwrap();
+    let prepared = super::super::import::prepared_for_test(export).unwrap();
+    ProgramVerificationSession::new_program_prepared(MUTABLE_CLAIM, &prepared).unwrap();
+    for (correct, incorrect) in [
+        ("ensures bytes[mid] == 2;", "ensures bytes[mid] == 1;"),
+        ("ensures bytes[0] == 3;", "ensures bytes[0] == 4;"),
+        (
+            "ensures result == (bytes[..mid], bytes[mid..]);",
+            "ensures result == (bytes[mid..], bytes[..mid]);",
+        ),
+        (
+            "fn write_halves(bytes: &mut [u8], mid: usize) {\n    requires 0u64 < mid;",
+            "fn write_halves(bytes: &mut [u8], mid: usize) {",
+        ),
+        (
+            "-> (&mut [u8], &mut [u8]) {\n    requires mid <= bytes.len();",
+            "-> (&mut [u8], &mut [u8]) {",
+        ),
+    ] {
+        assert_eq!(MUTABLE_CLAIM.matches(correct).count(), 1, "{correct}");
+        let bad = MUTABLE_CLAIM.replace(correct, incorrect);
+        assert!(
+            ProgramVerificationSession::new_program_prepared(&bad, &prepared).is_err(),
+            "{bad}"
         );
     }
 }

@@ -28,6 +28,9 @@ pub(super) struct Declarations<'a> {
     /// The declared type of each local the front end binds by its spelling
     /// alone (`ImportedFunction::spelled_local_types`).
     pub(super) spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
+    /// The parameters the function takes by value as aggregates: an access
+    /// through one projects its entry value rather than reading memory.
+    pub(super) aggregate_parameters: Arc<BTreeSet<String>>,
 }
 
 impl<'a> AnnotationLowerer<'a> {
@@ -44,6 +47,7 @@ impl<'a> AnnotationLowerer<'a> {
             pointer_element_types: self.pointer_element_types.clone(),
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
             spelled_local_types: Default::default(),
+            aggregate_parameters: self.aggregate_parameters.clone(),
         }
     }
 }
@@ -96,6 +100,13 @@ impl Declarations<'static> {
                 .spelled_local_types()
                 .cloned()
                 .unwrap_or_default()
+                .into(),
+            aggregate_parameters: function
+                .parameters()
+                .iter()
+                .filter(|parameter| parameter.is_struct_value())
+                .map(|parameter| parameter.name().to_string())
+                .collect::<BTreeSet<_>>()
                 .into(),
         }
     }
@@ -441,6 +452,34 @@ impl Declarations<'_> {
         ) -> Option<ProgramType>,
     ) -> Option<ProgramType> {
         declared(self.global_declarations.as_ref()?, name)
+    }
+
+    /// The type of the global or static object `name`: the entry state's,
+    /// or the declared one when there is no entry state.
+    pub(super) fn global_object_type(
+        &self,
+        name: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        match self.entry_state {
+            Some(entry_state) => entry_state.global_object_type(name.clone()),
+            None => self.declared_global(
+                name,
+                crate::languages::interface::GlobalDeclarations::object_type,
+            ),
+        }
+    }
+
+    /// Whether an access through the C name `name` projects an aggregate's
+    /// entry value: a by-value aggregate parameter, or a name the entry
+    /// state binds as an aggregate.
+    pub(super) fn is_aggregate_root(&self, name: &str) -> bool {
+        self.aggregate_parameters.contains(name)
+            || self.entry_state.is_some_and(|entry_state| {
+                entry_state
+                    .locals()
+                    .aggregate_layout(&crate::kernel::BindingName::Named(name.to_owned()))
+                    .is_some()
+            })
     }
 
     /// The element type of the global or static array `name`: the entry

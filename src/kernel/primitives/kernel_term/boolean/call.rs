@@ -143,6 +143,23 @@ mod tests {
                 &application.arguments()[0]
             ));
         }
+        let nested = applications.each_ref().map(|application| {
+            StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::BoolApplication(application.clone())),
+                Box::new(OldConditionTerm::Constant(false)),
+            ))
+        });
+        assert_eq!(nested[0], nested[1]);
+        for (condition, standalone) in nested.iter().zip(&stored) {
+            let root = condition
+                .root()
+                .expect("stored equality over a Boolean call");
+            assert!(!root.has_cached_native_argument());
+            let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                panic!("expected equality")
+            };
+            assert_eq!(Some(&arguments[0]), standalone.root());
+        }
         let observed = roots.map(|guard| {
             SharedMachineIntegerTerm::observe_shared(
                 MachineIntegerType::Int32,

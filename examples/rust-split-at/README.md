@@ -12,8 +12,9 @@ and empty splits are legal; an indexed read still requires a nonempty result.
 
 This example destructures the pair into two plain bindings from a local
 `&[u8]`; a retained pair is a tuple value (`design/charon-trial/split-slices/copies.rs`).
-Discarded tuple elements, direct array receivers, mutable receivers, and
-`split_at_mut` remain outside the subset. It does not verify the pinned
+Discarded tuple elements, direct array receivers and mutable receivers
+remain outside this example; `split_at_mut` is checked in
+`design/charon-trial/split-slices/mutable.rs`. It does not verify the pinned
 checksum libraries.
 
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:

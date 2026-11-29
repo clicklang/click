@@ -360,6 +360,23 @@ its context binds (`DeclaredScope::of_context`), as a function contract
 clause's is, and never the values lowering bound to its names. Lowering
 still answers its own typing queries on `Untyped` parts from the lowering
 context, and those answers go when every construct is typed in Surface.
+A native or Integer operand's state references are typed: `old(e)` and `at(p, e)`
+elaborate to `SurfaceTerm::Old` and `SurfaceTerm::At`, with the operand
+typed in that point's scope, keeping the clause's binders. Where the point
+has no scope of its own, the operand is typed in the current one, since its
+names' types do not depend on the point. Lowering resolves the point
+(`native_point_scope`, `integer_point_scope`) and lowers the operand's
+Surface there. An `at(p, P)` proposition elaborates to `SurfaceProposition::At`,
+its body elaborated by `elaborate_clause` in that point's scope by the same
+rule, and lowering lowers the body's Surface in the point's context
+(`proposition_point_scope`) instead of elaborating it again there.
+A native operand's `a[i]`, for a C name `a` whose declaration gives its
+element type (a pointer or array the function, a global or a static
+declares), elaborates to `SurfaceTerm::Element` with that element type.
+Lowering resolves the name and the state its memory is read in
+(`array_name_location`) and reads the element there. A name read through
+an aggregate's entry value, `result`, and a name with no declared element
+type stay `Untyped`.
 A proof clause of a C function written at a position the front end
 records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface

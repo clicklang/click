@@ -4221,6 +4221,15 @@ fn construct_integer_operation(
     Ok(SpecIntegerExpression::Term(value.as_ref().clone()))
 }
 
+/// The context a state reference reads its operand in.
+enum PointScope<'e> {
+    /// A context of its own, or this one.
+    At(std::borrow::Cow<'e, SpecElaborationContext>),
+    /// The entry of the loop whose invariant reads it, which the kernel
+    /// resolves.
+    LoopEntry,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ResolvedProgramPoint {
     Current,
@@ -5176,23 +5185,8 @@ impl AnnotationLowerer<'_> {
                 selector,
                 proposition,
             } => {
-                if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self
-                        .click_proposition_to_spec_proposition(proposition, &retained_state);
-                }
-                match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => {
-                        self.click_proposition_to_spec_proposition(proposition, environment)
-                    }
-                    ResolvedProgramPoint::FunctionEntry => {
-                        let old_environment = environment.old_state(
-                            &self.entry_values,
-                            Some(&self.entry_state.program_point()),
-                        )?;
-                        self.click_proposition_to_spec_proposition(proposition, &old_environment)
-                    }
-                    _ => Err("`at(...)` propositions are proof-script states".to_string()),
-                }
+                let scope = self.proposition_point_scope(selector, environment)?;
+                self.click_proposition_to_spec_proposition(proposition, &scope)
             }
             _ => unreachable!("proposition dispatched to the wrong lowering helper"),
         }
@@ -6194,26 +6188,8 @@ impl AnnotationLowerer<'_> {
                 selector,
                 expression,
             } => {
-                if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self.lower_contract_integer_to_spec(expression, &retained_state);
-                }
-                // `at(function.entry, e)` is `old(e)` and the current point
-                // is `e`, as for C values and sequences.
-                return match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => {
-                        self.lower_contract_integer_to_spec(expression, environment)
-                    }
-                    ResolvedProgramPoint::FunctionEntry => {
-                        let old_environment = environment.old_state(
-                            &self.entry_values,
-                            Some(&self.entry_state.program_point()),
-                        )?;
-                        self.lower_contract_integer_to_spec(expression, &old_environment)
-                    }
-                    ResolvedProgramPoint::LoopEntry(_) => {
-                        Err("Integer values require a recorded program point".to_string())
-                    }
-                };
+                let scope = self.integer_point_scope(selector, environment)?;
+                return self.lower_contract_integer_to_spec(expression, &scope);
             }
             _ => {}
         }
@@ -9058,8 +9034,24 @@ impl AnnotationLowerer<'_> {
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
+        match self.native_point_scope(selector, environment)? {
+            PointScope::At(scope) => self.lower_contract_expression_to_spec(expression, &scope),
+            PointScope::LoopEntry => Ok(SpecExpression::LoopEntryState(Box::new(
+                self.lower_contract_expression_to_spec(expression, environment)?,
+            ))),
+        }
+    }
+
+    /// Where a native `at(selector, ..)` reads its operand: in a recorded
+    /// state's context, in this one, at the function entry, or at the entry
+    /// of the loop whose invariant this is.
+    fn native_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<PointScope<'e>, String> {
         if let Some(retained_state) = self.point_environment(selector, environment)? {
-            return self.lower_contract_expression_to_spec(expression, &retained_state);
+            return Ok(PointScope::At(std::borrow::Cow::Owned(retained_state)));
         }
         if self.retained_states.is_none()
             && let ProgramPointSelector::Mark(name) = selector
@@ -9071,23 +9063,86 @@ impl AnnotationLowerer<'_> {
         }
         match self.resolve_visit_selector(selector, environment)? {
             ResolvedProgramPoint::Current => {
-                self.lower_contract_expression_to_spec(expression, environment)
+                Ok(PointScope::At(std::borrow::Cow::Borrowed(environment)))
             }
-            ResolvedProgramPoint::FunctionEntry => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_contract_expression_to_spec(expression, &old_environment)
-            }
+            ResolvedProgramPoint::FunctionEntry => Ok(PointScope::At(std::borrow::Cow::Owned(
+                self.entry_scope(environment)?,
+            ))),
             ResolvedProgramPoint::LoopEntry(loop_index) => {
                 if environment.current_loop_entry != Some(loop_index) {
                     return Err(format!(
                         "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
                     ));
                 }
-                Ok(SpecExpression::LoopEntryState(Box::new(
-                    self.lower_contract_expression_to_spec(expression, environment)?,
-                )))
+                Ok(PointScope::LoopEntry)
             }
+        }
+    }
+
+    /// Where an Integer `at(selector, ..)` reads its operand: a recorded
+    /// state's context, this one, or the function entry's. `at(function.entry,
+    /// e)` is `old(e)` and the current point is `e`, as for C values and
+    /// sequences; a loop's entry is no recorded point.
+    fn integer_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<std::borrow::Cow<'e, SpecElaborationContext>, String> {
+        if let Some(retained_state) = self.point_environment(selector, environment)? {
+            return Ok(std::borrow::Cow::Owned(retained_state));
+        }
+        match self.resolve_visit_selector(selector, environment)? {
+            ResolvedProgramPoint::Current => Ok(std::borrow::Cow::Borrowed(environment)),
+            ResolvedProgramPoint::FunctionEntry => {
+                Ok(std::borrow::Cow::Owned(self.entry_scope(environment)?))
+            }
+            ResolvedProgramPoint::LoopEntry(_) => {
+                Err("Integer values require a recorded program point".to_string())
+            }
+        }
+    }
+
+    /// Where an `at(selector, ..)` proposition reads its body: a recorded
+    /// state's context, this one, or the function entry's. A loop's entry is
+    /// none of a proof script's states.
+    fn proposition_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<std::borrow::Cow<'e, SpecElaborationContext>, String> {
+        if let Some(retained_state) = self.point_environment(selector, environment)? {
+            return Ok(std::borrow::Cow::Owned(retained_state));
+        }
+        match self.resolve_visit_selector(selector, environment)? {
+            ResolvedProgramPoint::Current => Ok(std::borrow::Cow::Borrowed(environment)),
+            ResolvedProgramPoint::FunctionEntry => {
+                Ok(std::borrow::Cow::Owned(self.entry_scope(environment)?))
+            }
+            _ => Err("`at(...)` propositions are proof-script states".to_string()),
+        }
+    }
+
+    /// The context `old(..)` reads its operand in: the function entry's.
+    fn entry_scope(
+        &self,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecElaborationContext, String> {
+        environment.old_state(&self.entry_values, Some(&self.entry_state.program_point()))
+    }
+
+    /// A native `at(selector, operand)` whose operand elaboration typed at
+    /// that point.
+    fn lower_surface_native_at(
+        &mut self,
+        selector: &ProgramPointSelector,
+        operand: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        match self.native_point_scope(selector, environment)? {
+            PointScope::At(scope) => self.lower_surface_native(operand, &scope),
+            PointScope::LoopEntry => Ok(SpecExpression::LoopEntryState(Box::new(
+                self.lower_surface_native(operand, environment)?,
+            ))),
         }
     }
 
@@ -10193,6 +10248,30 @@ impl AnnotationLowerer<'_> {
                 })
             }
         }
+    }
+
+    /// Where the array the name `name` holds is read: its pointer, and the
+    /// state whose memory holds it, as `lower_array_ref_to_spec` resolves a
+    /// name.
+    pub(super) fn array_name_location(
+        &mut self,
+        name: &str,
+        environment: &SpecElaborationContext,
+    ) -> Result<(SpecPoint, SpecExpression), String> {
+        if let Some(array_ref) = environment.array_refs.get(name) {
+            return Ok((array_ref.point.clone(), array_ref.pointer.clone()));
+        }
+        Ok((
+            environment
+                .array_points
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| environment.current_point.clone()),
+            self.lower_program_expression_to_spec(
+                &ProgramExpression::Variable((name.to_owned()).into()),
+                environment,
+            )?,
+        ))
     }
 
     fn array_ref_element_type_for_name_in_environment(

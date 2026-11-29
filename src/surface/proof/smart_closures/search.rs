@@ -28,6 +28,70 @@ enum SurfaceRaisingPurpose {
     ProposedGoal,
 }
 
+/// The region that last wrote the memory the goal comparison's one memory
+/// read is named in. The read's own point selects the newest recorded point
+/// with that memory by one index lookup (`RecordedStates::point_reading_load`);
+/// no memory history is walked, since the kernel's naming already shows the
+/// read unchanged from there to the current state. Only a bounded run of
+/// write-free regions before that point is stepped over.
+fn region_naming_goal_read<'a>(
+    search_input: &Proof<'a>,
+    records: &RecordedStates,
+) -> Option<CodeRegionRef> {
+    let Some((OldConditionTerm::Compare { left, right, .. }, true)) =
+        search_input.goal().and_then(Proposition::old_condition)
+    else {
+        return None;
+    };
+    let load = |term: &OldMachineTerm| {
+        let load = match term {
+            OldMachineTerm::Variable(variable) => {
+                crate::kernel::registered_load_term_for_variable(variable)?
+            }
+            term => term.clone(),
+        };
+        matches!(load, OldMachineTerm::MemoryLoad(..)).then_some(load)
+    };
+    let read = match (load(&left), load(&right)) {
+        (Some(read), None) | (None, Some(read)) => read,
+        _ => return None,
+    };
+    let OldMachineTerm::MemoryLoad(point, pointer, _) = &read else {
+        return None;
+    };
+    let (selector, _) = records.point_reading_load(point, pointer)?;
+    let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Region(mut index),
+        kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+    }) = *selector
+    else {
+        return None;
+    };
+    // The index names the newest point with the read's memory. Regions
+    // that wrote nothing and left memory as it was, such as the storage
+    // markers a Rust call's operands leave behind it, keep that memory; step
+    // back over at most a bounded run of them to the region that wrote.
+    for _ in 0..MAX_WRITE_FREE_TRANSPORT_REGIONS {
+        crate::instrumentation::record_deterministic_work(1);
+        let region = CodeRegionRef::Region(index);
+        let Ok(Resource::Footprint(footprint)) = records.footprint(&region) else {
+            return None;
+        };
+        if !footprint.complete
+            || !footprint.members.is_empty()
+            || crate::kernel::intern_memory_ref(&footprint.after)
+                != crate::kernel::intern_memory_ref(&footprint.before)
+        {
+            return Some(region);
+        }
+        index = index.checked_sub(1)?;
+    }
+    None
+}
+
+/// The write-free regions [`region_naming_goal_read`] steps back over.
+const MAX_WRITE_FREE_TRANSPORT_REGIONS: usize = 32;
+
 /// After stored reads resolve, the same indicators can occur in a different
 /// order. At most three 0-or-1 terms fit in int32 regardless of their guards.
 /// Observe the uncast sums with `to_integer` so the checked arithmetic leaf
@@ -8245,7 +8309,36 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let current = crate::kernel::intern_memory_ref(state.memory());
         let mut endpoint = current.clone();
         let mut prepared = search_input.clone();
-        'regions: for (selector, _) in records.recent(MAX_TRANSPORT_SOURCE_POINTS) {
+        // A single cell read starts at the region whose recorded point the
+        // kernel names it at, rather than at the current memory: steps that
+        // left it unchanged since, such as the lifetime ends of a function's
+        // locals at its exit, need no preservation of their own, and that
+        // region may be older than the recent points below.
+        let named_region = if cell_read && second_cell.is_none() {
+            region_naming_goal_read(search_input, records)
+        } else {
+            None
+        };
+        let mut selectors = Vec::new();
+        if let Some(region) = &named_region
+            && let Ok(Resource::Footprint(footprint)) = records.footprint(region)
+        {
+            endpoint = crate::kernel::intern_memory_ref(&footprint.after);
+            selectors.push(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind: ProgramPointKind::Exit,
+            }));
+        }
+        let named_exit = selectors.first().cloned();
+        selectors.extend(
+            records
+                .recent(MAX_TRANSPORT_SOURCE_POINTS)
+                .into_iter()
+                .map(|(selector, _)| selector)
+                .filter(|selector| Some(*selector) != named_exit.as_ref())
+                .cloned(),
+        );
+        'regions: for selector in &selectors {
             check_verification_deadline()?;
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: region @ CodeRegionRef::Region(_),

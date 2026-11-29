@@ -88,7 +88,7 @@ impl Elaborator<'_> {
     }
 
     /// What a scope at another program point is built from.
-    fn point_inputs(&self) -> PointInputs<'_> {
+    pub(super) fn point_inputs(&self) -> PointInputs<'_> {
         PointInputs {
             entry_values: &self.declarations.entry_values,
             entry_point: self
@@ -1269,6 +1269,29 @@ impl Elaborator<'_> {
                 SurfaceProposition::Untyped(syntax) => {
                     if let Some(binder) = self.elaborate_binder(syntax, typing) {
                         *node = binder;
+                    } else if let SyntaxProposition::At {
+                        selector,
+                        proposition,
+                    } = syntax
+                    {
+                        // The body is elaborated where it is read, in that
+                        // point's scope with the clause's binders, or in
+                        // this one where the point has none here.
+                        let scope = typing
+                            .at_point(selector, &self.point_inputs())
+                            .ok()
+                            .flatten();
+                        let body = match &scope {
+                            Some(scope) => {
+                                self.elaborate_clause(proposition, &typing.over(&**scope))
+                            }
+                            None => self.elaborate_clause(proposition, typing),
+                        };
+                        *node = SurfaceProposition::At {
+                            selector: selector.clone(),
+                            body: Box::new(body),
+                            syntax,
+                        };
                     }
                 }
                 _ => {}

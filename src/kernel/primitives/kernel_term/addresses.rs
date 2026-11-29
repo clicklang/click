@@ -759,7 +759,7 @@ mod tests {
                 },
                 AddressOffset::constant(0),
             );
-            StoredConditionTerm::from(OldConditionTerm::Overflows {
+            let overflow = OldConditionTerm::Overflows {
                 format: MachineIntegerType::UInt64,
                 op: OverflowOperation::Subtract,
                 left: Box::new(OldMachineTerm::IntegerAddress(
@@ -767,24 +767,35 @@ mod tests {
                     AddressObjectClass::NONE,
                 )),
                 right: Box::new(OldMachineTerm::uint64_constant(1)),
-            })
+            };
+            let nested = OldConditionTerm::BoolEqual(
+                Box::new(overflow.clone()),
+                Box::new(OldConditionTerm::Constant(false)),
+            );
+            [overflow, nested].map(StoredConditionTerm::from)
         });
         assert_eq!(predicates[0], predicates[1]);
-        for (predicate, (name, ty)) in predicates.iter().zip(declarations) {
-            let root = predicate.root().expect("shared overflow predicate");
-            let OldConditionTerm::Overflows { left, .. } =
-                KernelTermExport::condition(root).unwrap()
+        for ([direct, nested], (name, ty)) in predicates.iter().zip(declarations) {
+            let direct = KernelTermExport::condition(direct.root().unwrap()).unwrap();
+            let root = nested.root().expect("shared equality over overflow");
+            assert!(!root.has_cached_native_argument());
+            let OldConditionTerm::BoolEqual(left, _) = KernelTermExport::condition(root).unwrap()
             else {
-                panic!("expected written overflow predicate");
+                panic!("expected Boolean equality");
             };
-            let OldMachineTerm::IntegerAddress(address, _) = *left else {
-                panic!("expected the numeric address on the left");
-            };
-            let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
-                panic!("expected local block");
-            };
-            assert_eq!(binding.spelling(), Some(name));
-            assert_eq!(binding.program_type(), Some(ty));
+            for predicate in [direct, *left] {
+                let OldConditionTerm::Overflows { left, .. } = predicate else {
+                    panic!("expected written overflow predicate");
+                };
+                let OldMachineTerm::IntegerAddress(address, _) = *left else {
+                    panic!("expected the numeric address on the left");
+                };
+                let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
+                    panic!("expected local block");
+                };
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
+            }
         }
     }
 
@@ -876,6 +887,29 @@ mod tests {
                     panic!("expected a written Boolean equality");
                 };
                 assert_eq!(&arguments[1], exact_address_equality);
+            }
+            let branch = KernelMatch::test_scrutinee(vec![]);
+            for (term, guard) in stored.iter().zip(roots) {
+                let operand = AlgebraicTerm {
+                    algebraic_type: branch.algebraic_type.clone(),
+                    node: AlgebraicTermNode::If {
+                        condition: Box::new(term.old_form().clone()),
+                        then_term: Box::new(branch.clone()),
+                        else_term: Box::new(branch.clone()),
+                    },
+                };
+                let equality =
+                    OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
+                let nested = StoredConditionTerm::from(OldConditionTerm::BoolEqual(
+                    Box::new(equality),
+                    Box::new(OldConditionTerm::Constant(false)),
+                ));
+                let root = nested.root().expect("shared nested algebraic conditional");
+                let conditional = &root.children()[0].children()[0];
+                let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
+                    panic!("expected written conditional")
+                };
+                assert_eq!(&arguments[0], guard);
             }
             let locals = stored.each_ref().map(|term| {
                 let [local, _] = term.operand_view().pointer_addresses().unwrap();

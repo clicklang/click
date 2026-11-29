@@ -104,6 +104,23 @@ pub(crate) enum SurfaceTerm {
         element_width: u32,
         backward: bool,
     },
+    /// `array[index]` for a C name `array`: the element read at the type
+    /// the name's declaration gives its elements. Lowering resolves the
+    /// name, and the state its memory is read in, where it is lowered.
+    Element {
+        array: String,
+        index: Box<SurfaceTerm>,
+        element: super::ProgramType,
+    },
+    /// `old(operand)`: the operand read at the function's entry, typed in
+    /// the entry's scope.
+    Old { operand: Box<SurfaceTerm> },
+    /// `at(selector, operand)`: the operand read at the recorded state
+    /// `selector` names, typed in that point's scope.
+    At {
+        selector: super::ProgramPointSelector,
+        operand: Box<SurfaceTerm>,
+    },
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
@@ -160,6 +177,13 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'s>>,
         syntax: &'s super::SyntaxProposition,
     },
+    /// `at(selector, body)`: the body read at the state `selector` names,
+    /// elaborated in that point's scope. `syntax` is the form as written.
+    At {
+        selector: super::ProgramPointSelector,
+        body: Box<SurfaceProposition<'s>>,
+        syntax: &'s super::SyntaxProposition,
+    },
     Untyped(&'s super::SyntaxProposition),
 }
 
@@ -201,7 +225,8 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(
                     SurfaceProposition::Quantified { syntax, .. }
-                    | SurfaceProposition::Range { syntax, .. },
+                    | SurfaceProposition::Range { syntax, .. }
+                    | SurfaceProposition::At { syntax, .. },
                 ) => built.push(SurfaceProposition::Untyped(syntax)),
                 Frame::Visit(other) => built.push(other.clone()),
                 Frame::BuildNot => {

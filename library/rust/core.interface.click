@@ -65,6 +65,17 @@ fn slice::split_at<T>(s: &[T], mid: usize) -> (&[T], &[T]) {
     ensures result == (s[..mid], s[mid..]);
 }
 
+// `<[T]>::split_at_mut(s, mid)`: as `split_at`, on a mutable slice. A
+// reference is the address of the place it borrows, and rustc has checked
+// the borrows, so the caller's `owns *s` covers writes through either half
+// (`left[i]` is `s[i]`, `right[j]` is `s[mid + j]`) and passing a half on
+// lends a sub-range of what the caller holds; the call itself reads and
+// writes no memory.
+fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+
 // `Option::unwrap(o)` and `Option::expect(o, message)`: Rust panics unless
 // `o` is `Some`, whose payload is the result. `expect`'s message serves the
 // panic alone and is not passed.

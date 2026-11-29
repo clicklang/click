@@ -146,9 +146,9 @@ impl Elaborator<'_> {
             }
             return Ok(SurfaceProposition::Comparison {
                 kind: ComparisonKind::Integer,
-                left: integer_surface_term(left.clone(), typing),
+                left: self.integer_surface_term(left.clone(), typing),
                 operator,
-                right: integer_surface_term(right.clone(), typing),
+                right: self.integer_surface_term(right.clone(), typing),
             });
         }
         // Two values of one struct are equal when each field is: the
@@ -286,6 +286,12 @@ impl AnnotationLowerer<'_> {
                     lowered
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
+                // The body is lowered in the context of the state it is read
+                // at, as elaborated there.
+                SurfaceProposition::At { selector, body, .. } => {
+                    let scope = self.proposition_point_scope(selector, environment)?;
+                    lowered.push(self.lower_surface_proposition(body, &scope)?);
+                }
                 // A binder form binds as written and lowers the body
                 // elaboration gave it.
                 SurfaceProposition::Quantified { syntax, body, .. }
@@ -317,7 +323,7 @@ impl AnnotationLowerer<'_> {
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
     /// region read. An `Untyped` term is lowered by that Syntax lowering.
-    fn lower_surface_native(
+    pub(super) fn lower_surface_native(
         &mut self,
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
@@ -326,6 +332,13 @@ impl AnnotationLowerer<'_> {
         match term {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_expression_to_spec(syntax, environment)
+            }
+            SurfaceTerm::Old { operand } => {
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_native(operand, &entry)
+            }
+            SurfaceTerm::At { selector, operand } => {
+                self.lower_surface_native_at(selector, operand, environment)
             }
             SurfaceTerm::IntegerLiteral {
                 text,
@@ -366,6 +379,27 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering reads `array[index]`: the element at
+            // `index` elements past the array's pointer, in the memory of
+            // the state the name is read in.
+            SurfaceTerm::Element {
+                array,
+                index,
+                element,
+            } => {
+                let (point, pointer) = self.array_name_location(array, environment)?;
+                let index = self.lower_surface_native(index, environment)?;
+                Ok(SpecExpression::MemoryLoad {
+                    point,
+                    pointer: Box::new(SpecExpression::PointerOffset {
+                        pointer: Box::new(pointer),
+                        elements: Box::new(index),
+                        byte_width: element.byte_width(),
+                    }),
+                    value_type: *element,
+                    exact: false,
+                })
+            }
             // As the Syntax lowering builds a pointer step: `p - k` moves
             // by `0 - k` elements.
             SurfaceTerm::PointerStep {
@@ -444,6 +478,18 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_integer_to_spec(syntax, environment)
             }
+            // As the Syntax lowering reaches a state reference: one unit of
+            // integer work, then the operand in that point's context.
+            SurfaceTerm::Old { operand } => {
+                check_integer_lowering_work(1)?;
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_integer(operand, &entry)
+            }
+            SurfaceTerm::At { selector, operand } => {
+                check_integer_lowering_work(1)?;
+                let scope = self.integer_point_scope(selector, environment)?;
+                self.lower_surface_integer(operand, &scope)
+            }
             // As the Syntax lowering reaches a literal: one unit of integer
             // work, then the shared literal lowering.
             SurfaceTerm::IntegerLiteral {
@@ -482,6 +528,7 @@ impl AnnotationLowerer<'_> {
             }
             | SurfaceTerm::BitwiseNot { .. }
             | SurfaceTerm::PointerStep { .. }
+            | SurfaceTerm::Element { .. }
             | SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
                 ..
@@ -594,44 +641,79 @@ impl AnnotationLowerer<'_> {
 /// `-`, `*` and negation are Integer arithmetic, and every other construct
 /// stays `Untyped`. A negated literal stays `Untyped`: lowering reads it as
 /// the literal `-n`, not as a negation.
-fn integer_surface_term(term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
-    let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
-        op,
-        kind: ArithmeticKind::Integer,
-        left: Box::new(integer_surface_term(*left, typing)),
-        right: Box::new(integer_surface_term(*right, typing)),
-    };
-    if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
-        return SurfaceTerm::Untyped(term);
-    }
-    match term {
-        SyntaxTerm::Add(left, right) => binary(ArithmeticOperator::Add, left, right),
-        SyntaxTerm::Subtract(left, right) => binary(ArithmeticOperator::Subtract, left, right),
-        SyntaxTerm::Multiply(left, right) => binary(ArithmeticOperator::Multiply, left, right),
-        SyntaxTerm::Negate(operand) => SurfaceTerm::Negate {
+impl Elaborator<'_> {
+    fn integer_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
+            op,
             kind: ArithmeticKind::Integer,
-            operand: Box::new(integer_surface_term(*operand, typing)),
-        },
-        SyntaxTerm::IntegerLiteral(text) => SurfaceTerm::IntegerLiteral {
-            text,
-            ty: LeafType::Integer,
-        },
-        // A Click binder of an Integer comparison is an Integer binder:
-        // lowering reads it among the Integer bindings or refuses it.
-        // (A generated binder is never a `Binding`.)
-        SyntaxTerm::Binding(name) => SurfaceTerm::Name {
-            name,
-            ty: LeafType::Integer,
-        },
-        // A C-variable spelling of an Integer binder names the same binder.
-        // A C variable that is no Integer binder stays `Untyped`.
-        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) if typing.is_integer_binding(&name) => SurfaceTerm::Name {
-            name,
-            ty: LeafType::Integer,
-        },
-        term => SurfaceTerm::Untyped(term),
+            left: Box::new(self.integer_surface_term(*left, typing)),
+            right: Box::new(self.integer_surface_term(*right, typing)),
+        };
+        if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
+            return SurfaceTerm::Untyped(term);
+        }
+        match term {
+            SyntaxTerm::Add(left, right) => binary(ArithmeticOperator::Add, left, right),
+            SyntaxTerm::Subtract(left, right) => binary(ArithmeticOperator::Subtract, left, right),
+            SyntaxTerm::Multiply(left, right) => binary(ArithmeticOperator::Multiply, left, right),
+            SyntaxTerm::Negate(operand) => SurfaceTerm::Negate {
+                kind: ArithmeticKind::Integer,
+                operand: Box::new(self.integer_surface_term(*operand, typing)),
+            },
+            SyntaxTerm::IntegerLiteral(text) => SurfaceTerm::IntegerLiteral {
+                text,
+                ty: LeafType::Integer,
+            },
+            // A Click binder of an Integer comparison is an Integer binder:
+            // lowering reads it among the Integer bindings or refuses it.
+            // (A generated binder is never a `Binding`.)
+            SyntaxTerm::Binding(name) => SurfaceTerm::Name {
+                name,
+                ty: LeafType::Integer,
+            },
+            // A C-variable spelling of an Integer binder names the same binder.
+            // A C variable that is no Integer binder stays `Untyped`.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.is_integer_binding(&name) => SurfaceTerm::Name {
+                name,
+                ty: LeafType::Integer,
+            },
+            // A state reference's operand is typed where it is read, in that
+            // point's scope, or in this one where the point has none here.
+            SyntaxTerm::Old(operand) => {
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let operand = match &entry {
+                    Some(entry) => self.integer_surface_term(*operand, &typing.over(&**entry)),
+                    None => self.integer_surface_term(*operand, typing),
+                };
+                SurfaceTerm::Old {
+                    operand: Box::new(operand),
+                }
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let scope = typing
+                    .at_point(&selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let operand = match &scope {
+                    Some(scope) => self.integer_surface_term(*expression, &typing.over(&**scope)),
+                    None => self.integer_surface_term(*expression, typing),
+                };
+                SurfaceTerm::At {
+                    selector,
+                    operand: Box::new(operand),
+                }
+            }
+            term => SurfaceTerm::Untyped(term),
+        }
     }
 }
 
@@ -653,6 +735,18 @@ impl Elaborator<'_> {
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
+        }
+        if let SyntaxTerm::Index(base, _) = &term
+            && let Some((array, element)) = self.declared_array_element(base)
+        {
+            let SyntaxTerm::Index(_, index) = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::Element {
+                array,
+                index: Box::new(self.native_surface_term(*index, typing)),
+                element,
+            };
         }
         let binary = |op, left, right| SurfaceTerm::Binary {
             op,
@@ -773,8 +867,90 @@ impl Elaborator<'_> {
                 },
                 Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
             },
+            // A state reference's operand is typed where it is read, in
+            // that point's scope; one lowering would refuse stays
+            // `Untyped`, so lowering reports it.
+            SyntaxTerm::Old(operand) => {
+                if self
+                    .refuse_untyped_pointer_access(&SyntaxTerm::Old(operand.clone()), typing)
+                    .is_err()
+                {
+                    return SurfaceTerm::Untyped(SyntaxTerm::Old(operand));
+                }
+                // Where the entry has no scope of its own here, the operand
+                // is typed in this one: its names' types do not depend on
+                // the point, and lowering resolves the point itself.
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let operand = match &entry {
+                    Some(entry) => self.native_surface_term(*operand, &typing.over(&**entry)),
+                    None => self.native_surface_term(*operand, typing),
+                };
+                SurfaceTerm::Old {
+                    operand: Box::new(operand),
+                }
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let term = SyntaxTerm::At {
+                    selector,
+                    expression,
+                };
+                if self.refuse_untyped_pointer_access(&term, typing).is_err() {
+                    return SurfaceTerm::Untyped(term);
+                }
+                let SyntaxTerm::At {
+                    selector,
+                    expression,
+                } = term
+                else {
+                    unreachable!("rebuilt above");
+                };
+                let scope = typing
+                    .at_point(&selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let operand = match &scope {
+                    Some(scope) => self.native_surface_term(*expression, &typing.over(&**scope)),
+                    None => self.native_surface_term(*expression, typing),
+                };
+                SurfaceTerm::At {
+                    selector,
+                    operand: Box::new(operand),
+                }
+            }
             term => SurfaceTerm::Untyped(term),
         }
+    }
+
+    /// The C name `base` indexes and its declared element type, where
+    /// lowering reads `base[i]` from the name's declaration: a pointer or
+    /// array the function, a global or a static declares. A name read
+    /// through an aggregate's entry value, `result`, or one with no declared
+    /// element type stays `Untyped`, so lowering decides it as before.
+    fn declared_array_element(&self, base: &SyntaxTerm) -> Option<(String, ProgramType)> {
+        let name = match base {
+            SyntaxTerm::Binding(name) => name,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if !self.declarations.is_aggregate_root(name) => name,
+            _ => return None,
+        };
+        if name == "result" {
+            return None;
+        }
+        let binding = crate::kernel::BindingName::Named(name.clone());
+        let element = self
+            .declarations
+            .declared_pointer_element_type(binding.clone())
+            .or_else(|| self.declarations.global_array_element_type(&binding))
+            .or_else(|| {
+                self.declarations
+                    .global_object_type(&binding)
+                    .and_then(ProgramType::pointee_type)
+            })?;
+        Some((name.clone(), element))
     }
 
     /// The native Surface form of `left + right`, decided as lowering decides

@@ -501,6 +501,138 @@ impl FloatCondition {
     }
 }
 
+fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
+    match word {
+        OldMachineTerm::Variable(_) => true,
+        OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
+        _ => false,
+    }
+}
+
+fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
+    match value {
+        ProgramValue::Pointer(_) => true,
+        crate::kernel::arithmetic_c_value!(word) => is_written_scalar_atom(word),
+        _ => false,
+    }
+}
+
+/// These predicates round-trip through the ordinary exact-field importer.
+fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
+    match value {
+        OldConditionTerm::Constant(_)
+        | OldConditionTerm::Variable(_)
+        | OldConditionTerm::BoolApplication(_)
+        | OldConditionTerm::AddressEqual(..)
+        | OldConditionTerm::AddressOffsetEqual(..)
+        | OldConditionTerm::PointerEqual(..)
+        | crate::kernel::integer_comparison_condition!(_, _) => true,
+        crate::kernel::binary_bitvector_condition!(left, right) => {
+            [left, right].into_iter().all(|word| {
+                is_written_scalar_atom(word)
+                    || matches!(word.as_ref(), OldMachineTerm::ThreadHandle(_))
+            })
+        }
+        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
+            predicate.has_only_literals_and_variables()
+        }
+        _ => false,
+    }
+}
+
+fn push_exact_algebraic_fields<'a>(
+    fields: &'a [AlgebraicValue],
+    pending: &mut Vec<&'a AlgebraicTerm>,
+) -> bool {
+    for field in fields {
+        match field {
+            AlgebraicValue::Algebraic(child) => pending.push(child),
+            AlgebraicValue::Program(ProgramValue::Parameter(child)) => pending.push(child),
+            AlgebraicValue::Integer(value) if value.is_mathematical() => {}
+            AlgebraicValue::Program(value) if is_written_algebraic_program_value(value) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Algebraic children retain their own schemas. Pointer values and shared
+/// Integer arguments already carry the producer's operand handle.
+fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match &term.node {
+            AlgebraicTermNode::Variable(_) => {}
+            AlgebraicTermNode::If {
+                condition,
+                then_term,
+                else_term,
+            } if has_exact_condition_import(condition) => {
+                pending.push(else_term);
+                pending.push(then_term);
+            }
+            AlgebraicTermNode::Constructor { fields, .. } => {
+                if !push_exact_algebraic_fields(fields, &mut pending) {
+                    return false;
+                }
+            }
+            AlgebraicTermNode::Match { scrutinee, arms } => {
+                pending.push(scrutinee);
+                for arm in arms {
+                    if !push_exact_algebraic_fields(&arm.bindings, &mut pending) {
+                        return false;
+                    }
+                    pending.push(&arm.body);
+                }
+            }
+            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
+                for argument in arguments {
+                    match argument {
+                        PureFunctionArgument::Algebraic(child) => pending.push(child),
+                        PureFunctionArgument::Value(ProgramValue::Parameter(child)) => {
+                            pending.push(child)
+                        }
+                        PureFunctionArgument::Integer(_) => {}
+                        PureFunctionArgument::Value(value)
+                            if is_written_algebraic_program_value(value) => {}
+                        _ => return false,
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn written_predicate_root(
+    value: &OldConditionTerm,
+    import: &mut KernelTermImport,
+) -> Option<KernelTerm> {
+    match value {
+        OldConditionTerm::BoolApplication(application) => Some(import.boolean_call(application)),
+        OldConditionTerm::Overflows {
+            format,
+            op,
+            left,
+            right,
+        } => Some(StoredConditionTerm::written_overflow_root(
+            *format,
+            *op,
+            [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+        )),
+        OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } => written_machine_comparison(*format, *relation, [left, right], import),
+        _ if has_exact_condition_import(value) => Some(import.condition(value)),
+        _ => None,
+    }
+}
+
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
@@ -517,23 +649,13 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 let mut import = KernelTermImport::for_exact_field_inputs();
                 let root = value.fold_bool_connectives(
                     |leaf| match leaf {
-                        OldConditionTerm::Constant(_)
-                        | OldConditionTerm::Variable(_)
-                        | OldConditionTerm::AddressEqual(..)
-                        | OldConditionTerm::AddressOffsetEqual(..)
-                        | OldConditionTerm::PointerEqual(..) => Some(import.condition(leaf)),
-                        OldConditionTerm::Compare {
-                            format,
-                            relation,
-                            left,
-                            right,
-                        } => written_machine_comparison(
-                            *format,
-                            *relation,
-                            [left, right],
-                            &mut import,
-                        ),
-                        _ => None,
+                        OldConditionTerm::AlgebraicEqual(left, right)
+                            if has_exact_algebraic_import(left)
+                                && has_exact_algebraic_import(right) =>
+                        {
+                            Some(import.condition(leaf))
+                        }
+                        _ => written_predicate_root(leaf, &mut import),
                     },
                     KernelTerm::boolean_if_raw,
                     KernelTerm::boolean_equal_raw,
@@ -543,45 +665,8 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     None => Self::from_native_input(value),
                 };
             }
-            OldConditionTerm::BoolApplication(application) => {
-                KernelTermImport::for_exact_field_inputs().boolean_call(application)
-            }
-            OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate)
-                if predicate.has_only_literals_and_variables() =>
-            {
-                KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
-            OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => {
-                let Some(root) = written_machine_comparison(
-                    *format,
-                    *relation,
-                    [left, right],
-                    &mut KernelTermImport::for_exact_field_inputs(),
-                ) else {
-                    return Self::from_native_input(value);
-                };
-                root
-            }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
-            OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => Self::written_overflow_root(
-                *format,
-                *op,
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-            ),
-            crate::kernel::integer_comparison_condition!(_, _) => {
-                KernelTermImport::default().condition(&value)
             }
             OldConditionTerm::PointerEqual(left, right) => {
                 KernelTerm::pointer_equal_raw([left.shared().clone(), right.shared().clone()])
@@ -595,7 +680,14 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     right.shared().clone(),
                 ])
             }
-            _ => return Self::from_native_input(value),
+            _ => {
+                let Some(root) =
+                    written_predicate_root(&value, &mut KernelTermImport::for_exact_field_inputs())
+                else {
+                    return Self::from_native_input(value);
+                };
+                root
+            }
         };
         // Old readers can borrow the already-produced condition regardless
         // of whether another verification has requested it before.

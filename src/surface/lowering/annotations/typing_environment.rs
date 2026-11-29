@@ -262,6 +262,20 @@ impl<'a> TypingEnvironment<'a> {
         }
     }
 
+    /// This environment's binders over `outer`, the scope at another point:
+    /// a binder the clause declares stays in scope inside `old(..)` and
+    /// `at(..)`, as lowering keeps its value there.
+    pub(super) fn over<'b>(&self, outer: &'b dyn TypeScope) -> TypingEnvironment<'b>
+    where
+        'a: 'b,
+    {
+        TypingEnvironment {
+            outer,
+            binders: self.binders.clone(),
+            call_result_point: self.call_result_point,
+        }
+    }
+
     /// This environment inside `at(selector, ..)`: `result` and region
     /// results name `selector`'s call.
     pub(super) fn at_call<'b>(&self, selector: &'b ProgramPointSelector) -> TypingEnvironment<'b>

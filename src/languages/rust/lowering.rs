@@ -2417,7 +2417,7 @@ impl Context<'_> {
             return Ok((pointer, length));
         }
         // A tuple's slice component is read in place, as a slice local is.
-        if tuples::shared_slice_component(e) {
+        if tuples::slice_component(e) {
             return Ok(slice_components(self.expr(e)?));
         }
         let E::Local { name } = e else {

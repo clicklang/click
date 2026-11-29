@@ -3,8 +3,8 @@
 Status: T1 implemented (specification and contract tuples). T2's first
 two increments implemented (tuple program values, `split_at`, `fn`
 signatures; shared-reference components and the `enumerate` pair). T3
-implemented for shared `split_at`, a library contract. The `assert_eq!`
-pair, the rest of T2 and `split_at_mut` are planned below.
+implemented for `split_at` and `split_at_mut`, library contracts. The
+`assert_eq!` pair and the rest of T2 are planned below.
 
 Click had no tuple type. A Rust program's tuples were read as special cases
 in the importer (`split_at` destructuring through `MirLocalId::SliceComponent`,
@@ -282,14 +282,12 @@ Left for later increments:
   `x`, is refused for the same reason; a local, `let y = x; (&y, flag)`,
   is accepted.
 - Tuple components that are enums, tuples or mutable references, and
-  tuples of references at a function boundary (T3 admits shared slices
-  there).
+  tuples of references at a function boundary (T3 admits shared and
+  mutable slices there).
 
 ### T3: `split_at` as a library contract
 
-Status: implemented for shared `split_at`. `split_at_mut` needs
-per-component ownership in contracts, `owns *result.0`, which is
-separately approved later work.
+Status: implemented for shared `split_at` and for `split_at_mut`.
 
 `<[T]>::split_at` on a shared byte slice is a call of the library's
 `slice::split_at<T>` (`library/rust/core.interface.click`), mapped by a
@@ -329,9 +327,9 @@ Design check
 - Fact-stable: lowering reads no facts; the call lowers to the same call
   whatever the facts. A field read of the call's result selects the
   constructor the contract states, as for any enum value.
-- Failure: `split_at_mut`, `str::split_at`, a split of a slice of other
-  than `u8`, and a tuple holding a mutable slice, `&str` or another
-  borrow at a function boundary are refused with the reason.
+- Failure: `str::split_at`, a split of a slice of other than `u8`, and a
+  tuple holding `&str` or another borrow at a function boundary are
+  refused with the reason.
 ```
 
 Changes outside the importer:
@@ -364,7 +362,7 @@ Not done:
 - A split of a slice of other than `u8`: the contract is generic, but the
   importer passes a reborrowed shared slice on as a call argument only for
   bytes (`call_steps`), so `slice::split_at<u32>` is refused, as before.
-- `str::split_at` and `split_at_mut`.
+- `str::split_at`.
 
 Spellings: no sidecar changed. The halves keep their source names, and
 `examples/rust-split-at`, `design/charon-trial/split-slices` and
@@ -376,3 +374,150 @@ What users see: an unproved midpoint is now the library contract's
 precondition, `precondition clause 1 of slice::split_at<u8>`, where it was
 the labeled `Rust split_at panic check`; verification reports the call
 among the caller's assumptions as `Rust core: slice::split_at<u8>`.
+
+#### `split_at_mut`
+
+`<[T]>::split_at_mut` on a mutable byte slice is a call of the library's
+`slice::split_at_mut<T>`, by the same name-table entry and identity check
+(the method name selects the receiver's mutability):
+
+```text
+fn slice::split_at_mut<T>(s: &mut [T], mid: usize) -> (&mut [T], &mut [T]) {
+    requires mid <= s.len();
+    ensures result == (s[..mid], s[mid..]);
+}
+```
+
+It has no ownership clause, and needs no per-component ownership: a Rust
+reference is the address of the place it borrows and rustc has checked the
+borrows, so a half is the address and length of a sub-range of the
+receiver, as a mutable slice local is. A write through `left[i]` writes
+`s[i]` and one through `right[j]` writes `s[mid + j]`, under the caller's
+existing `owns *s`; passing a half to a callee that `owns *x` lends that
+sub-range of what the caller holds, as any call lends a sub-range of an
+owned slice. The call itself reads and writes no memory.
+
+```text
+Design check
+- Part: frontends (fast): the importer's identity check and function
+  boundary, the tuple component types of the Rust lowering, and the sidecar
+  `fn` signature parser. No kernel, fact-store, decision or search change.
+- Why this part: a mutable slice is the same wide value as a shared one
+  (`SlicePointer`), declared non-constant; a tuple of two is the T1
+  datatype at that type, which the kernel already represents.
+- Fast: the identity check reads the callee once; the call is an ordinary
+  contract call; a component's type is chosen once per tuple type. No index
+  is read and no scan is added; no scaling test, as no operation's work
+  grows with anything new.
+- Slow: none.
+- Fact-stable: lowering reads no facts; the call lowers to the same call
+  and its halves to the same field reads whatever the facts.
+- Failure: a split of a slice of other than `u8` is refused with the
+  reason.
+```
+
+Changes outside the identity check: a tuple component may be a mutable
+slice, in a body (`tuples::component_type`, and a component read in place
+by `slice_parts`), at the importer's function boundary
+(`boundary_tuple`) and in a sidecar `fn` signature, whose refusal now
+names `&str` and other references only.
+
+Not done:
+
+- A retained pair whose component is read through a reborrow, `let pair =
+  bytes.split_at_mut(mid); pair.0.len()`, is refused: the reborrow
+  temporary `&*pair.0` has no identity a binding gives it ("an unnamed
+  compiler local requires storage with no supported identity"). An
+  indexed read of a retained shared half, `pair.1[0]`, is refused the same
+  way.
+
+What users see: `split_at_mut` on a byte slice is accepted, reported as
+`Rust core: slice::split_at_mut<u8>`, an unproved midpoint is that
+contract's precondition, and a sidecar `fn` may take and return tuples of
+mutable slices. No existing spelling or message changes beyond the `fn`
+signature refusal, which no longer lists a mutable slice.
+
+#### Lending both halves without a proof
+
+`lend_halves` in `design/charon-trial/split-slices/mutable.click` passes
+each half to `set_first(x: &mut [u8])`, which `owns *x`, and claims
+`bytes[0] == 3` after the second call. It first needed a ten-line frame
+argument. It now verifies with no written proof.
+
+The cause was not the right half's address. The second call's write set
+is spelled over `bytes.as_ptr() + mid`, the same address form as the C
+call `set_first(p + mid, len - mid, 4)`. In both languages the kernel's
+one-hop walk does not frame `bytes[0]` across that call. The write set's
+bounds are 64-bit, so the forward-offset rule declines it. The caller kept
+`bytes[0..mid]`, but its residual has a second member with the same base,
+the empty `bytes[mid + (len - mid)..len]`, so the kept-range lookup, which
+selects only a unique member, finds none. The C analog verifies through
+the implicit closer instead. The closer's recorded-footprint preservation
+(`try_store_read_rewrite`) proves the call's written range separate from
+`p[0]`, then the footprint, and preserves `p[0]` across the call. For
+`lend_halves` that search never reached the call, for two reasons:
+
+- It chains footprints back from the current memory, and it requires the
+  newest region's exit memory to be that memory. At a function's exit the
+  locals' lifetimes have ended after the last region. Any local breaks
+  the chain. The plain-C reproduction is a `uint64 rest = len - mid;`
+  local passed as the second call's length
+  (`mdtests/a_byte_the_caller_kept_survives_a_lent_call_before_its_locals_end.md`).
+- It considers only the newest eight recorded points. Each region records
+  three points (entry, effect, exit), and a Rust call is followed by five
+  write-free regions, its operands' storage markers. So the call was
+  outside the window.
+
+The closer now starts a single cell read at the region whose memory the
+kernel names the read in. One index lookup by the read's own point
+(`RecordedStates::point_reading_load`) selects the newest recorded point
+with that memory. A bounded run of at most 32 write-free regions before it
+(complete, empty footprint, same memory before and after) is stepped back
+over to the region that wrote. The endpoint starts at that region's exit
+memory, so no lifetime end or no-op region needs its own preservation. The
+final `known` checks that the read at the current point is the read at
+that exit. A footprint member whose bounds are not current C expressions
+in the current state is raised as a saved descriptor,
+`memory(base[i..j])`. Examples are the dead local `rest`, spelled
+`at(region(1).exit, rest)`, and the `right.len()` call result
+`region(37).result`. With a current base the parser reads that form back
+only for current bounds, so `click expand` wrote text that did not parse.
+The member's base is now spelled at the exit of the region whose footprint
+it is, the existing saved-base form whose bounds stay in the surrounding
+state:
+`separate(memory(at(region(41).exit, ((bytes.as_ptr() + mid) as (uint8 *)))[0u64..region(37).result]), memory(bytes.as_ptr()[0]))`.
+A current descriptor, a single cell, or a base that already reads back
+(`at`, `old`, a recorded pointer source; `parser::saved_memory_base_reads_back`)
+is unchanged.
+
+```text
+Design check
+- Part: smart tactics (slow): the implicit closer's recorded-footprint
+  preservation, `try_store_read_rewrite`, and the member spelling of
+  `try_memory_footprint_separation`. No kernel, fact-store, decision,
+  memory-walk or lowering change.
+- Why this part: preserving a read across a call is a choice of which
+  region and separation to cite, and an explicit proof can state it
+  (`separate`, `preserve`). The fast walk stays one hop and its kept-range
+  lookup still refuses an ambiguous bucket.
+- Slow: runs under the closer's existing budgets. The start is one
+  `point_reading_load` lookup plus at most 32 footprint lookups (one
+  deterministic work unit each), and then the existing eight-point window.
+  A miss leaves the goal unproved with the closer's existing failure.
+  Expansion writes the same steps as for the C analog:
+  `have separate(<written range>, memory(bytes[0]))`, `have
+  separate(region(N).footprint, memory(bytes[0]))`, and `have
+  at(region(N).exit, bytes[0]) == at(region(N).entry, bytes[0])` by
+  `preserve`. All of these are existing explicit syntax. A written range
+  with non-current bounds gets its base spelled at its region's exit,
+  `memory(at(R.exit, base)[i..j])`, which the parser reads back.
+- Fast: none.
+- Fact-stable: no lowering change; `scripts/audit.sh fact-stability` on
+  `mutable.click` reports 0 failing before and after.
+- Failure: unchanged. A refused separation or preservation leaves the
+  ensures unproved with the closer's existing message.
+```
+
+On `mutable.click` the expansion audit reports 0 failing. The raise-lower
+audit's one entry for `lend_halves`, a `region(11).result` polarity, is the
+same before and after this change.

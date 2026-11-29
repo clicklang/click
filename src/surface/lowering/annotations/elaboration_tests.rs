@@ -76,6 +76,7 @@ impl Declared {
                         .collect(),
                 ),
                 spelled_local_types: Default::default(),
+                aggregate_parameters: Default::default(),
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
             retained_states: None,
@@ -407,4 +408,143 @@ fn a_range_with_a_uint64_endpoint_ranges_over_uint64() {
     // A binder spelled as a C name is not a declared C variable, so the
     // native operand stays `Untyped`, as lowering's own elaboration leaves it.
     assert_eq!(left, SurfaceTerm::Untyped(c_variable("k")));
+}
+
+#[test]
+fn a_state_reference_types_its_operand_where_it_is_read() {
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let entry = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Entry,
+    });
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Old(Box::new(c_variable("x"))),
+        ComparisonOperator::Equal,
+        SyntaxTerm::At {
+            selector: entry.clone(),
+            expression: Box::new(c_variable("x")),
+        },
+    );
+    let x = || {
+        Box::new(SurfaceTerm::Name {
+            name: "x".into(),
+            ty: LeafType::Program(ProgramType::Int32),
+        })
+    };
+    // With no recorded state for the point here, the operand is typed in
+    // this scope: its names' types do not depend on the point.
+    assert_eq!(
+        surface,
+        Ok(SurfaceProposition::Comparison {
+            kind: ComparisonKind::Native,
+            left: SurfaceTerm::Old { operand: x() },
+            operator: ComparisonOperator::Equal,
+            right: SurfaceTerm::At {
+                selector: entry,
+                operand: x(),
+            },
+        })
+    );
+}
+
+#[test]
+fn an_integer_state_reference_keeps_the_clauses_binders() {
+    let declared = Declared {
+        binders: vec![("n", ClickType::Integer)],
+        c_parameters: vec![],
+    };
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Old(Box::new(binder("n"))),
+        ComparisonOperator::LessEqual,
+        literal("1"),
+    );
+    // The binder stays in scope inside `old(..)`, as lowering keeps its
+    // value there.
+    assert_eq!(
+        surface,
+        Ok(SurfaceProposition::Comparison {
+            kind: ComparisonKind::Integer,
+            left: SurfaceTerm::Old {
+                operand: Box::new(integer_name("n")),
+            },
+            operator: ComparisonOperator::LessEqual,
+            right: SurfaceTerm::IntegerLiteral {
+                text: "1".into(),
+                ty: LeafType::Integer,
+            },
+        })
+    );
+}
+
+#[test]
+fn an_at_proposition_elaborates_its_body_where_it_is_read() {
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let entry = ProgramPointSelector::ProgramPoint(ProgramPointRef {
+        region: CodeRegionRef::Function,
+        kind: ProgramPointKind::Entry,
+    });
+    let proposition = SyntaxProposition::At {
+        selector: entry.clone(),
+        proposition: Box::new(SyntaxProposition::Comparison {
+            left: c_variable("x"),
+            operator: ComparisonOperator::Equal,
+            right: literal("3"),
+        }),
+    };
+    assert_eq!(
+        declared.elaborate_clause(&proposition),
+        SurfaceProposition::At {
+            selector: entry,
+            body: Box::new(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Native,
+                left: SurfaceTerm::Name {
+                    name: "x".into(),
+                    ty: LeafType::Program(ProgramType::Int32),
+                },
+                operator: ComparisonOperator::Equal,
+                right: program_literal("3", ProgramType::Int32),
+            }),
+            syntax: &proposition,
+        }
+    );
+}
+
+#[test]
+fn an_element_of_a_pointer_parameter_is_read_at_its_declared_element_type() {
+    // `p[1] == 3` for an `int32 *` parameter reads an `int32` element,
+    // decided by elaboration from the declaration with no lowerer.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+    };
+    let element = SyntaxTerm::Index(Box::new(c_variable("p")), Box::new(literal("1")));
+    let surface = declared.run_with_pointer_elements(
+        &[("p", ProgramType::Int32, 4)],
+        |elaborator, typing| {
+            elaborator.elaborate_comparison(
+                &element,
+                ComparisonOperator::Equal,
+                &literal("3"),
+                typing,
+            )
+        },
+    );
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
+        panic!("an element comparison elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    assert_eq!(
+        left,
+        SurfaceTerm::Element {
+            array: "p".into(),
+            index: Box::new(program_literal("1", ProgramType::Int32)),
+            element: ProgramType::Int32,
+        }
+    );
 }

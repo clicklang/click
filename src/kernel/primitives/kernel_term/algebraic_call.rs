@@ -84,6 +84,159 @@ mod tests {
     }
 
     #[test]
+    fn nested_algebraic_equality_preserves_program_values() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = TypeParameterName::intern("NestedParameter").algebraic_type();
+        let mut parameter = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::Variable(Variable(999714)),
+        };
+        for _ in 0..4 {
+            parameter = AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::PureFunctionApplication {
+                    name: "parameter_call".into(),
+                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Parameter(
+                        Box::new(parameter),
+                    ))],
+                },
+            };
+        }
+        let values = [
+            ProgramValue::Parameter(Box::new(parameter)),
+            ProgramValue::Bool(OldMachineTerm::Constant {
+                format: MachineIntegerType::UInt8,
+                bits: 1,
+            }),
+            ProgramValue::Bool(OldMachineTerm::constant(7)),
+            ProgramValue::Bool(OldMachineTerm::Variable(Variable(999713))),
+            ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
+            ProgramValue::Int128(OldMachineTerm::Variable(Variable(999712))),
+            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),
+            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+        ];
+        let ty = KernelMatch::test_scrutinee(
+            values
+                .iter()
+                .map(|v| AlgebraicValueType::Program(v.program_type()))
+                .collect(),
+        )
+        .algebraic_type;
+        let equality = OldConditionTerm::AlgebraicEqual(
+            Box::new(AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: values
+                        .iter()
+                        .cloned()
+                        .map(AlgebraicValue::Program)
+                        .collect(),
+                },
+            }),
+            Box::new(AlgebraicTerm {
+                algebraic_type: ty,
+                node: AlgebraicTermNode::PureFunctionApplication {
+                    name: "numeric_arguments".into(),
+                    arguments: values
+                        .into_iter()
+                        .map(PureFunctionArgument::Value)
+                        .collect(),
+                },
+            }),
+        );
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(equality),
+            Box::new(OldConditionTerm::Constant(false)),
+        );
+        let stored = StoredConditionTerm::from(written.clone());
+        let root = stored.root().expect("shared nested numeric equality");
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+    }
+
+    #[test]
+    fn nested_equality_keeps_pointer_fields_and_mixed_call_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let model = KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Integer,
+        ]);
+        let pointers = [(); 2].map(|()| {
+            Pointer::new(
+                Address::symbolic(Variable(999710)),
+                ProgramType::Int32Pointer,
+            )
+        });
+        assert_eq!(pointers[0], pointers[1]);
+        assert_ne!(pointers[0].shared(), pointers[1].shared());
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(999711)).into();
+        let difference =
+            IntegerTerm::Subtract(integer.clone(), IntegerTerm::constant_i64(3).into());
+        let [field, argument] = pointers
+            .each_ref()
+            .map(|ptr| ProgramValue::Pointer(ptr.clone()));
+        let term = |node| {
+            Box::new(AlgebraicTerm {
+                node,
+                algebraic_type: model.algebraic_type.clone(),
+            })
+        };
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(OldConditionTerm::AlgebraicEqual(
+                term(AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: vec![
+                        AlgebraicValue::Program(field),
+                        AlgebraicValue::Integer(difference.clone()),
+                    ],
+                }),
+                term(AlgebraicTermNode::PureFunctionApplication {
+                    name: "ptr_and_integer".into(),
+                    arguments: vec![
+                        PureFunctionArgument::Value(argument),
+                        PureFunctionArgument::Integer(integer.clone()),
+                    ],
+                }),
+            )),
+            Box::new(OldConditionTerm::Constant(false)),
+        );
+        let stored = StoredConditionTerm::from(written);
+        let root = stored.root().expect("shared enclosing equality");
+        let OldConditionTerm::BoolEqual(condition, _) = KernelTermExport::condition(root).unwrap()
+        else {
+            panic!("expected Boolean equality")
+        };
+        let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
+            panic!("expected algebraic equality")
+        };
+        let AlgebraicTermNode::Constructor { fields, .. } = left.node else {
+            panic!("expected constructor")
+        };
+        let [
+            AlgebraicValue::Program(ProgramValue::Pointer(field)),
+            AlgebraicValue::Integer(restored),
+        ] = fields.as_slice()
+        else {
+            panic!("expected pointer and Integer fields")
+        };
+        let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = right.node else {
+            panic!("expected call")
+        };
+        let [
+            PureFunctionArgument::Value(ProgramValue::Pointer(argument)),
+            PureFunctionArgument::Integer(number),
+        ] = arguments.as_slice()
+        else {
+            panic!("expected pointer and integer arguments")
+        };
+        assert_eq!(restored, &difference);
+        assert_eq!(field.shared(), pointers[0].shared());
+        assert_eq!(argument.shared(), pointers[1].shared());
+        assert_eq!(number.root(), integer.root());
+    }
+
+    #[test]
     fn algebraic_calls_keep_retained_match_argument_observation_types() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut native = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
