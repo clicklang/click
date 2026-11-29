@@ -57,9 +57,8 @@ impl RegionFootprint {
         source: String,
         before: &ExecutionState,
         after: &ExecutionState,
-        effects: &(impl ExecutionFactSource + ?Sized),
     ) -> Arc<Self> {
-        Self::from_transition(source, before, after, effects, false, true, false)
+        Self::from_transition(source, before, after, false, true, false)
     }
 
     pub(crate) fn statement_transition(
@@ -67,7 +66,6 @@ impl RegionFootprint {
         statement: &ProgramStatement,
         before: &ExecutionState,
         after: &ExecutionState,
-        effects: &(impl ExecutionFactSource + ?Sized),
     ) -> Arc<Self> {
         // Only a fresh uninitialized declaration creates storage without also
         // being able to retire an existing object. Re-entering a declaration
@@ -85,7 +83,6 @@ impl RegionFootprint {
             source,
             before,
             after,
-            effects,
             uninitialized_local_declaration,
             matches!(
                 statement,
@@ -99,7 +96,6 @@ impl RegionFootprint {
         source: String,
         before: &ExecutionState,
         after: &ExecutionState,
-        effects: &(impl ExecutionFactSource + ?Sized),
         uninitialized_local_declaration: bool,
         check_automatic_storage: bool,
         ends_with_return: bool,
@@ -136,39 +132,38 @@ impl RegionFootprint {
                 }
             }
         }
+        // The region's writes are what the memory history records between
+        // its two points. A region whose history does not say what it wrote
+        // is not complete: nothing is separated from it.
+        let mut settled = after.clone();
+        settled.complete_staged_memory();
+        let history =
+            crate::kernel::RecordedWrites::between(before.path_link(), settled.path_link())
+                .filter(|writes| !writes.unbounded_loop);
+        let recorded = history.is_some();
         let mut effect_count = 0;
         let mut extra_effect = false;
-        for fact in effects.fact_iter() {
-            crate::instrumentation::record_deterministic_work(1);
-            match fact.proposition() {
-                Proposition::MemoryMutatesOnly { writes, .. } => {
-                    extra_effect |= !writes.is_empty();
-                    for (pointer, bytes) in writes {
-                        members
-                            .push_back(Resource::Memory(MemoryRange::of_access(pointer, *bytes)));
-                    }
+        if let Some(writes) = &history {
+            effect_count = writes.summarized_effects;
+            extra_effect =
+                !writes.accesses.is_empty() || !writes.ended.is_empty() || writes.seeded_runs > 0;
+            // A store whose bytes a recorded range already names adds no
+            // memory to the footprint; keep the range, the form the region's
+            // effects and ownership state.
+            let mut named = std::collections::HashSet::new();
+            for (range, _) in writes.ranges.iter().chain(&writes.ended) {
+                crate::instrumentation::record_deterministic_work(1);
+                if range.wide_bounds().is_none() {
+                    named.insert(range.byte_footprint());
                 }
-                Proposition::MemoryEffectSummary { mutable_ranges, .. } => {
-                    effect_count += 1;
-                    // Keep the recorded concrete projection for existing
-                    // explicit memory framing. The abstract containment bound
-                    // is a separate fact, not a replacement for these members.
-                    members.extend(mutable_ranges.iter().cloned().map(Resource::Memory));
+                members.push_back(Resource::Memory(range.clone()));
+            }
+            for (pointer, extent) in &writes.accesses {
+                crate::instrumentation::record_deterministic_work(1);
+                let store = MemoryRange::of_access(pointer, *extent);
+                if store.wide_bounds().is_some() || !named.contains(&store.byte_footprint()) {
+                    members.push_back(Resource::Memory(store));
                 }
-                Proposition::HeapAllocationFreed {
-                    blocks,
-                    mutable_ranges,
-                    ..
-                } => {
-                    extra_effect = true;
-                    members.extend(
-                        blocks
-                            .iter()
-                            .map(|(base, bytes)| Resource::Memory(bytes.byte_range(base.clone()))),
-                    );
-                    members.extend(mutable_ranges.iter().cloned().map(Resource::Memory));
-                }
-                _ => {}
             }
         }
         // Storage creation and lifetime ending are effects too. The persistent
@@ -196,7 +191,7 @@ impl RegionFootprint {
             }
         }
         let changed = after.resources().changed_facts_since(before.resources());
-        let complete = changed.is_some();
+        let complete = changed.is_some() && recorded;
 
         if let Some(changed) = changed {
             for fact in changed {

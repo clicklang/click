@@ -138,12 +138,11 @@ fn restoring_a_loop_frame_retains_complete_pointer_reads_but_not_written_cells()
         )
         .unwrap();
         assert!(head.resource_failures.is_empty());
-        let preservation = crate::kernel::tests::explicit_frame(
-            state.memory(),
-            head.top.memory(),
+        let preservation = crate::kernel::tests::explicit_frame_between(
+            &state,
+            &head.top,
             field.address(),
             ProgramType::Int32Pointer,
-            &head.summaries,
             &assumptions,
         );
         assert_eq!(

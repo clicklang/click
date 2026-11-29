@@ -3626,7 +3626,6 @@ fn unrelated_states_do_not_erase_object_or_heap_state_visible_to_the_load() {
         &with_unrelated_heap,
         &concrete,
         ProgramType::Int32,
-        &[],
         &PureFactContext::new(),
     )
     .expect("the allocation footprint is separate from this concrete block");

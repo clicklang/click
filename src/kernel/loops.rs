@@ -5097,10 +5097,12 @@ fn execute_program_loop_exit_paths(
         path.loop_invariant_correspondence.iterations = Some(head.iterations.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
-                state.record_loop_iterations(crate::kernel::program_point::LoopIterations::new(
-                    *head_point,
-                    writes.clone(),
-                ));
+                state.record_point_writes(
+                    crate::kernel::program_point::PointWrites::loop_iterations(
+                        *head_point,
+                        writes.clone(),
+                    ),
+                );
             }
         }
     }

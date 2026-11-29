@@ -1,8 +1,10 @@
 # Viewability preservation refuses a call that may retire the range
 
 The callee contract consumes an allocation and returns an allocation without
-promising continuity. Its projected footprint is separate from the second
-cell, but the call may retire the allocation containing that cell.
+promising continuity, so the call may retire the allocation containing the
+second cell. The call's footprint names that allocation alongside its
+projected write `p[0..1]`, so it is not separate from the second cell and the
+preservation's separation premise does not close.
 
 ```c filename=probe.c
 int32* replace(int32* p) { return p; }
@@ -37,5 +39,5 @@ int32* probe(int32* p) {
 ```
 
 ```expect
-fail: preserve viewability requires a complete automatic-storage-only footprint
+fail: could not establish `separate(statement(0).call(0).footprint, memory(p[1..2]))`
 ```

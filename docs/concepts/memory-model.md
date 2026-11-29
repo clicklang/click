@@ -182,6 +182,16 @@ the region's two points. This is how a later
 `preserve(memory(*slot), statement(0))` carries a separate cell across such a
 call (`mdtests/a_call_that_consumes_a_recursive_resource_bounds_its_footprint_by_it.md`).
 
+A region's footprint, which `preserve` checks a separation against, is what
+the history records between the region's two points: each store, each call's
+and bounded loop's write ranges, each seeded run, and each allocation the
+region freed or retired. Some writes happen on no path to the point that
+follows them. A loop's iterations that return to its head lie on no exit's
+path, and a created thread writes on its own path, not its creator's. The
+point after each records those writes in the creator's or the loop's terms,
+so a footprint through it includes them. A region whose history does not say
+what it wrote is incomplete, and nothing is separated from it.
+
 Each structure changes only through its own tactics. Stepping extends the
 memory history and may change the resource context through a callee's
 contract; `fold`, `unfold`, `observe`, and `with` change only the resource

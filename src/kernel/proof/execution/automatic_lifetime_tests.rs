@@ -120,12 +120,8 @@ fn automatic_lifetime_end_records_the_retired_storage_footprint() {
     ));
     assert!(footprint.complete);
     assert!(footprint.members.contains(&retired));
-    let statement = crate::kernel::RegionFootprint::transition(
-        "region(0).footprint".into(),
-        &state,
-        &state,
-        &ExecutionFacts::new(),
-    );
+    let statement =
+        crate::kernel::RegionFootprint::transition("region(0).footprint".into(), &state, &state);
     let whole_statement = crate::kernel::RegionFootprint::with_scope_cleanup(&statement, footprint);
     let outside = Resource::Memory(MemoryRange::new_with_element_width(
         SymbolicMemory::frame_local_pointer(0, "outside"),

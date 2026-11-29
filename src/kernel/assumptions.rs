@@ -14191,20 +14191,11 @@ mod shared_load_atom_comparison_tests {
             .with_block("call-havoc:0", 0);
         let after = before.clone().with_block("call-havoc:1", 0);
         let loaded = Address::new("shared-frame".into(), AddressOffset::constant(0));
-        let elsewhere = Address::new("elsewhere".into(), AddressOffset::constant(0));
-        let effect = Proposition::MemoryEffectSummary {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: before.clone(),
-            after: after.clone(),
-            mutable_ranges: vec![MemoryRange::new(elsewhere, 0u32.into(), 1u32.into())],
-        };
         let (_, _, equality) = crate::kernel::tests::explicit_frame(
             &before,
             &after,
             &loaded,
             ProgramType::Int32,
-            &[effect],
             &PureFactContext::new(),
         )
         .expect("disjoint selected footprint");

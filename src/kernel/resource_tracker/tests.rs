@@ -1084,19 +1084,11 @@ fn a_cell_value_on_a_path_crosses_only_a_store_its_facts_place_elsewhere() {
         None,
         "source discovery does not cross the cache-forgetting and store edges"
     );
-    let effect = Proposition::MemoryMutatesOnly {
-        before_point: Default::default(),
-        after_point: Default::default(),
-        before: before.clone(),
-        after: after.memory().clone(),
-        writes: vec![(written, crate::kernel::AccessExtent::from(4))],
-    };
     let (old, new, equality) = crate::kernel::tests::explicit_frame(
         &before,
         after.memory(),
         &cell,
         crate::kernel::ProgramType::Int32,
-        &[effect],
         &crate::kernel::tests::explicit_signed_elements(
             cell.clone(),
             crate::kernel::ProgramType::Int32,

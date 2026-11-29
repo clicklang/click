@@ -294,18 +294,17 @@ pub(super) struct PointNode {
     array_version_after_call: Option<ReadVersionPoint>,
     array_block_versions: Option<ArrayBlockVersions>,
     external_entry_writes: Option<ExternalEntryWrites>,
-    /// At a loop's exit: what the loop's iterations wrote. A loop's head
-    /// step stands for its iterations, and the iterations that run back to
-    /// the head are on no exit's path, so their writes are recorded here
-    /// once the body is checked.
-    loop_iterations: Option<LoopIterations>,
+    /// Writes recorded at this point whose steps lie on no path to it: at a
+    /// loop's exit, what its iterations wrote; after a thread create, what
+    /// the worker wrote of the creator's memory.
+    point_writes: Option<PointWrites>,
 }
 
-/// The writes of a loop's iterations: every store, call and inner loop on
-/// each path from the loop's head back to it.
-pub(crate) struct LoopIterations {
-    /// The head point whose step stands for these iterations.
-    pub(crate) head: ProgramPointId,
+/// Writes made by steps on no path to the point holding them.
+pub(crate) struct PointWrites {
+    /// For a loop's iterations, the head point whose step stands for them;
+    /// `None` for writes that hold for every region through the point.
+    pub(crate) loop_head: Option<ProgramPointId>,
     /// `None` when some path back to the head does not record its writes.
     ///
     /// Held behind a trait object: a point that holds writes that hold
@@ -314,28 +313,36 @@ pub(crate) struct LoopIterations {
     writes: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
-impl std::fmt::Debug for LoopIterations {
+impl std::fmt::Debug for PointWrites {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LoopIterations")
-            .field("head", &self.head)
+        f.debug_struct("PointWrites")
+            .field("loop_head", &self.loop_head)
             .field("writes", &self.writes())
             .finish()
     }
 }
 
-impl LoopIterations {
-    pub(crate) fn new(
+impl PointWrites {
+    /// What a loop's iterations wrote, for the loop whose head is `head`.
+    pub(crate) fn loop_iterations(
         head: ProgramPointId,
         writes: Option<Arc<crate::kernel::RecordedWrites>>,
     ) -> Self {
         Self {
-            head,
+            loop_head: Some(head),
             writes: writes.map(|writes| writes as Arc<dyn std::any::Any + Send + Sync>),
         }
     }
 
-    /// What the iterations wrote, when every path back to the head
-    /// recorded it.
+    /// Writes every region through the point made.
+    pub(crate) fn unconditional(writes: Arc<crate::kernel::RecordedWrites>) -> Self {
+        Self {
+            loop_head: None,
+            writes: Some(writes),
+        }
+    }
+
+    /// The writes, when every path they stand for recorded them.
     pub(crate) fn writes(&self) -> Option<&crate::kernel::RecordedWrites> {
         self.writes.as_deref().map(|writes| {
             writes
@@ -832,7 +839,7 @@ impl PathLink {
         &self,
         from: &PathLink,
         mut visit: impl FnMut(ProgramPointId, &MemoryDerivation),
-        mut iterations: impl FnMut(&LoopIterations),
+        mut point_writes: impl FnMut(&PointWrites),
     ) -> Option<()> {
         let target = from.id()?;
         let target_depth = from.0.as_ref()?.depth;
@@ -850,8 +857,8 @@ impl PathLink {
             if !seen.insert(node.id) {
                 continue;
             }
-            if let Some(record) = &node.loop_iterations {
-                iterations(record);
+            if let Some(record) = &node.point_writes {
+                point_writes(record);
             }
             let starts: Vec<_> = node
                 .predecessors
@@ -990,9 +997,9 @@ impl PathLink {
         Self::reached_from(memory, steps, Box::new([from]), None, transition, None)
     }
 
-    /// The point after a loop whose iterations wrote `iterations`: the same
-    /// memory, reached from this exit.
-    pub(super) fn after_loop_iterations(&self, iterations: LoopIterations) -> Self {
+    /// The point after writes whose steps lie elsewhere: the same memory,
+    /// reached from this point.
+    pub(super) fn after_point_writes(&self, writes: PointWrites) -> Self {
         let Some(node) = &self.0 else {
             return self.clone();
         };
@@ -1002,7 +1009,7 @@ impl PathLink {
             Box::new([self.clone()]),
             None,
             PointTransition::Execution,
-            Some(iterations),
+            Some(writes),
         )
     }
 
@@ -1069,7 +1076,7 @@ impl PathLink {
                 array_version_after_call: None,
                 array_block_versions: ArrayBlockVersions::joining(points, joined),
                 external_entry_writes: ExternalEntryWrites::joining(points),
-                loop_iterations: None,
+                point_writes: None,
             })),
             IndexedView::Recorded,
         )
@@ -1081,7 +1088,7 @@ impl PathLink {
         predecessors: Box<[PathLink]>,
         split: Option<PathLink>,
         transition: PointTransition,
-        loop_iterations: Option<LoopIterations>,
+        point_writes: Option<PointWrites>,
     ) -> Self {
         let predecessors = predecessors
             .into_vec()
@@ -1130,7 +1137,7 @@ impl PathLink {
                 array_version_after_call,
                 array_block_versions,
                 external_entry_writes,
-                loop_iterations,
+                point_writes,
             }
         });
         super::record_memory_occurrence(&node.memory, &node);

@@ -925,6 +925,22 @@ impl PreparedThreadCreate<'_> {
                 &ExecutionState::at_point(&self.completion.point),
                 self.completion.memory.clone(),
             );
+        // The worker's steps are its own path's, spelled in its terms; what
+        // it wrote of this thread's memory is recorded here, in this
+        // thread's terms, for every region through the create.
+        let parent_memory = crate::kernel::intern_memory(self.parent.parent.memory().clone());
+        next.parent
+            .record_point_writes(crate::kernel::program_point::PointWrites::unconditional(
+                Arc::new(crate::kernel::RecordedWrites {
+                    ranges: self
+                        .completion
+                        .effects
+                        .iter()
+                        .map(|range| (range.clone(), parent_memory.clone()))
+                        .collect(),
+                    ..Default::default()
+                }),
+            ));
         if let Some(creation) = &self.completion.creation {
             Arc::make_mut(&mut next.parent.population_effects).creation =
                 Some(creation.parent_after_create.clone());

@@ -259,13 +259,6 @@ fn recent_pointer_read_origin_avoids_older_alias_histories() {
             &after,
             &selected,
             ProgramType::Int32Pointer,
-            &[Proposition::MemoryEffectSummary {
-                before: before.memory().clone(),
-                before_point: Default::default(),
-                after: after.clone(),
-                after_point: Default::default(),
-                mutable_ranges: writes.to_vec(),
-            }],
             &frame_context,
         )
         .expect("the explicitly separated call preserves the selected pointer");
