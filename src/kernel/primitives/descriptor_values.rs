@@ -774,6 +774,8 @@ impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
                 | KernelTermNode::BoolCompare { .. }
                 | KernelTermNode::BoolOverflow { .. }
                 | KernelTermNode::IntegerCompare { .. }
+                | KernelTermNode::AlgebraicEqual { .. }
+                | KernelTermNode::PointerEqual(_)
                 | KernelTermNode::AddressEqual { .. }
                 | KernelTermNode::AddressOffsetEqual { .. },
             ) => condition
@@ -1716,6 +1718,17 @@ mod protocol_value_tests {
         let b = Address::symbolic(Variable(982862));
         let p = Pointer::new(a.clone(), ProgramType::Int32Pointer);
         let q = Pointer::new(b.clone(), ProgramType::Int32Pointer);
+        let facts = [(
+            OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(q.clone())),
+            false,
+        )]
+        .into_iter()
+        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        for (pair, expected) in [([&p, &q], Some(false)), ([&q, &p], None)] {
+            let query = WrittenPointerEquality::Pointer(pair).stored();
+            assert_eq!(facts.stored_value(&query), expected);
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+        }
         let x = AddressOffset::variable(Variable(982863));
         let y = AddressOffset::constant(3);
         let z = AddressOffset::constant(4);

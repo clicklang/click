@@ -286,8 +286,14 @@ mod tests {
             StoredConditionTerm::algebraic_equal(&model, &variable)
         });
         assert_eq!(conditions[0], conditions[1]);
+        let written = KernelTermExport::condition(conditions[0].root().unwrap()).unwrap();
+        let facts = [(written, false)]
+            .into_iter()
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
         for (condition, shared) in conditions.iter().zip([false, true]) {
             let root = condition.root().expect("shared constructor equality");
+            assert_eq!(facts.stored_value(condition), Some(false));
+            assert!(root.cached_condition_output().is_none());
             let exported = KernelTermExport::condition(root).unwrap();
             for written in [condition.old_form(), &exported] {
                 let OldConditionTerm::AlgebraicEqual(left, _) = written else {
