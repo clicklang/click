@@ -238,7 +238,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             _ if root.ty() == &KernelType::Bool => {
                 // Use the field's written operands, even if it has a cached
                 // standalone output from a different producer.
-                collect_condition_memory_load_keys(
+                collect_condition_atom_load_keys(
                     &crate::kernel::KernelTermExport::condition(root).expect("selected guard"),
                     keys,
                 );

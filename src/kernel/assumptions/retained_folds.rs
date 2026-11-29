@@ -531,8 +531,13 @@ mod offset_condition_tests {
         let root = crate::kernel::KernelTermImport::default().condition(&source);
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_memory_loads(&source, &current, &mut expected, &mut BTreeSet::new())
-            .unwrap();
+        collect_condition_operand_memory_loads(
+            BooleanOperandView::Native(&source),
+            &current,
+            &mut expected,
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
         collect_common_memory_loads(
             vec![(&root, None)],
             &current,
@@ -573,8 +578,13 @@ mod boolean_read_tests {
         let root = crate::kernel::KernelTermImport::default().condition(&source);
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_memory_loads(&source, &current, &mut expected, &mut BTreeSet::new())
-            .unwrap();
+        collect_condition_operand_memory_loads(
+            BooleanOperandView::Native(&source),
+            &current,
+            &mut expected,
+            &mut BTreeSet::new(),
+        )
+        .unwrap();
         collect_common_memory_loads(
             vec![(&root, None)],
             &current,

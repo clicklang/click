@@ -1477,7 +1477,9 @@ pub(crate) fn reads_of_proposition(fact: &Proposition) -> Vec<ResourceRead> {
 
 fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) {
     match fact {
-        Proposition::ConditionIs(condition, _) => collect_stored_condition_reads(condition, reads),
+        Proposition::ConditionIs(condition, _) => {
+            collect_condition_operand_reads(condition.producer_view(), reads)
+        }
         Proposition::Equal(left, right) => {
             collect_term_reads(left, reads);
             collect_term_reads(right, reads);
@@ -1498,7 +1500,9 @@ fn collect_proposition_reads(fact: &Proposition, reads: &mut Vec<ResourceRead>) 
 
 fn collect_term_reads(term: &Term, reads: &mut Vec<ResourceRead>) {
     match term {
-        Term::Condition(condition) => collect_stored_condition_reads(condition, reads),
+        Term::Condition(condition) => {
+            collect_condition_operand_reads(condition.producer_view(), reads)
+        }
         Term::Bitvector32(term) => collect_bitvector_reads(term.old_form(), reads),
         Term::Integer(term) => collect_integer_term_reads(term.old_form(), reads),
         Term::PointerOffset(offset) => {
@@ -1574,14 +1578,6 @@ fn push_read(reads: &mut Vec<ResourceRead>, resource: OwnedResource, point: Prog
     if !reads.contains(&read) {
         reads.push(read);
     }
-}
-
-fn collect_stored_condition_reads(condition: &StoredConditionTerm, reads: &mut Vec<ResourceRead>) {
-    let view = condition
-        .available_written()
-        .map(BooleanOperandView::Native)
-        .unwrap_or_else(|| condition.operand_view());
-    collect_condition_operand_reads(view, reads);
 }
 
 fn collect_condition_operand_reads(
