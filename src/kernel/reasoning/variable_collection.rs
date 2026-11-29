@@ -2444,6 +2444,17 @@ fn collect_stored_condition_bitvector_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // The two atoms need no DAG summary. The ordinary variable reader also
+    // follows the address and state of a registered load name.
+    if let Some(root) = condition.root()
+        && let KernelTermNode::BoolCompare { arguments, .. } = root.node()
+        && let [Some(left), Some(right)] =
+            arguments.each_ref().map(KernelTerm::written_machine_atom)
+    {
+        collect_bitvector_variables(&left, variables);
+        collect_bitvector_variables(&right, variables);
+        return;
+    }
     retained_folds::collect_boolean_variables(
         condition.operand_view(),
         retained_folds::FoldVariableRead::ExpressionFree,
