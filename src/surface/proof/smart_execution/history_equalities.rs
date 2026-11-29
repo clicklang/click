@@ -65,7 +65,35 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ),
         };
         let mut proof = search_input.clone();
-        for (selector, _) in records.recent(point_limit) {
+        // A returned read starts at the region whose recorded point the
+        // kernel names it at, as `try_store_read_rewrite` does: regions
+        // after it, such as a Rust call's operand storage markers, left its
+        // memory unchanged, and the region may be older than the recent
+        // points below.
+        let named = returned
+            .then(|| {
+                crate::surface::proof::smart_closures::region_naming_returned_read(
+                    search_input,
+                    records,
+                )
+            })
+            .flatten()
+            .map(|region| {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region,
+                    kind: ProgramPointKind::Exit,
+                })
+            });
+        let mut selectors: Vec<ProgramPointSelector> = named.iter().cloned().collect();
+        selectors.extend(
+            records
+                .recent(point_limit)
+                .into_iter()
+                .map(|(selector, _)| selector)
+                .filter(|selector| Some(*selector) != named.as_ref())
+                .cloned(),
+        );
+        for selector in &selectors {
             check_verification_deadline()?;
             let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region,

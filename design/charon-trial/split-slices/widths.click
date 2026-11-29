@@ -69,6 +69,7 @@ fn lend_retained_right(values: &mut [i64], mid: usize) -> i64 {
     requires mid < values.len();
     owns *values;
     ensures values[mid] == 5i64;
+    ensures result == old(values[0]);
 }
 
 fn word_pair(words: &[u32], mid: usize) -> (&[u32], &[u32]) {

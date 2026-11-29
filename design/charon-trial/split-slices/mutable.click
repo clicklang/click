@@ -27,6 +27,16 @@ fn lend_halves(bytes: &mut [u8], mid: usize) {
     ensures bytes[mid] == 4;
 }
 
+// The left half's byte read after lending the right half is the receiver's
+// first byte at entry.
+fn lend_right_read_left(bytes: &mut [u8], mid: usize) -> u8 {
+    requires 0u64 < mid;
+    requires mid < bytes.len();
+    owns *bytes;
+    ensures bytes[mid] == 4;
+    ensures result == old(bytes[0]);
+}
+
 fn halves(bytes: &mut [u8], mid: usize) -> (&mut [u8], &mut [u8]) {
     requires mid <= bytes.len();
     ensures result == (bytes[..mid], bytes[mid..]);

@@ -29,7 +29,10 @@ are slices of the receiver's element, read in place as a byte pair's are.
 
 `retained.rs` keeps the pair, `let pair = bytes.split_at(mid)` or
 `split_at_mut`, and reads `pair.0.len()`, `pair.1.len()` and an element of
-each half, shared and mutable, and writes `pair.1[0]`. rustc copies a
+each half, shared and mutable, and writes `pair.1[0]`.
+`lend_retained_right` lends `pair.1` to `set_first` and returns
+`pair.0[0]`, the receiver's first byte at entry, with no written proof.
+rustc copies a
 component into an unnamed temporary to dereference it; the importer reads
 that temporary as the component place (`bind_component_places`).
 
@@ -39,7 +42,8 @@ caller's `owns *bytes` covers writes through both halves. `write_halves`
 writes through each half directly; `lend_halves` passes each half to
 `set_first`, whose contract `owns *x`, lending it that sub-range, and
 `bytes[0]` keeps its value across the second call with no written proof;
-`halves` returns the pair.
+`lend_right_read_left` lends only the right half and returns `left[0]`,
+the entry byte; `halves` returns the pair.
 
 To refresh and verify from the repository root, with the pinned tools active:
 

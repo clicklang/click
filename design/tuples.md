@@ -605,3 +605,59 @@ Design check
 On `mutable.click` the expansion audit reports 0 failing. The raise-lower
 audit's one entry for `lend_halves`, a `region(11).result` polarity, is the
 same before and after this change.
+
+#### Returning a kept half's element after a lent call
+
+`lend_retained_right` in `retained.click` (and its `i64` twin in
+`widths.click`) lends `pair.1` of `let pair = bytes.split_at_mut(mid)` to
+`set_first` and returns `pair.0[0]`, claiming `result == old(bytes[0])`.
+`lend_right_read_left` in `mutable.click` is the destructured form,
+`left[0]` after `set_first(right, 4)`. Both were refused with the goal
+`at(<state A>, bytes[0]) == old(bytes[0])`, `<state A>` the memory after the
+call. Neither the retained component nor its address was the cause: the
+explicit chain `click expand` now writes for `retained.click`
+
+```text
+have separate(memory(at(region(23).exit, ((bytes.as_ptr() + mid) as (uint8 *)))[region(27).result..region(19).result]), memory(bytes.as_ptr()[0]))
+have separate(region(23).footprint, memory(bytes.as_ptr()[0]))
+have at(region(23).exit, bytes[0]) == at(region(23).entry, bytes[0]) by preserve
+```
+
+closes each link with `close()`, and `at(region(23).entry, bytes[0])` reads
+the entry byte, since the pair's declaration writes no part of `bytes`.
+
+A goal naming `result` against an entry read is closed by the implicit
+closer's indexed read preservation (`try_indexed_read_preservation`), not
+by `try_store_read_rewrite`, which needs a read compared with a literal or
+a local. That search tried only the newest eight recorded points, the
+window `try_store_read_rewrite` used before it started at the read's
+region. A Rust call is followed by its operands' storage markers, and the
+return's index and bounds check come before it reads `pair.0[0]`, so the call was
+outside the window; in the C analog, `return p[0]` directly after the
+call, it is inside it.
+
+The search now starts the same way, at the region whose recorded point the
+kernel names the returned read in (`region_naming_returned_read`). Both
+sides of `result == old(bytes[0])` are reads; the entry read is named at
+function entry rather than at a region, so the one side named at a region
+selects it, and the same bounded step back over write-free regions reaches
+the call. The rest of the search is unchanged and the recent points follow.
+
+```text
+Design check
+- Part: smart tactics (slow): the implicit closer's indexed read
+  preservation for a returned read. No kernel, fact-store, decision,
+  memory-walk or lowering change.
+- Why this part: choosing which region to preserve the read across is a
+  search, and an explicit proof states it with `separate` and `preserve`.
+- Slow: runs under the closer's existing budgets: one `point_reading_load`
+  lookup per side and at most 32 footprint lookups, one deterministic work
+  unit each, then the existing eight-point window. Expansion writes the
+  existing chain above. A miss leaves the goal unproved with the closer's
+  existing failure.
+- Fast: none.
+- Fact-stable: no lowering change; the fact-stability audit reports 0
+  failing on `mutable.click`, `retained.click` and `widths.click` before
+  and after.
+- Failure: unchanged.
+```

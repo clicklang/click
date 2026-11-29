@@ -37,3 +37,13 @@ pub fn mutable_write_right(bytes: &mut [u8], mid: usize) {
     let pair = bytes.split_at_mut(mid);
     pair.1[0] = 7;
 }
+
+pub fn set_first(x: &mut [u8], value: u8) {
+    x[0] = value;
+}
+
+pub fn lend_retained_right(bytes: &mut [u8], mid: usize) -> u8 {
+    let pair = bytes.split_at_mut(mid);
+    set_first(pair.1, 5);
+    pair.0[0]
+}
