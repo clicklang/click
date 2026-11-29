@@ -9486,14 +9486,10 @@ impl AnnotationLowerer<'_> {
 
         if let ProgramExpression::AddressOf(target)
         | ProgramExpression::CheckedObjectAddress(target) = expression
-            && let ProgramExpression::Variable(binding) = target.as_ref()
+            && let ProgramExpression::Variable(crate::kernel::BindingName::Generated(_)) =
+                target.as_ref()
         {
-            match binding {
-                crate::kernel::BindingName::Generated(_) => {
-                    return Err("a specification binder has no C storage address".into());
-                }
-                _ => {}
-            }
+            return Err("a specification binder has no C storage address".into());
         }
 
         if let ProgramExpression::AddressOf(target)

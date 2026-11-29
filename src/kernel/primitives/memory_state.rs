@@ -3373,23 +3373,6 @@ impl CallKeptOwnership {
         }
     }
 
-    #[cfg(test)]
-    /// The kept ownership a call havoc recorded on the edge that derived
-    /// `after`, for a checker that re-derives that havoc without the caller's
-    /// resources: the recorded ranges and premises stand in for the opened
-    /// bodies. The write-set marker spells both, so a content-equal state
-    /// whose edge was recorded first carries the same ones.
-    pub(in crate::kernel) fn recorded_on(
-        after: &SymbolicMemory,
-        assumptions: &PureFactContext,
-    ) -> Option<Self> {
-        let kept = CallKeptRanges::recorded_on(after)?;
-        // Use the exact residual state recorded by the producer;
-        // the opened-body ranges and premises remain in `kept`.
-        let residual = kept.residual.clone().unwrap_or_default();
-        Some(Self::new(residual, kept, assumptions))
-    }
-
     /// The readable member that holds every byte of the access, from the opened
     /// bodies or the residual's own flat members: one base-index lookup in
     /// each, never a scan.
@@ -11895,9 +11878,8 @@ pub(crate) fn withdraw_never_address_taken_locals(taken: &BTreeSet<BindingName>)
 /// The declaration a storage block belongs to. Typed blocks carry this
 /// directly; legacy blocks retain their original prefix grammar.
 fn local_block_object_name(block: &AddressBase) -> Option<BindingName> {
-    match block {
-        AddressBase::AutomaticLocal { binding, .. } => return Some(binding.clone().into()),
-        _ => {}
+    if let AddressBase::AutomaticLocal { binding, .. } = block {
+        return Some(binding.clone().into());
     }
     let rest = block.strip_prefix("local:")?;
     match rest.split_once(':') {

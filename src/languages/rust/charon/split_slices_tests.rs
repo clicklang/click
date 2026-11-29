@@ -54,7 +54,7 @@ fn charon_split_at_preserves_both_shared_slices_and_original_proofs() {
         );
         for name in ["left", "right"] {
             assert!(
-                mir.locals.iter().any(|p| p.name == MirLocalId::from(name)
+                mir.locals.iter().any(|p| p.name == name
                     && p.value_type == (Type::ByteSlice { mutable: false })),
                 "{}: {name}",
                 f.name
@@ -208,7 +208,7 @@ fn charon_split_at_mut_calls_the_library_split() {
             assert!(
                 mir.locals
                     .iter()
-                    .any(|p| p.name == MirLocalId::from(local) && p.value_type == half),
+                    .any(|p| p.name == local && p.value_type == half),
                 "{name}: {local}"
             );
         }

@@ -890,9 +890,7 @@ impl BindingName {
     }
     /// Key for Surface tables that carry parameter metadata by proof spelling.
     pub(crate) fn metadata_name(&self) -> Option<&str> {
-        match self {
-            _ => self.unresolved_name(),
-        }
+        self.unresolved_name()
     }
     pub fn reference_referent(&self) -> Option<&BindingName> {
         match self {

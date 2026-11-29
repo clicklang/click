@@ -477,7 +477,7 @@ impl Declarations<'_> {
             || self.entry_state.is_some_and(|entry_state| {
                 entry_state
                     .locals()
-                    .aggregate_layout(&crate::kernel::BindingName::Named(name.to_owned()))
+                    .aggregate_layout(crate::kernel::BindingName::Named(name.to_owned()))
                     .is_some()
             })
     }

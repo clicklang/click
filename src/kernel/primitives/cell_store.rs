@@ -3016,8 +3016,8 @@ impl CellStore {
         blocks
     }
 
-    /// [`Self::retain`] with a whole-run answer from `run_rule`, as for
-    /// [`Self::retain_only_candidates_by`]. Returns the run slots it dropped.
+    /// Retains cells using `keep`, with a whole-run answer from `run_rule`
+    /// as in [`Self::retain_only_candidates_by`]. Returns the run slots it dropped.
     pub(crate) fn retain_by(
         &mut self,
         mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
@@ -3919,7 +3919,7 @@ mod tests {
                     8 => {
                         let modulus = 2 + stream.next(3) as i64;
                         let keep = |pointer: &Address, _: &ProgramValue| !matches!(pointer.offset.view(), crate::kernel::OffsetView::Constant(offset) if offset % (4 * modulus) == 0);
-                        store.retain(keep);
+                        store.retain_by(keep, |_| (SlotSet::PerSlot, RuleAnswer::Exact));
                         model.retain(|pointer, value| keep(pointer, value));
                     }
                     _ => {

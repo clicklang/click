@@ -380,7 +380,7 @@ fn call_result_slice(
             crate::instrumentation::record_deterministic_work(1);
             match &*value.native() {
                 ProgramValue::Pointer(held) if held.is_wide() && held.address() == data => {
-                    Some((*step, element(&held)?))
+                    Some((*step, element(held)?))
                 }
                 _ => None,
             }
