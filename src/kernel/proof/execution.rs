@@ -3534,12 +3534,7 @@ fn matched_value_premise_instances(
     let mut instances = Vec::new();
     for fact in connected {
         crate::instrumentation::record_deterministic_work(1);
-        let premise = match fact {
-            crate::kernel::AtomicConnectedFact::Condition(condition, value) => {
-                Proposition::condition_is(condition.clone(), value)
-            }
-            crate::kernel::AtomicConnectedFact::Proposition(proposition) => proposition.clone(),
-        };
+        let premise = fact.to_proposition();
         if matches!(
             &premise,
             Proposition::Equal(

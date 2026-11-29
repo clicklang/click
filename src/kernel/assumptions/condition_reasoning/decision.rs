@@ -1253,7 +1253,7 @@ impl PureFactContext {
                 variables.iter().find_map(|variable| {
                     crate::instrumentation::record_deterministic_work(1);
                     let (fact, fact_value) = self.singleton_condition_variable(*variable)?;
-                    (fact_value == value && self.condition_matches(fact, &condition))
+                    (fact_value == value && self.condition_matches(fact.old_form(), &condition))
                         .then(|| Proposition::condition_is(fact.clone(), fact_value))
                 })
             });

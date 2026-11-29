@@ -8425,7 +8425,7 @@ impl PureFactContext {
     fn condition_variable_facts(
         &self,
         variable: Variable,
-    ) -> impl Iterator<Item = (&OldConditionTerm, bool)> {
+    ) -> impl Iterator<Item = (&StoredConditionTerm, bool)> {
         let mut shared = self
             .shared_condition_variables
             .facts(variable)
@@ -8436,7 +8436,7 @@ impl PureFactContext {
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter())
-            .map(|(fact, value)| (fact.0.old_form(), *value))
+            .map(|(fact, value)| (fact, *value))
             .peekable();
         // Preserve source order without materializing the ordinary native bucket.
         std::iter::from_fn(
@@ -8452,6 +8452,7 @@ impl PureFactContext {
                 (None, None) => None,
             },
         )
+        .map(|(fact, value)| (&fact.0, value))
     }
 
     pub(in crate::kernel) fn has_condition_variable(&self, variable: Variable) -> bool {
@@ -8468,16 +8469,18 @@ impl PureFactContext {
     fn singleton_condition_variable(
         &self,
         variable: Variable,
-    ) -> Option<(&OldConditionTerm, bool)> {
+    ) -> Option<(&StoredConditionTerm, bool)> {
         let mut witnesses = self
             .condition_facts_by_variable
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter().take(2))
-            .map(|(fact, value)| (fact.0.old_form(), *value))
+            .map(|(fact, value)| (fact, *value))
             .chain(self.shared_condition_variables.witnesses(variable));
-        let first = witnesses.next()?;
-        witnesses.all(|next| next == first).then_some(first)
+        let (fact, value) = witnesses.next()?;
+        witnesses
+            .all(|next| next == (fact, value))
+            .then_some((&fact.0, value))
     }
 
     pub(crate) fn atomic_facts_connected_to(
@@ -8593,13 +8596,15 @@ impl PureFactContext {
             self.state_condition_variables.get()?
         };
         Some(
-            self.condition_variable_facts(variable).chain(
-                state_index
-                    .get(&variable)
-                    .into_iter()
-                    .flat_map(|facts| facts.iter())
-                    .map(|(condition, value)| (condition.0.old_form(), *value)),
-            ),
+            self.condition_variable_facts(variable)
+                .map(|(fact, value)| (fact.old_form(), value))
+                .chain(
+                    state_index
+                        .get(&variable)
+                        .into_iter()
+                        .flat_map(|facts| facts.iter())
+                        .map(|(condition, value)| (condition.0.old_form(), *value)),
+                ),
         )
     }
 

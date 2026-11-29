@@ -16284,13 +16284,15 @@ impl<T: Ord> Ord for SharedIndexFact<T> {
 
 /// Borrowed adjacency entries let selection deduplicate before cloning syntax.
 pub(crate) enum AtomicConnectedFact<'a> {
-    Condition(&'a OldConditionTerm, bool),
+    Condition(&'a StoredConditionTerm, bool),
     Proposition(&'a Proposition),
 }
 impl AtomicConnectedFact<'_> {
     pub(crate) fn identity(&self) -> (u8, usize) {
         match self {
-            Self::Condition(condition, _) => (0, *condition as *const OldConditionTerm as usize),
+            Self::Condition(condition, _) => {
+                (0, condition.old_form() as *const OldConditionTerm as usize)
+            }
             Self::Proposition(proposition) => (1, *proposition as *const Proposition as usize),
         }
     }
@@ -16303,7 +16305,7 @@ impl AtomicConnectedFact<'_> {
     pub(crate) fn matches(&self, goal: &Proposition) -> bool {
         match self {
             Self::Condition(condition, value) => {
-                matches!(goal, Proposition::ConditionIs(c,v) if c.old_form() == *condition && v == value)
+                matches!(goal, Proposition::ConditionIs(c,v) if c.old_form() == condition.old_form() && v == value)
             }
             Self::Proposition(proposition) => *proposition == goal,
         }
