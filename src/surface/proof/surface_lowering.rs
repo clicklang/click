@@ -238,7 +238,7 @@ impl<'a> Proof<'a> {
             &self.local_integer_values(),
             algebraic_values,
             view.fixed_state.result.is_some(),
-            view.fixed_state.recorded_states,
+            Some(view.fixed_state.recorded_states),
             view.spec_definitions,
         )
     }
@@ -261,7 +261,7 @@ impl<'a> Proof<'a> {
             &self.local_integer_values(),
             algebraic_values,
             context.fixed_state.result.is_some(),
-            context.fixed_state.recorded_states,
+            Some(context.fixed_state.recorded_states),
             context.spec_definitions,
         ))
     }
@@ -295,7 +295,7 @@ impl<'a> Proof<'a> {
             &self.local_integer_values(),
             algebraic_values,
             result_in_scope,
-            recorded_states,
+            Some(recorded_states),
             spec_definitions,
         )
     }
