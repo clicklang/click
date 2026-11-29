@@ -84,9 +84,15 @@ mod tests {
     }
 
     #[test]
-    fn nested_algebraic_equality_preserves_numeric_types_and_literal_carriers() {
+    fn nested_algebraic_equality_preserves_scalar_types_and_literal_carriers() {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
+            ProgramValue::Bool(OldMachineTerm::Constant {
+                format: MachineIntegerType::UInt8,
+                bits: 1,
+            }),
+            ProgramValue::Bool(OldMachineTerm::constant(7)),
+            ProgramValue::Bool(OldMachineTerm::Variable(Variable(999713))),
             ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
             ProgramValue::Int128(OldMachineTerm::Variable(Variable(999712))),
             ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),

@@ -504,9 +504,7 @@ impl FloatCondition {
 fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
     match value {
         ProgramValue::Pointer(_) => true,
-        crate::kernel::integer_c_value!(word)
-        | ProgramValue::Float32(word)
-        | ProgramValue::Float64(word) => match word {
+        crate::kernel::arithmetic_c_value!(word) => match word {
             OldMachineTerm::Variable(_) => true,
             OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
             _ => false,
