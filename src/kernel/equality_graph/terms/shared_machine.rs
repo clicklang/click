@@ -596,6 +596,47 @@ mod tests {
     }
 
     #[test]
+    fn boolean_call_casts_follow_argument_classes_without_exporting_the_calls() {
+        use crate::kernel::{
+            OldConditionTerm, ProgramValue, PureFunctionArgument, StoredConditionTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut classes = TermClasses::default();
+        let mut register = |argument: &T| {
+            let arguments = vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                argument.clone(),
+            ))];
+            let application = crate::kernel::SharedPureApplication::intern(
+                "graph_predicate".into(),
+                arguments.clone(),
+            );
+            let root = KernelTermImport::default().boolean_call(&application);
+            let to = MachineIntegerType::Int32;
+            let cast = T::BoolCast {
+                to,
+                value: StoredConditionTerm::from_root(root.clone()).unwrap(),
+            };
+            assert!(root.cached_condition_output().is_none());
+            let shared = classes.intern_typed_machine(&cast, W::Bits32);
+            let written = T::bool_cast(
+                to,
+                OldConditionTerm::bool_application("graph_predicate", arguments),
+            );
+            let native = classes.intern_typed_machine(&written, W::Bits32);
+            assert_eq!(shared, native);
+            assert!(root.cached_condition_output().is_none());
+            shared
+        };
+        let x = T::Variable(Variable(995851));
+        let y = T::Variable(Variable(995852));
+        let left = register(&x);
+        let right = register(&y);
+        assert_ne!(classes.root(left), classes.root(right));
+        classes.add_typed_equality(W::Bits32, &x, &y);
+        assert_eq!(classes.root(left), classes.root(right));
+    }
+
+    #[test]
     fn common_pointer_address_registration_matches_native_classes() {
         use crate::kernel::{Address, KernelTermExport};
         let _session = crate::kernel::VerificationSession::enter();
