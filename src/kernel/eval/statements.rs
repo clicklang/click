@@ -1246,7 +1246,6 @@ fn write_program_lvalue_paths_for_initialization(
                 }
             };
             let before_memory = state.memory.clone();
-            let before_point = state.memory_point();
             let mut state = state.clone();
             if !iterated_plan.is_empty() {
                 match iterated_plan.before_store(state.resources().clone()) {
@@ -1334,7 +1333,6 @@ fn write_program_lvalue_paths_for_initialization(
             let mut facts = facts;
             let mut store_fact = ExecutionPureFact::certified_store(
                 before_memory,
-                before_point,
                 state.program_point(),
                 written_pointer.clone(),
                 written_value.clone(),

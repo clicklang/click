@@ -551,7 +551,6 @@ fn dynamic_body_fact_dependency(
                 selected,
             ),
             Proposition::MemoryCanStore { .. }
-            | Proposition::MemoryMutatesOnly { .. }
             | Proposition::ProgramFunctionPartiallySatisfiesSpecification { .. } => Ok(()),
             _ => Err("unsupported opaque proposition in current-load dependency".into()),
         }

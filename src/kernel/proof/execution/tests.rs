@@ -732,15 +732,13 @@ fn return_proof_publication_shares_candidate_fact_and_effect_objects() {
             })
             .collect();
         let state = ExecutionState::new();
-        let effects: ExecutionFacts = [ExecutionPureFact::certified(
-            Proposition::MemoryMutatesOnly {
-                before_point: Default::default(),
-                after_point: Default::default(),
-                before: state.memory().clone(),
-                after: state.memory().clone(),
-                writes: vec![],
-            },
-        )]
+        let effects: ExecutionFacts = [ExecutionPureFact::certified(Proposition::condition_is(
+            crate::kernel::OldConditionTerm::equal(
+                crate::kernel::OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
+                crate::kernel::OldMachineTerm::constant(0),
+            ),
+            true,
+        ))]
         .into();
         let candidate = crate::kernel::FunctionExecutionCandidate {
             data: Arc::new(crate::kernel::FunctionExecutionCandidateData {
@@ -999,7 +997,6 @@ fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
     let empty = PureFactStore::default();
     let store = crate::kernel::ExecutionPureFact::certified_store(
         SymbolicMemory::new(),
-        Default::default(),
         crate::kernel::ProgramPoint::of_memory(&memory),
         pointer,
         value,

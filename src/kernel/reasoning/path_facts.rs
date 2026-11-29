@@ -208,7 +208,7 @@ pub(in crate::kernel) fn memory_effect_execution_facts(
     facts.persistent_facts().filtered(|fact| {
         fact.transport_theorem().is_some()
             || fact.reference_observation.is_some()
-            || matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. })
+            || fact.certified_store_data().is_some()
     })
 }
 
@@ -2220,7 +2220,7 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     // can supersede an entry-state condition, unlike a pure monotone extension.
     let assumptions = if right_facts
         .iter()
-        .any(|fact| matches!(fact.proposition(), Proposition::MemoryMutatesOnly { .. }))
+        .any(|fact| fact.certified_store_data().is_some())
     {
         assumptions_with_path_context(base, &facts, &obligations)
     } else {
@@ -2653,14 +2653,17 @@ mod mandatory_integer_obligation_tests {
         let left = vec![ProofObligation::condition(condition.clone(), true)];
         let prepared = assumptions_with_path_context(&base, &[], &left);
         let memory = SymbolicMemory::new();
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let value = crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(1));
+        let after = memory.clone().store(pointer.clone(), value.clone());
         let right = ExecutionFacts::from(vec![
-            ExecutionPureFact::new(Proposition::MemoryMutatesOnly {
-                before: memory.clone(),
-                before_point: Default::default(),
-                after: memory,
-                after_point: Default::default(),
-                writes: vec![],
-            }),
+            ExecutionPureFact::certified_store(
+                memory,
+                crate::kernel::ProgramPoint::of_memory(&after),
+                pointer,
+                value,
+                None,
+            ),
             ExecutionPureFact::certified(Proposition::condition_is(condition, false)),
         ]);
         let merged = merge_prepared_execution_path(

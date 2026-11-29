@@ -392,19 +392,12 @@ pub(super) fn append_execution_effect_facts(
         .iter()
         .enumerate()
         .filter_map(|(index, fact)| {
-            // Keep kernel-certified transition facts as well as memory summaries,
+            // Keep kernel-certified transition facts, including store facts,
             // without restating opaque call identities in surface certificates.
-            ((is_memory_effect_proposition(fact.proposition()) || fact.is_certified())
-                && !target.contains(fact)
-                && seen.insert(fact))
-            .then_some(index)
+            (fact.is_certified() && !target.contains(fact) && seen.insert(fact)).then_some(index)
         })
         .collect::<Vec<_>>();
     target.extend_shared(&source.selected(&accepted));
-}
-
-fn is_memory_effect_proposition(proposition: &Proposition) -> bool {
-    matches!(proposition, Proposition::MemoryMutatesOnly { .. })
 }
 
 fn resource_is_direct_observed_core(

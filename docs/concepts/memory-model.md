@@ -35,7 +35,12 @@ offset in an automatic object, a lookup by object, byte offset, and width can
 select a compatible write on the current execution path. A disjoint store
 preserves the entry, including a store to a sibling field in the same object.
 An overlapping store ends the previous version. The read retains the write's
-point, and its value equation comes from the recorded store. When execution
+point, and its value equation comes from the recorded store. A store's fact
+claims nothing by itself: it carries the store's record, including that
+equation (the written cell, read at the store's point, is the stored value),
+which a reader registers when it needs it. Assuming the equation with every
+path context would walk the stored value at each publication. Which cells a
+store wrote is read from the memory history, not from its fact. When execution
 records a batch of effects at one point, the endpoint indexes the surviving
 stores by cell. Earlier disjoint versions remain available. An unclassified
 effect clears the accumulated entries, and a disconnected log cannot carry

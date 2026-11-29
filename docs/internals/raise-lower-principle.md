@@ -106,8 +106,7 @@ and its effect point holds their writes beside the call's own.
 
 A fact that quotes a memory state also carries the point that memory is the
 state at, so it can be named by the point rather than by searching for its
-memory: `before_point` and `after_point` on `MemoryMutatesOnly`, and `point`
-on `MemoryLoads`,
+memory: `point` on `MemoryLoads`,
 `MemoryCanStore`, `MemoryLoadable` and `ResourceViewable`. A point is a
 `PathLink`, which is not part of the fact's equality, so carrying it changes
 no reasoning. A fact built from a state takes `ExecutionState::memory_point`;

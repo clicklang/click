@@ -2206,12 +2206,12 @@ fn hashing_a_memory_fact_is_constant_in_the_memory_size() {
     for size in HEAP_SIZES {
         let _session = crate::kernel::VerificationSession::enter();
         let after = memory_with_unrelated_allocations(size);
-        let fact = Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before: SymbolicMemory::new(),
-            after,
-            writes: Vec::new(),
+        let fact = Proposition::MemoryLoadable {
+            point: Default::default(),
+            memory: after,
+            base: Address::new("hashed".into(), AddressOffset::constant(0)),
+            bytes: (OldMachineTerm::constant(4)).into(),
+            wide: false,
         };
         let mut hasher = CountingHasher::default();
         fact.hash(&mut hasher);

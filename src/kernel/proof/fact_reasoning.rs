@@ -2892,14 +2892,7 @@ mod tests {
             written.clone(),
             ProgramValue::Int32(OldMachineTerm::constant(1)),
         );
-        let assumptions =
-            PureFactContext::new().assume_proposition(Proposition::MemoryMutatesOnly {
-                before: before.clone(),
-                before_point: Default::default(),
-                after: after.clone(),
-                after_point: Default::default(),
-                writes: vec![(written, crate::kernel::AccessExtent::from(4))],
-            });
+        let assumptions = PureFactContext::new();
         // The canonical memories are the cells' versions. SymbolicMemory states that
         // differ only by a declared block or a write to another cell share
         // a version, so a synthetic marker block would not separate these

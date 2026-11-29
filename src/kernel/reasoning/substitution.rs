@@ -1554,22 +1554,6 @@ fn walk_proposition<S: VariableSubstitution + ?Sized>(
         Proposition::ResourceComposition(resources) if S::SUBSTITUTES_CONDITION_EVIDENCE => {
             Proposition::ResourceComposition(walk_resource_context(resources, s))
         }
-        Proposition::MemoryMutatesOnly {
-            before,
-            after,
-            writes,
-            before_point,
-            after_point,
-        } => Proposition::MemoryMutatesOnly {
-            before_point: before_point.clone(),
-            after_point: after_point.clone(),
-            before: s.memory(before),
-            after: s.memory(after),
-            writes: writes
-                .iter()
-                .map(|(pointer, bytes)| (s.pointer(pointer), *bytes))
-                .collect(),
-        },
         Proposition::And(left, right) => Proposition::And(
             Box::new(walk_proposition(left, s)),
             Box::new(walk_proposition(right, s)),
@@ -2574,18 +2558,6 @@ fn collect_proposition_bound_variables_one(
         Proposition::ResourceComposition(resources) => {
             for fact in resources.facts() {
                 collect_resource_bound_variables(fact.resource(), variables);
-            }
-        }
-        Proposition::MemoryMutatesOnly {
-            before,
-            after,
-            writes,
-            ..
-        } => {
-            collect_memory_bound_variables(before, variables);
-            collect_memory_bound_variables(after, variables);
-            for (pointer, _) in writes {
-                collect_pointer_bound_variables(pointer, variables);
             }
         }
         Proposition::And(left, right)

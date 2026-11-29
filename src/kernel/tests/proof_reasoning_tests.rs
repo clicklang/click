@@ -5776,18 +5776,10 @@ fn derived_order_contradiction_bridges_state_loads() {
         Box::new(preserved),
         crate::kernel::LoadKind::Int32,
     );
-    let assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::MemoryMutatesOnly {
-            before_point: Default::default(),
-            after_point: Default::default(),
-            before,
-            after,
-            writes: vec![(written, crate::kernel::AccessExtent::from(4))],
-        })
-        .assume_condition(
-            OldConditionTerm::signed_less_than(after_load, before_load),
-            true,
-        );
+    let assumptions = PureFactContext::new().assume_condition(
+        OldConditionTerm::signed_less_than(after_load, before_load),
+        true,
+    );
 
     assert!(
         assumptions.is_inconsistent(),

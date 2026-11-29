@@ -8842,7 +8842,6 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
         );
         let facts: ExecutionFacts = vec![ExecutionPureFact::certified_store(
             before,
-            Default::default(),
             ProgramPoint::of_memory(&after),
             address,
             value,
@@ -8898,7 +8897,6 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
         .store(cell(stored), ProgramValue::Int32(variable(value)));
     let facts: ExecutionFacts = vec![ExecutionPureFact::certified_store(
         before,
-        Default::default(),
         ProgramPoint::of_memory(&after),
         cell(stored),
         ProgramValue::Int32(variable(value)),
@@ -9387,7 +9385,6 @@ fn the_equation_for_an_indexed_store_names_its_written_point() {
     let point = after.program_point();
     let fact = ExecutionPureFact::certified_store(
         before.memory().clone(),
-        before.memory_point(),
         point.clone(),
         slot.clone(),
         value,

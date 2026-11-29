@@ -828,18 +828,6 @@ fn collect_proposition_bitvector_variables_one(
             collect_resource_bitvector_variables(parent, variables);
             collect_resource_bitvector_variables(child, variables);
         }
-        Proposition::MemoryMutatesOnly {
-            before,
-            after,
-            writes,
-            ..
-        } => {
-            collect_memory_bitvector_variables(before, variables);
-            collect_memory_bitvector_variables(after, variables);
-            for (pointer, _) in writes {
-                collect_pointer_bitvector_variables(pointer, variables);
-            }
-        }
         Proposition::And(left, right)
         | Proposition::Or(left, right)
         | Proposition::Implies(left, right) => {
