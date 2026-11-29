@@ -1323,6 +1323,25 @@ impl PureFactContext {
         value
     }
 
+    pub(in crate::kernel) fn exact_address_equality_value(
+        &self,
+        left: &Address,
+        right: &Address,
+    ) -> Option<bool> {
+        let pair = crate::kernel::WrittenPointerEquality::Address([left, right]);
+        if let Some(literal) = pair.written_constant() {
+            return self.exact_literal_value(literal);
+        }
+        let value = pair
+            .exact_value(&self.condition_facts)
+            .or_else(|| pair.reversed_exact_value(&self.condition_facts))?;
+        if implicit_consulted_premises_capturing() {
+            let condition = crate::kernel::StoredConditionTerm::written_address_equal(left, right);
+            record_implicit_consulted_premises(self, &Proposition::condition_is(condition, value));
+        }
+        Some(value)
+    }
+
     fn exact_literal_value(&self, literal: bool) -> Option<bool> {
         if let Some(value) = self.condition_facts.literal_value(literal) {
             if implicit_consulted_premises_capturing() {
@@ -2686,6 +2705,34 @@ fn read_over_write_condition(condition: &OldConditionTerm) -> Option<OldConditio
             Some(resolved.old_form().clone())
         }
         _ => None,
+    }
+}
+
+#[test]
+fn exact_address_equality_preserves_answers_and_consulted_premises() {
+    let left = Address::symbolic(Variable(991120));
+    let right = Address::symbolic(Variable(991121));
+    let missing = Address::symbolic(Variable(991122));
+    for truth in [true, false] {
+        let facts = PureFactContext::new().assume_condition(
+            OldConditionTerm::address_equal(left.clone(), right.clone()),
+            truth,
+        );
+        for (a, b) in [
+            (&left, &right),
+            (&right, &left),
+            (&left, &left),
+            (&left, &missing),
+        ] {
+            let condition = OldConditionTerm::address_equal(a.clone(), b.clone());
+            let expected = collect_consulted_premises(|| {
+                capture_implicit_consulted_premises(|| facts.exact_condition_value(&condition))
+            });
+            let actual = collect_consulted_premises(|| {
+                capture_implicit_consulted_premises(|| facts.exact_address_equality_value(a, b))
+            });
+            assert_eq!(actual, expected);
+        }
     }
 }
 
