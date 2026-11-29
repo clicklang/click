@@ -185,6 +185,49 @@ mod tests {
     }
 
     #[test]
+    fn written_boolean_call_order_matches_exported_numeric_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::symbolic(Variable(994019));
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
+        let read = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            address.shared(),
+            LoadKind::Int32,
+        );
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(994020));
+        let sum = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [read.clone(), variable.clone()],
+        );
+        let arguments = [
+            variable,
+            read,
+            sum,
+            KernelTerm::checked_call(KernelType::Bool, "nested_key".into(), vec![]),
+        ];
+        let roots = arguments.map(|argument| {
+            KernelTerm::checked_call(KernelType::Bool, "written_key".into(), vec![argument])
+        });
+        let written = roots
+            .each_ref()
+            .map(|root| KernelTermExport::condition(root).unwrap());
+        for (left, expected) in roots.iter().zip(&written) {
+            for (right, other) in roots.iter().zip(&written) {
+                let a = BooleanOperandView::Shared(left);
+                let b = BooleanOperandView::Shared(right);
+                assert_eq!(a.cmp_written(b), expected.cmp(other));
+                assert_eq!(
+                    a.cmp_written(BooleanOperandView::Native(other)),
+                    expected.cmp(other)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn pointer_substitution_folds_comparisons_used_as_boolean_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let one = KernelTermImport::default()

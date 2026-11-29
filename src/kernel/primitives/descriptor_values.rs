@@ -1109,6 +1109,14 @@ impl StoredConditionTerm {
             StoredCondition::Shared(root) => Some(root),
         }
     }
+    /// An exact input or an output already supplied by this producer.
+    pub(in crate::kernel) fn available_written(&self) -> Option<&OldConditionTerm> {
+        match &self.0 {
+            StoredCondition::Input(input) => Some(&input.value),
+            StoredCondition::Shared(root) => root.cached_condition_output(),
+        }
+    }
+
     /// Stable across clones while the premise-selection walk holds the fact.
     pub(super) fn producer_address(&self) -> usize {
         match &self.0 {

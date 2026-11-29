@@ -6721,18 +6721,6 @@ impl<'a> TermRewrite<'a> {
                 }
                 let mut children = children.into_iter();
                 let rewritten = match v {
-                    OldConditionTerm::BoolApplication(application) => {
-                        let mut arguments = Vec::with_capacity(application.arguments().len());
-                        for argument in application.arguments() {
-                            arguments.push(self.argument(argument));
-                        }
-                        OldConditionTerm::BoolApplication(
-                            crate::kernel::SharedPureApplication::intern(
-                                application.name().to_owned(),
-                                arguments,
-                            ),
-                        )
-                    }
                     // A rewrite that decided a conditional's condition, or
                     // made an equality's operands one, leaves what the
                     // folding constructors would have built, as the word
@@ -6755,7 +6743,7 @@ impl<'a> TermRewrite<'a> {
                     v => v
                         .map_bool_value_form(
                             |_| children.next().expect("one rewrite per child"),
-                            |argument| argument.clone(),
+                            |argument| self.argument(argument),
                         )
                         .expect("a `Bool` value form maps"),
                 };
