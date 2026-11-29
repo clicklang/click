@@ -188,6 +188,11 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'s>>,
         syntax: &'s super::SyntaxProposition,
     },
+    /// `defined(operand)` of a native operand: its operations are defined,
+    /// the operand elaborated as a native comparison's operand is.
+    Defined {
+        operand: SurfaceTerm,
+    },
     /// A range form over `item`, which ranges over `item_type`, the type
     /// elaboration gives the range from its endpoints, with the body
     /// elaborated where `item` has that type. `syntax` is the range as

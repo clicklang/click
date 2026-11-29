@@ -631,3 +631,30 @@ fn an_element_of_a_stepped_array_steps_by_its_declared_element() {
         }
     );
 }
+
+#[test]
+fn a_definedness_proposition_elaborates_its_native_operand() {
+    // `defined(p[1])` for an `int32 *` parameter: the operand is typed as a
+    // native comparison's operand is.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("p", ProgramType::Int32Pointer)],
+    };
+    let proposition = SyntaxProposition::Defined {
+        expression: SyntaxTerm::Index(Box::new(c_variable("p")), Box::new(literal("1"))),
+    };
+    let surface = declared
+        .run_with_pointer_elements(&[("p", ProgramType::Int32, 4)], |elaborator, typing| {
+            elaborator.elaborate_clause(&proposition, typing)
+        });
+    assert_eq!(
+        surface,
+        SurfaceProposition::Defined {
+            operand: SurfaceTerm::Element {
+                array: crate::surface::SurfaceArray::Name("p".into()),
+                index: Box::new(program_literal("1", ProgramType::Int32)),
+                element: ProgramType::Int32,
+            },
+        }
+    );
+}
