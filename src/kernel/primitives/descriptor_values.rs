@@ -325,6 +325,16 @@ fn is_machine_atom(term: &OldMachineTerm) -> bool {
     )
 }
 
+fn is_shallow_machine_arithmetic(term: &OldMachineTerm) -> bool {
+    match term {
+        OldMachineTerm::Unary { operand, .. } => is_machine_atom(operand),
+        OldMachineTerm::Binary { left, right, .. } => {
+            is_machine_atom(left) && is_machine_atom(right)
+        }
+        _ => is_machine_atom(term),
+    }
+}
+
 impl FloatCondition {
     fn has_only_literals_and_variables(&self) -> bool {
         match self {
@@ -375,7 +385,7 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
             OldConditionTerm::Compare { left, right, .. }
-                if is_machine_atom(left) && is_machine_atom(right) =>
+                if is_shallow_machine_arithmetic(left) && is_shallow_machine_arithmetic(right) =>
             {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
@@ -942,8 +952,9 @@ impl StoredConditionTerm {
             if let Some(written) = root.cached_condition_output() {
                 return read(written.identity());
             }
-            if let [Some(left), Some(right)] =
-                arguments.each_ref().map(KernelTerm::written_machine_atom)
+            if let [Some(left), Some(right)] = arguments
+                .each_ref()
+                .map(KernelTerm::written_shallow_machine_arithmetic)
             {
                 return read(ConditionIdentity::comparison(
                     *format, *relation, &left, &right,
@@ -1392,12 +1403,27 @@ mod protocol_value_tests {
     }
 
     #[test]
-    fn stored_literal_and_variable_pairs_preserve_written_format_relation_and_operands() {
+    fn stored_shallow_machine_comparisons_preserve_written_format_relation_and_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let signed = OldMachineTerm::constant(1);
         let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
         let wide = OldMachineTerm::uint64_constant(u64::MAX);
         for (format, relation, left, right) in [
+            (
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                OldMachineTerm::Unary {
+                    format: MachineIntegerType::Int32,
+                    op: MachineUnaryOp::BitwiseNot,
+                    operand: Box::new(unsigned.clone()),
+                },
+                OldMachineTerm::Binary {
+                    format: MachineIntegerType::UInt32,
+                    op: MachineBinaryOp::Divide,
+                    left: Box::new(OldMachineTerm::Variable(Variable(10993895))),
+                    right: Box::new(signed.clone()),
+                },
+            ),
             (
                 MachineIntegerType::UInt32,
                 CompareRelation::Equal,
