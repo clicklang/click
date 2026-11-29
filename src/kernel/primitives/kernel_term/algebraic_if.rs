@@ -46,8 +46,28 @@ mod tests {
                 OldMachineTerm::Variable(Variable(999723)),
             ))],
         ));
+        let word = OldMachineTerm::Variable(Variable(999724));
+        let limit = OldMachineTerm::uint32_constant(0x8000_0000);
         for (condition, right) in [
             (call, right.clone()),
+            (
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left: Box::new(word.clone()),
+                    right: Box::new(limit.clone()),
+                },
+                right.clone(),
+            ),
+            (
+                OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int32,
+                    op: OverflowOperation::Subtract,
+                    left: Box::new(limit),
+                    right: Box::new(word),
+                },
+                right.clone(),
+            ),
             (guard.clone(), right),
             (guard, left.clone()),
             (OldConditionTerm::Constant(true), left.clone()),

@@ -501,14 +501,18 @@ impl FloatCondition {
     }
 }
 
+fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
+    match word {
+        OldMachineTerm::Variable(_) => true,
+        OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
+        _ => false,
+    }
+}
+
 fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
     match value {
         ProgramValue::Pointer(_) => true,
-        crate::kernel::arithmetic_c_value!(word) => match word {
-            OldMachineTerm::Variable(_) => true,
-            OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
-            _ => false,
-        },
+        crate::kernel::arithmetic_c_value!(word) => is_written_scalar_atom(word),
         _ => false,
     }
 }
@@ -523,6 +527,12 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         | OldConditionTerm::AddressOffsetEqual(..)
         | OldConditionTerm::PointerEqual(..)
         | crate::kernel::integer_comparison_condition!(_, _) => true,
+        crate::kernel::binary_bitvector_condition!(left, right) => {
+            [left, right].into_iter().all(|word| {
+                is_written_scalar_atom(word)
+                    || matches!(word.as_ref(), OldMachineTerm::ThreadHandle(_))
+            })
+        }
         OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
             predicate.has_only_literals_and_variables()
         }
@@ -602,7 +612,6 @@ fn written_predicate_root(
 ) -> Option<KernelTerm> {
     match value {
         OldConditionTerm::BoolApplication(application) => Some(import.boolean_call(application)),
-        _ if has_exact_condition_import(value) => Some(import.condition(value)),
         OldConditionTerm::Overflows {
             format,
             op,
@@ -619,6 +628,7 @@ fn written_predicate_root(
             left,
             right,
         } => written_machine_comparison(*format, *relation, [left, right], import),
+        _ if has_exact_condition_import(value) => Some(import.condition(value)),
         _ => None,
     }
 }
