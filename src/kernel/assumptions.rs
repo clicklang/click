@@ -3804,45 +3804,32 @@ impl PureFactContext {
         }
     }
 
-    /// The pointer whose null-ness one condition fact decides, as the
-    /// non-null-block side of an equality against the null pointer.
-    ///
-    /// Only an equality against the null pointer itself qualifies. A pointer
-    /// already displaced from null is not a null test, and a fact relating
-    /// two pointers of the null block says nothing about either being null.
-    fn condition_as_null_pointer_fact(condition: &OldConditionTerm) -> Option<&Address> {
-        let OldConditionTerm::AddressEqual(left, right) = condition else {
-            return None;
-        };
-        let null = Address::null();
-        match (left.as_ref() == &null, right.as_ref() == &null) {
-            (true, false) => Some(right.as_ref()),
-            (false, true) => Some(left.as_ref()),
-            _ => None,
-        }
-    }
-
-    /// Files one null-ness fact under its pointer's offset.
-    ///
-    /// Touches exactly the one offset key the fact names, so a context that
-    /// gains a null test pays for that test alone.
-    fn adjust_null_pointer_offset(&mut self, condition: &OldConditionTerm, value: bool) {
-        let Some(pointer) = Self::condition_as_null_pointer_fact(condition) else {
+    /// File the block and polarity only for equality with the null pointer
+    /// itself. A displaced address in the null block is not a null test.
+    fn adjust_null_pointer_offset(
+        &mut self,
+        condition: &crate::kernel::StoredConditionTerm,
+        value: bool,
+    ) {
+        let Some([left, right]) = condition.operand_view().pointer_addresses() else {
             return;
         };
-        let (block, offset) = (pointer.base.clone(), pointer.offset.clone());
-        let key = (block, value);
+        let pointer = match (left.is_null(), right.is_null()) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => return,
+        };
+        let pointer = pointer.written().expect("written null comparison operand");
+        let offset = &pointer.offset;
         let blocks = self
             .null_pointer_offsets
-            .get(&offset)
+            .get(offset)
             .cloned()
-            .unwrap_or_default();
-        let blocks = blocks.with_inserted(key, condition.clone());
-        self.null_pointer_offsets = if blocks.is_empty() {
-            self.null_pointer_offsets.without_key(&offset)
-        } else {
-            self.null_pointer_offsets.with_inserted(offset, blocks)
-        };
+            .unwrap_or_default()
+            .with_value((pointer.base.clone(), value));
+        self.null_pointer_offsets = self
+            .null_pointer_offsets
+            .with_inserted(offset.clone(), blocks);
     }
 
     /// Files one exact pointer equality under both
@@ -4814,7 +4801,7 @@ impl PureFactContext {
     pub(super) fn rebuild_null_pointer_offsets(&mut self) {
         self.null_pointer_offsets = crate::persistent::PersistentMap::default();
         let facts = self.condition_facts.clone();
-        for (condition, value) in facts.scan_for_upkeep() {
+        for (condition, value) in facts.scan_stored_for_upkeep() {
             self.adjust_null_pointer_offset(condition, *value);
         }
     }
@@ -7976,7 +7963,7 @@ impl PureFactContext {
         self.adjust_memory_load_condition_index(&condition);
         self.adjust_stated_proposition_index(&proposition);
         self.adjust_signed_order_bound(&condition, value, stored);
-        self.adjust_null_pointer_offset(&condition, value);
+        self.adjust_null_pointer_offset(stored, value);
         self.adjust_address_base_alias(&condition, value);
         self.adjust_pointer_offset_alias(&condition, value);
         self.adjust_int32_graph_equality(&condition, value);
@@ -13877,6 +13864,37 @@ fn mirrored_order32(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
 mod shared_load_atom_comparison_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    #[test]
+    fn null_offset_index_reads_only_exact_null_comparisons() {
+        use crate::kernel::StoredConditionTerm;
+        let _session = crate::kernel::VerificationSession::enter();
+        let null = Address::null();
+        let pointer = Address::symbolic(Variable(998_624));
+        let displaced = null.with_offset(AddressOffset::constant(1));
+        let mut context = PureFactContext::new();
+        for (left, right, truth) in [(&displaced, &pointer, true), (&null, &null, false)] {
+            context.adjust_null_pointer_offset(
+                &StoredConditionTerm::written_address_equal(left, right),
+                truth,
+            );
+        }
+        assert!(context.null_pointer_offsets.is_empty());
+        for (left, right, truth) in [(&null, &pointer, true), (&pointer, &null, false)] {
+            let mut context = context.clone();
+            let fact = StoredConditionTerm::written_address_equal(left, right);
+            context.condition_facts = context.condition_facts.with_inserted(fact.clone(), truth);
+            context.rebuild_null_pointer_offsets();
+            assert!(
+                context
+                    .null_pointer_offsets
+                    .get(&pointer.offset)
+                    .unwrap()
+                    .contains(&(pointer.base.clone(), truth))
+            );
+            assert!(fact.root().unwrap().cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn admitted_comparisons_retain_the_producers_root_under_either_polarity() {
