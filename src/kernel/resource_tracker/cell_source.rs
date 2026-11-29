@@ -1469,10 +1469,7 @@ impl PointerInRangeEvidence {
         } = self
         {
             return *pointer == base.offset_by_bytes(*bytes)
-                && assumptions.exact_condition_value(&OldConditionTerm::address_equal(
-                    base.clone(),
-                    alias.clone(),
-                )) == Some(true)
+                && assumptions.exact_address_equality_value(base, alias) == Some(true)
                 && matches!(
                     membership.as_ref(),
                     Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }
@@ -1486,7 +1483,7 @@ impl PointerInRangeEvidence {
         } = self
         {
             return *condition == StoredConditionTerm::address_equal(pointer, alias)
-                && assumptions.exact_condition_value(condition.old_form()) == Some(true)
+                && assumptions.exact_address_equality_value(pointer, alias) == Some(true)
                 && matches!(
                     membership.as_ref(),
                     Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }

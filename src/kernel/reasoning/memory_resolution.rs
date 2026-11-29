@@ -666,10 +666,7 @@ pub(in crate::kernel) fn pointers_directly_distinct_for_store(
     }
     if left.blocks_proven_distinct(right)
         || constant_byte_shift(left, right).is_some_and(|shift| shift != 0)
-        || assumptions.exact_condition_value(&OldConditionTerm::address_equal(
-            left.clone(),
-            right.clone(),
-        )) == Some(false)
+        || assumptions.exact_address_equality_value(left, right) == Some(false)
     {
         return true;
     }
@@ -802,10 +799,7 @@ fn pointers_proven_distinct_for_memory_resolution_unmemoized(
                     ) == Some(false)
             },
         )
-        || assumptions.exact_condition_value(&OldConditionTerm::address_equal(
-            left.clone(),
-            right.clone(),
-        )) == Some(false)
+        || assumptions.exact_address_equality_value(left, right) == Some(false)
         || crate::instrumentation::measure_operation(
             "kernel",
             "general pointer distinctness",

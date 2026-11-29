@@ -820,14 +820,8 @@ impl<'a> WrittenPointerEquality<'a> {
         }
     }
 
-    /// Exact fact lookup uses the same constant folding as the reversed
-    /// address and offset constructors. Full pointer equality stays as written.
-    pub(crate) fn reversed_exact_value(
-        self,
-        facts: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
-        let reversed = self.reversed();
-        let constant = match reversed {
+    pub(in crate::kernel) fn written_constant(self) -> Option<bool> {
+        match self {
             Self::Address([a, b]) => a
                 .shared()
                 .equality_value(b.shared(), SharedAddressOffset::written_constant),
@@ -835,7 +829,26 @@ impl<'a> WrittenPointerEquality<'a> {
                 .shared()
                 .equality_value(b.shared(), SharedAddressOffset::written_constant),
             Self::Pointer(_) => None,
-        };
+        }
+    }
+
+    pub(in crate::kernel) fn exact_value(
+        self,
+        facts: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
+    ) -> Option<bool> {
+        facts
+            .get(&self.identity() as &dyn BorrowedConditionKey)
+            .copied()
+    }
+
+    /// Exact fact lookup uses the same constant folding as the reversed
+    /// address and offset constructors. Full pointer equality stays as written.
+    pub(crate) fn reversed_exact_value(
+        self,
+        facts: &crate::kernel::fact_collections::FactMap<OldConditionTerm, bool>,
+    ) -> Option<bool> {
+        let reversed = self.reversed();
+        let constant = reversed.written_constant();
         let key = constant.map_or_else(|| reversed.identity(), ConditionIdentity::Constant);
         facts.get(&key as &dyn BorrowedConditionKey).copied()
     }
