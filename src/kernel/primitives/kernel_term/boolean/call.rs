@@ -84,7 +84,7 @@ impl KernelTerm {
 
     pub(crate) fn cached_boolean_call_identity(&self) -> Option<Arc<PureApplicationIdentity>> {
         match self.0.machine_leaf.0.get()? {
-            MachineLeaf::BooleanApplication { identity, .. } => Some(identity.clone()),
+            MachineLeaf::BooleanApplication(identity) => Some(identity.clone()),
             _ => None,
         }
     }
@@ -97,41 +97,29 @@ impl KernelTerm {
             .0
             .machine_leaf
             .0
-            .get_or_init(|| MachineLeaf::BooleanApplication {
-                identity,
-                output: OnceLock::new(),
-            });
-        let MachineLeaf::BooleanApplication { identity, .. } = leaf else {
+            .get_or_init(|| MachineLeaf::BooleanApplication(identity));
+        let MachineLeaf::BooleanApplication(identity) = leaf else {
             unreachable!("logical Boolean call");
         };
         identity.clone()
     }
 
-    pub(crate) fn old_boolean_call(&self) -> Option<&OldConditionTerm> {
+    pub(crate) fn boolean_call_application(&self) -> Option<SharedPureApplication> {
         let KernelTermNode::Call { name, arguments } = self.node() else {
             return None;
         };
         if self.ty() != &KernelType::Bool {
             return None;
         }
-        let identity = self.condition_storage_key().call_identity();
-        self.retain_boolean_call_identity(identity);
-        let MachineLeaf::BooleanApplication { output, .. } = self.0.machine_leaf.0.get()? else {
-            unreachable!("logical Boolean call");
-        };
-        Some(output.get_or_init(|| {
-            let descriptors = arguments
-                .iter()
-                .map(|operand| {
-                    operand
-                        .boolean_call_argument_descriptor()
-                        .expect("Boolean call argument")
-                })
-                .collect();
-            Box::new(OldConditionTerm::BoolApplication(
-                SharedPureApplication::intern(name.clone(), descriptors),
-            ))
-        }))
+        let descriptors = arguments
+            .iter()
+            .map(|operand| {
+                operand
+                    .boolean_call_argument_descriptor()
+                    .expect("Boolean call argument")
+            })
+            .collect();
+        Some(SharedPureApplication::intern(name.clone(), descriptors))
     }
 }
 
@@ -182,10 +170,15 @@ mod tests {
         );
         for root in [&inner, &outer] {
             assert!(root.cached_condition_output().is_none());
-            assert!(matches!(root.0.machine_leaf.0.get(),
-                Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()));
+            assert!(matches!(
+                root.0.machine_leaf.0.get(),
+                Some(MachineLeaf::BooleanApplication(_))
+            ));
         }
-        assert_eq!(outer.old_boolean_call(), Some(&written));
+        assert_eq!(
+            OldConditionTerm::BoolApplication(outer.boolean_call_application().unwrap()),
+            written
+        );
     }
 
     #[test]
@@ -297,8 +290,8 @@ mod tests {
                 )
             );
             assert!(std::ptr::eq(
-                root.old_boolean_call().unwrap(),
-                root.old_boolean_call().unwrap()
+                root.old_boolean_argument().unwrap(),
+                root.old_boolean_argument().unwrap()
             ));
         }
         assert!(
@@ -314,8 +307,10 @@ mod tests {
         assert!(renamed.written_boolean_application().is_none());
         assert_eq!(facts.stored_value(&query), None);
         assert!(renamed.cached_condition_output().is_none());
-        assert!(matches!(renamed.0.machine_leaf.0.get(),
-            Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()));
+        assert!(matches!(
+            renamed.0.machine_leaf.0.get(),
+            Some(MachineLeaf::BooleanApplication(_))
+        ));
 
         let stored = applications.each_ref().map(|application| {
             StoredConditionTerm::from(OldConditionTerm::BoolApplication(application.clone()))

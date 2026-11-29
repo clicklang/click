@@ -149,9 +149,10 @@ impl KernelTerm {
             self.0
                 .argument_leaf
                 .get_or_init(|| {
-                    let condition = BooleanOperandView::Shared(self)
-                        .identity_leaf()
-                        .into_owned();
+                    let condition = match self.boolean_call_application() {
+                        Some(call) => OldConditionTerm::BoolApplication(call),
+                        None => BooleanOperandView::Shared(self).native().into_owned(),
+                    };
                     // Integer comparison export constructs a nonconstant
                     // condition directly. Its storage wrapper needs no second
                     // constant-folding constructor.

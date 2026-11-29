@@ -515,17 +515,14 @@ struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
     Old(OldMachineTerm),
     Application(SharedPureApplication),
-    BooleanApplication {
-        identity: Arc<PureApplicationIdentity>,
-        output: OnceLock<Box<OldConditionTerm>>,
-    },
+    BooleanApplication(Arc<PureApplicationIdentity>),
 }
 impl MachineLeafCache {
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,
             MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication { .. } => unreachable!("machine operand"),
+            MachineLeaf::BooleanApplication(_) => unreachable!("machine operand"),
         }
     }
     fn retain_application(&self, application: &SharedPureApplication) {

@@ -49,7 +49,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 collect_common_offset_node_carriers(node, &mut variables);
             });
         } else {
-            collect_condition_carriers(&leaf.identity_leaf(), &mut variables);
+            collect_condition_carriers(&leaf.native(), &mut variables);
         }
     }
     rewrite.reserve_source_variables(variables);
@@ -106,7 +106,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             })?;
             return Ok(KernelTerm::address_offset_equal_raw(offsets));
         }
-        let native = B::Shared(leaf).identity_leaf();
+        let native = B::Shared(leaf).native();
         let result = rewrite.condition(&native);
         if rewrite.refusal().is_some() { return Err(()); }
         Ok(KernelTermImport::default().condition(&result))
@@ -147,7 +147,7 @@ fn folded_boolean_call_operand(operand: KernelTerm) -> KernelTerm {
         && arguments.iter().all(|argument|
             matches!(argument.node(), KernelTermNode::Constructor(value) if value.fields.is_empty()))
     {
-        let condition = B::Shared(&operand).identity_leaf().into_owned();
+        let condition = B::Shared(&operand).native().into_owned();
         return KernelTermImport::default().condition(&folded_machine_condition(condition));
     }
     folded_shared_machine_condition(operand)

@@ -5834,7 +5834,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     map_address(&arguments[1])?,
                 ]));
             }
-            let native = crate::kernel::BooleanOperandView::Shared(leaf).identity_leaf();
+            let native = crate::kernel::BooleanOperandView::Shared(leaf).native();
             Ok(crate::kernel::KernelTermImport::default().condition(
                 &substitute_bitvector_variable_in_condition(&native, from, to),
             ))

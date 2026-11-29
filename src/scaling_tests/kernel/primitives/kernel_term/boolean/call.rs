@@ -28,7 +28,9 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
             };
             assert_eq!(arguments[0], operand);
             for _ in 0..size {
-                let OldConditionTerm::BoolApplication(native) = root.old_boolean_call().unwrap()
+                root.old_boolean_argument().unwrap();
+                let Some(OldConditionTerm::BoolApplication(native)) =
+                    root.cached_condition_output()
                 else {
                     panic!();
                 };
@@ -87,7 +89,7 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
                 assert!(prefix.cached_condition_output().is_none());
                 assert!(matches!(
                     prefix.0.machine_leaf.0.get(),
-                    Some(MachineLeaf::BooleanApplication { output, .. }) if output.get().is_none()
+                    Some(MachineLeaf::BooleanApplication(_))
                 ));
                 prefix = &arguments[0];
             }
