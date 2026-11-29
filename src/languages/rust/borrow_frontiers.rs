@@ -531,7 +531,6 @@ fn alias_effect(
         E::VariantIs { value, .. } => vec![value],
         E::SharedArrayHasNext { .. }
         | E::RangeHasNext { .. }
-        | E::EnumerateOptionIndex { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
         | E::ChunkHasNext { .. }

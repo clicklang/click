@@ -1,8 +1,9 @@
 # Tuples
 
 Status: T1 implemented (specification and contract tuples). T2's first
-increment implemented (tuple program values, `split_at`, `fn` signatures);
-the rest of T2 and T3 are planned below.
+two increments implemented (tuple program values, `split_at`, `fn`
+signatures; shared-reference components and the `enumerate` pair); the
+`assert_eq!` pair, the rest of T2 and T3 are planned below.
 
 Click had no tuple type. A Rust program's tuples were read as special cases
 in the importer (`split_at` destructuring through `MirLocalId::SliceComponent`,
@@ -158,8 +159,9 @@ tuple program values are T2.
 ### T2: tuple program values
 
 Status: the first increment is implemented: tuple program values, the
-`split_at` migration and `fn` signatures. The `enumerate` and `assert_eq!`
-pairs are not migrated yet (below).
+`split_at` migration and `fn` signatures. The second increment is
+implemented: shared-reference components and the `enumerate` pair. The
+`assert_eq!` pair is not migrated yet (below).
 
 A Rust program value of a tuple type is the T1 datatype value. The Rust
 importer gives tuple locals, fields and results `ProgramType`s of the tuple
@@ -186,9 +188,10 @@ Design check
 - Slow: none.
 - Fact-stable: lowering reads no facts for tuples; a field read lowers to
   the same `EnumField` term whatever the facts.
-- Failure: a tuple of other than integers, `bool`s and shared slices in a
-  body, and a tuple of other than integers and `bool`s at a function
-  boundary or in a sidecar `fn` signature, are refused with the reason.
+- Failure: a tuple of other than integers, `bool`s, shared slices and
+  shared references to integers in a body, and a tuple of other than
+  integers and `bool`s at a function boundary or in a sidecar `fn`
+  signature, are refused with the reason.
 ```
 
 What the increment does:
@@ -237,17 +240,48 @@ one-variant enum's field only after a variant test). They are the retained
 `split_at`, `enumerate`, slice-iterator, panic and core-method fixtures
 report the same audit counts as before the change.
 
+The second increment:
+
+- **Reference components.** A component may be a shared reference to an
+  integer, `(k, &xs[k])` or `(&y, flag)`: a plain address that owns
+  nothing, the kernel pointer type a Rust `&T` lowers to, so no
+  contract feature is new. The unnamed temporary rustc holds such a borrow
+  in, written once and moved at once into the aggregate that follows it, is
+  that component's operand (`fold_tuple_borrows`), as a constructor's
+  reborrow is. A mutable reference component is refused.
+- **`enumerate`.** The `Some` of an enumerated slice iterator's
+  `Option<(usize, &T)>` holds the tuple `(index, &x)`:
+  `(option as Some).0` is `SharedArrayOptionElement`, as a slice
+  iterator's element is, and its components `.0.0` and `.0.1` are
+  `TupleField`s of it. `EnumerateOptionIndex` and the element reading of
+  `.0.1` are gone. A loop that destructures the pair at once, `for (i, x)
+  in xs.iter().enumerate()`, still binds `i` and `x` directly in `next`,
+  so those proofs' states are unchanged; a loop that keeps it, `for entry
+  in ...`, binds the tuple, which the retained `Option`'s storage (its tag,
+  element address and index) builds when read, and `*entry.1` reads its
+  element. No proof-visible spelling changes.
+
+Known raise-lower findings: `design/charon-trial/enumerate`'s
+`last_index` and `last_pair` report the same 5 and 9 findings as before;
+the new `last_entry` reports 9, the counts the same function written with
+a destructuring `(_i, word)` pattern reports (pre-existing comparison,
+address and implication raising defects). The new `tuples` functions
+report none; `panics`, `slice-iter` and `split-slices` are unchanged.
+
 Left for later increments:
 
-- `enumerate`'s `Option<(usize, &T)>`: its yielded pair is read as
-  `EnumerateOptionIndex` and the shared-element payload, not as a tuple.
-  Migrating it needs an `Option` whose payload is a tuple holding a
-  reference, which the iterator protocol's lowering builds.
 - `assert_eq!`'s `(&x, &y)`: `unpair_borrows` still removes the pair of
-  borrows. Migrating it needs tuple components that are references to
-  scalars.
-- Tuple components that are enums, tuples or references, and tuples of
-  slices at a function boundary.
+  borrows. Its operands are usually parameters or unnamed temporaries,
+  `assert_eq!(x % 2, 0)`, and a borrow of a scalar parameter is refused
+  ("only reference-backed Rust places can be borrowed"); keeping the pair
+  would make each operand memory-backed storage read through the
+  component's address, which changes every `assert_eq!` proof's state.
+  Migrating it needs borrows of scalar parameters and temporaries first.
+- A component borrowing a scalar parameter, `(&x, flag)` for a parameter
+  `x`, is refused for the same reason; a local, `let y = x; (&y, flag)`,
+  is accepted.
+- Tuple components that are enums, tuples or mutable references, and
+  tuples of slices or references at a function boundary.
 
 ### T3: `split_at` as a library contract
 

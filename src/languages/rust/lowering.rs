@@ -2318,14 +2318,16 @@ impl Context<'_> {
     // execution obligations. The operator uses the same retained operands.
     fn prepared_expr(&mut self, e: &E) -> Result<(ProgramStatement, ProgramExpression), String> {
         match e {
-            E::EnumerateOptionIndex { option } => self.enumerate_option_index(option),
-            E::SharedArrayOptionElement { option } => {
-                use crate::kernel::program_expression::{equal, int32_literal, variable};
-                let option = self.shared_array_option(option)?;
-                Ok((
-                    program_assert(equal(variable(&option.tag), int32_literal(1))),
-                    variable(&option.pointer),
-                ))
+            E::SharedArrayOptionElement { option } => self.shared_array_option_element(option),
+            // A component of a tuple read in place, as an enumeration's
+            // `(option as Some).0.1`, owes the checks its tuple's read owes.
+            E::TupleField {
+                base,
+                components,
+                index,
+            } => {
+                let (checks, base) = self.prepared_expr(base)?;
+                Ok((checks, tuples::tuple_field(base, components, *index)?))
             }
             E::ClosureInstance {
                 function,
@@ -2839,9 +2841,6 @@ impl Context<'_> {
             E::SharedArrayOptionElement { .. } => {
                 Err("shared Option payload requires checked preparation".into())
             }
-            E::EnumerateOptionIndex { .. } => {
-                Err("enumerated Option index requires checked preparation".into())
-            }
             E::ChunkHasNext { iterator } => self.chunk_has_next(iterator),
             E::ChunkOptionTag { option } => Ok(crate::kernel::program_expression::variable(
                 &self.chunk_option(option)?.tag,
@@ -2882,7 +2881,7 @@ impl Context<'_> {
                 base,
                 components,
                 index,
-            } => self.tuple_field(base, components, *index),
+            } => tuples::tuple_field(self.expr(base)?, components, *index),
             E::SliceLength { slice } => Ok(self.indexed_parts(slice)?.1),
             E::Index { .. } => Err("indexed Rust places require checked preparation".into()),
             E::UnsignedInteger { value, value_type } => match value_type {

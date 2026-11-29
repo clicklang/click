@@ -371,14 +371,14 @@ pub enum Expression {
     SharedArrayHasNext {
         iterator: MirLocalId,
     },
-    /// The index of the element an enumerated iterator's `Some` holds.
-    EnumerateOptionIndex {
-        option: MirLocalId,
-    },
     /// Whether range `iterator` has a next value, `start < end`.
     RangeHasNext {
         iterator: MirLocalId,
     },
+    /// What a slice iterator's `Some` holds, `(option as Some).0`: the
+    /// element's reference, `&T`, or an enumerated iterator's tuple of the
+    /// index and that reference, `(usize, &T)`, whose components are read
+    /// as `TupleField`s.
     SharedArrayOptionElement {
         option: MirLocalId,
     },
