@@ -430,15 +430,94 @@ Not done:
   compiler local requires storage with no supported identity"). An
   indexed read of a retained shared half, `pair.1[0]`, is refused the same
   way.
-- The right half's address is the call's result, related to
-  `s.as_ptr() + mid` by the contract's equality. A frame across a call
-  that writes through it is therefore not found by the memory history walk,
-  which reads no equalities; a proof states it (`lend_halves` in
-  `design/charon-trial/split-slices/mutable.click`), where the C analog
-  with a written `p + mid` verifies without one.
 
 What users see: `split_at_mut` on a byte slice is accepted, reported as
 `Rust core: slice::split_at_mut<u8>`, an unproved midpoint is that
 contract's precondition, and a sidecar `fn` may take and return tuples of
 mutable slices. No existing spelling or message changes beyond the `fn`
 signature refusal, which no longer lists a mutable slice.
+
+#### Lending both halves without a proof
+
+`lend_halves` in `design/charon-trial/split-slices/mutable.click` passes
+each half to `set_first(x: &mut [u8])`, which `owns *x`, and claims
+`bytes[0] == 3` after the second call. It first needed a ten-line frame
+argument. It now verifies with no written proof.
+
+The cause was not the right half's address. The second call's write set
+is spelled over `bytes.as_ptr() + mid`, the same address form as the C
+call `set_first(p + mid, len - mid, 4)`. In both languages the kernel's
+one-hop walk does not frame `bytes[0]` across that call. The write set's
+bounds are 64-bit, so the forward-offset rule declines it. The caller kept
+`bytes[0..mid]`, but its residual has a second member with the same base,
+the empty `bytes[mid + (len - mid)..len]`, so the kept-range lookup, which
+selects only a unique member, finds none. The C analog verifies through
+the implicit closer instead. The closer's recorded-footprint preservation
+(`try_store_read_rewrite`) proves the call's written range separate from
+`p[0]`, then the footprint, and preserves `p[0]` across the call. For
+`lend_halves` that search never reached the call, for two reasons:
+
+- It chains footprints back from the current memory, and it requires the
+  newest region's exit memory to be that memory. At a function's exit the
+  locals' lifetimes have ended after the last region. Any local breaks
+  the chain. The plain-C reproduction is a `uint64 rest = len - mid;`
+  local passed as the second call's length
+  (`mdtests/a_byte_the_caller_kept_survives_a_lent_call_before_its_locals_end.md`).
+- It considers only the newest eight recorded points. Each region records
+  three points (entry, effect, exit), and a Rust call is followed by five
+  write-free regions, its operands' storage markers. So the call was
+  outside the window.
+
+The closer now starts a single cell read at the region whose memory the
+kernel names the read in. One index lookup by the read's own point
+(`RecordedStates::point_reading_load`) selects the newest recorded point
+with that memory. A bounded run of at most 32 write-free regions before it
+(complete, empty footprint, same memory before and after) is stepped back
+over to the region that wrote. The endpoint starts at that region's exit
+memory, so no lifetime end or no-op region needs its own preservation. The
+final `known` checks that the read at the current point is the read at
+that exit. A footprint member whose bounds are not current C expressions
+in the current state is raised as a saved descriptor,
+`memory(base[i..j])`. Examples are the dead local `rest`, spelled
+`at(region(1).exit, rest)`, and the `right.len()` call result
+`region(37).result`. With a current base the parser reads that form back
+only for current bounds, so `click expand` wrote text that did not parse.
+The member's base is now spelled at the exit of the region whose footprint
+it is, the existing saved-base form whose bounds stay in the surrounding
+state:
+`separate(memory(at(region(41).exit, ((bytes.as_ptr() + mid) as (uint8 *)))[0u64..region(37).result]), memory(bytes.as_ptr()[0]))`.
+A current descriptor, a single cell, or a base that already reads back
+(`at`, `old`, a recorded pointer source; `parser::saved_memory_base_reads_back`)
+is unchanged.
+
+```text
+Design check
+- Part: smart tactics (slow): the implicit closer's recorded-footprint
+  preservation, `try_store_read_rewrite`, and the member spelling of
+  `try_memory_footprint_separation`. No kernel, fact-store, decision,
+  memory-walk or lowering change.
+- Why this part: preserving a read across a call is a choice of which
+  region and separation to cite, and an explicit proof can state it
+  (`separate`, `preserve`). The fast walk stays one hop and its kept-range
+  lookup still refuses an ambiguous bucket.
+- Slow: runs under the closer's existing budgets. The start is one
+  `point_reading_load` lookup plus at most 32 footprint lookups (one
+  deterministic work unit each), and then the existing eight-point window.
+  A miss leaves the goal unproved with the closer's existing failure.
+  Expansion writes the same steps as for the C analog:
+  `have separate(<written range>, memory(bytes[0]))`, `have
+  separate(region(N).footprint, memory(bytes[0]))`, and `have
+  at(region(N).exit, bytes[0]) == at(region(N).entry, bytes[0])` by
+  `preserve`. All of these are existing explicit syntax. A written range
+  with non-current bounds gets its base spelled at its region's exit,
+  `memory(at(R.exit, base)[i..j])`, which the parser reads back.
+- Fast: none.
+- Fact-stable: no lowering change; `scripts/audit.sh fact-stability` on
+  `mutable.click` reports 0 failing before and after.
+- Failure: unchanged. A refused separation or preservation leaves the
+  ensures unproved with the closer's existing message.
+```
+
+On `mutable.click` the expansion audit reports 0 failing. The raise-lower
+audit's one entry for `lend_halves`, a `region(11).result` polarity, is the
+same before and after this change.
