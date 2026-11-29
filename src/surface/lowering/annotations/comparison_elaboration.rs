@@ -510,18 +510,12 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reaches an application: one unit of
             // integer work, then its arguments at their parameters' types.
             SurfaceTerm::Apply {
-                function,
+                definition,
                 arguments,
             } => {
                 check_integer_lowering_work(1)?;
-                let definition = self
-                    .spec_definitions
-                    .functions
-                    .get(function)
-                    .expect("elaborated from the function's definition")
-                    .clone();
                 let arguments = self.lower_click_function_surface_arguments(
-                    &definition,
+                    definition,
                     arguments,
                     environment,
                 )?;
@@ -726,6 +720,32 @@ impl Elaborator<'_> {
         if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
             return SurfaceTerm::Untyped(term);
         }
+        // An application of a Click function that returns an Integer, as
+        // lowering reads it: at the definition instantiated for its
+        // arguments, an Integer parameter's argument an Integer and any
+        // other's read at its parameter's type.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(definition) = self.plain_integer_application(name, arguments, typing)
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let arguments = definition
+                .parameters()
+                .iter()
+                .zip(arguments)
+                .map(|(parameter, argument)| match parameter.click_type() {
+                    ClickType::Integer => crate::surface::SurfaceArgument::Integer(
+                        self.integer_surface_term(argument, typing),
+                    ),
+                    _ => crate::surface::SurfaceArgument::Untyped(argument),
+                })
+                .collect();
+            return SurfaceTerm::Apply {
+                definition: Box::new(definition),
+                arguments,
+            };
+        }
         match term {
             SyntaxTerm::Add(left, right) => binary(ArithmeticOperator::Add, left, right),
             SyntaxTerm::Subtract(left, right) => binary(ArithmeticOperator::Subtract, left, right),
@@ -753,33 +773,6 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
-            // An application of a Click function that returns an Integer,
-            // as lowering reads it: an Integer parameter's argument is an
-            // Integer, any other's is read at its parameter's type.
-            SyntaxTerm::Call { name, arguments }
-                if self.is_plain_integer_application(&name, &arguments) =>
-            {
-                let definition = self
-                    .definitions
-                    .functions
-                    .get(&name)
-                    .expect("checked above");
-                let arguments = definition
-                    .parameters()
-                    .iter()
-                    .zip(arguments)
-                    .map(|(parameter, argument)| match parameter.click_type() {
-                        ClickType::Integer => crate::surface::SurfaceArgument::Integer(
-                            self.integer_surface_term(argument, typing),
-                        ),
-                        _ => crate::surface::SurfaceArgument::Untyped(argument),
-                    })
-                    .collect();
-                SurfaceTerm::Apply {
-                    function: name,
-                    arguments,
-                }
-            }
             // A truncating division's operands are Integers.
             SyntaxTerm::Call { name, arguments }
                 if is_integer_truncation(&name) && arguments.len() == 2 =>
@@ -1162,23 +1155,31 @@ impl Elaborator<'_> {
             )
     }
 
-    /// Whether `name(arguments)` applies a Click function lowering reads
-    /// as a plain Integer application: a declared function, not a generic
-    /// one, returning an Integer, with no callback parameter, applied to
-    /// one argument per parameter. Any other call stays `Untyped`.
-    fn is_plain_integer_application(&self, name: &str, arguments: &[SyntaxTerm]) -> bool {
+    /// The definition `name(arguments)` applies, instantiated for its
+    /// arguments as lowering instantiates it, when lowering reads the call
+    /// as a plain Integer application: a declared function returning an
+    /// Integer at this call, with no callback parameter, applied to one
+    /// argument per parameter. A generic function whose type arguments do
+    /// not follow from its arguments, and any other call, stays `Untyped`.
+    fn plain_integer_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickFunctionDefinition> {
         if name == "to_integer" || is_integer_truncation(name) {
-            return false;
+            return None;
         }
-        self.definitions
-            .functions
-            .get(name)
-            .is_some_and(|definition| {
-                definition.type_parameters().is_empty()
-                    && definition.return_type() == &ClickType::Integer
-                    && !lambdas::has_function_parameters(definition)
-                    && definition.parameters().len() == arguments.len()
-            })
+        let definition = self.definitions.functions.get(name)?;
+        if lambdas::has_function_parameters(definition)
+            || definition.parameters().len() != arguments.len()
+        {
+            return None;
+        }
+        let definition = self
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
+        (definition.return_type() == &ClickType::Integer).then_some(definition)
     }
 
     /// The native Surface form of an operand on its own, as a native
