@@ -136,8 +136,15 @@ call keeps its original root. The source fixture instantiates a quantified
 nested call with a valid array. Pointer-variable substitution also visits the call arguments directly,
 reserving binder variables before it rewrites them. Tests check the captured
 point and element type after a pointer changes, numeric comparison folding at
-a Boolean argument, and a quantified pointer instance. The next step for 4a
-is migrating callers of the total old-condition accessor.
+a Boolean argument, and a quantified pointer instance. The round-trip census also covers raising the
+instantiated array argument at its captured point.
+
+Step 4a, Boolean call identity: fact hashing, condition storage keys and
+Boolean syntax equality now read the application identity directly. Nested
+Boolean calls share that identity across repeated argument slots. A written
+Boolean word keeps its original width, and explicit export still reads the
+producer's own argument descriptors. The old call variant remains necessary
+for that export and for callers of the total old-condition accessor.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
