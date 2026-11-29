@@ -1104,6 +1104,13 @@ impl StoredConditionTerm {
             StoredCondition::Shared(root) => Some(root),
         }
     }
+    /// Stable across clones while the premise-selection walk holds the fact.
+    pub(super) fn producer_address(&self) -> usize {
+        match &self.0 {
+            StoredCondition::Input(input) => Arc::as_ptr(input) as usize,
+            StoredCondition::Shared(root) => std::ptr::from_ref(root.node()) as usize,
+        }
+    }
     pub(crate) fn old_form(&self) -> &OldConditionTerm {
         match &self.0 {
             StoredCondition::Input(input) => &input.value,
