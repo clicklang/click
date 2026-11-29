@@ -23,6 +23,12 @@
       "sources": {
         "split.rs": {}
       }
+    },
+    "widths": {
+      "language": "rust",
+      "sources": {
+        "widths.rs": {}
+      }
     }
   }
 }

@@ -1,5 +1,5 @@
-//! `<[T]>::split_at` on a shared byte slice and `<[T]>::split_at_mut` on a
-//! mutable one: calls of the library's `slice::split_at<T>` and
+//! `<[T]>::split_at` on a shared slice of integers and `<[T]>::split_at_mut`
+//! on a mutable one: calls of the library's `slice::split_at<T>` and
 //! `slice::split_at_mut<T>`, whose contracts return the pair of subslices
 //! (`library/rust/core.interface.click`, `design/tuples.md`, step T3). The
 //! callee is checked by identity and signature, as every core method is.
@@ -39,9 +39,10 @@ impl Adapter<'_> {
             && r.generics.types.iter().all(component)
     }
 
-    /// The external function a call of `<[T]>::split_at` on a shared byte
-    /// slice, or of `<[T]>::split_at_mut` on a mutable one, calls: the
-    /// library's `slice::split_at<T>` or `slice::split_at_mut<T>` at `u8`.
+    /// The external function a call of `<[T]>::split_at` on a shared slice
+    /// of integers, or of `<[T]>::split_at_mut` on a mutable one, calls: the
+    /// library's `slice::split_at<T>` or `slice::split_at_mut<T>` at the
+    /// element type.
     pub(super) fn slice_split_at_call(
         &self,
         callee: &a::FunDecl,
@@ -96,16 +97,22 @@ impl Adapter<'_> {
         {
             return Err(refused());
         }
-        // The contract is generic, but the importer passes a reborrowed
-        // slice on as a call argument only for bytes, so a split of another
-        // element type stays refused.
+        // The contract is generic: a slice of any integer element splits,
+        // a byte slice as a `ByteSlice` and any other as a `ScalarSlice`,
+        // the types `&[T]` and `&mut [T]` parameters have.
         let element = self.ty(&pointer.generics.types[0])?;
-        if element != Type::U8 {
-            return Err(unsupported(&format!(
-                "{method_name} of a slice of other than `u8`"
-            )));
-        }
-        let slice = Type::ByteSlice { mutable };
+        let slice = match element {
+            Type::U8 => Type::ByteSlice { mutable },
+            _ if element.is_integer() => Type::ScalarSlice {
+                element: Box::new(element.clone()),
+                mutable,
+            },
+            _ => {
+                return Err(unsupported(&format!(
+                    "{method_name} of a slice of other than integers"
+                )));
+            }
+        };
         let [receiver, midpoint] = call.args.as_slice() else {
             return Err(unsupported(&format!("{method_name} arity")));
         };
@@ -121,7 +128,7 @@ impl Adapter<'_> {
         {
             return Err(unsupported(&format!("{method_name} destination type")));
         }
-        let type_name = element.scalar_name().expect("`u8`");
+        let type_name = element.scalar_name().expect("an integer");
         let mut function = super::super::names::qualified_name(["slice", method_name]);
         super::super::names::push_type_argument(&mut function, type_name);
         let parameter = |name: &str, value_type: Type| out::Place {

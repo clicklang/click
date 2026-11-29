@@ -111,8 +111,8 @@ fn charon_split_at_expand_right_first() {
 
 #[test]
 #[ignore = "requires the pinned live Charon/compiler; scripts/check.sh --charon-live"]
-fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
-    for name in ["split", "copies", "mutable", "retained"] {
+fn charon_split_at_live_refresh_and_rejected_non_integer_pairs() {
+    for name in ["split", "copies", "mutable", "retained", "widths"] {
         let p = project(name);
         p.refresh().unwrap();
         let prepared = p.prepared().unwrap();
@@ -122,8 +122,8 @@ fn charon_split_at_live_refresh_and_rejected_mutable_or_nonbyte_pairs() {
         )
         .unwrap();
         for source in [
-            "pub fn bad(values: &mut [u32], mid:usize)->usize { let pair=values.split_at_mut(mid); pair.0.len() }",
-            "pub fn bad(values: &[u32], mid:usize)->usize { let pair=values.split_at(mid); pair.0.len() }",
+            "pub fn bad(values: &mut [bool], mid:usize)->usize { let pair=values.split_at_mut(mid); pair.0.len() }",
+            "pub fn bad(values: &[bool], mid:usize)->usize { let pair=values.split_at(mid); pair.0.len() }",
         ] {
             fs::write(p.root.join(format!("{name}.rs")), source).unwrap();
             let artifact = fs::read(p.artifact(&format!("{name}.rs"))).unwrap();

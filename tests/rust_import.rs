@@ -5635,8 +5635,8 @@ fn rust_split_at_rejects_unsupported_results_and_mutation() {
             "cannot assign",
         ),
         (
-            "pub fn bad(values: &mut [u32]) { let (left, right) = values.split_at_mut(1); }",
-            "does not support split_at_mut of a slice of other than `u8`",
+            "pub fn bad(values: &mut [bool]) { let (left, right) = values.split_at_mut(1); }",
+            "does not support slice elements other than integers",
         ),
     ] {
         let p = Project::new(source);
