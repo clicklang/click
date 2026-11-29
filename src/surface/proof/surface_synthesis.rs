@@ -8226,11 +8226,15 @@ fn synthesize_surface_pointer(
             ) {
                 return None;
             }
-            let element_width = parameter
-                .interface_type()
-                .pointee_type()?
-                .to_kernel_type()
-                .byte_width();
+            // A slice parameter is no thin pointer; its data pointer,
+            // `s.as_ptr()`, steps by the slice's element, as a slice
+            // local's does below.
+            let element_width = match parameter.interface_type() {
+                crate::languages::interface::InterfaceType::Slice(element) if base.is_wide() => {
+                    element.thin_pointer_type().pointee_type()?.byte_width()
+                }
+                interface_type => interface_type.pointee_type()?.to_kernel_type().byte_width(),
+            };
             let name = parameter_pointer_name(parameter, argument);
             let element_width = match parameter
                 .pointee_struct_layout()

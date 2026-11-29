@@ -10654,3 +10654,53 @@ fn a_read_through_a_slice_parameter_names_its_data_pointer() {
         Ok(crate::kernel::canonical_condition_fact(&requirement)),
     );
 }
+
+/// A pointer into a slice parameter's elements steps by the slice's
+/// element, `xs.as_ptr() + 1` for the second element of any `[T]`, also
+/// where no local holds the slice (a state after a call the slice was
+/// passed to, as `xs.swap(0, 2)` in `design/charon-trial/core-methods`).
+/// The parameter route used to skip a slice, whose type has no pointee, and
+/// left the pointer to a fallback that counts 4-byte words: an `i64`
+/// element raised as `xs.as_ptr() + 2`, and a `u8` or `i16` one not at all.
+#[test]
+fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
+    use crate::kernel::SliceElement;
+    for (element, thin, width) in [
+        (SliceElement::Int64, ProgramType::Int64Pointer, 8u32),
+        (SliceElement::UInt32, ProgramType::UInt32Pointer, 4),
+        (SliceElement::Int16, ProgramType::Int16Pointer, 2),
+        (SliceElement::UInt8, ProgramType::UInt8Pointer, 1),
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let data = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let ProgramValue::Pointer(pointer) = ProgramValue::typed_pointer(data.clone(), thin) else {
+            unreachable!("a typed pointer is a pointer")
+        };
+        let slice =
+            ProgramValue::Pointer(pointer.with_element_count(OldMachineTerm::uint64_constant(3)));
+        let parameters = [crate::languages::interface::ImportedParameter::new(
+            InterfaceType::Slice(element),
+            "xs".into(),
+            None,
+        )];
+        let arguments = [ProgramExpression::Value(slice)];
+        let state = ExecutionState::new().with_memory(
+            SymbolicMemory::new().with_block(AddressBase::ExternalArgument, 3 * width),
+        );
+        let second = data.with_offset(AddressOffset::constant(i64::from(width)));
+        let spelled = synthesize_surface_pointer(
+            &second,
+            ParameterBinding::new(&parameters, &arguments),
+            &state,
+            &BTreeMap::new(),
+        )
+        .unwrap_or_else(|| panic!("{element:?}: the second element's address is unspelled"));
+        assert_eq!(
+            crate::surface::diagnostics::describe_contract_expression(
+                &SyntaxTerm::ProgramExpression(spelled)
+            ),
+            "(xs.as_ptr() + 1)",
+            "{element:?}"
+        );
+    }
+}
