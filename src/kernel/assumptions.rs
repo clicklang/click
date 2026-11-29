@@ -8567,6 +8567,39 @@ impl PureFactContext {
         &self,
         variable: Variable,
     ) -> Option<impl Iterator<Item = (&OldConditionTerm, bool)>> {
+        Some(
+            self.stored_conditions_mentioning_variable(variable)?
+                .map(|(fact, value)| (fact.old_form(), value)),
+        )
+    }
+
+    /// Positive 32-bit word equations reachable through the variable, including
+    /// state dependencies. Each premise retains its admitted producer.
+    pub(crate) fn word32_equality_premises_mentioning_variable(
+        &self,
+        variable: Variable,
+    ) -> Option<impl Iterator<Item = Proposition>> {
+        Some(
+            self.stored_conditions_mentioning_variable(variable)?
+                .filter(|(fact, value)| {
+                    *value
+                        && matches!(
+                            fact.operand_view().comparison(),
+                            Some((
+                                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                                CompareRelation::Equal,
+                                _
+                            ))
+                        )
+                })
+                .map(|(fact, _)| Proposition::condition_is(fact.clone(), true)),
+        )
+    }
+
+    fn stored_conditions_mentioning_variable(
+        &self,
+        variable: Variable,
+    ) -> Option<impl Iterator<Item = (&StoredConditionTerm, bool)>> {
         let state_index = if let Some(index) = self.state_condition_variables.get() {
             index
         } else {
@@ -8596,15 +8629,13 @@ impl PureFactContext {
             self.state_condition_variables.get()?
         };
         Some(
-            self.condition_variable_facts(variable)
-                .map(|(fact, value)| (fact.old_form(), value))
-                .chain(
-                    state_index
-                        .get(&variable)
-                        .into_iter()
-                        .flat_map(|facts| facts.iter())
-                        .map(|(condition, value)| (condition.0.old_form(), *value)),
-                ),
+            self.condition_variable_facts(variable).chain(
+                state_index
+                    .get(&variable)
+                    .into_iter()
+                    .flat_map(|facts| facts.iter())
+                    .map(|(condition, value)| (&condition.0, *value)),
+            ),
         )
     }
 
