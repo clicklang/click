@@ -10250,6 +10250,30 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// Where the array the name `name` holds is read: its pointer, and the
+    /// state whose memory holds it, as `lower_array_ref_to_spec` resolves a
+    /// name.
+    pub(super) fn array_name_location(
+        &mut self,
+        name: &str,
+        environment: &SpecElaborationContext,
+    ) -> Result<(SpecPoint, SpecExpression), String> {
+        if let Some(array_ref) = environment.array_refs.get(name) {
+            return Ok((array_ref.point.clone(), array_ref.pointer.clone()));
+        }
+        Ok((
+            environment
+                .array_points
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| environment.current_point.clone()),
+            self.lower_program_expression_to_spec(
+                &ProgramExpression::Variable((name.to_owned()).into()),
+                environment,
+            )?,
+        ))
+    }
+
     fn array_ref_element_type_for_name_in_environment(
         &self,
         name: &str,
