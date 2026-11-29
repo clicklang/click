@@ -518,6 +518,29 @@ fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
     }
 }
 
+fn has_exact_guard_operand_import(term: &OldMachineTerm) -> bool {
+    let operand = match term {
+        OldMachineTerm::Cast {
+            spelling,
+            from,
+            to,
+            value,
+        } => {
+            if spelling
+                .legacy_formats()
+                .is_some_and(|pair| pair != (*from, *to))
+            {
+                return false;
+            }
+            value.as_ref()
+        }
+        other => other,
+    };
+    is_shallow_machine_arithmetic(operand, |atom| {
+        is_written_scalar_atom(atom) || matches!(atom, OldMachineTerm::ThreadHandle(_))
+    })
+}
+
 /// These predicates round-trip through the ordinary exact-field importer.
 fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     match value {
@@ -529,11 +552,7 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         | OldConditionTerm::PointerEqual(..)
         | crate::kernel::integer_comparison_condition!(_, _) => true,
         crate::kernel::binary_bitvector_condition!(left, right) => {
-            [left, right].into_iter().all(|word| {
-                is_shallow_machine_arithmetic(word, |atom| {
-                    is_written_scalar_atom(atom) || matches!(atom, OldMachineTerm::ThreadHandle(_))
-                })
-            })
+            has_exact_guard_operand_import(left) && has_exact_guard_operand_import(right)
         }
         OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
             predicate.has_only_literals_and_variables()
