@@ -365,6 +365,37 @@ mod tests {
     }
 
     #[test]
+    fn word32_premises_keep_the_source_reached_through_a_load_address() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(994810);
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let load = crate::kernel::eval::load_variable_for_exact_cell(
+            &memory,
+            &Address::symbolic(variable),
+            LoadKind::Int32,
+            4,
+        );
+        let condition = OldConditionTerm::equal(
+            OldMachineTerm::Variable(load),
+            OldMachineTerm::Variable(Variable(994811)),
+        );
+        for stored in [
+            StoredConditionTerm::from(condition.clone()),
+            StoredConditionTerm::from_native_input(condition.clone()),
+        ] {
+            for truth in [true, false] {
+                let context = PureFactContext::new()
+                    .assume_proposition(Proposition::condition_is(stored.clone(), truth));
+                let mut premises = context
+                    .word32_equality_premises_mentioning_variable(variable)
+                    .unwrap();
+                let found = premises.any(|p| matches!(p, Proposition::ConditionIs(c, true) if std::ptr::eq(c.old_form(), stored.old_form())));
+                assert_eq!(found, truth);
+            }
+        }
+    }
+
+    #[test]
     fn shared_roots_keep_native_and_load_dependent_sources_in_the_existing_index() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());

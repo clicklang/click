@@ -6159,21 +6159,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let equalities = search_input
                 .facts()
                 .assumptions()
-                .condition_facts_mentioning_variable(variable)
+                .word32_equality_premises_mentioning_variable(variable)
                 .into_iter()
                 .flatten()
-                .filter(|(condition, value)| {
-                    *value
-                        && matches!(
-                            condition,
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                                relation: CompareRelation::Equal,
-                                ..
-                            }
-                        )
-                })
-                .map(|(condition, _)| Proposition::condition_is(condition.clone(), true))
                 // A load's defining equation only names that same value.
                 // It adds no arithmetic relation, and following its memory
                 // term would pull unrelated address variables into the search.
