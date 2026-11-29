@@ -525,6 +525,7 @@ fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
                 for field in fields {
                     match field {
                         AlgebraicValue::Algebraic(child) => pending.push(child),
+                        AlgebraicValue::Integer(value) if value.is_mathematical() => {}
                         AlgebraicValue::Program(value)
                             if is_written_algebraic_program_value(value) => {}
                         _ => return false,

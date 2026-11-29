@@ -141,9 +141,10 @@ mod tests {
     #[test]
     fn nested_equality_keeps_pointer_fields_and_mixed_call_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
-        let model = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
-            ProgramType::Int32Pointer,
-        )]);
+        let model = KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Integer,
+        ]);
         let pointers = [(); 2].map(|()| {
             Pointer::new(
                 Address::symbolic(Variable(999710)),
@@ -153,6 +154,8 @@ mod tests {
         assert_eq!(pointers[0], pointers[1]);
         assert_ne!(pointers[0].shared(), pointers[1].shared());
         let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(999711)).into();
+        let difference =
+            IntegerTerm::Subtract(integer.clone(), IntegerTerm::constant_i64(3).into());
         let [field, argument] = pointers
             .each_ref()
             .map(|ptr| ProgramValue::Pointer(ptr.clone()));
@@ -166,7 +169,10 @@ mod tests {
             Box::new(OldConditionTerm::AlgebraicEqual(
                 term(AlgebraicTermNode::Constructor {
                     variant: "Arm".into(),
-                    fields: vec![AlgebraicValue::Program(field)],
+                    fields: vec![
+                        AlgebraicValue::Program(field),
+                        AlgebraicValue::Integer(difference.clone()),
+                    ],
                 }),
                 term(AlgebraicTermNode::PureFunctionApplication {
                     name: "ptr_and_integer".into(),
@@ -190,8 +196,12 @@ mod tests {
         let AlgebraicTermNode::Constructor { fields, .. } = left.node else {
             panic!("expected constructor")
         };
-        let [AlgebraicValue::Program(ProgramValue::Pointer(field))] = fields.as_slice() else {
-            panic!("expected pointer field")
+        let [
+            AlgebraicValue::Program(ProgramValue::Pointer(field)),
+            AlgebraicValue::Integer(restored),
+        ] = fields.as_slice()
+        else {
+            panic!("expected pointer and Integer fields")
         };
         let AlgebraicTermNode::PureFunctionApplication { arguments, .. } = right.node else {
             panic!("expected call")
@@ -203,6 +213,7 @@ mod tests {
         else {
             panic!("expected pointer and integer arguments")
         };
+        assert_eq!(restored, &difference);
         assert_eq!(field.shared(), pointers[0].shared());
         assert_eq!(argument.shared(), pointers[1].shared());
         assert_eq!(number.root(), integer.root());
