@@ -5675,26 +5675,31 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
     assert_eq!(lowered, original, "{printed}");
 }
 
-/// A `fn` signature takes and returns a tuple of integers and `bool`s, a
-/// tuple program value (`design/tuples.md`, step T2), and refuses a tuple
-/// of any other component by name.
+/// A `fn` signature takes and returns a tuple of integers, `bool`s and
+/// shared slices, a tuple program value (`design/tuples.md`, steps T2 and
+/// T3), and refuses a tuple of any other component by name.
 #[test]
 fn rust_fn_signatures_take_tuples_of_scalars() {
     for source in [
         "verifying \"split.rs\"; fn split(x: u32) -> (u32, u32) { ensures result.0 == x; }",
         "verifying \"split.rs\"; fn first(p: (u32, bool)) -> u32 { ensures result == p.0; }",
+        "verifying \"split.rs\"; fn halves(bytes: &[u8], mid: usize) -> (&[u8], &[u8]) { \
+         requires mid <= bytes.len(); ensures result == (bytes[..mid], bytes[mid..]); }",
+        "verifying \"split.rs\"; fn words(p: (&[u32], usize)) -> usize { ensures true; }",
     ] {
         parser::parse(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
     }
     for source in [
         "verifying \"split.rs\"; fn halves(r: &u32) -> (&u32, u32) { ensures true; }",
         "verifying \"split.rs\"; fn nested(p: ((u32, u32), u32)) -> u32 { ensures true; }",
+        "verifying \"split.rs\"; fn halves(b: &mut [u8]) -> (&mut [u8], u32) { ensures true; }",
+        "verifying \"split.rs\"; fn text(s: &str) -> (&str, u32) { ensures true; }",
     ] {
         let error = parser::parse(source).expect_err("a tuple of non-scalars is refused");
         assert!(
-            error
-                .message
-                .contains("a tuple in a `fn` signature holds integers and `bool`s only"),
+            error.message.contains(
+                "a tuple in a `fn` signature holds integers, `bool`s and shared slices only"
+            ),
             "{source}: {error:?}"
         );
     }

@@ -535,13 +535,6 @@ pub enum Expression {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Statement {
-    // Compiler-resolved shared slice split, with the tuple destructured locally.
-    SliceSplit {
-        slice: Expression,
-        midpoint: Expression,
-        left: Place,
-        right: Place,
-    },
     While {
         condition: Expression,
         body: Vec<Self>,
@@ -683,21 +676,6 @@ pub enum MirStatement {
     Assert {
         condition: Expression,
         message: String,
-    },
-    /// `let (left, right) = slice.split_at(midpoint)`: the two halves
-    /// bound directly where the source destructures the pair at once.
-    SliceSplit {
-        slice: Expression,
-        midpoint: Expression,
-        left: MirLocalId,
-        right: MirLocalId,
-    },
-    /// `target = slice.split_at(midpoint)`: the pair of halves as one tuple
-    /// value, `(&[u8], &[u8])`.
-    SliceSplitTuple {
-        slice: Expression,
-        midpoint: Expression,
-        target: MirLocalId,
     },
     SharedArrayInitialize {
         target: MirLocalId,

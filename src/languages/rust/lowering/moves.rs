@@ -879,24 +879,6 @@ pub(super) fn lower(
                         ),
                     )
                 }
-                S::SliceSplit {
-                    slice,
-                    midpoint,
-                    left,
-                    right,
-                } => {
-                    let slot = |name: &MirLocalId| super::super::schema::Place {
-                        name: name.clone(),
-                        value_type: Type::ByteSlice { mutable: false },
-                        span: super::super::schema::Span { line: 0, column: 0 },
-                    };
-                    cx.slice_split_slots(slice, midpoint, &slot(left), &slot(right), false)?
-                }
-                S::SliceSplitTuple {
-                    slice,
-                    midpoint,
-                    target,
-                } => cx.slice_split_tuple(slice, midpoint, target)?,
                 S::SharedArrayInitialize { target, source } => {
                     cx.shared_array_initialize(target, source)?
                 }

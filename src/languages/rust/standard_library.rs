@@ -14,6 +14,10 @@ use std::collections::BTreeSet;
 /// the slice rather than a result.
 pub(super) const SLICE_SWAP: &str = "slice::swap";
 
+/// The `core_method` of `<[T]>::split_at`, whose contract states the pair
+/// of subslices it returns.
+pub(super) const SLICE_SPLIT_AT: &str = "slice::split_at";
+
 /// The prefix of the `core_method` of each `Vec` method, `Vec::push`.
 pub(super) const VEC: &str = "Vec::";
 
@@ -39,6 +43,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Vec", "len"], CORE_LIBRARY),
     (&["Vec", "index"], CORE_LIBRARY),
     (&["slice", "swap"], CORE_LIBRARY),
+    (&["slice", "split_at"], CORE_LIBRARY),
     (&["Option", "unwrap"], CORE_LIBRARY),
     (&["Option", "expect"], CORE_LIBRARY),
     (&["Option", "unwrap_or"], CORE_LIBRARY),
