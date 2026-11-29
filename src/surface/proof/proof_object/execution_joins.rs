@@ -1013,6 +1013,27 @@ impl<'a> Proof<'a> {
                     &common_states,
                     context.parameter_binding(),
                     context.spec_definitions,
+                    // A fact is written at the branch: at its join the arms'
+                    // locals have left scope, leaving the names in scope
+                    // where the branch statement starts. It binds no Click
+                    // names of the proof.
+                    &crate::surface::lowering::elaborate_proof_clause(
+                        fact,
+                        context.parsed_function,
+                        context
+                            .constants
+                            .source_layout
+                            .site(parent_execution.core.frontier.next_statement_index)
+                            .map_or_else(
+                                || context.parsed_function.body_end_scope(),
+                                |site| site.scope(),
+                            ),
+                        &PersistentBinderMap::default(),
+                        &BTreeMap::new(),
+                        false,
+                        Some(&common_states),
+                        context.spec_definitions,
+                    ),
                 )),
                 ProofAssertion::Resource(_) => None,
             })
