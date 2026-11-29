@@ -767,22 +767,20 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
 
 impl crate::kernel::fact_collections::FactMap<OldConditionTerm, bool> {
     pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
-        match condition.root().map(KernelTerm::node) {
-            Some(
-                KernelTermNode::Variable(_)
-                | KernelTermNode::Call { .. }
-                | KernelTermNode::BoolCompare { .. }
-                | KernelTermNode::BoolOverflow { .. }
-                | KernelTermNode::IntegerCompare { .. }
-                | KernelTermNode::FloatCompare { .. }
-                | KernelTermNode::FloatClassify { .. }
-                | KernelTermNode::AlgebraicEqual { .. }
-                | KernelTermNode::PointerEqual(_)
-                | KernelTermNode::AddressEqual { .. }
-                | KernelTermNode::AddressOffsetEqual { .. },
-            ) => condition
+        let Some(root) = condition.root() else {
+            return self.get(condition.old_form()).copied();
+        };
+        match root.node() {
+            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
+                if let Some(written) = root.cached_condition_output() {
+                    return self.get(written).copied();
+                }
+                let mut leaves = std::collections::HashMap::new();
+                self.get_by(|written| root.cmp_written_connective(written, &mut leaves))
+                    .copied()
+            }
+            _ => condition
                 .with_atomic_identity(|key| self.get(&key as &dyn BorrowedConditionKey).copied()),
-            _ => self.get(condition.old_form()).copied(),
         }
     }
 
@@ -1898,7 +1896,7 @@ mod protocol_value_tests {
     fn stored_boolean_connectives_preserve_written_literals_without_eager_legacy_output() {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = OldConditionTerm::Variable(Variable(10993744));
-        for written in [
+        let written = [
             OldConditionTerm::BoolEqual(Box::new(variable.clone()), Box::new(variable.clone())),
             OldConditionTerm::BoolEqual(
                 Box::new(OldConditionTerm::Constant(false)),
@@ -1909,11 +1907,21 @@ mod protocol_value_tests {
                 then_condition: Box::new(variable.clone()),
                 else_condition: Box::new(variable),
             },
-        ] {
+        ];
+        let facts = written
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, condition)| (condition, index == 1))
+            .chain([(OldConditionTerm::Constant(false), true)])
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        for (index, written) in written.into_iter().enumerate() {
             let stored = StoredConditionTerm::from(written.clone());
             let root = stored.root().expect("shared connective");
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+            assert_eq!(facts.stored_value(&stored), Some(index == 1));
+            assert!(!root.has_cached_native_argument());
             assert_eq!(stored.old_form(), &written);
         }
     }
@@ -1978,6 +1986,12 @@ mod protocol_value_tests {
             root,
             &KernelTermImport::for_exact_field_inputs().condition(&written)
         );
+        let facts = [(written.clone(), false)]
+            .into_iter()
+            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        assert_eq!(facts.stored_value(&stored), Some(false));
+        let other = StoredConditionTerm::from(nested(compare(value.clone())));
+        assert_eq!(facts.stored_value(&other), None);
         assert_eq!(KernelTermExport::condition(root).unwrap(), written);
         assert!(!root.has_cached_native_argument());
 
