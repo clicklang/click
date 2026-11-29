@@ -1043,7 +1043,7 @@ impl PureFactContext {
     fn decide_by_bool_equation_partners(&self, condition: &OldConditionTerm) -> Option<bool> {
         let partners = self.bool_equation_partners.get(condition)?;
         partners.iter().find_map(|(partner, equal)| {
-            let truth = match partner {
+            let truth = match partner.written() {
                 OldConditionTerm::Constant(value) => *value,
                 partner => self.decide(partner)?,
             };
@@ -1242,9 +1242,9 @@ impl PureFactContext {
             .and_then(|facts| facts.iter().next())
             .filter(|(fact, fact_value)| {
                 crate::instrumentation::record_deterministic_work(1);
-                **fact_value == value && self.condition_matches(fact, &condition)
+                **fact_value == value && self.condition_matches(fact.0.old_form(), &condition)
             })
-            .map(|(fact, fact_value)| Proposition::condition_is(fact.clone(), *fact_value))
+            .map(|(fact, fact_value)| Proposition::condition_is(fact.0.clone(), *fact_value))
             .or_else(|| {
                 let mut variables = BTreeSet::new();
                 let _ = crate::kernel::reasoning::variable_collection::collect_condition_index_variables(
@@ -1253,7 +1253,7 @@ impl PureFactContext {
                 variables.iter().find_map(|variable| {
                     crate::instrumentation::record_deterministic_work(1);
                     let (fact, fact_value) = self.singleton_condition_variable(*variable)?;
-                    (fact_value == value && self.condition_matches(fact, &condition))
+                    (fact_value == value && self.condition_matches(fact.old_form(), &condition))
                         .then(|| Proposition::condition_is(fact.clone(), fact_value))
                 })
             });

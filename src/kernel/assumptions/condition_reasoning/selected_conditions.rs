@@ -139,7 +139,10 @@ impl PureFactContext {
                         && facts.iter().any(|(fact, fact_value)| {
                             crate::instrumentation::record_deterministic_work(1);
                             *fact_value == value
-                                && self.condition_matches_after_memory_resolution(fact, condition)
+                                && self.condition_matches_after_memory_resolution(
+                                    fact.0.old_form(),
+                                    condition,
+                                )
                         })
                 }),
         )

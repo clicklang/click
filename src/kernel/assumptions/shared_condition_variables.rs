@@ -7,7 +7,7 @@
 use super::*;
 use crate::persistent::{PersistentMap, PersistentSet};
 
-type Fact = SharedIndexFact<OldConditionTerm>;
+type Fact = WrittenConditionKey;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Key {
@@ -184,30 +184,32 @@ impl Index {
         self.sources.insert(fact, source);
     }
 
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) -> bool {
+    pub(super) fn adjust(
+        &mut self,
+        condition: &OldConditionTerm,
+        fact: &Fact,
+        value: bool,
+    ) -> bool {
         if self.contains(condition) {
             return true;
         }
         let Some(source) = Self::source(condition, value) else {
             return false;
         };
-        self.add_source(Fact::new(condition.clone()), source);
+        self.add_source(fact.clone(), source);
         true
     }
     pub(super) fn contains(&self, condition: &OldConditionTerm) -> bool {
         self.sources.contains_key(condition)
     }
-    pub(super) fn witnesses(
-        &self,
-        variable: Variable,
-    ) -> impl Iterator<Item = (&OldConditionTerm, bool)> {
+    pub(super) fn witnesses(&self, variable: Variable) -> impl Iterator<Item = (&Fact, bool)> {
         self.nodes
             .get(&Key::Variable(variable))
             .into_iter()
             .flat_map(|node| node.witnesses.iter())
-            .map(|fact| (fact.as_ref(), self.sources.get(fact).unwrap().value))
+            .map(|fact| (fact, self.sources.get(fact).unwrap().value))
     }
-    pub(super) fn facts(&self, variable: Variable) -> BTreeMap<&OldConditionTerm, bool> {
+    pub(super) fn facts(&self, variable: Variable) -> BTreeMap<&Fact, bool> {
         let mut pending = vec![Key::Variable(variable)];
         let mut seen = BTreeSet::new();
         let mut facts = BTreeMap::new();
@@ -222,7 +224,7 @@ impl Index {
             pending.extend(node.parents.iter().copied());
             for fact in node.facts.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                facts.insert(fact.as_ref(), self.sources.get(fact).unwrap().value);
+                facts.insert(fact, self.sources.get(fact).unwrap().value);
             }
         }
         facts
@@ -264,7 +266,9 @@ mod tests {
         );
         let parent = PureFactContext::new().assume_condition(first.clone(), true);
         assert_eq!(
-            parent.singleton_condition_variable(Variable(994700)),
+            parent
+                .singleton_condition_variable(Variable(994700))
+                .map(|(c, v)| (c.old_form(), v)),
             Some((&first, true))
         );
         let branch = parent
@@ -288,6 +292,7 @@ mod tests {
             assert_eq!(
                 branch
                     .condition_variable_facts(variable)
+                    .map(|(c, v)| (c.old_form(), v))
                     .collect::<BTreeMap<_, _>>(),
                 expected
             );
@@ -299,7 +304,12 @@ mod tests {
             let singleton = (expected.len() == 1)
                 .then(|| expected.iter().next().map(|(c, v)| (*c, *v)))
                 .flatten();
-            assert_eq!(branch.singleton_condition_variable(variable), singleton);
+            assert_eq!(
+                branch
+                    .singleton_condition_variable(variable)
+                    .map(|(c, v)| (c.old_form(), v)),
+                singleton
+            );
             assert_eq!(
                 branch.has_condition_variable(variable),
                 !expected.is_empty()
@@ -308,17 +318,50 @@ mod tests {
             let (connected, _) = branch.atomic_facts_connected_to(&key, true);
             let connected: BTreeMap<_, _> = connected
                 .filter_map(|fact| match fact {
-                    AtomicConnectedFact::Condition(condition, value) => Some((condition, value)),
+                    AtomicConnectedFact::Condition(condition, value) => {
+                        Some((condition.old_form(), value))
+                    }
                     _ => None,
                 })
                 .collect();
             assert_eq!(connected, expected);
         }
         assert_eq!(
-            parent.singleton_condition_variable(Variable(994700)),
+            parent
+                .singleton_condition_variable(Variable(994700))
+                .map(|(c, v)| (c.old_form(), v)),
             Some((&first, true))
         );
         assert!(!parent.has_condition_variable(Variable(994702)));
+    }
+
+    #[test]
+    fn selected_premises_preserve_the_admitted_condition_handle() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(994799);
+        let condition = OldConditionTerm::signed_less_equal(
+            OldMachineTerm::Variable(variable),
+            OldMachineTerm::constant(10),
+        );
+        for stored in [
+            StoredConditionTerm::from(condition.clone()),
+            StoredConditionTerm::from_native_input(condition.clone()),
+        ] {
+            let context = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(stored.clone(), false));
+            let (singleton, value) = context.singleton_condition_variable(variable).unwrap();
+            assert!(!value);
+            assert!(std::ptr::eq(singleton.old_form(), stored.old_form()));
+            let key = AtomicConnectionKey::Variable(variable);
+            let (mut facts, _) = context.atomic_facts_connected_to(&key, false);
+            let fact = facts
+                .find(|fact| matches!(fact, AtomicConnectedFact::Condition(..)))
+                .unwrap();
+            let Proposition::ConditionIs(premise, false) = fact.to_proposition() else {
+                panic!("expected the selected negative premise")
+            };
+            assert!(std::ptr::eq(premise.old_form(), stored.old_form()));
+        }
     }
 
     #[test]

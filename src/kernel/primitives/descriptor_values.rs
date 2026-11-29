@@ -5,7 +5,7 @@ use super::*;
 mod condition_facts;
 use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
 use crate::kernel::{ExecutionValue, RetainedProgramValue};
-pub(in crate::kernel) use condition_facts::ConditionFacts;
+pub(in crate::kernel) use condition_facts::{ConditionFacts, WrittenConditionKey};
 
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);

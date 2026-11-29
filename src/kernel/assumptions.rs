@@ -10,10 +10,11 @@ mod retained_folds;
 mod retained_matches;
 use super::execution_facts::ContextFactKey;
 use super::prelude::*;
+use super::primitives::WrittenConditionKey;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{CompareRelation, OverflowOperation, StoredConditionTerm};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -93,6 +94,53 @@ pub(in crate::kernel) use memory_reasoning::{
 pub(crate) mod proposition_reasoning;
 
 pub(crate) use proposition_reasoning::finite_forall_goal_instances;
+
+/// An index key borrows one operand from the admitted equality's written
+/// output. A child exported on its own can have a different spelling.
+#[derive(Clone, Debug)]
+pub(super) enum BoolEquationOperand {
+    Left(StoredConditionTerm),
+    Right(StoredConditionTerm),
+}
+
+impl BoolEquationOperand {
+    fn written(&self) -> &OldConditionTerm {
+        match self {
+            Self::Left(source) if let OldConditionTerm::BoolEqual(left, _) = source.old_form() => {
+                left
+            }
+            Self::Right(source)
+                if let OldConditionTerm::BoolEqual(_, right) = source.old_form() =>
+            {
+                right
+            }
+            _ => unreachable!("Boolean equation operand requires an equality"),
+        }
+    }
+}
+
+impl std::borrow::Borrow<OldConditionTerm> for BoolEquationOperand {
+    fn borrow(&self) -> &OldConditionTerm {
+        self.written()
+    }
+}
+
+impl Ord for BoolEquationOperand {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written().cmp(other.written())
+    }
+}
+impl PartialOrd for BoolEquationOperand {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for BoolEquationOperand {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for BoolEquationOperand {}
 
 /// How a structural walk compares two load atoms. The walk itself is exact —
 /// it only ever descends through matching constructors — so the whole
@@ -769,43 +817,6 @@ impl ResourceContainsKey {
             Resource::Memory(range) => Self::Block(range.base().base.clone()),
             other => Self::Resource(other.clone()),
         }
-    }
-}
-
-/// Whether a side of this condition is not an atom: see
-/// `PureFactContext::open_condition_facts`.
-fn condition_has_an_open_side(condition: &OldConditionTerm) -> bool {
-    let open = |term: MachineOperandView<'_>| {
-        if term.word32_constant().is_some() {
-            false
-        } else if let Some(variable) = term.variable() {
-            crate::kernel::eval::registered_load_for_variable(variable).is_some()
-        } else {
-            true
-        }
-    };
-    let open_offset = |offset: &AddressOffset| match offset.view() {
-        OffsetView::Constant(_) | OffsetView::Variable(_) => false,
-        OffsetView::Int32Scaled { index, .. } => open(index.operand_view()),
-        _ => true,
-    };
-    match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            left,
-            right,
-            ..
-        }
-        | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => open(MachineOperandView::Old(left)) || open(MachineOperandView::Old(right)),
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            open_offset(left) || open_offset(right)
-        }
-        _ => false,
     }
 }
 
@@ -4957,7 +4968,6 @@ impl PureFactContext {
         self.state_condition_variable_base = crate::persistent::PersistentMap::default();
         self.state_condition_variable_changes = crate::persistent::PersistentMap::default();
         self.state_condition_variables = std::sync::Arc::new(std::sync::OnceLock::new());
-        self.open_condition_facts = crate::persistent::PersistentMap::default();
         self.order_condition_facts = Default::default();
         self.difference_graph.reset();
         self.contradictions.reset();
@@ -5001,7 +5011,7 @@ impl PureFactContext {
                 self.adjust_pointer_equality(&source);
             }
             self.adjust_scalar_evidence_input(condition, *value, Some(&source));
-            self.adjust_condition_variable_index(condition, *value, false);
+            self.adjust_condition_variable_index(condition, stored, *value, false);
             self.adjust_condition_side_indexes(condition, *value, &source);
             self.adjust_address_base_alias(condition, *value);
             self.adjust_pointer_offset_alias(condition, *value);
@@ -5077,8 +5087,7 @@ impl PureFactContext {
         }
     }
 
-    /// Files one condition fact under its match key and, when
-    /// a side is not an atom, among the open facts of its family.
+    /// File the admitted source under its variables, operands, and proof indexes.
     fn adjust_condition_match_indexes(
         &mut self,
         condition: &OldConditionTerm,
@@ -5088,7 +5097,10 @@ impl PureFactContext {
         if matches!(condition, OldConditionTerm::PointerEqual(..)) {
             self.adjust_pointer_equality(proposition);
         }
-        self.adjust_condition_variable_index(condition, value, true);
+        let Proposition::ConditionIs(stored, _) = proposition else {
+            unreachable!("condition fact source");
+        };
+        self.adjust_condition_variable_index(condition, stored, value, true);
         self.adjust_condition_side_indexes(condition, value, proposition);
         self.adjust_comparison_view(proposition);
         self.adjust_atomic_connection_fact(proposition);
@@ -5097,6 +5109,7 @@ impl PureFactContext {
     fn adjust_condition_variable_index(
         &mut self,
         condition: &OldConditionTerm,
+        stored: &StoredConditionTerm,
         value: bool,
         entry_charged: bool,
     ) {
@@ -5109,7 +5122,11 @@ impl PureFactContext {
         if !entry_charged {
             crate::instrumentation::record_deterministic_work(1);
         }
-        if self.shared_condition_variables.adjust(condition, value) {
+        let indexed = WrittenConditionKey(stored.clone());
+        if self
+            .shared_condition_variables
+            .adjust(condition, &indexed, value)
+        {
             return;
         }
         let mut variables = BTreeSet::new();
@@ -5126,11 +5143,10 @@ impl PureFactContext {
             }
             self.state_condition_variable_changes = self
                 .state_condition_variable_changes
-                .with_inserted(condition.clone(), value);
+                .with_inserted(indexed, value);
             self.state_condition_variables = std::sync::Arc::new(std::sync::OnceLock::new());
         } else {
             crate::instrumentation::record_deterministic_work(variables.len().saturating_sub(1));
-            let indexed = SharedIndexFact::new(condition.clone());
             for variable in variables {
                 let facts = self
                     .condition_facts_by_variable
@@ -5138,12 +5154,9 @@ impl PureFactContext {
                     .cloned()
                     .unwrap_or_default();
                 let facts = facts.with_inserted(indexed.clone(), value);
-                self.condition_facts_by_variable = if facts.is_empty() {
-                    self.condition_facts_by_variable.without_key(&variable)
-                } else {
-                    self.condition_facts_by_variable
-                        .with_inserted(variable, facts)
-                };
+                self.condition_facts_by_variable = self
+                    .condition_facts_by_variable
+                    .with_inserted(variable, facts);
             }
         }
     }
@@ -5161,74 +5174,54 @@ impl PureFactContext {
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
         self.contradictions.adjust(condition, value);
-        if let (OldConditionTerm::AddressOffsetEqual(left, right), true) = (condition, value) {
-            for shape in [offset_state_shape(left), offset_state_shape(right)] {
+        let Proposition::ConditionIs(stored, _) = source else {
+            unreachable!("condition index source is a condition fact");
+        };
+        if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
+            let offsets = offsets.map(|offset| {
+                AddressOffset::try_from_shared(offset).expect("condition fact has written offsets")
+            });
+            for shape in offsets.each_ref().map(offset_state_shape) {
                 let filed = self
                     .address_offset_equalities_by_shape
                     .get(&shape)
                     .cloned()
-                    .unwrap_or_default();
-                let filed = filed.with_value(condition.clone());
-                self.address_offset_equalities_by_shape = if filed.is_empty() {
-                    self.address_offset_equalities_by_shape.without_key(&shape)
-                } else {
-                    self.address_offset_equalities_by_shape
-                        .with_inserted(shape, filed)
-                };
+                    .unwrap_or_default()
+                    .with_value(offsets.clone());
+                self.address_offset_equalities_by_shape = self
+                    .address_offset_equalities_by_shape
+                    .with_inserted(shape, filed);
             }
         }
-        if let OldConditionTerm::BoolEqual(left, right) = condition {
-            for (operand, partner) in [(left, right), (right, left)] {
+        if matches!(condition, OldConditionTerm::BoolEqual(..)) {
+            let left = BoolEquationOperand::Left(stored.clone());
+            let right = BoolEquationOperand::Right(stored.clone());
+            for (operand, partner) in [(left.clone(), right.clone()), (right, left)] {
                 let partners = self
                     .bool_equation_partners
-                    .get(operand.as_ref())
+                    .get(&operand)
                     .cloned()
-                    .unwrap_or_default();
-                let partners = partners.with_inserted(partner.as_ref().clone(), value);
-                self.bool_equation_partners = if partners.is_empty() {
-                    self.bool_equation_partners.without_key(operand.as_ref())
-                } else {
-                    self.bool_equation_partners
-                        .with_inserted(operand.as_ref().clone(), partners)
-                };
+                    .unwrap_or_default()
+                    .with_inserted(partner, value);
+                self.bool_equation_partners =
+                    self.bool_equation_partners.with_inserted(operand, partners);
             }
         }
         if retained_order_bounds::order_view(condition, value)
             .is_some_and(|view| view.format == MachineIntegerType::Int32)
         {
-            let Proposition::ConditionIs(stored, _) = source else {
-                unreachable!("order index source is a condition fact");
-            };
             self.order_condition_facts = self
                 .order_condition_facts
                 .with_inserted(stored.clone(), value);
         }
         if let Some(key) = condition_match_key(condition) {
-            let family = key.family();
             let facts = self
                 .condition_facts_by_sides
                 .get(&key)
                 .cloned()
-                .unwrap_or_default();
-            let facts = facts.with_inserted(condition.clone(), value);
-            self.condition_facts_by_sides = if facts.is_empty() {
-                self.condition_facts_by_sides.without_key(&key)
-            } else {
-                self.condition_facts_by_sides.with_inserted(key, facts)
-            };
-            if condition_has_an_open_side(condition) {
-                let facts = self
-                    .open_condition_facts
-                    .get(&family)
-                    .cloned()
-                    .unwrap_or_default();
-                let facts = facts.with_inserted(condition.clone(), value);
-                self.open_condition_facts = if facts.is_empty() {
-                    self.open_condition_facts.without_key(&family)
-                } else {
-                    self.open_condition_facts.with_inserted(family, facts)
-                };
-            }
+                .unwrap_or_default()
+                .with_inserted(WrittenConditionKey(stored.clone()), value);
+            self.condition_facts_by_sides = self.condition_facts_by_sides.with_inserted(key, facts);
         }
     }
 
@@ -8432,7 +8425,7 @@ impl PureFactContext {
     fn condition_variable_facts(
         &self,
         variable: Variable,
-    ) -> impl Iterator<Item = (&OldConditionTerm, bool)> {
+    ) -> impl Iterator<Item = (&StoredConditionTerm, bool)> {
         let mut shared = self
             .shared_condition_variables
             .facts(variable)
@@ -8443,7 +8436,7 @@ impl PureFactContext {
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter())
-            .map(|(fact, value)| (fact.as_ref(), *value))
+            .map(|(fact, value)| (fact, *value))
             .peekable();
         // Preserve source order without materializing the ordinary native bucket.
         std::iter::from_fn(
@@ -8459,6 +8452,7 @@ impl PureFactContext {
                 (None, None) => None,
             },
         )
+        .map(|(fact, value)| (&fact.0, value))
     }
 
     pub(in crate::kernel) fn has_condition_variable(&self, variable: Variable) -> bool {
@@ -8475,16 +8469,18 @@ impl PureFactContext {
     fn singleton_condition_variable(
         &self,
         variable: Variable,
-    ) -> Option<(&OldConditionTerm, bool)> {
+    ) -> Option<(&StoredConditionTerm, bool)> {
         let mut witnesses = self
             .condition_facts_by_variable
             .get(&variable)
             .into_iter()
             .flat_map(|facts| facts.iter().take(2))
-            .map(|(fact, value)| (fact.as_ref(), *value))
+            .map(|(fact, value)| (fact, *value))
             .chain(self.shared_condition_variables.witnesses(variable));
-        let first = witnesses.next()?;
-        witnesses.all(|next| next == first).then_some(first)
+        let (fact, value) = witnesses.next()?;
+        witnesses
+            .all(|next| next == (fact, value))
+            .then_some((&fact.0, value))
     }
 
     pub(crate) fn atomic_facts_connected_to(
@@ -8585,13 +8581,12 @@ impl PureFactContext {
                     return None;
                 }
                 let mut variables = BTreeSet::new();
-                collect_condition_bitvector_variables(condition, &mut variables);
-                let indexed = SharedIndexFact::new(condition.clone());
+                collect_condition_bitvector_variables(condition.0.old_form(), &mut variables);
                 for variable in variables {
                     crate::instrumentation::record_deterministic_work(1);
                     let facts = index.get(&variable).cloned().unwrap_or_default();
-                    index =
-                        index.with_inserted(variable, facts.with_inserted(indexed.clone(), *value));
+                    index = index
+                        .with_inserted(variable, facts.with_inserted(condition.clone(), *value));
                 }
             }
             if reasoning_interrupted() {
@@ -8601,13 +8596,15 @@ impl PureFactContext {
             self.state_condition_variables.get()?
         };
         Some(
-            self.condition_variable_facts(variable).chain(
-                state_index
-                    .get(&variable)
-                    .into_iter()
-                    .flat_map(|facts| facts.iter())
-                    .map(|(condition, value)| (condition.as_ref(), *value)),
-            ),
+            self.condition_variable_facts(variable)
+                .map(|(fact, value)| (fact.old_form(), value))
+                .chain(
+                    state_index
+                        .get(&variable)
+                        .into_iter()
+                        .flat_map(|facts| facts.iter())
+                        .map(|(condition, value)| (condition.0.old_form(), *value)),
+                ),
         )
     }
 

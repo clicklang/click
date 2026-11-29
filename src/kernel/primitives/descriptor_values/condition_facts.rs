@@ -1,35 +1,46 @@
-//! The primary condition index retains the admitted producer and orders its
+//! Condition indexes retain the admitted producer and order their
 //! keys by the same written syntax used by native queries and fingerprints.
 use super::*;
 use crate::kernel::fact_collections::FactMap;
 use std::cmp::Ordering;
 
 #[derive(Clone, Debug)]
-struct WrittenKey(StoredConditionTerm);
+pub(in crate::kernel) struct WrittenConditionKey(pub(in crate::kernel) StoredConditionTerm);
 
-impl Ord for WrittenKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.0.old_form().cmp(other.0.old_form())
+impl std::borrow::Borrow<OldConditionTerm> for WrittenConditionKey {
+    fn borrow(&self) -> &OldConditionTerm {
+        self.0.old_form()
     }
 }
-impl PartialOrd for WrittenKey {
+
+impl Ord for WrittenConditionKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (left, right) = (self.0.old_form(), other.0.old_form());
+        if std::ptr::eq(left, right) {
+            Ordering::Equal
+        } else {
+            left.cmp(right)
+        }
+    }
+}
+impl PartialOrd for WrittenConditionKey {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
-impl PartialEq for WrittenKey {
+impl PartialEq for WrittenConditionKey {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other).is_eq()
     }
 }
-impl Eq for WrittenKey {}
+impl Eq for WrittenConditionKey {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::kernel) struct ConditionFacts(FactMap<WrittenKey, bool>);
+pub(in crate::kernel) struct ConditionFacts(FactMap<WrittenConditionKey, bool>);
 
 impl ConditionFacts {
     pub(in crate::kernel) fn with_inserted(&self, key: StoredConditionTerm, value: bool) -> Self {
-        Self(self.0.with_inserted(WrittenKey(key), value))
+        Self(self.0.with_inserted(WrittenConditionKey(key), value))
     }
 
     pub(in crate::kernel) fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&bool>
@@ -107,7 +118,7 @@ impl FromIterator<(OldConditionTerm, bool)> for ConditionFacts {
                 .into_iter()
                 .map(|(key, value)| {
                     (
-                        WrittenKey(StoredConditionTerm::from_native_input(key)),
+                        WrittenConditionKey(StoredConditionTerm::from_native_input(key)),
                         value,
                     )
                 })
