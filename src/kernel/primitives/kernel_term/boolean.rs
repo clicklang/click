@@ -770,13 +770,24 @@ impl KernelTermExport {
     ) -> Result<OldMachineTerm, &'static str> {
         // Fixed-size atoms have their exact written form already. Only a
         // compound guard operand needs the remaining Boolean export boundary.
+        if let Some(atom) = term.written_machine_atom() {
+            return Ok(atom);
+        }
         match term.node() {
-            KernelTermNode::Variable(variable) => Ok(OldMachineTerm::Variable(*variable)),
-            KernelTermNode::MachineLiteral(value) => Ok(value.old_term()),
             KernelTermNode::MemoryLoad { .. } => {
                 Ok(term.machine_read_leaf().expect("read descriptor").clone())
             }
             _ => Self::machine(term),
+        }
+    }
+}
+
+impl KernelTerm {
+    pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
+        match self.node() {
+            KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
+            KernelTermNode::MachineLiteral(value) => Some(value.old_term()),
+            _ => None,
         }
     }
 }

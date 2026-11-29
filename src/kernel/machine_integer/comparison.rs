@@ -1690,14 +1690,14 @@ pub(crate) fn integer_observations_of_native_comparison(
     ) {
         return Vec::new();
     }
-    let Some((left, right, types)) = representation::comparison_readings(condition.old_form())
-    else {
+    let written = condition.old_form();
+    let Some((left, right, types)) = representation::comparison_readings(written) else {
         return Vec::new();
     };
     // A native order has four spellings (`a >= 1` is `1 <= a`, and a false
     // `0 < x` is `x <= 0`) in every order family; the forward map produces
     // one, so compare against all of them.
-    let spellings = crate::kernel::proof::fact_reasoning::order_claim_forms(proposition);
+    let spellings = std::cell::OnceCell::new();
     let mut lifted = Vec::new();
     for &ty in types {
         let (Some(left), Some(right)) = (
@@ -1722,8 +1722,12 @@ pub(crate) fn integer_observations_of_native_comparison(
             };
             if native_comparison_at_format(&candidate, truth).is_some_and(
                 |(native, native_truth)| {
-                    let native = Proposition::condition_is(native, native_truth);
-                    &native == proposition || spellings.contains(&native)
+                    (native_truth == *value && &native == written)
+                        || spellings
+                            .get_or_init(|| {
+                                crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
+                            })
+                            .contains(&Proposition::condition_is(native, native_truth))
                 },
             ) {
                 lifted.push(Proposition::condition_is(candidate, truth));

@@ -14,8 +14,8 @@ use crate::kernel::{
 };
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
-    KernelTermNode, MachineIntegerType, ProgramType, ProgramValue, PureFunctionArgument,
-    SharedIntegerTerm, SharedMemory, Sort, Term,
+    KernelTerm, KernelTermNode, MachineIntegerType, ProgramType, ProgramValue,
+    PureFunctionArgument, SharedIntegerTerm, SharedMemory, Sort, Term,
 };
 #[cfg(test)]
 use crate::kernel::{CompareRelation, FloatCondition, Pointer};
@@ -3020,6 +3020,16 @@ fn alpha_bitvector_key<const ALLOW_LOADS: bool>(
 
 // Alpha identity preserves the written relation and truth. In particular,
 // `obtain` must not silently mirror a named existential's body.
+fn alpha_machine_relation(relation: crate::kernel::CompareRelation) -> u8 {
+    match relation {
+        crate::kernel::CompareRelation::Equal => 0,
+        crate::kernel::CompareRelation::LessThan => 2,
+        crate::kernel::CompareRelation::LessEqual => 3,
+        crate::kernel::CompareRelation::GreaterThan => 4,
+        crate::kernel::CompareRelation::GreaterEqual => 5,
+    }
+}
+
 fn alpha_comparison_view(
     condition: &OldConditionTerm,
 ) -> Option<(
@@ -3030,13 +3040,7 @@ fn alpha_comparison_view(
         comparison_view, structural_native_comparison_view,
     };
     let relation = match condition {
-        OldConditionTerm::Compare { relation, .. } => match relation {
-            crate::kernel::CompareRelation::Equal => 0,
-            crate::kernel::CompareRelation::LessThan => 2,
-            crate::kernel::CompareRelation::LessEqual => 3,
-            crate::kernel::CompareRelation::GreaterThan => 4,
-            crate::kernel::CompareRelation::GreaterEqual => 5,
-        },
+        OldConditionTerm::Compare { relation, .. } => alpha_machine_relation(*relation),
         OldConditionTerm::IntegerEqual(..) => 0,
         OldConditionTerm::IntegerNotEqual(..) => 1,
         OldConditionTerm::IntegerLessThan(..) => 2,
@@ -3058,14 +3062,15 @@ fn alpha_comparison_view(
 }
 
 fn alpha_comparison_key<const ALLOW_LOADS: bool>(
-    view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    format: MachineIntegerType,
     relation: u8,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
     alpha_work_checkpoint(bindings, 1)?;
     let format = if relation <= 1 {
-        match view.format {
+        match format {
             MachineIntegerType::UInt8 => MachineIntegerType::Int8,
             MachineIntegerType::UInt16 => MachineIntegerType::Int16,
             MachineIntegerType::UInt32 => MachineIntegerType::Int32,
@@ -3073,13 +3078,13 @@ fn alpha_comparison_key<const ALLOW_LOADS: bool>(
             other => other,
         }
     } else {
-        view.format
+        format
     };
     Some(AlphaConditionKey::MachineComparison(
         format,
         relation,
-        alpha_machine_key::<ALLOW_LOADS>(view.operands[0].operand_view(), bindings, next_binder)?,
-        alpha_machine_key::<ALLOW_LOADS>(view.operands[1].operand_view(), bindings, next_binder)?,
+        alpha_machine_key::<ALLOW_LOADS>(operands[0], bindings, next_binder)?,
+        alpha_machine_key::<ALLOW_LOADS>(operands[1], bindings, next_binder)?,
     ))
 }
 
@@ -3089,7 +3094,15 @@ fn alpha_condition_key_with_bindings<const ALLOW_LOADS: bool>(
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
     if let Some((view, relation)) = alpha_comparison_view(condition) {
-        return alpha_comparison_key::<ALLOW_LOADS>(view, relation, bindings, next_binder);
+        return alpha_comparison_key::<ALLOW_LOADS>(
+            view.format,
+            relation,
+            view.operands
+                .each_ref()
+                .map(|operand| operand.operand_view()),
+            bindings,
+            next_binder,
+        );
     }
     alpha_work_checkpoint(bindings, 1)?;
     // Keyed at the fact identity: a native 8- or 16-bit comparison and the
@@ -3900,6 +3913,29 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                     bindings,
                     next_binder,
                 )?,
+            )
+        }
+        Proposition::ConditionIs(condition, value)
+            if let Some(root) = condition.root()
+                && let KernelTermNode::BoolCompare {
+                    format,
+                    relation,
+                    arguments,
+                } = root.node()
+                && format.format().bits() >= 32
+                && let [Some(left), Some(right)] =
+                    arguments.each_ref().map(KernelTerm::written_machine_atom) =>
+        {
+            use crate::kernel::MachineOperandView::Old;
+            AlphaPropositionKey::Condition(
+                alpha_comparison_key::<ALLOW_LOADS>(
+                    *format,
+                    alpha_machine_relation(*relation),
+                    [Old(&left), Old(&right)],
+                    bindings,
+                    next_binder,
+                )?,
+                *value,
             )
         }
         Proposition::ConditionIs(condition, value) => AlphaPropositionKey::Condition(

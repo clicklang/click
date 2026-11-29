@@ -13692,31 +13692,49 @@ pub(in crate::kernel) enum UniversalConclusionKey {
 
 impl UniversalConclusionKey {
     /// The shape `condition_matches` relates `condition` within.
-    pub(in crate::kernel) fn of_condition(condition: &OldConditionTerm) -> Self {
+    pub(in crate::kernel) fn of_condition(
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> Self {
+        use crate::kernel::{
+            BooleanOperandView as View, IntegerComparisonOperator, KernelTermNode as Node,
+        };
+        if let Some((format, relation, _)) = condition.comparison() {
+            return match (format, relation) {
+                (
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                ) => Self::Equal,
+                (
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan | CompareRelation::GreaterThan,
+                ) => Self::StrictOrder,
+                (
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual | CompareRelation::GreaterEqual,
+                ) => Self::Order,
+                _ => Self::OtherCondition,
+            };
+        }
+        if matches!(
+            condition.overflow(),
+            Some((MachineIntegerType::Int32, OverflowOperation::Add, _))
+        ) {
+            return Self::OverflowAdd;
+        }
         match condition {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                ..
-            } => Self::Equal,
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation,
-                ..
-            } => match relation {
-                CompareRelation::Equal => Self::Equal,
-                CompareRelation::LessThan | CompareRelation::GreaterThan => Self::StrictOrder,
-                CompareRelation::LessEqual | CompareRelation::GreaterEqual => Self::Order,
+            View::Shared(root) => match root.node() {
+                Node::IntegerCompare {
+                    operator: IntegerComparisonOperator::Equal,
+                    ..
+                } => Self::IntegerEqual,
+                Node::PointerEqual(_) => Self::PointerEqual,
+                Node::AddressOffsetEqual { .. } => Self::OffsetEqual,
+                _ => Self::OtherCondition,
             },
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                ..
-            } => Self::OverflowAdd,
-            OldConditionTerm::IntegerEqual(_, _) => Self::IntegerEqual,
-            OldConditionTerm::PointerEqual(_, _) => Self::PointerEqual,
-            OldConditionTerm::AddressOffsetEqual(_, _) => Self::OffsetEqual,
-            _ => Self::OtherCondition,
+            View::Native(OldConditionTerm::IntegerEqual(..)) => Self::IntegerEqual,
+            View::Native(OldConditionTerm::PointerEqual(..)) => Self::PointerEqual,
+            View::Native(OldConditionTerm::AddressOffsetEqual(..)) => Self::OffsetEqual,
+            View::Native(_) => Self::OtherCondition,
         }
     }
 
@@ -13734,7 +13752,9 @@ impl UniversalConclusionKey {
                     collect(right, keys);
                 }
                 Proposition::ConditionIs(condition, _) => {
-                    keys.insert(UniversalConclusionKey::of_condition(condition.old_form()));
+                    keys.insert(UniversalConclusionKey::of_condition(
+                        condition.operand_view(),
+                    ));
                 }
                 Proposition::MemoryLoadable { .. } => {
                     keys.insert(UniversalConclusionKey::Loadable);
