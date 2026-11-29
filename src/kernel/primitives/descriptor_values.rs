@@ -768,22 +768,6 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
 }
 
 impl ConditionFacts {
-    pub(in crate::kernel) fn stored_value(&self, condition: &StoredConditionTerm) -> Option<bool> {
-        let Some(root) = condition.root() else {
-            return self.get(condition.old_form()).copied();
-        };
-        match root.node() {
-            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
-                if let Some(written) = root.cached_condition_output() {
-                    return self.get(written).copied();
-                }
-                self.get_written_view(BooleanOperandView::Shared(root))
-                    .copied()
-            }
-            _ => condition.with_atomic_identity(|key| self.get_atomic(key)),
-        }
-    }
-
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
     }
@@ -1307,100 +1291,92 @@ impl StoredConditionTerm {
     /// The same ordering and hash as the written condition. Address comparisons
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
-        if let Some(root) = self.root()
-            && matches!(root.node(), KernelTermNode::Call { .. })
-        {
-            if let Some(written) = root.cached_condition_output() {
-                return read(written.identity());
+        let root = match &self.0 {
+            StoredCondition::Input(input) => return read(input.value.identity()),
+            StoredCondition::Shared(root) => root,
+        };
+        if let Some(written) = root.cached_condition_output() {
+            return read(written.identity());
+        }
+        match root.node() {
+            KernelTermNode::BoolLiteral(value) => read(ConditionIdentity::Constant(*value)),
+            KernelTermNode::Variable(variable) => read(ConditionIdentity::Variable(variable)),
+            KernelTermNode::Call { .. } => {
+                let application = root
+                    .written_boolean_application()
+                    .or_else(|| root.boolean_application_key())
+                    .expect("logical Boolean call");
+                read(ConditionIdentity::BoolApplication(application))
             }
-            if let Some(application) = root.written_boolean_application() {
-                return read(ConditionIdentity::BoolApplication(application));
+            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
+                root.with_float_condition_identity(read)
             }
-            return read(
-                root.old_boolean_call()
-                    .expect("logical Boolean call")
-                    .identity(),
-            );
-        }
-        if let Some(root) = self.root()
-            && matches!(
-                root.node(),
-                KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. }
-            )
-        {
-            if let Some(written) = root.cached_condition_output() {
-                return read(written.identity());
-            }
-            if let Some(key) = root.float_condition_identity() {
-                return read(key);
-            }
-        }
-        let operand = self.operand_view();
-        if let Some(value) = operand.constant() {
-            return read(ConditionIdentity::Constant(value));
-        }
-        if let Some(variable) = operand.variable() {
-            return read(ConditionIdentity::Variable(variable));
-        }
-        if let Some([left, right]) = operand.written_algebraic_equality() {
-            return read(ConditionIdentity::AlgebraicEqual(left, right));
-        }
-        if let Some(KernelTermNode::IntegerCompare {
-            operator,
-            arguments,
-        }) = self.root().map(KernelTerm::node)
-        {
-            let [left, right] = arguments
-                .each_ref()
-                .map(|root| match root.written_argument() {
-                    Some(PureFunctionArgument::Integer(value)) => value.clone(),
-                    _ => SharedIntegerTerm::from_root(root.clone()),
+            KernelTermNode::AlgebraicEqual { arguments } => {
+                let [left, right] = arguments.each_ref().map(|child| {
+                    child
+                        .algebraic_native_term()
+                        .expect("written algebraic operand")
                 });
-            return read(ConditionIdentity::integer_comparison(
-                *operator, &left, &right,
-            ));
-        }
-        if let Some(root) = self.root()
-            && let KernelTermNode::BoolCompare {
+                read(ConditionIdentity::AlgebraicEqual(left, right))
+            }
+            KernelTermNode::IntegerCompare {
+                operator,
+                arguments,
+            } => {
+                let [left, right] =
+                    arguments
+                        .each_ref()
+                        .map(|root| match root.written_argument() {
+                            Some(PureFunctionArgument::Integer(value)) => value.clone(),
+                            _ => SharedIntegerTerm::from_root(root.clone()),
+                        });
+                read(ConditionIdentity::integer_comparison(
+                    *operator, &left, &right,
+                ))
+            }
+            KernelTermNode::BoolCompare {
                 format,
                 relation,
                 arguments,
-            } = root.node()
-        {
-            if let Some(written) = root.cached_condition_output() {
-                return read(written.identity());
-            }
-            if let [Some(left), Some(right)] = arguments
-                .each_ref()
-                .map(KernelTerm::written_shallow_machine_arithmetic)
-            {
-                return read(ConditionIdentity::comparison(
+            } => {
+                let [left, right] = arguments.each_ref().map(|root| {
+                    root.written_shallow_machine_arithmetic()
+                        .unwrap_or_else(|| {
+                            KernelTermExport::condition_machine_operand(root)
+                                .expect("written comparison operand")
+                        })
+                });
+                read(ConditionIdentity::comparison(
                     *format, *relation, &left, &right,
-                ));
+                ))
             }
-        }
-        if let Some((format, op, operands)) = operand.overflow() {
-            if let Some(written) = self.root().and_then(KernelTerm::cached_condition_output) {
-                return read(written.identity());
-            }
-            let [left, right] = operands.map(|operand| match operand {
-                MachineOperandView::Old(value) => Some(std::borrow::Cow::Borrowed(value)),
-                MachineOperandView::Shared(root) => root
-                    .written_shallow_machine_arithmetic()
-                    .map(std::borrow::Cow::Owned),
-            });
-            if let (Some(left), Some(right)) = (left, right) {
-                return read(ConditionIdentity::Overflows {
-                    format,
-                    op,
+            KernelTermNode::BoolOverflow {
+                format,
+                operation,
+                arguments,
+            } => {
+                let [left, right] = arguments.each_ref().map(|root| match root.node() {
+                    KernelTermNode::WrittenMachine(input) => {
+                        std::borrow::Cow::Borrowed(input.value())
+                    }
+                    _ => std::borrow::Cow::Owned(
+                        root.written_shallow_machine_arithmetic()
+                            .unwrap_or_else(|| {
+                                KernelTermExport::machine(root).expect("written overflow operand")
+                            }),
+                    ),
+                });
+                read(ConditionIdentity::Overflows {
+                    format: *format,
+                    op: *operation,
                     left: &left,
                     right: &right,
-                });
+                })
             }
-        }
-        match self.pointer_equality() {
-            Some(pair) => pair.with_written(|written| read(written.identity())),
-            None => read(self.old_form().identity()),
+            _ => self
+                .pointer_equality()
+                .expect("atomic Boolean predicate")
+                .with_written(|written| read(written.identity())),
         }
     }
 
@@ -1784,7 +1760,9 @@ mod protocol_value_tests {
             variable.clone(),
             OldMachineTerm::constant(u32::MAX),
         );
-        let facts = [(stated, false)].into_iter().collect::<ConditionFacts>();
+        let facts = [(stated.clone(), false)]
+            .into_iter()
+            .collect::<ConditionFacts>();
         let bits = OldMachineTerm::uint32_constant(u32::MAX);
         for (left, right, expected) in [
             (variable.clone(), bits.clone(), Some(false)),
@@ -1793,6 +1771,11 @@ mod protocol_value_tests {
             let query = comparison(MachineIntegerType::UInt32, left, right);
             let root = KernelTermImport::for_exact_field_inputs().condition(&query);
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let indexed = ConditionFacts::default()
+                .with_inserted(StoredConditionTerm::constant(true), true)
+                .with_inserted(stored.clone(), false);
+            assert_eq!(indexed.get(&stated).copied(), expected);
+            assert_eq!(indexed.get(&query), Some(&false));
             assert_eq!(facts.stored_value(&stored), expected);
             assert!(root.cached_condition_output().is_none());
         }

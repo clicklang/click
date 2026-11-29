@@ -515,13 +515,31 @@ struct MachineLeafCache(std::sync::OnceLock<MachineLeaf>);
 enum MachineLeaf {
     Old(OldMachineTerm),
     Application(SharedPureApplication),
+    BooleanApplication {
+        application: SharedPureApplication,
+        output: OnceLock<Box<OldMachineTerm>>,
+    },
+}
+impl MachineLeaf {
+    fn old_term(&self) -> &OldMachineTerm {
+        match self {
+            Self::Old(value) => value,
+            Self::Application(application) => application.native_call(),
+            Self::BooleanApplication {
+                application,
+                output,
+            } => output.get_or_init(|| {
+                Box::new(OldMachineTerm::BoolCast {
+                    to: MachineIntegerType::UInt8,
+                    value: Box::new(OldConditionTerm::BoolApplication(application.clone())),
+                })
+            }),
+        }
+    }
 }
 impl MachineLeafCache {
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
-        match self.0.get_or_init(|| MachineLeaf::Old(build())) {
-            MachineLeaf::Old(value) => value,
-            MachineLeaf::Application(application) => application.native_call(),
-        }
+        self.0.get_or_init(|| MachineLeaf::Old(build())).old_term()
     }
     fn retain_application(&self, application: &SharedPureApplication) {
         crate::instrumentation::record_deterministic_work(1);

@@ -83,17 +83,21 @@ impl KernelFloatType {
 impl KernelTerm {
     /// Use the same predicate and written carrier bits as a native fact key.
     /// Only compound operands need their selected float output.
-    pub(in crate::kernel::primitives) fn float_condition_identity(
+    pub(in crate::kernel::primitives) fn with_float_condition_identity<R>(
         &self,
-    ) -> Option<ConditionIdentity<'_>> {
+        read: impl FnOnce(ConditionIdentity<'_>) -> R,
+    ) -> R {
         let (format, predicate) = self
             .read_float_condition(|root| {
-                FloatOperandView::Shared(root)
-                    .written_operand()
-                    .ok_or("expected written float operand")
+                if let Some(value) = FloatOperandView::Shared(root).written_operand() {
+                    Ok(std::borrow::Cow::Borrowed(value))
+                } else {
+                    KernelTermExport::float_machine(root).map(std::borrow::Cow::Owned)
+                }
             })
-            .ok()?;
-        Some(match format {
+            .expect("written float predicate");
+        let predicate = predicate.map_operands(|value| value.as_ref());
+        read(match format {
             KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
             KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
         })

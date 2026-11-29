@@ -857,6 +857,26 @@ mod tests {
             .iter()
             .map(|source| KernelTermImport::default().condition(source))
             .collect();
+        // The fact map must agree with the written ordering, including keys
+        // that collapse across machine formats. Insert in reverse to catch a
+        // comparator that only works with the producer on one side.
+        let mut facts = crate::kernel::ConditionFacts::default();
+        let mut reference = std::collections::BTreeMap::new();
+        for (index, root) in common.iter().enumerate().rev() {
+            let truth = index % 2 == 0;
+            facts =
+                facts.with_inserted(StoredConditionTerm::from_root(root.clone()).unwrap(), truth);
+            reference.insert(KernelTermExport::condition(root).unwrap(), truth);
+        }
+        assert_eq!(facts.len(), reference.len());
+        for ((stored, value), (written, truth)) in facts.iter_stored().zip(&reference) {
+            assert_eq!(
+                KernelTermExport::condition(stored.root().unwrap()).unwrap(),
+                *written
+            );
+            assert_eq!(value, truth);
+            assert_eq!(facts.get(written), Some(truth));
+        }
         for (i, a) in cases.iter().enumerate() {
             for (j, b) in cases.iter().enumerate() {
                 let expected = a == b;
