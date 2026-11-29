@@ -67,6 +67,21 @@ theorem unchosen(x: int32) {
         close();
     }
 }
+
+function guarded_head(flag: Bool, a: int32[]) -> Bool {
+    if flag { a[0] == 7 } else { false }
+}
+
+theorem nested_call(x: int32, a: int32[]) {
+    requires x > 0;
+    requires viewable(a[0..1]);
+    requires a[0] == 7;
+    ensures guarded_head(positive(x), a) by {
+        unfold(guarded_head(positive(x), a));
+        unfold(positive(x));
+        close();
+    }
+}
 ```
 
 ```expect

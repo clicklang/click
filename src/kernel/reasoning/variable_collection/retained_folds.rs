@@ -1286,7 +1286,7 @@ mod tests {
             vec![argument.old_boolean_argument().unwrap().clone()],
         );
         let common =
-            KernelTermImport::default().boolean_call_with_retained(&application, &[Some(argument)]);
+            KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
         let native = OldConditionTerm::BoolApplication(application);
         struct Restore(bool);
         impl Drop for Restore {

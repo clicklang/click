@@ -4,41 +4,16 @@ use super::*;
 
 impl KernelTermImport {
     pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
-        if self.exact_field_inputs {
-            // A stored Boolean call must reproduce each producer's argument
-            // descriptor, including the distinction between a boxed and shared word.
-            let arguments = (0..application.arguments().len())
-                .map(|index| KernelTerm::written_call_argument(application, index))
-                .collect();
-            return KernelTerm::checked_call(
-                KernelType::Bool,
-                application.name().into(),
-                arguments,
-            );
-        }
-        self.boolean_call_with_retained(application, &[])
-    }
-
-    pub(crate) fn boolean_call_with_retained(
-        &mut self,
-        application: &SharedPureApplication,
-        retained: &[Option<KernelTerm>],
-    ) -> KernelTerm {
-        let arguments = application
-            .arguments()
-            .iter()
-            .enumerate()
-            .map(|(index, _)| {
-                retained
-                    .get(index)
-                    .and_then(Clone::clone)
-                    .unwrap_or_else(|| {
-                        if let Some(root) = application.common_argument(index) {
-                            root
-                        } else {
-                            KernelTerm::written_call_argument(application, index)
-                        }
-                    })
+        let arguments = (0..application.arguments().len())
+            .map(|index| {
+                // A stored field preserves the producer's exact descriptor,
+                // including the distinction between boxed and shared words.
+                if !self.exact_field_inputs
+                    && let Some(root) = application.common_argument(index)
+                {
+                    return root;
+                }
+                KernelTerm::written_call_argument(application, index)
             })
             .collect();
         KernelTerm::checked_call(KernelType::Bool, application.name().into(), arguments)

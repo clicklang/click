@@ -67,12 +67,12 @@ fn nested_boolean_argument_handoffs_retain_linear_shared_prefixes() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..size {
-                let application = SharedPureApplication::intern(
+                let next = KernelTerm::checked_call(
+                    KernelType::Bool,
                     "nested_bool".into(),
-                    vec![root.old_boolean_argument().unwrap().clone()],
+                    vec![root.clone()],
                 );
-                let next = KernelTermImport::default()
-                    .boolean_call_with_retained(&application, &[Some(root.clone())]);
+                assert!(root.cached_condition_output().is_none());
                 let KernelTermNode::Call { arguments, .. } = next.node() else {
                     panic!()
                 };
