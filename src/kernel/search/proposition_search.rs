@@ -89,7 +89,7 @@ thread_local! {
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-type ConnectedTrialKey = (Vec<(OldConditionTerm, bool)>, Proposition, bool);
+type ConnectedTrialKey = (Vec<(StoredConditionTerm, bool)>, Proposition, bool);
 type ConnectedTrial = Option<(PureFactContext, u64, AtomicPropositionDerivationEvidence)>;
 
 struct DisjunctionSplitDepth;
@@ -129,7 +129,7 @@ impl Drop for DisjunctionSplitDepth {
 /// the restricted context they rebuild is the same context.
 fn connected_trial(
     context: &PureFactContext,
-    selected: &[(OldConditionTerm, bool)],
+    selected: &[(StoredConditionTerm, bool)],
     proposition: &Proposition,
     extended_rules: bool,
 ) -> ConnectedTrial {
@@ -953,7 +953,7 @@ impl super::ProofSearch<PureFactContext> {
                         .iter()
                         .filter_map(|fact| match fact {
                             Proposition::ConditionIs(condition, value) => {
-                                Some((condition.old_form().clone(), *value))
+                                Some((condition.clone(), *value))
                             }
                             _ => None,
                         })
@@ -2179,7 +2179,7 @@ pub(crate) fn reset_candidate_visits() {
 }
 
 type AtomicPremiseSelection = (
-    Vec<(OldConditionTerm, bool)>,
+    Vec<(StoredConditionTerm, bool)>,
     Vec<Proposition>,
     BTreeSet<AtomicConnectionKey>,
     bool,
@@ -2365,9 +2365,7 @@ fn connected_atomic_premises(
     let mut propositions = Vec::new();
     for fact in selected {
         match fact {
-            Proposition::ConditionIs(condition, value) => {
-                conditions.push((condition.old_form().clone(), value))
-            }
+            Proposition::ConditionIs(condition, value) => conditions.push((condition, value)),
             other => propositions.push(other),
         }
     }
@@ -2398,7 +2396,7 @@ fn atomic_widening_adds_dependencies(
 /// Retain typing support only when its defining equation is selected.
 fn atomic_context_from_facts(
     available: &PureFactContext,
-    conditions: &[(OldConditionTerm, bool)],
+    conditions: &[(StoredConditionTerm, bool)],
     propositions: &[Proposition],
 ) -> PureFactContext {
     // Selections consist of distinct facts drawn from `available`. When
@@ -2407,7 +2405,7 @@ fn atomic_context_from_facts(
     if available.fact_counts() == (conditions.len(), propositions.len()) {
         available.clone()
     } else {
-        available.restricted_to_facts(conditions, propositions)
+        available.restricted_to_stored_facts(conditions, propositions)
     }
 }
 
@@ -2643,6 +2641,43 @@ fn reduce_solve_atomic_premises(
 #[cfg(test)]
 mod shared_atomic_premise_tests {
     use super::*;
+
+    #[test]
+    fn connected_selection_and_restriction_keep_the_original_condition_producer() {
+        let _session = VerificationSession::enter();
+        let written = OldConditionTerm::bool_application("selected_call", vec![]);
+        let goal = Proposition::condition_is(StoredConditionTerm::constant(true), true);
+        for condition in [
+            StoredConditionTerm::from_native_input(written.clone()),
+            StoredConditionTerm::from(written.clone()),
+        ] {
+            let source = Proposition::condition_is(condition.clone(), false);
+            let different =
+                Proposition::condition_is(OldConditionTerm::Variable(Variable(994869)), true);
+            let available = PureFactContext::new()
+                .assume_proposition(source.clone())
+                .assume_proposition(different);
+            assert_eq!(available.fact_counts(), (2, 0));
+            let (conditions, propositions, _, _) =
+                connected_atomic_premises(&available, &goal, &[source], false, false, true)
+                    .unwrap();
+            assert_eq!(conditions.len(), 1);
+            let producer = AtomicConnectedFact::Condition(&condition, false).identity();
+            let (selected, truth) = &conditions[0];
+            assert!(!truth);
+            assert_eq!(
+                AtomicConnectedFact::Condition(selected, *truth).identity(),
+                producer
+            );
+            let restricted = atomic_context_from_facts(&available, &conditions, &propositions);
+            let (stored, value) = restricted.condition_facts.iter_stored().next().unwrap();
+            assert!(!value);
+            assert_eq!(
+                AtomicConnectedFact::Condition(stored, *value).identity(),
+                producer
+            );
+        }
+    }
 
     #[test]
     fn wide_atomic_premise_cloning_scales_with_its_syntax() {

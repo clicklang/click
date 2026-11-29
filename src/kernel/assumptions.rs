@@ -8722,6 +8722,18 @@ impl PureFactContext {
         conditions: &[(OldConditionTerm, bool)],
         propositions: &[Proposition],
     ) -> Self {
+        let conditions = conditions
+            .iter()
+            .map(|(condition, truth)| (StoredConditionTerm::from(condition.clone()), *truth))
+            .collect::<Vec<_>>();
+        self.restricted_to_stored_facts(&conditions, propositions)
+    }
+
+    pub(crate) fn restricted_to_stored_facts(
+        &self,
+        conditions: &[(StoredConditionTerm, bool)],
+        propositions: &[Proposition],
+    ) -> Self {
         let _checking = crate::instrumentation::CheckingWorkScope::new(
             "restrict to selected facts",
             conditions.len().saturating_add(propositions.len()),
@@ -8740,17 +8752,14 @@ impl PureFactContext {
             .admitted
             .typed_pointer_read_definitions
             .clone();
-        for (condition, _) in conditions {
+        for (stored, value) in conditions {
+            let proposition = Proposition::condition_is(stored.clone(), *value);
             restricted
                 .execution_variable_ceiling
-                .file_condition(condition);
-        }
-        for (condition, value) in conditions {
-            let stored = crate::kernel::StoredConditionTerm::from(condition.clone());
+                .file_proposition(&proposition);
             restricted.condition_facts = restricted
                 .condition_facts
                 .with_inserted(stored.clone(), *value);
-            let proposition = Proposition::condition_is(stored, *value);
             restricted.execution_fact_projection.insert(
                 ContextFactKey::for_proposition(&proposition),
                 std::sync::Arc::new(ExecutionPureFact::new(proposition)),
