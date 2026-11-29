@@ -360,6 +360,12 @@ its context binds (`DeclaredScope::of_context`), as a function contract
 clause's is, and never the values lowering bound to its names. Lowering
 still answers its own typing queries on `Untyped` parts from the lowering
 context, and those answers go when every construct is typed in Surface.
+A native operand's state references are typed: `old(e)` and `at(p, e)`
+elaborate to `SurfaceTerm::Old` and `SurfaceTerm::At`, with the operand
+typed in that point's scope, keeping the clause's binders. Where the point
+has no scope of its own, the operand is typed in the current one, since its
+names' types do not depend on the point. Lowering resolves the point
+(`native_point_scope`) and lowers the operand's Surface there.
 A proof clause of a C function written at a position the front end
 records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface
