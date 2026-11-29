@@ -2394,9 +2394,10 @@ fn collect_stored_condition_bitvector_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    // Connection indexing can visit the producer's written comparison once
-    // and accumulate its variables and load connections into a single set.
-    if collecting_connection_variables()
+    // Connection indexing and execution ceilings accumulate into one set.
+    // An existing written comparison can contribute directly, without making
+    // a separate variable summary for each node of a machine operator chain.
+    if (collecting_connection_variables() || EXECUTION_CEILING_ONLY.with(std::cell::Cell::get))
         && let Some(root) = condition.root()
         && matches!(root.node(), KernelTermNode::BoolCompare { .. })
         && let Some(written) = root.cached_condition_output()
