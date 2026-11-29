@@ -116,6 +116,20 @@ pub(crate) enum SurfaceTerm {
     /// `base.field` or `base->field` of a C object the base points to or
     /// names: the read the front end resolved, which has the field's type.
     Field { read: super::ProgramExpression },
+    /// The Integer application of the Click function `function`, whose
+    /// parameters elaboration read from its definition: an Integer
+    /// parameter's argument is typed, any other's stays as written.
+    Apply {
+        function: String,
+        arguments: Vec<SurfaceArgument>,
+    },
+    /// `truncating_quotient(left, right)`, or `truncating_remainder` when
+    /// `remainder`, of Integer operands.
+    Truncating {
+        remainder: bool,
+        left: Box<SurfaceTerm>,
+        right: Box<SurfaceTerm>,
+    },
     /// `to_integer(operand)`: an Integer operand is its own value; a native
     /// one, the machine integer it reads (`native`).
     ToInteger {
@@ -133,6 +147,16 @@ pub(crate) enum SurfaceTerm {
     },
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
+    Untyped(SyntaxTerm),
+}
+
+/// An argument of a Click function application, by its parameter's type.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceArgument {
+    /// An argument at an Integer parameter.
+    Integer(SurfaceTerm),
+    /// An argument at a parameter of another type, which lowering reads at
+    /// that type.
     Untyped(SyntaxTerm),
 }
 

@@ -720,3 +720,35 @@ fn a_conversion_to_integer_reads_its_operand_as_elaboration_types_it() {
         })
     );
 }
+
+#[test]
+fn a_truncating_division_divides_integer_operands() {
+    // `truncating_quotient(n, 2) == m`: both operands are Integers.
+    let declared = Declared {
+        binders: vec![("n", ClickType::Integer), ("m", ClickType::Integer)],
+        c_parameters: vec![],
+    };
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Call {
+            name: "truncating_quotient".into(),
+            arguments: vec![binder("n"), literal("2")],
+        },
+        ComparisonOperator::Equal,
+        binder("m"),
+    );
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
+        panic!("an Integer comparison elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Integer);
+    assert_eq!(
+        left,
+        SurfaceTerm::Truncating {
+            remainder: false,
+            left: Box::new(integer_name("n")),
+            right: Box::new(SurfaceTerm::IntegerLiteral {
+                text: "2".into(),
+                ty: LeafType::Integer,
+            }),
+        }
+    );
+}
