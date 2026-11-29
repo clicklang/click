@@ -938,8 +938,10 @@ impl SelectedFacts<'_> {
             crate::instrumentation::uncharged_debug_check(|| {
                 let scanned = self
                     .condition_facts
-                    .scan_for_upkeep()
-                    .filter_map(|(condition, value)| retained_order_fact(condition, *value))
+                    .scan_stored_for_upkeep()
+                    .filter_map(|(condition, value)| {
+                        retained_order_fact(condition.old_form(), *value)
+                    })
                     .collect::<Vec<_>>();
                 assert_eq!(
                     facts, scanned,

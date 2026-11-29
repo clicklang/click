@@ -75,14 +75,6 @@ impl ConditionFacts {
     }
 
     #[track_caller]
-    pub(in crate::kernel) fn scan_for_upkeep(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = (&OldConditionTerm, &bool)> {
-        self.scan_stored_for_upkeep()
-            .map(|(key, v)| (key.old_form(), v))
-    }
-
-    #[track_caller]
     pub(in crate::kernel) fn stored_explicit_input(
         &self,
     ) -> impl DoubleEndedIterator<Item = (&StoredConditionTerm, &bool)> {
@@ -90,21 +82,21 @@ impl ConditionFacts {
     }
 
     #[track_caller]
-    pub(in crate::kernel) fn scan_for_search<'a>(
+    pub(in crate::kernel) fn scan_stored_for_search<'a>(
         &'a self,
         permission: &crate::SearchPermission,
-    ) -> impl DoubleEndedIterator<Item = (&'a OldConditionTerm, &'a bool)> + use<'a> {
+    ) -> impl DoubleEndedIterator<Item = (&'a StoredConditionTerm, &'a bool)> + use<'a> {
         self.0
             .scan_for_search(permission)
-            .map(|(key, v)| (key.0.old_form(), v))
+            .map(|(key, v)| (&key.0, v))
     }
 
     #[cfg(test)]
     #[track_caller]
-    pub(in crate::kernel) fn iter(
+    pub(in crate::kernel) fn iter_stored(
         &self,
-    ) -> impl DoubleEndedIterator<Item = (&OldConditionTerm, &bool)> {
-        self.0.iter().map(|(key, v)| (key.0.old_form(), v))
+    ) -> impl DoubleEndedIterator<Item = (&StoredConditionTerm, &bool)> {
+        self.0.iter().map(|(key, v)| (&key.0, v))
     }
 }
 

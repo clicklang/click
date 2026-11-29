@@ -131,7 +131,10 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
     for id in 0..64 {
         parent = parent.assume_condition(load_condition(id), true);
     }
-    let fork = parent.clone().assume_condition(load_condition(1_000), true);
+    let admitted = crate::kernel::StoredConditionTerm::from_native_input(load_condition(1_000));
+    let fork = parent
+        .clone()
+        .assume_proposition(Proposition::condition_is(admitted.clone(), true));
     for id in 0..64 {
         let (Some(before), Some(after)) = (
             parent.memory_load_condition_facts.get(&key(id)),
@@ -144,11 +147,17 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
             "the fork rebuilt the bucket of an untouched load {id}"
         );
     }
-    let candidates = fork
-        .exact_memory_load_condition_candidates(&pointer(1_000))
-        .map(|(condition, value)| (condition.clone(), value))
-        .collect::<Vec<_>>();
-    assert_eq!(candidates, vec![(load_condition(1_000), true)]);
+    let mut rebuilt = fork.clone();
+    rebuilt.rebuild_memory_load_condition_facts();
+    for context in [&fork, &rebuilt] {
+        let candidates = context
+            .exact_memory_load_condition_candidates(&pointer(1_000))
+            .collect::<Vec<_>>();
+        let [(candidate, true)] = candidates.as_slice() else {
+            panic!("expected the admitted load premise")
+        };
+        assert!(std::ptr::eq(candidate.old_form(), admitted.old_form()));
+    }
     assert!(
         parent
             .exact_memory_load_condition_candidates(&pointer(1_000))

@@ -104,7 +104,7 @@ at step 11 before repeating the machine-family work.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
-| 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Local implementation under test on 2026-11-29. |
+| 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
 | 2 | Close the map's search and upkeep scans. | Both scans return stored handles. Rebuilding indexes and selecting search premises preserve the original producer. Remove their old-returning methods and update test enumeration. |
 | 3 | Separate fact-key ordering from access to the written condition. | Remove the map's dependency on whole-condition export for comparison and lookup. Check old ordering, fingerprints, and original premises on equal keys. |
 | 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. |
