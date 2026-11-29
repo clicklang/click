@@ -2497,6 +2497,35 @@ fn synthesize_boolean_cell_read(
     })
 }
 
+/// A Boolean argument may already own the logical call or connective that
+/// produced its word. Raise that root with its own argument descriptors.
+fn synthesize_bool_word(
+    word: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    if let Some(condition) = word.bool_cast_operand() {
+        if let Some(root) = condition.root()
+            && condition.operand_view().is_bool_value_form()
+        {
+            return raise_kernel_term(root, parameter_binding, state, bound_variables);
+        }
+        return synthesize_surface_bool(
+            condition.old_form(),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    synthesize_surface_bool(
+        &OldConditionTerm::truth_of_bool_word(word),
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
 // Large leaf temporaries must not occupy every recursive connective frame.
 #[inline(never)]
 /// Spell a logical Bool by its structure, including Bool operands of calls.
@@ -4885,12 +4914,9 @@ fn raise_kernel_term_dispatch(
             )?
         }
         Node::ImportedScalar(input) => match term.ty() {
-            KernelType::Program(ProgramType::Bool) => synthesize_surface_bool(
-                &OldConditionTerm::truth_of_bool_word(input.value()),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
+            KernelType::Program(ProgramType::Bool) => {
+                synthesize_bool_word(input.value(), parameter_binding, state, bound_variables)?
+            }
             KernelType::Program(ty)
                 if MachineIntegerType::from_program_type(*ty)
                     .is_some_and(|format| format.format().bits() >= 32) =>
@@ -7241,12 +7267,7 @@ fn synthesize_legacy_call_argument(
             }
         }
         crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-            synthesize_surface_bool(
-                &OldConditionTerm::truth_of_bool_word(word),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?
+            synthesize_bool_word(word, parameter_binding, state, bound_variables)?
         }
         crate::kernel::PureFunctionArgument::Value(
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)),

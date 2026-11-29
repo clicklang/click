@@ -430,6 +430,20 @@ mod tests {
             let exported = KernelTermExport::condition(root).unwrap();
             let reimported = KernelTermImport::for_exact_field_inputs().condition(&exported);
             assert_eq!(&reimported, root);
+            let guarded = OldMachineTerm::If {
+                condition: Box::new(exported),
+                then_term: Box::new(OldMachineTerm::constant(1)),
+                else_term: Box::new(OldMachineTerm::constant(0)),
+            };
+            let OldMachineTerm::If { condition, .. } = crate::kernel::canonical_term(&guarded)
+            else {
+                panic!("expected a guarded word")
+            };
+            assert_eq!(
+                &KernelTermImport::for_exact_field_inputs().condition(&condition),
+                root
+            );
+
             assert!(root.0.machine_leaf.0.get().is_none());
             assert!(root.cached_condition_output().is_none());
         }

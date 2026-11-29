@@ -4084,6 +4084,40 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
 }
 
 #[test]
+fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition() {
+    use crate::kernel::{
+        KernelTerm, KernelTermImport, KernelType, PureFunctionArgument, StoredConditionTerm,
+        VerificationSession,
+    };
+    let _session = VerificationSession::enter();
+    let inner = KernelTerm::checked_call(KernelType::Bool, "ready".into(), vec![]);
+    let word = PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+        to: MachineIntegerType::UInt32,
+        value: StoredConditionTerm::from_root(inner.clone()).unwrap(),
+    }));
+    let outer = KernelTerm::checked_call(
+        KernelType::Bool,
+        "accepts".into(),
+        vec![KernelTermImport::default().argument(&word)],
+    );
+    let state = ExecutionState::new();
+    let binding = ParameterBinding::default();
+    let names = BTreeMap::new();
+    let call = raise_kernel_term(&outer, binding, &state, &names).unwrap();
+    assert_eq!(
+        diagnostics::describe_contract_expression(&call),
+        "accepts(ready())"
+    );
+    assert!(!inner.has_cached_native_argument());
+    let argument = synthesize_legacy_call_argument(&word, binding, &state, &names).unwrap();
+    assert_eq!(
+        diagnostics::describe_contract_expression(&argument),
+        "ready()"
+    );
+    assert!(!inner.has_cached_native_argument());
+}
+
+#[test]
 fn generic_call_spelling_reparses_to_the_same_concrete_and_nested_instance() {
     let declarations = "spec enum Wrapped<T> { Value(T) } function holds<T>(wrapped: Wrapped<T>, value: T) -> Bool { true }";
     for arguments in [
