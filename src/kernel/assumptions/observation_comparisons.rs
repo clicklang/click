@@ -435,7 +435,7 @@ impl ObservationComparisons {
     }
 
     pub(super) fn adjust(&mut self, condition: &OldConditionTerm, truth: bool) {
-        let source = Proposition::condition_is(condition.clone(), truth);
+        let source_proposition = || Proposition::condition_is(condition.clone(), truth);
         if let OldConditionTerm::AddressOffsetEqual(left, right) = condition {
             use crate::kernel::machine_integer::comparison::ComparisonOperand;
             fn operand(offset: &AddressOffset) -> Option<ComparisonOperand<'_>> {
@@ -463,7 +463,7 @@ impl ObservationComparisons {
                     operands: [left, right],
                 });
                 let sources = self.scaled_words.get(&key).cloned().unwrap_or_default();
-                let sources = sources.with_value(source.clone());
+                let sources = sources.with_value(source_proposition());
                 self.scaled_words = if sources.is_empty() {
                     self.scaled_words.without_key(&key)
                 } else {
@@ -472,49 +472,47 @@ impl ObservationComparisons {
             }
             return;
         }
-        let keys = {
-            let keys = if let OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } = condition
-            {
-                vec![Self::overflow_key(
-                    *format,
-                    *op,
-                    [
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
-                    ],
-                    truth,
-                )]
-            } else {
-                let Some(view) = native_comparison_view(condition, truth) else {
-                    return;
-                };
-                let comparison = key(&view);
-                let mut keys = vec![comparison.clone()];
-                let cancelled_view = view.clone().cancelled_form();
-                let cancelled = key(&cancelled_view);
-                if cancelled != comparison {
-                    keys.push(cancelled.clone());
-                }
-                if let Some(widened) = view.widened() {
-                    keys.push(key(&widened));
-                }
-                if let Some(value) = constant_reading(&view, &comparison)
-                    .or_else(|| constant_reading(&cancelled_view, &cancelled))
-                {
-                    keys.push(Key::Truth(value));
-                }
-                keys
+        let keys = if let OldConditionTerm::Overflows {
+            format,
+            op,
+            left,
+            right,
+        } = condition
+        {
+            vec![Self::overflow_key(
+                *format,
+                *op,
+                [
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                ],
+                truth,
+            )]
+        } else {
+            let Some(view) = native_comparison_view(condition, truth) else {
+                return;
             };
-            self.keys_by_source = self
-                .keys_by_source
-                .with_inserted(source.clone(), keys.clone());
+            let comparison = key(&view);
+            let mut keys = vec![comparison.clone()];
+            let cancelled_view = view.clone().cancelled_form();
+            let cancelled = key(&cancelled_view);
+            if cancelled != comparison {
+                keys.push(cancelled.clone());
+            }
+            if let Some(widened) = view.widened() {
+                keys.push(key(&widened));
+            }
+            if let Some(value) = constant_reading(&view, &comparison)
+                .or_else(|| constant_reading(&cancelled_view, &cancelled))
+            {
+                keys.push(Key::Truth(value));
+            }
             keys
         };
+        let source = source_proposition();
+        self.keys_by_source = self
+            .keys_by_source
+            .with_inserted(source.clone(), keys.clone());
         for key in keys {
             crate::instrumentation::record_deterministic_work(1);
             let sources = self.sources.get(&key).cloned().unwrap_or_default();

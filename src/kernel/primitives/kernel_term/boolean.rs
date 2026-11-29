@@ -783,6 +783,33 @@ impl KernelTermExport {
 }
 
 impl KernelTerm {
+    /// Reconstruct at most one arithmetic node from its written leaves for
+    /// identity checks on comparisons that have no cached condition output.
+    pub(crate) fn written_shallow_machine_arithmetic(&self) -> Option<OldMachineTerm> {
+        match self.node() {
+            KernelTermNode::MachineUnary {
+                format,
+                operator,
+                operand,
+            } => Some(OldMachineTerm::Unary {
+                format: *format,
+                op: *operator,
+                operand: Box::new(operand.written_machine_atom()?),
+            }),
+            KernelTermNode::MachineBinary {
+                format,
+                operator,
+                arguments: [left, right],
+            } => Some(OldMachineTerm::Binary {
+                format: *format,
+                op: *operator,
+                left: Box::new(left.written_machine_atom()?),
+                right: Box::new(right.written_machine_atom()?),
+            }),
+            _ => self.written_machine_atom(),
+        }
+    }
+
     pub(crate) fn written_machine_atom(&self) -> Option<OldMachineTerm> {
         match self.node() {
             KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
