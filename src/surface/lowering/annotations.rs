@@ -6203,26 +6203,8 @@ impl AnnotationLowerer<'_> {
                 selector,
                 expression,
             } => {
-                if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self.lower_contract_integer_to_spec(expression, &retained_state);
-                }
-                // `at(function.entry, e)` is `old(e)` and the current point
-                // is `e`, as for C values and sequences.
-                return match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => {
-                        self.lower_contract_integer_to_spec(expression, environment)
-                    }
-                    ResolvedProgramPoint::FunctionEntry => {
-                        let old_environment = environment.old_state(
-                            &self.entry_values,
-                            Some(&self.entry_state.program_point()),
-                        )?;
-                        self.lower_contract_integer_to_spec(expression, &old_environment)
-                    }
-                    ResolvedProgramPoint::LoopEntry(_) => {
-                        Err("Integer values require a recorded program point".to_string())
-                    }
-                };
+                let scope = self.integer_point_scope(selector, environment)?;
+                return self.lower_contract_integer_to_spec(expression, &scope);
             }
             _ => {}
         }
@@ -9108,6 +9090,29 @@ impl AnnotationLowerer<'_> {
                     ));
                 }
                 Ok(PointScope::LoopEntry)
+            }
+        }
+    }
+
+    /// Where an Integer `at(selector, ..)` reads its operand: a recorded
+    /// state's context, this one, or the function entry's. `at(function.entry,
+    /// e)` is `old(e)` and the current point is `e`, as for C values and
+    /// sequences; a loop's entry is no recorded point.
+    fn integer_point_scope<'e>(
+        &self,
+        selector: &ProgramPointSelector,
+        environment: &'e SpecElaborationContext,
+    ) -> Result<std::borrow::Cow<'e, SpecElaborationContext>, String> {
+        if let Some(retained_state) = self.point_environment(selector, environment)? {
+            return Ok(std::borrow::Cow::Owned(retained_state));
+        }
+        match self.resolve_visit_selector(selector, environment)? {
+            ResolvedProgramPoint::Current => Ok(std::borrow::Cow::Borrowed(environment)),
+            ResolvedProgramPoint::FunctionEntry => {
+                Ok(std::borrow::Cow::Owned(self.entry_scope(environment)?))
+            }
+            ResolvedProgramPoint::LoopEntry(_) => {
+                Err("Integer values require a recorded program point".to_string())
             }
         }
     }

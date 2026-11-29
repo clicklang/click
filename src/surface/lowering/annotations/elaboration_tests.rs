@@ -448,3 +448,32 @@ fn a_state_reference_types_its_operand_where_it_is_read() {
         })
     );
 }
+
+#[test]
+fn an_integer_state_reference_keeps_the_clauses_binders() {
+    let declared = Declared {
+        binders: vec![("n", ClickType::Integer)],
+        c_parameters: vec![],
+    };
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Old(Box::new(binder("n"))),
+        ComparisonOperator::LessEqual,
+        literal("1"),
+    );
+    // The binder stays in scope inside `old(..)`, as lowering keeps its
+    // value there.
+    assert_eq!(
+        surface,
+        Ok(SurfaceProposition::Comparison {
+            kind: ComparisonKind::Integer,
+            left: SurfaceTerm::Old {
+                operand: Box::new(integer_name("n")),
+            },
+            operator: ComparisonOperator::LessEqual,
+            right: SurfaceTerm::IntegerLiteral {
+                text: "1".into(),
+                ty: LeafType::Integer,
+            },
+        })
+    );
+}
