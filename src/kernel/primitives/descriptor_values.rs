@@ -501,6 +501,20 @@ impl FloatCondition {
     }
 }
 
+fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
+    match value {
+        ProgramValue::Pointer(_) => true,
+        crate::kernel::integer_c_value!(word)
+        | ProgramValue::Float32(word)
+        | ProgramValue::Float64(word) => match word {
+            OldMachineTerm::Variable(_) => true,
+            OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// Algebraic children retain their own schemas. Pointer values and shared
 /// Integer arguments already carry the producer's operand handle.
 fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
@@ -513,7 +527,8 @@ fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
                 for field in fields {
                     match field {
                         AlgebraicValue::Algebraic(child) => pending.push(child),
-                        AlgebraicValue::Program(ProgramValue::Pointer(_)) => {}
+                        AlgebraicValue::Program(value)
+                            if is_written_algebraic_program_value(value) => {}
                         _ => return false,
                     }
                 }
@@ -522,8 +537,9 @@ fn is_algebraic_constructor_or_call_tree(term: &AlgebraicTerm) -> bool {
                 for argument in arguments {
                     match argument {
                         PureFunctionArgument::Algebraic(child) => pending.push(child),
-                        PureFunctionArgument::Integer(_)
-                        | PureFunctionArgument::Value(ProgramValue::Pointer(_)) => {}
+                        PureFunctionArgument::Integer(_) => {}
+                        PureFunctionArgument::Value(value)
+                            if is_written_algebraic_program_value(value) => {}
                         _ => return false,
                     }
                 }

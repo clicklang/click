@@ -84,6 +84,55 @@ mod tests {
     }
 
     #[test]
+    fn nested_algebraic_equality_preserves_numeric_types_and_literal_carriers() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let values = [
+            ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
+            ProgramValue::Int128(OldMachineTerm::Variable(Variable(999712))),
+            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),
+            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+        ];
+        let ty = KernelMatch::test_scrutinee(
+            values
+                .iter()
+                .map(|v| AlgebraicValueType::Program(v.program_type()))
+                .collect(),
+        )
+        .algebraic_type;
+        let equality = OldConditionTerm::AlgebraicEqual(
+            Box::new(AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Constructor {
+                    variant: "Arm".into(),
+                    fields: values
+                        .iter()
+                        .cloned()
+                        .map(AlgebraicValue::Program)
+                        .collect(),
+                },
+            }),
+            Box::new(AlgebraicTerm {
+                algebraic_type: ty,
+                node: AlgebraicTermNode::PureFunctionApplication {
+                    name: "numeric_arguments".into(),
+                    arguments: values
+                        .into_iter()
+                        .map(PureFunctionArgument::Value)
+                        .collect(),
+                },
+            }),
+        );
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(equality),
+            Box::new(OldConditionTerm::Constant(false)),
+        );
+        let stored = StoredConditionTerm::from(written.clone());
+        let root = stored.root().expect("shared nested numeric equality");
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+    }
+
+    #[test]
     fn nested_equality_keeps_pointer_fields_and_mixed_call_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let model = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
