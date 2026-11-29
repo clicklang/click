@@ -3399,8 +3399,25 @@ fn decide_closed_conditions(proposition: &Proposition) -> Option<Proposition> {
 }
 
 fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
-    if let Some((condition, value)) = proposition.old_condition() {
-        if let OldConditionTerm::BoolEqual(left, right) = condition {
+    if let Proposition::ConditionIs(stored, value) = proposition {
+        let view = stored
+            .available_written()
+            .map(BooleanOperandView::Native)
+            .unwrap_or_else(|| stored.operand_view());
+        // A lowered Bool read is a negation. Only that shape, or a direct
+        // operand with that shape in an equality, can use the stored Bool.
+        let has_negation = |operand: BooleanOperandView<'_>| {
+            operand.conditional().is_some_and(|[_, yes, no]| {
+                yes.constant() == Some(false) && no.constant() == Some(true)
+            })
+        };
+        if view
+            .equality()
+            .is_some_and(|pair| pair.into_iter().any(has_negation))
+        {
+            let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
+                unreachable!("written Boolean equality");
+            };
             let left_value = read_over_write_boolean(left);
             let right_value = read_over_write_boolean(right);
             if left_value.is_some() || right_value.is_some() {
@@ -3412,8 +3429,10 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
                     *value,
                 ));
             }
-        } else if let Some(stored) = read_over_write_boolean(condition) {
-            return Some(Proposition::condition_is(stored, *value));
+        } else if has_negation(view)
+            && let Some(read) = read_over_write_boolean(stored.old_form())
+        {
+            return Some(Proposition::condition_is(read, *value));
         }
     }
     // SymbolicMemory states stay opaque: only the proposition's own terms are
@@ -3459,12 +3478,37 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     if crate::instrumentation::deadline_exceeded_with_work(0) {
         return None;
     }
-    if let Some((OldConditionTerm::AddressEqual(left, right), value)) = resolved.old_condition() {
+    if let Proposition::ConditionIs(stored, value) = &resolved
+        && let Some(condition) = read_over_write_pointer_equality(stored)
+    {
+        resolved = Proposition::condition_is(condition, *value);
+    }
+    (&resolved != proposition).then_some(resolved)
+}
+
+fn read_over_write_pointer_equality(
+    stored: &crate::kernel::StoredConditionTerm,
+) -> Option<OldConditionTerm> {
+    use crate::kernel::{PointerEquality, WrittenPointerEquality};
+    if let Some(written) = stored.available_written() {
+        return read_over_write_pointer_pair(WrittenPointerEquality::from_condition(written)?);
+    }
+    match stored.pointer_equality()? {
+        PointerEquality::Offset(_) => None,
+        pair => pair.with_written(read_over_write_pointer_pair),
+    }
+}
+
+fn read_over_write_pointer_pair(
+    pair: crate::kernel::WrittenPointerEquality<'_>,
+) -> Option<OldConditionTerm> {
+    use crate::kernel::WrittenPointerEquality;
+    if let WrittenPointerEquality::Address([left, right]) = pair {
         let left_value = pointer_read_over_write_value(left);
         let right_value = pointer_read_over_write_value(right);
         if left_value.is_some() || right_value.is_some() {
-            let left = left_value.unwrap_or_else(|| left.as_ref().clone());
-            let right = right_value.unwrap_or_else(|| right.as_ref().clone());
+            let left = left_value.unwrap_or_else(|| left.clone());
+            let right = right_value.unwrap_or_else(|| right.clone());
             // Two reads of one stored pointer compare equal; the comparison
             // form is a lookup aid, so it states that outright.
             let condition = if left == right {
@@ -3472,14 +3516,14 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             } else {
                 OldConditionTerm::address_equal(left, right)
             };
-            resolved = Proposition::condition_is(condition, *value);
+            return Some(condition);
         }
     }
     // A pointer value carries a provenance and bounds beside its address,
     // so each read side resolves to the whole stored value, and the
     // comparison is rebuilt from the two values: equal addresses alone never
     // make two pointer values equal.
-    if let Some((OldConditionTerm::PointerEqual(left, right), value)) = resolved.old_condition() {
+    if let WrittenPointerEquality::Pointer([left, right]) = pair {
         let resolve = |side: &Pointer| {
             // The whole stored value defines the unmodified read. An
             // explicitly selected subobject or changed domain is a different
@@ -3500,8 +3544,8 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
         };
         let (left_value, right_value) = (resolve(left), resolve(right));
         if left_value.is_some() || right_value.is_some() {
-            let left = left_value.unwrap_or_else(|| left.as_ref().clone());
-            let right = right_value.unwrap_or_else(|| right.as_ref().clone());
+            let left = left_value.unwrap_or_else(|| left.clone());
+            let right = right_value.unwrap_or_else(|| right.clone());
             let condition = match OldConditionTerm::pointer_equal(left, right) {
                 OldConditionTerm::AddressEqual(left, right) if left == right => {
                     OldConditionTerm::Constant(true)
@@ -3512,10 +3556,10 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
                 }
                 condition => condition,
             };
-            resolved = Proposition::condition_is(condition, *value);
+            return Some(condition);
         }
     }
-    (&resolved != proposition).then_some(resolved)
+    None
 }
 
 /// A Boolean read gets the logical value of its recorded store. For an
@@ -11088,6 +11132,40 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn comparison_form_keeps_opaque_call_roots_and_rewrites_their_reads() {
+        use crate::kernel::{KernelType, StoredConditionTerm};
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(989_031));
+        let memory = intern_memory(
+            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
+        );
+        let name = load_variable_for_cell(&memory, &address, LoadKind::Int32);
+        let call =
+            |word| KernelTerm::checked_call(KernelType::Bool, "read_argument".into(), vec![word]);
+        let input = call(KernelTerm::variable(
+            KernelType::Program(ProgramType::Int32),
+            name,
+        ));
+        let stored_word = KernelTermImport::default()
+            .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(37));
+        let expected = call(stored_word);
+        let fact =
+            |root| Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), true);
+        assert_eq!(
+            comparison_form(&fact(input.clone())),
+            Some(fact(expected.clone()))
+        );
+        assert!(comparison_form(&fact(expected.clone())).is_none());
+        let facts = crate::kernel::PureFactContext::new()
+            .assume_proposition(fact(input.clone()))
+            .pure_facts();
+        assert!(facts.contains(&fact(input.clone())));
+        assert!(facts.contains(&fact(expected.clone())));
+        assert!(input.cached_condition_output().is_none());
+        assert!(expected.cached_condition_output().is_none());
+    }
 
     #[test]
     fn canonical_facts_retain_written_logical_roots_and_polarity() {

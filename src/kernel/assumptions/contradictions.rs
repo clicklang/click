@@ -27,7 +27,7 @@
 
 use super::checked_scalar_facts::ScalarOperandKey as Key;
 use super::contradiction_endpoints::EndpointKeys;
-use super::proposition_reasoning::canonical_contradiction_condition;
+use super::proposition_reasoning::normalized_contradiction_condition;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
@@ -36,7 +36,8 @@ use crate::kernel::MachineOperandView as V;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::equality_graph::scalar_evidence_pair;
 use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
-use crate::kernel::{OldConditionTerm, Variable};
+use crate::kernel::primitives::WrittenConditionKey;
+use crate::kernel::{OldConditionTerm, StoredConditionTerm, Variable};
 use crate::persistent::{PersistentMap, PersistentSet};
 
 /// The widest bounded interval whose values are checked one by one against
@@ -46,7 +47,7 @@ const EXHAUSTIBLE_RANGE: i64 = 256;
 /// A key whose entries can conflict.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Cell {
-    Polarity(OldConditionTerm),
+    Polarity(WrittenConditionKey),
     /// The order edges between two class roots, smaller root first.
     Order(Key, Key),
     Range(Variable),
@@ -109,7 +110,7 @@ impl Range {
 pub(crate) struct Contradictions {
     endpoints: EndpointKeys,
     /// Which of `[false, true]` is assumed under each canonical condition.
-    polarity: PersistentMap<OldConditionTerm, [bool; 2]>,
+    polarity: PersistentMap<WrittenConditionKey, [bool; 2]>,
     /// Union-find parents of non-root endpoint keys.
     parent: PersistentMap<Key, Key>,
     /// Member counts of class roots with more than one member.
@@ -129,15 +130,34 @@ impl Contradictions {
         !self.conflicts.is_empty()
     }
 
-    fn adjust(&mut self, condition: &OldConditionTerm, value: bool) {
+    fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         crate::instrumentation::record_deterministic_work(1);
-        self.adjust_polarity(canonical_contradiction_condition(condition), value);
+        // Logical calls and connectives contribute only their exact polarity.
+        if condition.operand_view().is_bool_value_form() {
+            self.adjust_polarity(condition.clone(), value);
+            return;
+        }
+        let written = condition.old_form();
+        // Sorted comparison operands are local index keys. Importing that
+        // synthesized spelling could populate another producer's output cache.
+        self.adjust_polarity(
+            normalized_contradiction_condition(written)
+                .map(StoredConditionTerm::from_native_input)
+                .unwrap_or_else(|| condition.clone()),
+            value,
+        );
+        let condition = written;
         if value && let OldConditionTerm::PointerEqual(left, right) = condition {
             // Full pointer equality entails address equality, while its
             // negation makes no claim about addresses.
             let address =
                 OldConditionTerm::address_equal(left.address().clone(), right.address().clone());
-            self.adjust_polarity(canonical_contradiction_condition(&address), true);
+            self.adjust_polarity(
+                StoredConditionTerm::from_native_input(
+                    normalized_contradiction_condition(&address).unwrap_or(address),
+                ),
+                true,
+            );
         }
         let observation =
             crate::kernel::machine_integer::comparison::native_comparison_view(condition, value);
@@ -239,11 +259,13 @@ impl Contradictions {
         };
     }
 
-    fn adjust_polarity(&mut self, key: OldConditionTerm, value: bool) {
+    fn adjust_polarity(&mut self, condition: StoredConditionTerm, value: bool) {
+        let literal = condition.operand_view().constant();
+        let key = WrittenConditionKey(condition);
         let mut held = self.polarity.get(&key).copied().unwrap_or([false, false]);
         held[usize::from(value)] = true;
-        let conflict = (held[0] && held[1])
-            || matches!(&key, OldConditionTerm::Constant(actual) if held[usize::from(!*actual)]);
+        let conflict =
+            (held[0] && held[1]) || literal.is_some_and(|actual| held[usize::from(!actual)]);
         self.polarity = self.polarity.with_inserted(key.clone(), held);
         self.set_conflict(Cell::Polarity(key), conflict);
     }
@@ -433,7 +455,7 @@ impl std::fmt::Debug for ContextContradictions {
 impl ContextContradictions {
     /// Follows the context assuming `condition` with `value`; a cleared
     /// index stays cleared until its rebuild.
-    pub(crate) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) {
+    pub(crate) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         if let Some(index) = self.0.get() {
             let mut index = index.clone();
             index.adjust(condition, value);
@@ -450,7 +472,7 @@ impl ContextContradictions {
     /// The index of the context's `facts`, rebuilt from them when cleared.
     pub(crate) fn index<'a>(
         &self,
-        facts: impl FnOnce() -> Vec<(&'a OldConditionTerm, bool)>,
+        facts: impl FnOnce() -> Vec<(&'a StoredConditionTerm, bool)>,
     ) -> &Contradictions {
         self.0.get_or_init(|| {
             let mut index = Contradictions::default();
@@ -542,6 +564,30 @@ mod tests {
     /// facts agrees with the reference scan of the same facts, and with an
     /// index rebuilt from them.
     #[test]
+    fn opposite_stored_call_facts_conflict_incrementally_and_on_rebuild() {
+        use crate::kernel::{KernelTerm, KernelType, VerificationSession};
+        let _session = VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "conflict_call".into(), vec![]);
+        let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
+        let native = StoredConditionTerm::from_native_input(OldConditionTerm::bool_application(
+            "conflict_call",
+            vec![],
+        ));
+        let mut index = Contradictions::default();
+        index.adjust(&stored, true);
+        assert!(!index.is_contradictory());
+        index.adjust(&native, false);
+        assert!(index.is_contradictory());
+        let rebuilt = ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()));
+        assert!(
+            rebuilt
+                .index(|| vec![(&native, false), (&stored, true)])
+                .is_contradictory()
+        );
+        assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.2s in the parallel gate"]
     fn the_incremental_index_agrees_with_the_reference_scan() {
@@ -575,7 +621,7 @@ mod tests {
                     context
                         .condition_facts
                         .iter_stored()
-                        .map(|(condition, value)| (condition.old_form(), *value))
+                        .map(|(condition, value)| (condition, *value))
                         .collect::<Vec<_>>()
                 };
                 let answer = context.contradictions.index(facts_of).is_contradictory();

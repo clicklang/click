@@ -2418,6 +2418,16 @@ impl EqualityGraph {
         }
     }
 
+    pub(in crate::kernel) fn add_bool_call(
+        &mut self,
+        call: &crate::kernel::SharedPureApplication,
+        value: bool,
+    ) {
+        let mut state = self.state.lock().expect("equality graph");
+        state.terms.admit_bool_call(call, value);
+        state.close(Vec::new());
+    }
+
     pub(in crate::kernel) fn add_condition(
         &mut self,
         condition: &OldConditionTerm,

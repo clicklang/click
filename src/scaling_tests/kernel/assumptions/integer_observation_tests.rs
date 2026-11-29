@@ -366,10 +366,10 @@ fn shared_contradiction_admission_updates_only_new_additive_structure() {
                 );
                 let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
                 facts.adjust(
-                    &OldConditionTerm::IntegerLessEqual(
+                    &StoredConditionTerm::from_native_input(OldConditionTerm::IntegerLessEqual(
                         IntegerTerm::Machine(operand.clone()).into(),
                         constant(100),
-                    ),
+                    )),
                     true,
                 );
                 assert!(!operand.has_boxed_operand());

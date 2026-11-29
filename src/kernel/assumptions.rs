@@ -5194,10 +5194,10 @@ impl PureFactContext {
         self.observation_comparisons.adjust(condition, value);
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
-        self.contradictions.adjust(condition, value);
         let Proposition::ConditionIs(stored, _) = source else {
             unreachable!("condition index source is a condition fact");
         };
+        self.contradictions.adjust(stored, value);
         if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {
                 AddressOffset::try_from_shared(offset).expect("condition fact has written offsets")
@@ -7656,7 +7656,55 @@ impl PureFactContext {
         let source = source.unwrap_or_else(|| {
             std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
         });
+        if condition.available_written().is_none()
+            && let Some(call) = condition
+                .root()
+                .and_then(KernelTerm::boolean_call_application)
+        {
+            return self.assume_retained_call(source, call, value, known);
+        }
         self.assume_condition_with_source(condition.old_form(), value, Some(source), known)
+    }
+
+    fn assume_retained_call(
+        mut self,
+        source: std::sync::Arc<Proposition>,
+        call: SharedPureApplication,
+        value: bool,
+        known: Option<bool>,
+    ) -> Self {
+        let reduced = self.reduce_by_decided_conditions(&source);
+        if !self.restates_known_condition(known, value) {
+            #[cfg(test)]
+            if crate::kernel::load_variable_fact_census::active() {
+                crate::kernel::load_variable_fact_census::observe(&source);
+            }
+            // Read-over-write can change a call argument and file a second fact.
+            if let Some(Proposition::ConditionIs(resolved, truth)) =
+                crate::kernel::eval::comparison_form(&source)
+                && let Proposition::ConditionIs(original, _) = source.as_ref()
+                && !resolved
+                    .operand_view()
+                    .syntax_equal(original.operand_view())
+            {
+                self = self.assume_stored_condition(resolved, truth, None);
+            }
+            let Proposition::ConditionIs(stored, _) = source.as_ref() else {
+                unreachable!("call fact")
+            };
+            if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
+                self.file_condition_source(&source);
+                self.contradictions.adjust(stored, value);
+                self.adjust_atomic_connection_fact(&source);
+                self.equality_graph.add_bool_call(&call, value);
+                self.content_fingerprint ^= Self::fingerprint(1, &(stored, value));
+                self.admit_shared_exact_propagation(source);
+            }
+        }
+        if let Some(reduced) = reduced {
+            self = self.assume_proposition_uncharged(reduced);
+        }
+        self
     }
 
     fn assume_condition_with_source(
@@ -7765,7 +7813,11 @@ impl PureFactContext {
     /// proposition set is distinct from the condition map: even a prior
     /// `false == false` fact must not be replaced to record falsehood.
     fn restates_condition(&mut self, condition: &OldConditionTerm, value: bool) -> bool {
-        let Some(known) = self.condition_facts.get(condition).copied() else {
+        self.restates_known_condition(self.condition_facts.get(condition).copied(), value)
+    }
+
+    fn restates_known_condition(&mut self, known: Option<bool>, value: bool) -> bool {
+        let Some(known) = known else {
             return false;
         };
         if known != value {
@@ -7957,19 +8009,7 @@ impl PureFactContext {
         if self.restates_condition(condition, value) {
             return self;
         }
-        self.execution_variable_ceiling
-            .file_proposition(&proposition);
-        let Proposition::ConditionIs(stored, _) = proposition.as_ref() else {
-            unreachable!("condition fact source");
-        };
-        self.condition_facts = self.condition_facts.with_inserted(stored.clone(), value);
-        self.execution_fact_projection.insert(
-            ContextFactKey::for_proposition(&proposition),
-            std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
-        );
-        self.adjust_pointer_class_fact(&proposition);
-        self.adjust_memory_load_condition_index(stored);
-        self.adjust_stated_proposition_index(&proposition);
+        let stored = self.file_condition_source(&proposition);
         self.adjust_signed_order_bound(condition, value, stored);
         self.adjust_null_pointer_offset(stored, value);
         self.adjust_address_base_alias(condition, value);
@@ -8000,6 +8040,26 @@ impl PureFactContext {
         self.content_fingerprint ^= Self::fingerprint(1, &(condition, value));
         self.admit_shared_exact_propagation(proposition);
         self
+    }
+
+    fn file_condition_source<'a>(
+        &mut self,
+        proposition: &'a std::sync::Arc<Proposition>,
+    ) -> &'a StoredConditionTerm {
+        self.execution_variable_ceiling
+            .file_proposition(proposition);
+        let Proposition::ConditionIs(stored, value) = proposition.as_ref() else {
+            unreachable!("condition fact source");
+        };
+        self.condition_facts = self.condition_facts.with_inserted(stored.clone(), *value);
+        self.execution_fact_projection.insert(
+            ContextFactKey::for_proposition(proposition),
+            std::sync::Arc::new(ExecutionPureFact::from_shared(proposition.clone())),
+        );
+        self.adjust_pointer_class_fact(proposition);
+        self.adjust_memory_load_condition_index(stored);
+        self.adjust_stated_proposition_index(proposition);
+        stored
     }
 
     /// Admit, for each binder directly under a `Bool` value's conditionals
@@ -8301,7 +8361,11 @@ impl PureFactContext {
             );
         let mut keys = all_keys.clone();
         let mut covered_variables = 0;
-        if let Proposition::ConditionIs(condition, _) = proposition {
+        if let Proposition::ConditionIs(condition, _) = proposition
+            && !condition
+                .root()
+                .is_some_and(|root| matches!(root.node(), KernelTermNode::Call { .. }))
+        {
             let has_variables = all_keys
                 .iter()
                 .any(|key| matches!(key, AtomicConnectionKey::Variable(_)));
@@ -12264,8 +12328,11 @@ mod integer_observation_tests {
         );
         let order = OldConditionTerm::signed_less_than(left, right);
         let mut index = contradictions::ContextContradictions::default();
-        index.adjust(&order, true);
-        index.adjust(&equality, true);
+        index.adjust(&StoredConditionTerm::from_native_input(order.clone()), true);
+        index.adjust(
+            &StoredConditionTerm::from_native_input(equality.clone()),
+            true,
+        );
         assert!(index.index(Vec::new).is_contradictory());
         let source = Proposition::condition_is(equality, true);
         let ordered = PureFactContext::new().assume_condition(order, true);

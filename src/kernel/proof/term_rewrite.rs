@@ -4139,6 +4139,25 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             Proposition::ConditionIs(condition, value) => {
+                if self.comparison_reads.is_some()
+                    && condition.available_written().is_none()
+                    && let Some(call) = condition
+                        .root()
+                        .and_then(KernelTerm::boolean_call_application)
+                {
+                    if !self.begin_stored_condition_visit(condition) {
+                        return exhausted_proposition();
+                    }
+                    let rewritten = call.map_arguments(|argument| self.argument(argument));
+                    if self.checked_work_exhausted() {
+                        return exhausted_proposition();
+                    }
+                    let root = KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten);
+                    return Proposition::condition_is(
+                        StoredConditionTerm::from_root(root).expect("Boolean call"),
+                        *value,
+                    );
+                }
                 if let Some(condition) = self.rewrite_stored_integer_comparison(condition) {
                     return Proposition::condition_is(condition, *value);
                 }

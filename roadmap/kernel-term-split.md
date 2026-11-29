@@ -222,7 +222,16 @@ connectives, ignores opaque calls, and looks up candidate truth by stored
 handle. Exact clause watches use stored literal truth and request written
 comparisons only for numeric predicates. First-time admission still requests
 the written form before running
-the condition-specific derivation and equality-graph rules.
+the condition-specific derivation and equality-graph rules. This merged in
+[PR 4721](https://github.com/clicklang/click/pull/4721).
+
+Step 4a, first admission of a retained call: use the same primary fact store,
+execution projection, stated-premise and propagation indexes as written facts.
+Register graph truth for the application head and argument classes. The
+contradiction index holds written-order stored keys and rebuilds from stored
+premises. Read-over-write can file a second call when a read argument is
+resolved. The existing graph and decision interfaces still accept written
+Booleans from other producers.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

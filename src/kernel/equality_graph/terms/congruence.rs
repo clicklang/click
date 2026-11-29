@@ -2344,14 +2344,14 @@ impl TermClasses {
         value: bool,
     ) -> bool {
         let truth = if value { 1 } else { 2 };
-        let node = match condition {
+        let (node, kind) = match condition {
             C::Variable(variable) => {
                 let known = self.bool_binder_truth.get(variable).copied().unwrap_or(0);
                 if known | truth != known {
                     self.bool_binder_truth.insert(*variable, known | truth);
                 }
                 match self.nodes.get(&Node::BoolVariable(*variable)) {
-                    Some(node) => *node,
+                    Some(node) => (*node, None),
                     None => return false,
                 }
             }
@@ -2359,23 +2359,36 @@ impl TermClasses {
                 let Some(node) = self.bool_node(condition) else {
                     return false;
                 };
-                self.condition_kinds = self.condition_kinds.with_value((
-                    Self::condition_kind(condition).expect("a `Bool` value has a kind"),
-                    value,
-                ));
-                node
+                (node, Self::condition_kind(condition))
             }
             _ => return false,
         };
+        self.admit_bool_node(node, kind, value);
+        true
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_bool_call(
+        &mut self,
+        application: &SharedPureApplication,
+        value: bool,
+    ) {
+        let node = self.intern_bool_call(application);
+        self.admit_bool_node(node, Some(ConditionKind::BoolValue), value);
+    }
+
+    fn admit_bool_node(&mut self, node: u64, kind: Option<ConditionKind>, value: bool) {
+        if let Some(kind) = kind {
+            self.condition_kinds = self.condition_kinds.with_value((kind, value));
+        }
         self.register_pending_loads();
-        if let (C::BoolEqual(..), true) = (condition, value)
+        if value
+            && kind == Some(ConditionKind::BoolEq)
             && let Some(Application::Condition(_, left, right)) =
                 self.applications.get(&node).copied()
         {
             self.close(vec![(left, right)]);
         }
-        self.retain_condition_truth(node, truth);
-        true
+        self.retain_condition_truth(node, if value { 1 } else { 2 });
     }
 
     /// Whether a `Bool` binder's class has the truth `value`, which an L-Eq

@@ -302,6 +302,35 @@ fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() 
     assert!(call.cached_condition_output().is_none());
 }
 
+#[test]
+fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = VerificationSession::enter();
+    for truth in [false, true] {
+        let name = if truth { "admit_yes" } else { "admit_no" };
+        let arg = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(597));
+        let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![arg]);
+        let condition = StoredConditionTerm::from_root(call.clone()).unwrap();
+        let source = Proposition::condition_is(condition.clone(), truth);
+        let context = PureFactContext::new().assume_proposition(source.clone());
+        assert!(
+            call.cached_condition_output().is_none(),
+            "first call admission"
+        );
+        let native = applied(name, 597);
+        assert!(context.equality_graph.knows_condition(&native, truth));
+        assert!(!context.equality_graph.knows_condition(&native, !truth));
+        assert_eq!(
+            context.condition_facts.stored_premise(&condition, truth),
+            Some(source)
+        );
+        let reference = PureFactContext::new().assume_condition(native, truth);
+        assert_eq!(context.content_fingerprint, reference.content_fingerprint);
+        let conflict = context.assume_proposition(Proposition::condition_is(condition, !truth));
+        assert!(conflict.is_inconsistent());
+    }
+}
+
 /// A chain of true equalities is one class, and a false equality between
 /// two of its members contradicts it.
 #[test]
