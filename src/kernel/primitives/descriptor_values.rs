@@ -518,6 +518,7 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     match value {
         OldConditionTerm::Constant(_)
         | OldConditionTerm::Variable(_)
+        | OldConditionTerm::BoolApplication(_)
         | OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::AddressOffsetEqual(..)
         | OldConditionTerm::PointerEqual(..)
