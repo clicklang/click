@@ -6294,30 +6294,7 @@ impl AnnotationLowerer<'_> {
                 let (left, right) = integer_truncation_arguments(name, arguments)?;
                 let left = self.lower_contract_integer_to_spec(left, environment)?;
                 let right = self.lower_contract_integer_to_spec(right, environment)?;
-                // Only a pure, nonzero constant divisor removes the domain check.
-                // Deferred operand effects must survive surrounding simplification.
-                if let (SpecIntegerExpression::Term(a), SpecIntegerExpression::Term(b)) =
-                    (&left, &right)
-                    && b.as_const()
-                        .is_some_and(|b| b != &num_bigint::BigInt::from(0))
-                {
-                    check_integer_lowering_work(
-                        integer_root_work(a).saturating_mul(integer_root_work(b)),
-                    )?;
-                    return construct_integer_operation(
-                        if name == "truncating_quotient" {
-                            crate::kernel::KernelIntegerOperator::TruncatingQuotient
-                        } else {
-                            crate::kernel::KernelIntegerOperator::TruncatingRemainder
-                        },
-                        vec![a.clone(), b.clone()],
-                    );
-                }
-                Ok(if name == "truncating_quotient" {
-                    SpecIntegerExpression::TruncatingQuotient(Box::new(left), Box::new(right))
-                } else {
-                    SpecIntegerExpression::TruncatingRemainder(Box::new(left), Box::new(right))
-                })
+                integer_truncation(name == "truncating_remainder", left, right)
             }
             SyntaxTerm::Call { name, arguments } if name != "to_integer" => {
                 let definition = self
@@ -11219,6 +11196,37 @@ fn copied_parameter_pointer_width(
 
 /// The call region, parameter and accesses of `expression` when it reads
 /// through `R.parameter(v)`: a chain of fields and indexes rooted there.
+/// `truncating_quotient(left, right)`, or `truncating_remainder` when
+/// `remainder`, of lowered Integer operands.
+pub(super) fn integer_truncation(
+    remainder: bool,
+    left: crate::kernel::SpecIntegerExpression,
+    right: crate::kernel::SpecIntegerExpression,
+) -> Result<crate::kernel::SpecIntegerExpression, String> {
+    use crate::kernel::SpecIntegerExpression;
+    // Only a pure, nonzero constant divisor removes the domain check.
+    // Deferred operand effects must survive surrounding simplification.
+    if let (SpecIntegerExpression::Term(a), SpecIntegerExpression::Term(b)) = (&left, &right)
+        && b.as_const()
+            .is_some_and(|b| b != &num_bigint::BigInt::from(0))
+    {
+        check_integer_lowering_work(integer_root_work(a).saturating_mul(integer_root_work(b)))?;
+        return construct_integer_operation(
+            if remainder {
+                crate::kernel::KernelIntegerOperator::TruncatingRemainder
+            } else {
+                crate::kernel::KernelIntegerOperator::TruncatingQuotient
+            },
+            vec![a.clone(), b.clone()],
+        );
+    }
+    Ok(if remainder {
+        SpecIntegerExpression::TruncatingRemainder(Box::new(left), Box::new(right))
+    } else {
+        SpecIntegerExpression::TruncatingQuotient(Box::new(left), Box::new(right))
+    })
+}
+
 /// The Integer value of the lowered machine integer `argument`, as
 /// `to_integer` reads it.
 pub(super) fn machine_value_to_integer(

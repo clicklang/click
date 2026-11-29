@@ -381,6 +381,9 @@ An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,
 such as a natural number, stays `Untyped`, so lowering converts it.
+`truncating_quotient(a, b)` and `truncating_remainder(a, b)` elaborate to
+`SurfaceTerm::Truncating` over Integer operands; lowering folds a constant
+nonzero divisor as the Syntax lowering does (`integer_truncation`).
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made

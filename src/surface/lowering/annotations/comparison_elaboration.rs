@@ -388,7 +388,8 @@ impl AnnotationLowerer<'_> {
                 ty: LeafType::Integer,
                 ..
             }
-            | SurfaceTerm::ToInteger { .. } => {
+            | SurfaceTerm::ToInteger { .. }
+            | SurfaceTerm::Truncating { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -503,6 +504,18 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reaches `to_integer`: one unit of
             // integer work, then the operand as an Integer or as the machine
             // integer it reads.
+            // As the Syntax lowering reaches a truncating division: one unit
+            // of integer work, then its Integer operands.
+            SurfaceTerm::Truncating {
+                remainder,
+                left,
+                right,
+            } => {
+                check_integer_lowering_work(1)?;
+                let left = self.lower_surface_integer(left, environment)?;
+                let right = self.lower_surface_integer(right, environment)?;
+                super::integer_truncation(*remainder, left, right)
+            }
             SurfaceTerm::ToInteger { operand, native } => {
                 check_integer_lowering_work(1)?;
                 if *native {
@@ -716,6 +729,17 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // A truncating division's operands are Integers.
+            SyntaxTerm::Call { name, arguments }
+                if is_integer_truncation(&name) && arguments.len() == 2 =>
+            {
+                let [left, right] = <[SyntaxTerm; 2]>::try_from(arguments).expect("two arguments");
+                SurfaceTerm::Truncating {
+                    remainder: name == "truncating_remainder",
+                    left: Box::new(self.integer_surface_term(left, typing)),
+                    right: Box::new(self.integer_surface_term(right, typing)),
+                }
+            }
             // `to_integer` of an Integer is that Integer, and of a native
             // operand the machine integer it reads, as lowering decides; an
             // algebraic operand stays `Untyped`, so lowering converts it.
