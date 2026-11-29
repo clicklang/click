@@ -2379,6 +2379,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     retained_states: &RecordedStates,
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
+    elaborated: &ElaboratedProofClause<'_>,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
         parsed_function.name(),
@@ -2456,8 +2457,10 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         retained_states: Some(retained_states),
         loop_records: None,
     };
+    // The fact was elaborated where it is written, at the branch, so its C
+    // locals are typed from the names in scope there.
     lowerer
-        .click_proposition_to_spec_proposition(proposition, &SpecElaborationContext::default())
+        .lower_elaborated_proof_clause(elaborated, &SpecElaborationContext::default())
         .map_err(ClickError::new)
 }
 
@@ -3213,7 +3216,17 @@ pub(in crate::surface) fn function_contract_summary(
         let opaque_predicate = called
             .iter()
             .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| lowerer.click_proposition_to_spec_proposition(&proposition, &context))
+            .then(|| {
+                let (surface, elaboration_failure) =
+                    declared.elaborate_contract_clause(&proposition, &context);
+                #[cfg(debug_assertions)]
+                elaborator::check_stored_elaboration(&lowerer, &surface, &proposition, &context);
+                lowerer.lower_elaborated_contract_proposition(
+                    &surface,
+                    elaboration_failure,
+                    &context,
+                )
+            })
             .transpose();
         let Ok(proposition) = unfold_contract_predicates(&proposition) else {
             opaque_contract_supported = false;
@@ -3272,7 +3285,22 @@ pub(in crate::surface) fn function_contract_summary(
         let opaque_predicate = called
             .iter()
             .any(|name| spec_definitions.predicates.get(name).is_some())
-            .then(|| lowerer.click_proposition_to_spec_proposition(proposition, &ensures_context))
+            .then(|| {
+                let (surface, elaboration_failure) =
+                    declared.elaborate_contract_clause(proposition, &ensures_context);
+                #[cfg(debug_assertions)]
+                elaborator::check_stored_elaboration(
+                    &lowerer,
+                    &surface,
+                    proposition,
+                    &ensures_context,
+                );
+                lowerer.lower_elaborated_contract_proposition(
+                    &surface,
+                    elaboration_failure,
+                    &ensures_context,
+                )
+            })
             .transpose();
         let Ok(proposition) = unfold_contract_predicates(proposition) else {
             opaque_contract_supported = false;

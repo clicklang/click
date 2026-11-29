@@ -414,6 +414,15 @@ the loop's `iterations` bound, and `loop_invariant_checks` lowers that
 Surface. A Rust loop invariant's locals are typed from the Rust front end's
 spelled locals, where lowering's own elaboration left them untyped.
 
+A `branch ensuring` fact is elaborated where it is written: at the branch,
+in the scope where the branch statement starts, since the arms' locals have
+left scope at the join. It binds no Click names of the proof, and
+`lower_branch_interface_fact` lowers that Surface. Lowering's own context
+bound no C locals there, so its elaboration left them untyped.
+
+A contract summary's clause lowered with its predicates still folded goes
+through the contract's stored elaboration, as the unfolded clause does.
+
 `Declarations` reads names' C types from kernel states (the entry state, the
 entry values, and the state that declares the clause's locals) for names that
 no C scope resolved, which is most names in function contracts and fixed-state
