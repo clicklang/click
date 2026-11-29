@@ -1368,15 +1368,13 @@ precondition. Destructuring, `let (left, right) = bytes.split_at_mut(mid)`,
 binds two `&mut [u8]` locals, and a function may return the pair,
 `-> (&mut [u8], &mut [u8])`, with the library's `ensures`.
 
-The right half's address is the call's result, equal to `bytes.as_ptr() +
-mid` by the contract, not that expression itself. Direct writes through
-both halves verify without a proof. After a call that writes through the
-right half, a byte of the left half keeps its value only through a written
-frame argument: the halves are adjacent ranges of `bytes`
-(`separation::separate_adjacent_ranges`, `separation::contains_rebase`), the
-call's footprint is inside the right one, and `preserve` carries the byte
-across the call
+Direct writes through both halves verify without a proof, and so does
+lending each half to a callee: after a call that writes through the right
+half, a byte of the left half keeps its value with no written proof
 ([`lend_halves`](https://github.com/clicklang/click/blob/master/design/charon-trial/split-slices/mutable.click)).
+The implicit closer proves the call's written range, `bytes[mid..]`,
+separate from the byte and preserves it across the call, as for a C call
+lent `p + mid`.
 A retained pair whose component is read through a reborrow, `let pair =
 bytes.split_at_mut(mid); pair.0.len()`, is refused for want of the
 reborrow temporary's identity, as an indexed read of a retained shared
