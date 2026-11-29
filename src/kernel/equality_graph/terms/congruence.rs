@@ -1216,7 +1216,7 @@ impl TermClasses {
                     // class, linked with it and with the constants 0 and 1.
                     if let T::BoolCast { to, value } = term
                         && width == W::of_machine_type(*to)
-                        && let Some(condition) = self.bool_node(value)
+                        && let Some(condition) = self.bool_node(value.old_form())
                     {
                         let head = self.intern_node(Node::BoolCast(*to));
                         let cast = self.intern_node(Node::Apply(head, condition));

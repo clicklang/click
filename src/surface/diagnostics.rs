@@ -8793,7 +8793,7 @@ pub(super) fn describe_bitvector_with_context(
         // Rule C1: a specification `Bool` travels as its cast to `uint8`,
         // which reads as the `Bool` itself; any other format is the cast.
         OldMachineTerm::BoolCast { to, value } => {
-            let condition = describe_condition_with_context(value, parameter_binding);
+            let condition = describe_condition_with_context(value.old_form(), parameter_binding);
             if *to == crate::kernel::MachineIntegerType::UInt8 {
                 condition
             } else {

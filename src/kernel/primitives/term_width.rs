@@ -316,7 +316,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         // Rule C1: the cast's carrier is its format's; its operand is a
         // condition, whose own widths are checked.
         T::BoolCast { to, value } => {
-            condition_width_mismatch(value).map_or(Ok(()), Err)?;
+            condition_width_mismatch(value.old_form()).map_or(Ok(()), Err)?;
             Ok(Some(CarrierWidth::of_machine_type(*to)))
         }
         T::Cast {

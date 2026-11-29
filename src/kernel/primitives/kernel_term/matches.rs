@@ -507,10 +507,8 @@ mod tests {
     fn numeric_match_arms_retain_boolean_casts_in_arithmetic_storage() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let cast = OldMachineTerm::BoolCast {
-                to: format,
-                value: Box::new(OldConditionTerm::Variable(Variable(991982))),
-            };
+            let cast =
+                OldMachineTerm::bool_cast_raw(format, OldConditionTerm::Variable(Variable(991982)));
             for body in [
                 cast.clone(),
                 OldMachineTerm::add(cast, OldMachineTerm::constant(1)),

@@ -1581,10 +1581,7 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
         crate::kernel::arithmetic_c_value!(term) => match term {
             OldMachineTerm::Variable(variable) => Some(*variable),
             // A `Bool` binder (Stage 5), carried as its cast.
-            OldMachineTerm::BoolCast { value, .. } => match value.as_ref() {
-                crate::kernel::OldConditionTerm::Variable(variable) => Some(*variable),
-                _ => None,
-            },
+            OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
             _ => None,
         },
         ProgramValue::Pointer(pointer) => match pointer.address().offset.view() {

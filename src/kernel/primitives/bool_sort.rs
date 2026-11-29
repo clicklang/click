@@ -244,15 +244,34 @@ impl crate::kernel::OldMachineTerm {
                     .and_then(|constant| to.constant_term(constant))
                     .expect("every format holds 0 and 1")
             }
-            value => Self::BoolCast {
-                to,
-                value: Box::new(value),
-            },
+            value => Self::bool_cast_raw(to, value),
         }
     }
 
+    /// Keep a producer's written cast, including a cast of a literal.
+    pub(in crate::kernel) fn bool_cast_raw(
+        to: super::MachineIntegerType,
+        value: OldConditionTerm,
+    ) -> Self {
+        Self::BoolCast {
+            to,
+            value: super::StoredConditionTerm::from_native_input(value),
+        }
+    }
+
+    pub(in crate::kernel) fn bool_cast_stored(
+        to: super::MachineIntegerType,
+        value: super::StoredConditionTerm,
+    ) -> Self {
+        if let Some(literal) = value.operand_view().constant() {
+            return Self::bool_cast(to, OldConditionTerm::Constant(literal));
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        Self::BoolCast { to, value }
+    }
+
     /// The `Bool` whose integer value this term is (rule C1), or `None`.
-    pub(crate) fn bool_cast_operand(&self) -> Option<&OldConditionTerm> {
+    pub(crate) fn bool_cast_operand(&self) -> Option<&super::StoredConditionTerm> {
         match self {
             Self::BoolCast { value, .. } => Some(value),
             _ => None,
@@ -264,6 +283,9 @@ impl crate::kernel::OldMachineTerm {
     /// value, 0 or 1 at every format; a cast is recast at `to`; and any other
     /// word reaches `Bool` by `w != 0` first ([`OldConditionTerm::truth_of_bool_word`]).
     pub(crate) fn bool_word_as(to: crate::kernel::MachineIntegerType, word: &Self) -> Self {
+        if let Some(value) = word.bool_cast_operand() {
+            return Self::bool_cast_stored(to, value.clone());
+        }
         Self::bool_cast(to, OldConditionTerm::truth_of_bool_word(word))
     }
 
@@ -301,7 +323,7 @@ impl OldConditionTerm {
     /// C's test `w != 0` at `uint8`.
     pub(crate) fn truth_of_bool_word(word: &crate::kernel::OldMachineTerm) -> Self {
         if let Some(value) = word.bool_cast_operand() {
-            return value.clone();
+            return value.old_form().clone();
         }
         if let Some(value) = word.bool_constant_value() {
             return Self::Constant(value);
@@ -383,7 +405,7 @@ impl OldConditionTerm {
             ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
             // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
             crate::kernel::integer64_c_value!(word) if word.bool_cast_operand().is_some() => {
-                return word.bool_cast_operand().cloned();
+                return Some(word.bool_cast_operand()?.old_form().clone());
             }
             // An 8- or 16-bit integer is tested at its own format.
             narrow @ (ProgramValue::Int8(word)

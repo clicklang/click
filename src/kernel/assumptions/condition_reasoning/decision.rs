@@ -2355,7 +2355,7 @@ impl PureFactContext {
                 )
             }
             // Rule C1: a decided `Bool` casts to 1 or 0.
-            OldMachineTerm::BoolCast { value, .. } => match self.decide(value) {
+            OldMachineTerm::BoolCast { value, .. } => match self.decide(value.old_form()) {
                 Some(value) => OldMachineTerm::constant(u32::from(value)),
                 None => term.clone(),
             },

@@ -2702,7 +2702,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         OldMachineTerm::BoolCast { to, value } => AlphaBitvectorKey::BoolCast(
             *to,
             Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                value,
+                value.old_form(),
                 bindings,
                 next_binder,
             )?),

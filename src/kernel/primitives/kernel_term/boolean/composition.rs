@@ -2,12 +2,22 @@
 use super::*;
 
 impl KernelTermImport {
+    pub(in crate::kernel::primitives::kernel_term) fn stored_condition(
+        &mut self,
+        condition: &StoredConditionTerm,
+    ) -> KernelTerm {
+        condition
+            .root()
+            .cloned()
+            .unwrap_or_else(|| self.condition(condition.old_form()))
+    }
+
     /// Logical truth of a C Bool carrier. Only an unsigned byte literal
     /// folds here. Every other plain word keeps the written byte test.
     pub(crate) fn truth_of_bool_word(&mut self, word: &OldMachineTerm) -> KernelTerm {
         let byte = MachineIntegerType::UInt8;
         if let Some(condition) = word.bool_cast_operand() {
-            return self.condition(condition);
+            return self.stored_condition(condition);
         }
         if let Some(value) = byte.constant_from_term(word) {
             return KernelTerm::boolean_literal(value.bits() != 0);

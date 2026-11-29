@@ -3549,7 +3549,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             collect_bitvector_bound_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_bound_variables(value, variables)
+            collect_stored_condition_bound_variables(value, variables)
         }
         OldMachineTerm::If {
             condition,
@@ -6174,10 +6174,22 @@ pub(crate) fn substitute_bitvector_variable(
             substitute_through_load_variable(*variable, from, to)
                 .unwrap_or(OldMachineTerm::Variable(*variable))
         }
-        OldMachineTerm::BoolCast { to: format, value } => OldMachineTerm::bool_cast(
-            *format,
-            substitute_bitvector_variable_in_condition(value, from, to),
-        ),
+        OldMachineTerm::BoolCast { to: format, value } => {
+            if let Some(root) = value.root()
+                && let Some(mapped) =
+                    substitute_bitvector_variable_in_common_condition(root, from, to)
+            {
+                OldMachineTerm::bool_cast_stored(
+                    *format,
+                    StoredConditionTerm::from_root(mapped).expect("Boolean substitution"),
+                )
+            } else {
+                OldMachineTerm::bool_cast(
+                    *format,
+                    substitute_bitvector_variable_in_condition(value.old_form(), from, to),
+                )
+            }
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -8694,15 +8706,15 @@ mod integer_to_machine_substitution_tests {
             .into(),
             destination,
         };
-        let boolean = OldMachineTerm::BoolCast {
-            to: destination,
-            value: Box::new(OldConditionTerm::Compare {
+        let boolean = OldMachineTerm::bool_cast_raw(
+            destination,
+            OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::Equal,
                 left: Box::new(OldMachineTerm::Variable(from)),
                 right: Box::new(OldMachineTerm::constant(7)),
-            }),
-        };
+            },
+        );
         for native in [integer, boolean] {
             let root = KernelTermImport::default().machine(observation, &native);
             let term = Term::Bitvector32(

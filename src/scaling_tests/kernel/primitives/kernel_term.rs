@@ -208,11 +208,9 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
                     else_condition: Box::new(OldConditionTerm::Constant(false)),
                 };
             }
-            let source =
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::Int32,
-                    value: Box::new(condition),
-                }));
+            let source = PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition),
+            ));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()

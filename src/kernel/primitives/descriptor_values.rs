@@ -1127,7 +1127,7 @@ impl StoredConditionTerm {
                 else {
                     unreachable!("condition output");
                 };
-                value
+                value.old_form()
             }
         }
     }

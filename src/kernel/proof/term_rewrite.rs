@@ -308,13 +308,8 @@ fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
         ProgramValue::PointerInteger(record) => program_value_variable(&record.numeric),
         ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
         // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })
-            if matches!(value.as_ref(), crate::kernel::OldConditionTerm::Variable(_)) =>
-        {
-            match value.as_ref() {
-                crate::kernel::OldConditionTerm::Variable(variable) => Some(*variable),
-                _ => None,
-            }
+        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
+            value.operand_view().variable().copied()
         }
         ProgramValue::Bool(OldMachineTerm::Variable(variable))
         | ProgramValue::Int16(OldMachineTerm::Variable(variable))
@@ -425,7 +420,10 @@ fn typed_binding_variable(
 /// The integer a `bool` value converts, `w` in C's conversion `w != 0`
 /// (Stage 5: the cast of the `Bool` `not (w == 0)`), or `None`.
 fn bool_operand(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
-    let condition = term.bool_cast_operand()?.bool_negation_operand()?;
+    let condition = term
+        .bool_cast_operand()?
+        .old_form()
+        .bool_negation_operand()?;
     let OldConditionTerm::Compare {
         format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
         relation: CompareRelation::Equal,
@@ -444,7 +442,10 @@ fn bool_binder_variable(value: &ProgramValue) -> Option<Variable> {
     let ProgramValue::Bool(term) = value else {
         return None;
     };
-    if let Some(OldConditionTerm::Variable(variable)) = term.bool_cast_operand() {
+    if let Some(variable) = term
+        .bool_cast_operand()
+        .and_then(|c| c.operand_view().variable())
+    {
         return Some(*variable);
     }
     match bool_operand(term)? {
@@ -469,10 +470,10 @@ fn typed_field_replacement(
             return None;
         };
         if let ProgramValue::Bool(binder) = binding
-            && matches!(
-                binder.bool_cast_operand(),
-                Some(OldConditionTerm::Variable(_))
-            )
+            && binder
+                .bool_cast_operand()
+                .and_then(|c| c.operand_view().variable())
+                .is_some()
         {
             return Some(TypedProgramValueReplacement::Bitvector(term.clone()));
         }
@@ -495,13 +496,8 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
         ProgramValue::PointerInteger(record) => program_value_declaration_variable(&record.numeric),
         ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
         // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })
-            if matches!(value.as_ref(), crate::kernel::OldConditionTerm::Variable(_)) =>
-        {
-            match value.as_ref() {
-                crate::kernel::OldConditionTerm::Variable(variable) => Some(*variable),
-                _ => None,
-            }
+        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
+            value.operand_view().variable().copied()
         }
         ProgramValue::Bool(OldMachineTerm::Variable(variable))
         | ProgramValue::Int16(OldMachineTerm::Variable(variable))
@@ -1478,7 +1474,9 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             collect_bitvector_carriers(right, variables);
         }
         crate::kernel::unary_machine_term!(value) => collect_bitvector_carriers(value, variables),
-        OldMachineTerm::BoolCast { value, .. } => collect_condition_carriers(value, variables),
+        OldMachineTerm::BoolCast { value, .. } => {
+            collect_stored_condition_carriers(value, variables)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -7862,16 +7860,13 @@ impl<'a> TermRewrite<'a> {
             // rewrite decided it. The `Bool` guards its cast's value.
             OldMachineTerm::BoolCast { to, value } => {
                 if let Some(conditions) = &mut self.collected_conditions
-                    && !matches!(value.as_ref(), OldConditionTerm::Constant(_))
+                    && !matches!(value.old_form(), OldConditionTerm::Constant(_))
                 {
-                    conditions.push(value.as_ref().clone());
+                    conditions.push(value.old_form().clone());
                 }
-                let value = self.condition(value);
+                let value = self.condition(value.old_form());
                 if self.integer_exact.is_some() {
-                    OldMachineTerm::BoolCast {
-                        to: *to,
-                        value: Box::new(value),
-                    }
+                    OldMachineTerm::bool_cast_raw(*to, value)
                 } else {
                     OldMachineTerm::bool_cast(*to, folded_machine_condition(value))
                 }

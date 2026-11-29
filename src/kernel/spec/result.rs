@@ -321,7 +321,7 @@ impl SpecValue {
             }
             Self::Native(ProgramValue::Bool(word)) => word
                 .bool_cast_operand()
-                .map(|condition| KernelTermImport::default().condition(condition)),
+                .map(StoredConditionTerm::kernel_operand),
             _ => None,
         };
         if matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual)
@@ -473,12 +473,11 @@ impl SpecCallArgument {
         }
     }
 
-    pub(super) fn native_descriptor(&self) -> Option<&PureFunctionArgument> {
+    /// Descriptor inspected for a pointer result's nullness and object class.
+    pub(super) fn pointer_result_descriptor(&self) -> Option<&PureFunctionArgument> {
         match self {
             Self::Native(value) => Some(value),
-            Self::Shared(value) => value
-                .old_pointer_argument()
-                .or_else(|| value.old_boolean_argument()),
+            Self::Shared(value) => value.old_pointer_argument(),
         }
     }
 
@@ -527,11 +526,11 @@ impl SpecCallArgument {
                             .expect("algebraic argument compatibility boundary"),
                     );
                 }
-                if let Some(descriptor) = value
-                    .old_pointer_argument()
-                    .or_else(|| value.old_boolean_argument())
-                {
+                if let Some(descriptor) = value.old_pointer_argument() {
                     return descriptor.clone();
+                }
+                if let Some(descriptor) = value.boolean_argument() {
+                    return descriptor;
                 }
                 let KernelType::Program(ty) = value.ty() else {
                     unreachable!("machine argument");
@@ -582,6 +581,40 @@ pub(super) fn call_arguments(arguments: Vec<SpecCallArgument>) -> Vec<PureFuncti
 mod pointer_observation_tests {
     use super::*;
     #[test]
+    fn boolean_call_payload_and_recast_keep_the_producing_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(999586);
+        let child = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
+        let call = KernelTerm::checked_call(KernelType::Bool, "cast_payload".into(), vec![child]);
+        let argument = SpecCallArgument::Shared(call.clone()).into_payload();
+        let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
+            panic!("expected a C Boolean argument");
+        };
+        assert_eq!(word.bool_cast_operand().unwrap().root(), Some(&call));
+        let mut import = KernelTermImport::default();
+        assert_eq!(import.argument(&argument), call);
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let machine = KernelTerm::boolean_cast(format, call.clone());
+            let recast = OldMachineTerm::bool_word_as(format, word);
+            assert_eq!(recast.bool_cast_operand().unwrap().root(), Some(&call));
+            assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
+            assert_eq!(import.machine(format, &recast), machine);
+        }
+        let replacement = OldMachineTerm::constant(7);
+        let mapped =
+            crate::kernel::reasoning::substitute_bitvector_variable(word, variable, &replacement);
+        let root = mapped.bool_cast_operand().unwrap().root().unwrap();
+        let expected = KernelTerm::checked_call(
+            KernelType::Bool,
+            "cast_payload".into(),
+            vec![import.machine(MachineIntegerType::Int32, &replacement)],
+        );
+        assert_eq!(root, &expected);
+        assert!(root.cached_condition_output().is_none());
+        assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
     fn shared_float_atoms_keep_mixed_call_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for value in [
@@ -625,7 +658,7 @@ mod pointer_observation_tests {
         ));
         assert_eq!(projected.clone().into_native(), numeric);
         assert_eq!(
-            SpecCallArgument::from_value(projected.clone()).native_descriptor(),
+            SpecCallArgument::from_value(projected.clone()).pointer_result_descriptor(),
             Some(&PureFunctionArgument::Value(numeric.clone())),
             "opaque call arguments keep their exact native descriptor"
         );

@@ -6481,11 +6481,14 @@ fn synthesize_surface_bitvector(
             // unbound Bool variable. Naming above exhausted that route;
             // do not recurse back into the same unnamed variable.
             if *to == MachineIntegerType::UInt8
-                && matches!(value.as_ref(), OldConditionTerm::Variable(variable) if !bound_variables.contains_key(variable))
+                && value
+                    .operand_view()
+                    .variable()
+                    .is_some_and(|variable| !bound_variables.contains_key(variable))
             {
                 return None;
             }
-            let operand = crate::kernel::KernelTermImport::default().condition(value);
+            let operand = value.kernel_operand();
             let term = crate::kernel::KernelTerm::bool_cast(*to, operand).ok()?;
             raise_kernel_term(&term, parameter_binding, state, bound_variables)
         }

@@ -195,7 +195,7 @@ impl ScalarStorageKey {
                 Task::Term(OldMachineTerm::BoolCast { to, value }) => {
                     values.push(Self::new(ScalarShape::BoolCast(
                         *to,
-                        ConditionStorageKey::native(value),
+                        ConditionStorageKey::stored(value),
                     )));
                 }
                 Task::Term(OldMachineTerm::Float32Negate(v)) => {

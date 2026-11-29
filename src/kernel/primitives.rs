@@ -1211,7 +1211,7 @@ pub enum OldMachineTerm {
     /// unchanged.
     BoolCast {
         to: MachineIntegerType,
-        value: Box<OldConditionTerm>,
+        value: StoredConditionTerm,
     },
     /// An opaque pthread word; never a symbolic variable or numeric literal.
     ThreadHandle(ThreadHandleId),

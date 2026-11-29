@@ -137,10 +137,7 @@ fn widened_word(term: &OldMachineTerm) -> &OldMachineTerm {
 fn value_binder(term: &OldMachineTerm) -> Option<Variable> {
     match widened_word(term) {
         OldMachineTerm::Variable(variable) => Some(*variable),
-        OldMachineTerm::BoolCast { value, .. } => match value.as_ref() {
-            crate::kernel::OldConditionTerm::Variable(variable) => Some(*variable),
-            _ => None,
-        },
+        OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
         _ => None,
     }
 }
@@ -2513,10 +2510,10 @@ impl Renderer<'_> {
         // which reads as the `Bool` itself.
         if let OldMachineTerm::BoolCast { to, value } = v {
             if *to == crate::kernel::MachineIntegerType::UInt8 {
-                self.condition(value);
+                self.condition(value.old_form());
             } else {
                 self.push("(");
-                self.condition(value);
+                self.condition(value.old_form());
                 self.fmt(format_args!(") as {to:?}"));
             }
             self.depth -= 1;

@@ -524,7 +524,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     OldMachineTerm::BoolCast { to, value } => {
                         let _ = write!(identity, "tbcast{to:?}(");
                         tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Condition(*value));
+                        tasks.push(HavocIdentityTask::Condition(value.old_form().clone()));
                     }
                     OldMachineTerm::If {
                         condition,
@@ -2262,10 +2262,9 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 destination,
                 ..
             } => OldMachineTerm::cast_node(*encoding, *source, *destination, *zero()),
-            N::BoolCast { destination, .. } => OldMachineTerm::BoolCast {
-                to: *destination,
-                value: Box::new(OldConditionTerm::Constant(false)),
-            },
+            N::BoolCast { destination, .. } => {
+                OldMachineTerm::bool_cast_raw(*destination, OldConditionTerm::Constant(false))
+            }
             N::IntegerToMachine { destination, .. } => OldMachineTerm::IntegerToMachine {
                 destination: *destination,
                 value: IntegerTerm::constant_i64(0).into(),

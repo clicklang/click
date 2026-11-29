@@ -140,9 +140,9 @@ impl PureApplicationArgumentKey {
             to: MachineIntegerType::UInt8,
             value,
         })) = argument
-            && let OldConditionTerm::BoolApplication(application) = value.as_ref()
+            && let Some(identity) = value.operand_view().call_identity()
         {
-            return Self::BooleanCall(application.identity());
+            return Self::BooleanCall(identity);
         }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),

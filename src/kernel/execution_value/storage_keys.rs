@@ -21,7 +21,7 @@ impl BooleanStorageKey {
     pub(super) fn native(word: &OldMachineTerm) -> Self {
         Self(match word {
             OldMachineTerm::BoolCast { to, value } => {
-                BooleanKeyKind::Cast(*to, ConditionStorageKey::native(value))
+                BooleanKeyKind::Cast(*to, ConditionStorageKey::stored(value))
             }
             _ => BooleanKeyKind::Word(word.clone()),
         })
@@ -167,6 +167,13 @@ impl ConditionStorageKey {
         };
         identity.clone()
     }
+    fn stored(term: &StoredConditionTerm) -> Self {
+        match term.root() {
+            Some(root) if root.cached_condition_output().is_none() => root.condition_storage_key(),
+            _ => Self::native(term.old_form()),
+        }
+    }
+
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         term.fold_bool_connectives(
             |term| {

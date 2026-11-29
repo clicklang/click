@@ -5075,7 +5075,7 @@ fn select_scalar_reads_impl(
                     }
                     OldMachineTerm::BoolCast { to, value } => {
                         tasks.push(Task::RebuildBoolCast(*to));
-                        tasks.push(Task::VisitCondition(value));
+                        tasks.push(Task::VisitCondition(value.old_form()));
                     }
                     // A fold is a binder boundary: loads in its body can mention
                     // bound variables and therefore do not have a global load
@@ -5245,10 +5245,7 @@ fn select_scalar_reads_impl(
             }
             Task::RebuildBoolCast(to) => {
                 let value = condition_results.pop().expect("visited cast operand");
-                term_results.push(OldMachineTerm::BoolCast {
-                    to,
-                    value: Box::new(value),
-                });
+                term_results.push(OldMachineTerm::bool_cast_raw(to, value));
             }
             Task::RebuildIf => {
                 let else_term = term_results.pop().expect("visited else term");
@@ -5481,7 +5478,9 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             .iter()
             .any(|arm| term_mentions_a_memory_load(&arm.body)),
         OldMachineTerm::IntegerToMachine { .. } => true,
-        OldMachineTerm::BoolCast { value, .. } => condition_mentions_a_memory_load(value),
+        OldMachineTerm::BoolCast { value, .. } => {
+            condition_mentions_a_memory_load(value.old_form())
+        }
         term => {
             if let Some((_, left, right)) = term.as_binary() {
                 term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
