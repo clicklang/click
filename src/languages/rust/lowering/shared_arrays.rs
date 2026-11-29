@@ -42,6 +42,8 @@ pub(super) struct SliceIteratorStorage {
 
 pub(super) struct SliceIteratorOptionStorage {
     element: ProgramType,
+    /// The thin type of the element's reference, `&T`.
+    pointer_type: ProgramType,
     pub(super) tag: BindingName,
     pub(super) pointer: BindingName,
 }
@@ -158,6 +160,7 @@ impl Context<'_> {
             name.clone(),
             SliceIteratorOptionStorage {
                 element,
+                pointer_type,
                 tag,
                 pointer,
             },
@@ -286,6 +289,27 @@ impl Context<'_> {
             }
             _ => Err("Rust slice iterator payload type mismatch".into()),
         }
+    }
+
+    /// What the `Some` of `option` holds, `(option as Some).0`, once its tag
+    /// is checked: the element's reference, or an enumeration's tuple of
+    /// the index and that reference, `(usize, &T)`.
+    pub(super) fn shared_array_option_element(
+        &self,
+        option: &MirLocalId,
+    ) -> Result<(ProgramStatement, ProgramExpression), String> {
+        use crate::kernel::program_expression::{equal, int32_literal, variable};
+        let storage = self.shared_array_option(option)?;
+        let check = program_assert(equal(variable(&storage.tag), int32_literal(1)));
+        let reference = variable(&storage.pointer);
+        let Some(index) = self.enumerate_fields.get(option) else {
+            return Ok((check, reference));
+        };
+        let tuple_type = tuples::program_tuple_type(&[ProgramType::UInt64, storage.pointer_type]);
+        Ok((
+            check,
+            tuples::tuple_value(tuple_type, 2, vec![variable(index), reference]),
+        ))
     }
 
     /// [`Self::shared_array_next`], also running `yielded` when it yields,
@@ -440,7 +464,9 @@ mod tests {
                     element: None,
                     taken: None,
                 });
-                Type::EnumerateOption { element }
+                Type::EnumerateOption {
+                    element: element.clone(),
+                }
             } else {
                 mir.blocks[header].statements.push(S::SharedArrayNext {
                     iterator,
@@ -448,7 +474,9 @@ mod tests {
                     payload: None,
                     taken: None,
                 });
-                Type::SharedArrayOption { element }
+                Type::SharedArrayOption {
+                    element: element.clone(),
+                }
             };
             mir.blocks[header].terminator = T::If {
                 condition: E::SharedArrayOptionTag {
@@ -468,12 +496,29 @@ mod tests {
                 };
                 assert_eq!(taken, Some(target == then_target));
                 if let Some(name) = payload {
+                    let payload = E::SharedArrayOptionElement {
+                        option: option.clone(),
+                    };
+                    // An enumeration's `Some` holds the tuple `(index, &x)`.
+                    let component = |index| E::TupleField {
+                        base: Box::new(payload.clone()),
+                        components: vec![
+                            Type::Usize,
+                            Type::Reference {
+                                mutable: false,
+                                pointee: element.clone(),
+                            },
+                        ],
+                        index,
+                    };
                     statements.insert(
                         position,
                         S::Assign {
                             target: E::Local { name },
-                            value: E::SharedArrayOptionElement {
-                                option: option.clone(),
+                            value: if enumerated {
+                                component(1)
+                            } else {
+                                payload.clone()
                             },
                         },
                     );
@@ -485,9 +530,7 @@ mod tests {
                                     operator: "eq".into(),
                                     left_type: Type::Usize,
                                     right_type: Type::Usize,
-                                    left: Box::new(E::EnumerateOptionIndex {
-                                        option: option.clone(),
-                                    }),
+                                    left: Box::new(component(0)),
                                     right: Box::new(E::UsizeInteger { value: 0 }),
                                 },
                                 message: "first enumeration index".into(),

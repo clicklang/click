@@ -9,8 +9,8 @@ fn prepared_tuples() -> click::languages::rust::PreparedRustImport {
 }
 
 /// A Rust tuple is a value of Click's tuple datatype (`design/tuples.md`,
-/// step T2): a body builds, copies, destructures and projects one, a `fn`
-/// takes and returns one, and a contract names it with `(a, b)` and `t.0`.
+/// step T2): a body builds, copies, destructures and projects one, holds a
+/// shared reference to an integer in one, a `fn` takes and returns one, and a contract names it with `(a, b)` and `t.0`.
 /// Each changed claim fails.
 #[test]
 fn charon_tuple_values_are_click_tuples() {
@@ -30,6 +30,16 @@ fn charon_tuple_values_are_click_tuples() {
             "ensures flag implies result == x;",
             "ensures flag implies result == 0u8;",
             "kept",
+        ),
+        (
+            "ensures result == xs[k];",
+            "ensures result == xs[0];",
+            "indexed",
+        ),
+        (
+            "ensures result == x;\n}",
+            "ensures result == 0u32;\n}",
+            "held",
         ),
     ] {
         assert!(SIDECAR.contains(before), "{before}");

@@ -1595,7 +1595,9 @@ checks that `enumerate` is the core `Iterator::enumerate` default method and
 that `next` is the core `impl<I: Iterator> Iterator for Enumerate<I>`. Each
 iteration yields index `iter.count` and the element at `iter.as_slice().as_ptr()`,
 then counts it and moves the slice on; a reference pattern `(i, x)` binds
-the element's address and a copied pattern `(i, &x)` reads it.
+the element's address and a copied pattern `(i, &x)` reads it. A pattern
+that keeps the pair, `for entry in ...`, binds the tuple `(i, &x)`
+([tuples](#tuples)), read as `entry.0` and `*entry.1`.
 [`design/charon-trial/enumerate`](https://github.com/clicklang/click/blob/master/design/charon-trial/enumerate/enumerate.click)
 proves the last index a loop yields with `iter.count == xs.len() - iter.len()`
 and `iter.as_slice().as_ptr() == xs.as_ptr() + iter.count`.
@@ -2189,8 +2191,9 @@ A Rust tuple of 1 to 12 components is a value of Click's tuple datatype at
 its components' types ([grammar](language/grammar.md#tuples)): the program's
 `(x, y)` is the contract's `(x, y)`, and its `t.0` is the contract's `t.0`.
 A body builds a tuple, copies it whole, destructures it with `let (a, b) =
-t` and reads its fields; a component is an integer, a `bool` or a shared
-slice. A function takes and returns a tuple of integers and `bool`s, and
+t` and reads its fields; a component is an integer, a `bool`, a shared
+slice or a shared reference to an integer, `(k, &xs[k])`, whose
+`*t.1` reads the element. A function takes and returns a tuple of integers and `bool`s, and
 its contract spells it in Rust syntax: `fn swap(p: (u32, u32)) -> (u32,
 u32)` with `ensures result == (p.1, p.0)`. A field of a parameter whose
 value is not known is its projection, so a body's `p.0` and the contract's
@@ -2198,10 +2201,13 @@ value is not known is its projection, so a body's `p.0` and the contract's
 the unit. `design/charon-trial/tuples/` checks construction, copies,
 destructuring, parameters, results and `bool` components.
 
-A tuple component that is an enum, a tuple or a reference, and a tuple of
-slices at a function boundary, are refused. The pair an enumerated slice
-iterator yields and the pair of borrows `assert_eq!` builds are still read
-by their own iterator and panic forms, not as tuple values.
+The pair an enumerated slice iterator yields is the tuple `(usize, &T)`:
+`for entry in xs.iter().enumerate()` binds it, and `entry.0` and `*entry.1`
+read the index and the element. A tuple component that is an enum, a tuple
+or a mutable reference, a borrow of a scalar parameter in a tuple, and a
+tuple of slices or references at a function boundary, are refused. The pair
+of borrows `assert_eq!` builds is still read by its panic form, not as a
+tuple value.
 
 ## Enums and `match`
 

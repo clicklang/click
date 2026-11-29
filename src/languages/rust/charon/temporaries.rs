@@ -646,6 +646,108 @@ pub(super) fn fold_constructor_reborrows(
     locals.retain(|local| !removed.contains(&local.name));
 }
 
+/// A tuple takes a shared borrow its aggregate moves in directly, `(k,
+/// &xs[k])`: the unnamed reference rustc holds in a temporary, written once
+/// and read only by the aggregate that follows it, separated by nothing but
+/// storage and source markers, is that component's operand. The borrow is
+/// taken at the same point, so the place it reads is the same.
+pub(super) fn fold_tuple_borrows(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    temporaries: &BTreeSet<MirLocalId>,
+) {
+    if !blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .any(|statement| {
+            matches!(statement, S::Assign { value: E::TupleConstruct { fields, .. }, .. }
+                if fields.iter().any(|field| matches!(field, E::Local { name } if temporaries.contains(name))))
+        })
+    {
+        return;
+    }
+    let mut reads = BTreeMap::new();
+    let mut named = BTreeSet::new();
+    let mut writes = BTreeMap::<MirLocalId, usize>::new();
+    for block in blocks.iter() {
+        for statement in &block.statements {
+            statement_uses(statement, &mut reads, &mut named);
+            if let S::Assign {
+                target: E::Local { name },
+                ..
+            } = statement
+            {
+                *writes.entry(name.clone()).or_default() += 1;
+            }
+        }
+        terminator_uses(&block.terminator, &mut reads, &mut named);
+        named.extend(call_destination(&block.terminator).cloned());
+    }
+    let substitutable = |name: &MirLocalId| {
+        temporaries.contains(name)
+            && !named.contains(name)
+            && reads.get(name) == Some(&1)
+            && writes.get(name) == Some(&1)
+    };
+    let transparent = |statement: &S| {
+        matches!(
+            statement,
+            S::BeginStorage { .. } | S::EndStorage { .. } | S::Site { .. }
+        )
+    };
+    let mut removed = BTreeSet::new();
+    for block in blocks.iter_mut() {
+        for position in 0..block.statements.len() {
+            let S::Assign {
+                target: E::Local { name },
+                value: borrow @ E::Borrow { .. },
+            } = &block.statements[position]
+            else {
+                continue;
+            };
+            if !substitutable(name) {
+                continue;
+            }
+            let (name, borrow) = (name.clone(), borrow.clone());
+            let Some(consumer) = (position + 1..block.statements.len())
+                .find(|later| !transparent(&block.statements[*later]))
+            else {
+                continue;
+            };
+            let S::Assign {
+                value: E::TupleConstruct { fields, .. },
+                ..
+            } = &mut block.statements[consumer]
+            else {
+                continue;
+            };
+            let Some(field) = fields
+                .iter_mut()
+                .find(|field| matches!(field, E::Local { name: read } if *read == name))
+            else {
+                continue;
+            };
+            *field = borrow;
+            removed.insert(name);
+        }
+    }
+    if removed.is_empty() {
+        return;
+    }
+    for block in blocks {
+        block.statements.retain(|statement| match statement {
+            S::Assign {
+                target: E::Local { name },
+                ..
+            }
+            | S::BeginStorage { local: name }
+            | S::EndStorage { local: name } => !removed.contains(name),
+            _ => true,
+        });
+    }
+    locals.retain(|local| !removed.contains(&local.name));
+}
+
 /// A constructor can take a reborrow in its first field directly. A local
 /// copy for another field can sit between them, but it cannot rebind the
 /// reference used by the borrow. Setting a Boolean drop flag leaves the
@@ -2117,10 +2219,12 @@ fn returned_directly(value_type: &super::super::schema::Type) -> bool {
 /// yields into its `Some` arm, read from its `Option`.
 #[derive(Clone, Copy, PartialEq)]
 enum Yielded {
-    /// The element's reference, `SharedArrayOptionElement`.
+    /// A slice iterator's element reference, `SharedArrayOptionElement`.
     Element,
-    /// An enumeration's index, `EnumerateOptionIndex`.
-    Index,
+    /// Component `0` (the index) or `1` (the element reference) of an
+    /// enumeration's `(index, &x)` tuple: a `TupleField` of its
+    /// `SharedArrayOptionElement`.
+    Component(usize),
     /// A chunk, `ChunkOptionSlice`.
     Chunk,
 }
@@ -2140,7 +2244,11 @@ fn split_next(statement: &S) -> Option<(&MirLocalId, Option<bool>, &'static [Yie
             option: Some(option),
             taken,
             ..
-        } => Some((option, *taken, &[Yielded::Index, Yielded::Element])),
+        } => Some((
+            option,
+            *taken,
+            &[Yielded::Component(0), Yielded::Component(1)],
+        )),
         S::ChunkNext {
             option: Some(option),
             taken,
@@ -2154,7 +2262,9 @@ fn split_next(statement: &S) -> Option<(&MirLocalId, Option<bool>, &'static [Yie
 fn yielded_read(value: &E, option: &MirLocalId) -> Option<Yielded> {
     match value {
         E::SharedArrayOptionElement { option: read } if read == option => Some(Yielded::Element),
-        E::EnumerateOptionIndex { option: read } if read == option => Some(Yielded::Index),
+        E::TupleField { base, index, .. } if matches!(base.as_ref(), E::SharedArrayOptionElement { option: read } if read == option) => {
+            Some(Yielded::Component(*index))
+        }
         E::ChunkOptionSlice { option: read } if read == option => Some(Yielded::Chunk),
         _ => None,
     }
@@ -2317,8 +2427,8 @@ pub(super) fn bind_slice_payloads(
                     } => {
                         *next_option = None;
                         if *taken == Some(true) {
-                            *index = bound(Yielded::Index);
-                            *element = bound(Yielded::Element);
+                            *index = bound(Yielded::Component(0));
+                            *element = bound(Yielded::Component(1));
                         }
                     }
                     S::ChunkNext {
@@ -4160,7 +4270,6 @@ fn pure(value: &E) -> bool {
         | E::Repeat { .. }
         | E::ClosureInstance { .. }
         | E::SharedArrayHasNext { .. }
-        | E::EnumerateOptionIndex { .. }
         | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }
@@ -4422,8 +4531,7 @@ fn expression_uses(
         | E::ChunkRemainder { iterator } => {
             named.insert(iterator.clone());
         }
-        E::EnumerateOptionIndex { option }
-        | E::SharedArrayOptionElement { option }
+        E::SharedArrayOptionElement { option }
         | E::SharedArrayOptionTag { option }
         | E::ChunkOptionSlice { option }
         | E::ChunkOptionTag { option } => {
@@ -4536,7 +4644,6 @@ fn children(expression: &E) -> Vec<&E> {
         | E::Local { .. }
         | E::FunctionAddress { .. }
         | E::SharedArrayHasNext { .. }
-        | E::EnumerateOptionIndex { .. }
         | E::RangeHasNext { .. }
         | E::SharedArrayOptionElement { .. }
         | E::SharedArrayOptionTag { .. }

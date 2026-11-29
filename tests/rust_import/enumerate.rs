@@ -78,6 +78,10 @@ fn charon_enumerated_loops_bind_their_index_and_element_without_an_option() {
     let mut bound_copied_byte = false;
     for function in &prepared.export().functions {
         let Some(mir) = &function.mir else { continue };
+        // `for entry in ...` keeps the pair, which the next test reads.
+        if function.name == "last_entry" {
+            continue;
+        }
         assert!(
             !mir.locals
                 .iter()
@@ -129,4 +133,60 @@ fn charon_enumerated_slice_count_expands_and_replays() {
             .map_err(|error| error.to_string())
     })
     .unwrap();
+}
+
+/// A pattern that keeps the pair, `for entry in xs.iter().enumerate()`,
+/// binds the tuple `(usize, &T)` the `Option` holds, and `*entry.1` reads
+/// its element (`design/tuples.md`, step T2).
+#[test]
+fn charon_enumerated_pair_is_a_tuple_value() {
+    use click::languages::rust::schema::{Expression, MirStatement, Type};
+    let prepared = prepared_enumeration();
+    let function = prepared
+        .export()
+        .functions
+        .iter()
+        .find(|function| function.name == "last_entry")
+        .unwrap();
+    let mir = function.mir.as_ref().unwrap();
+    let entry = mir
+        .locals
+        .iter()
+        .find(|local| local.name == *"entry")
+        .unwrap();
+    assert_eq!(
+        entry.value_type,
+        Type::Tuple {
+            components: vec![
+                Type::Usize,
+                Type::Reference {
+                    mutable: false,
+                    pointee: Box::new(Type::U16),
+                },
+            ],
+        }
+    );
+    assert!(
+        mir.blocks.iter().flat_map(|block| &block.statements).any(
+            |statement| matches!(statement, MirStatement::Assign {
+                target: Expression::Local { name },
+                value: Expression::SharedArrayOptionElement { .. },
+            } if *name == entry.name)
+        ),
+        "{mir:?}"
+    );
+    verify_rust_function(SIDECAR, &prepared, "last_entry")
+        .unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: enumerate tuple pair element-bound mutation"]
+fn charon_enumerated_pair_rejects_understated_element_bound() {
+    // `*entry.1` reads a `u16`, which can be 65535.
+    rejects_enumeration_mutation(
+        "fn last_entry(words: &[u16]) -> u32 {\n    views words[0..words.len()];\n    ensures result <= 65535u32;\n",
+        "fn last_entry(words: &[u16]) -> u32 {\n    views words[0..words.len()];\n    ensures result <= 65534u32;\n",
+        "last_entry",
+    );
 }
