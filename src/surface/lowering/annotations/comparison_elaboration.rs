@@ -387,8 +387,11 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Name {
                 ty: LeafType::Integer,
                 ..
-            } => {
-                unreachable!("a native operand is never an Integer literal or binder: {term:?}")
+            }
+            | SurfaceTerm::ToInteger { .. } => {
+                unreachable!(
+                    "a native operand is never an Integer literal, binder or conversion: {term:?}"
+                )
             }
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
@@ -497,6 +500,18 @@ impl AnnotationLowerer<'_> {
             }
             // As the Syntax lowering reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
+            // As the Syntax lowering reaches `to_integer`: one unit of
+            // integer work, then the operand as an Integer or as the machine
+            // integer it reads.
+            SurfaceTerm::ToInteger { operand, native } => {
+                check_integer_lowering_work(1)?;
+                if *native {
+                    let argument = self.lower_surface_native(operand, environment)?;
+                    super::machine_value_to_integer(argument)
+                } else {
+                    self.lower_surface_integer(operand, environment)
+                }
+            }
             SurfaceTerm::Old { operand } => {
                 check_integer_lowering_work(1)?;
                 let entry = self.entry_scope(environment)?;
@@ -701,6 +716,31 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // `to_integer` of an Integer is that Integer, and of a native
+            // operand the machine integer it reads, as lowering decides; an
+            // algebraic operand stays `Untyped`, so lowering converts it.
+            SyntaxTerm::Call { name, arguments }
+                if name == "to_integer"
+                    && arguments.len() == 1
+                    && (self.contract_expression_is_integer(&arguments[0], typing)
+                        || self.native_operand(&arguments[0], typing).is_some()) =>
+            {
+                let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+                if self.contract_expression_is_integer(&argument, typing) {
+                    SurfaceTerm::ToInteger {
+                        operand: Box::new(self.integer_surface_term(argument, typing)),
+                        native: false,
+                    }
+                } else {
+                    SurfaceTerm::ToInteger {
+                        operand: Box::new(
+                            self.native_operand(&argument, typing)
+                                .expect("checked native above"),
+                        ),
+                        native: true,
+                    }
+                }
+            }
             // A state reference's operand is typed where it is read, in that
             // point's scope, or in this one where the point has none here.
             SyntaxTerm::Old(operand) => {

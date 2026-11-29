@@ -116,6 +116,12 @@ pub(crate) enum SurfaceTerm {
     /// `base.field` or `base->field` of a C object the base points to or
     /// names: the read the front end resolved, which has the field's type.
     Field { read: super::ProgramExpression },
+    /// `to_integer(operand)`: an Integer operand is its own value; a native
+    /// one, the machine integer it reads (`native`).
+    ToInteger {
+        operand: Box<SurfaceTerm>,
+        native: bool,
+    },
     /// `old(operand)`: the operand read at the function's entry, typed in
     /// the entry's scope.
     Old { operand: Box<SurfaceTerm> },
