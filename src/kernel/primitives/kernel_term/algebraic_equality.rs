@@ -289,7 +289,7 @@ mod tests {
         let written = KernelTermExport::condition(conditions[0].root().unwrap()).unwrap();
         let facts = [(written, false)]
             .into_iter()
-            .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+            .collect::<crate::kernel::ConditionFacts>();
         for (condition, shared) in conditions.iter().zip([false, true]) {
             let root = condition.root().expect("shared constructor equality");
             assert_eq!(facts.stored_value(condition), Some(false));

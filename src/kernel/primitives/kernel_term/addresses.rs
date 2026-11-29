@@ -810,7 +810,7 @@ mod tests {
         .enumerate()
         {
             let other = Address::symbolic(Variable(999040));
-            let mut facts = crate::kernel::fact_collections::FactMap::default();
+            let mut facts = crate::kernel::ConditionFacts::default();
             let mut numeric_roots = Vec::new();
             let stored = declarations.map(|(name, ty)| {
                 let owner = LocalFunctionId::new(None, format!("address_equal_{order}"));
@@ -867,7 +867,10 @@ mod tests {
                 let written =
                     OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
                 if facts.is_empty() {
-                    facts = facts.with_inserted(written.clone(), false);
+                    facts = facts.with_inserted(
+                        StoredConditionTerm::from_native_input(written.clone()),
+                        false,
+                    );
                 }
                 assert_eq!(facts.stored_value(&stored), Some(false));
                 assert!(!root.has_cached_native_argument());
@@ -879,6 +882,18 @@ mod tests {
             let roots = stored.each_ref().map(|term| term.root().unwrap());
             assert_ne!(roots[0], roots[1]);
             assert_eq!(stored[0], stored[1]);
+            let first =
+                crate::kernel::ConditionFacts::default().with_inserted(stored[0].clone(), false);
+            let replaced = first.with_inserted(stored[1].clone(), true);
+            for (facts, expected, truth) in [(&first, roots[0], false), (&replaced, roots[1], true)]
+            {
+                assert_eq!(facts.len(), 1);
+                let (key, value) = facts.scan_stored_for_upkeep().next().unwrap();
+                assert_eq!(key.root(), Some(expected));
+                assert_eq!(*value, truth);
+                assert_eq!(facts.stored_value(&stored[0]), Some(truth));
+                assert_eq!(facts.stored_value(&stored[1]), Some(truth));
+            }
             let nested = stored.each_ref().map(|term| {
                 StoredConditionTerm::from(OldConditionTerm::BoolEqual(
                     Box::new(OldConditionTerm::Constant(false)),

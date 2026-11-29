@@ -146,7 +146,7 @@ mod tests {
             false,
         )]
         .into_iter()
-        .collect::<crate::kernel::fact_collections::FactMap<_, _>>();
+        .collect::<crate::kernel::ConditionFacts>();
         let exact_roots = applications.each_ref().map(|application| {
             KernelTermImport::for_exact_field_inputs().boolean_call(application)
         });
