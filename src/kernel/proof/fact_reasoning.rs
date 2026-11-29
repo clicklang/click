@@ -1097,18 +1097,65 @@ fn mirrored_float_operator(operator: ComparisonOperator) -> ComparisonOperator {
     }
 }
 
+/// An Integer equality or disequality in the original direction, then in
+/// reverse. In each direction the opposite predicate has the opposite truth.
+fn shared_integer_equality_forms(
+    source: &StoredConditionTerm,
+    value: bool,
+) -> Option<Vec<Proposition>> {
+    use IntegerComparisonOperator::{Equal, NotEqual};
+    let root = source.root()?;
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    let opposite = match operator {
+        Equal => NotEqual,
+        NotEqual => Equal,
+        _ => return None,
+    };
+    if root.cached_condition_output().is_some() {
+        return None;
+    }
+    let comparison = |op, args| {
+        let root =
+            KernelTerm::integer_comparison(op, args).expect("typed Integer equality operands");
+        if root.cached_condition_output().is_some() {
+            return None;
+        }
+        StoredConditionTerm::from_root(root)
+    };
+    let complement = comparison(opposite, arguments.clone())?;
+    let reversed_args = [arguments[1].clone(), arguments[0].clone()];
+    let mirrored = comparison(*operator, reversed_args.clone())?;
+    let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
+    forms.extend(explicit_polarity_forms(complement, !value));
+    if &mirrored != source {
+        let mirrored_complement = comparison(opposite, reversed_args)?;
+        forms.extend(explicit_polarity_forms(mirrored, value));
+        forms.extend(explicit_polarity_forms(mirrored_complement, !value));
+    }
+    Some(forms)
+}
+
 fn polarity_forms_by(
     proposition: &Proposition,
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
-    if let Some((source, value)) = condition_claim(proposition)
-        && let Some(mirrored) = source.mirrored_shared_equality()
-    {
-        let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
-        if &mirrored != source {
-            forms.extend(explicit_polarity_forms(mirrored, value));
+    if let Some((source, value)) = condition_claim(proposition) {
+        if let Some(forms) = shared_integer_equality_forms(source, value) {
+            return forms;
         }
-        return forms;
+        if let Some(mirrored) = source.mirrored_shared_equality() {
+            let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
+            if &mirrored != source {
+                forms.extend(explicit_polarity_forms(mirrored, value));
+            }
+            return forms;
+        }
     }
     let Some((condition, value)) =
         crate::kernel::spec::proposition_as_single_condition(proposition)
@@ -2186,6 +2233,46 @@ pub(crate) fn fact_conflicts_with_assumptions(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn integer_equality_premise_forms_keep_operands_and_complement_polarity() {
+        use super::*;
+        use IntegerComparisonOperator::{Equal, NotEqual};
+        let _session = VerificationSession::enter();
+        let [a, b] =
+            [895151, 895152].map(|id| KernelTerm::variable(KernelType::Integer, Variable(id)));
+        for right in [&a, &b] {
+            for (op, opposite) in [(Equal, NotEqual), (NotEqual, Equal)] {
+                let root = KernelTerm::integer_comparison(op, [a.clone(), right.clone()]).unwrap();
+                for truth in [true, false] {
+                    let source = Proposition::Not(Box::new(Proposition::condition_is(
+                        StoredConditionTerm::from_root(root.clone()).unwrap(),
+                        !truth,
+                    )));
+                    let forms = condition_polarity_forms(&source);
+                    assert_eq!(forms.len(), if right == &a { 4 } else { 8 });
+                    for (i, pair) in forms.chunks_exact(2).enumerate() {
+                        let args = if i < 2 {
+                            [a.clone(), right.clone()]
+                        } else {
+                            [right.clone(), a.clone()]
+                        };
+                        let expected = KernelTerm::integer_comparison(
+                            if i % 2 == 0 { op } else { opposite },
+                            args,
+                        )
+                        .unwrap();
+                        for form in pair {
+                            let (stored, actual) = condition_claim(form).unwrap();
+                            assert_eq!(stored.root(), Some(&expected));
+                            assert_eq!(actual, truth ^ (i % 2 == 1));
+                        }
+                        assert!(expected.cached_condition_output().is_none());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn mirrored_word_equality_forms_preserve_the_written_format() {
