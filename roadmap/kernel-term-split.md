@@ -42,7 +42,7 @@ renamed to "old". Renamed so far:
 | `OldConditionTerm` | `KernelTerm` Boolean nodes |
 | `OldAddressOffset` | Done: deleted. `AddressOffset`, the written view of `SharedAddressOffset` (node `KernelAddressOffset`) |
 | `OldAddress` | Done: deleted. `Address`, the written view of the kernel handle `SharedAddress` (interned block identity, producer atom, shared offset) |
-| `old_condition`, `old_boolean_value`, `old_boolean_argument`, `old_boolean_call` (were `*_native`) | the retained Boolean `KernelTerm` |
+| `old_condition`, `old_boolean_value`, `old_boolean_argument` (were `*_native`) | the retained Boolean `KernelTerm` |
 
 ## Closure checklist
 
@@ -159,7 +159,13 @@ Step 9a, Boolean cast ownership: `OldMachineTerm::BoolCast` holds a
 can own its original logical root. Import, integer recast and bitvector
 substitution can follow that root. An explicit native producer keeps its
 written condition and cast width. Legacy readers that require an old
-condition still request it through the stored handle.
+condition still request it through the stored handle. This merged in
+[PR 4712](https://github.com/clicklang/click/pull/4712).
+
+Step 4a, Boolean call output: the logical call's machine-leaf slot stores only
+the application identity. Its second, boxed old-condition output and the
+`old_boolean_call` accessor are gone. An explicit Boolean argument read
+constructs its written output once in the existing argument slot.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

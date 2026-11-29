@@ -193,7 +193,7 @@ impl<'a> BooleanOperandView<'a> {
                 (None, None) => {}
                 _ => return false,
             }
-            if left.identity_leaf() != right.identity_leaf() {
+            if left.native() != right.native() {
                 return false;
             }
         }
@@ -211,18 +211,6 @@ impl<'a> BooleanOperandView<'a> {
             Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.identity()),
             _ => None,
         }
-    }
-
-    /// Keep numeric call arguments as typed handles for semantic identity.
-    /// Other leaves already have exact native payloads or shared Integer
-    /// bridges; no enclosing Boolean connective reaches this boundary.
-    pub(crate) fn identity_leaf(self) -> std::borrow::Cow<'a, OldConditionTerm> {
-        if let Self::Shared(root) = self
-            && let Some(call) = root.old_boolean_call()
-        {
-            return std::borrow::Cow::Borrowed(call);
-        }
-        self.native()
     }
 
     pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {

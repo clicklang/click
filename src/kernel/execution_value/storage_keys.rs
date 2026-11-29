@@ -158,7 +158,7 @@ impl ConditionStorageKey {
                 };
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
-            _ => Self::native(&BooleanOperandView::Shared(root).identity_leaf()),
+            _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }
     pub(in crate::kernel) fn call_identity(&self) -> Arc<PureApplicationIdentity> {
