@@ -211,7 +211,18 @@ operand still uses that producer's condition. Calls on distinct arguments
 become congruent when their argument classes merge. Removing the enum arm
 now gives missing-variant diagnostics at 64 source lines in 36 files, down
 from 67 in the equation-partner change. The graph's remaining direct match
-handles calls supplied as written conditions.
+handles calls supplied as written conditions. This merged in
+[PR 4719](https://github.com/clicklang/click/pull/4719).
+
+Step 4a, first-time fact admission: filing borrows the stored producer's
+written condition and passes the handle from a read-over-write reduction to
+the derived fact. Pointer-class and comparison-view indexing can reject an
+unrelated Boolean root directly. The float-load index walks retained Boolean
+connectives, ignores opaque calls, and looks up candidate truth by stored
+handle. Exact clause watches use stored literal truth and request written
+comparisons only for numeric predicates. First-time admission still requests
+the written form before running
+the condition-specific derivation and equality-graph rules.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

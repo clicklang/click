@@ -106,6 +106,19 @@ pub(in crate::kernel) enum PropositionKey {
     ForAll(Variable, Sort, Box<Self>),
     Exists(Variable, Sort, Box<Self>),
 }
+fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Option<Key> {
+    // Give native arithmetic the same observation reading as retained comparisons.
+    let written = condition.written_numeric_comparison()?;
+    let retained = matches!(written,
+        OldConditionTerm::Compare { format, relation: CompareRelation::Equal, .. }
+        if format.format().bits() == 32
+    )
+    .then(|| retained_arithmetic_comparison(written))
+    .flatten();
+    let view = comparison_view(retained.as_ref().unwrap_or(written), truth)?;
+    Some(key(&view.widened().unwrap_or(view)))
+}
+
 impl PropositionKey {
     /// Build an admitted comparison key in one walk, retaining it only when
     /// some leaf has a machine comparison reading. Detection must not walk
@@ -146,22 +159,9 @@ impl PropositionKey {
             }
             let result = match proposition {
                 Proposition::ConditionIs(condition, truth) => {
-                    // Give native arithmetic the same existing observation
-                    // reading as retained comparisons. This imports each selected
-                    // operand once; additive cancellation uses shared children.
-                    let retained = matches!(condition.old_form(),
-                        OldConditionTerm::Compare { format, relation: CompareRelation::Equal, .. }
-                        if format.format().bits() == 32
-                    )
-                    .then(|| retained_arithmetic_comparison(condition.old_form()))
-                    .flatten();
-                    if let Some(view) =
-                        comparison_view(retained.as_ref().unwrap_or(condition.old_form()), *truth)
-                    {
-                        let view = view.widened().unwrap_or(view);
-                        (Self::Comparison(key(&view)), true)
-                    } else {
-                        (Self::Exact(proposition.clone()), false)
+                    match condition_comparison_key(condition, *truth) {
+                        Some(key) => (Self::Comparison(key), true),
+                        None => (Self::Exact(proposition.clone()), false),
                     }
                 }
                 Proposition::ResourceContains { parent, child } => (

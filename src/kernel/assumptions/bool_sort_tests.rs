@@ -234,6 +234,74 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
     }
 }
 
+#[test]
+fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
+    use crate::kernel::{
+        FloatClassification, KernelTerm, KernelTermImport, KernelType, ProgramPoint,
+    };
+    let _session = VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let visible = Address::symbolic(Variable(591));
+    let hidden = Address::symbolic(Variable(592));
+    let read = |address: &Address| {
+        OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            address.clone(),
+            LoadKind::Float32,
+        )
+    };
+    let mut import = KernelTermImport::default();
+    let argument = import.boolean_call_operand(PureFunctionArgument::Value(ProgramValue::Float32(
+        read(&hidden),
+    )));
+    let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
+    let comparison = import.condition(&OldConditionTerm::float32_classification(
+        read(&visible),
+        FloatClassification::Finite,
+    ));
+    let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
+    let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
+    let mut context = PureFactContext::new();
+    context.condition_facts = context.condition_facts.with_inserted(stored.clone(), false);
+    context.adjust_memory_load_condition_index(&stored);
+    let mut candidates = context.exact_memory_load_condition_candidates(&visible);
+    let (source, value) = candidates.next().unwrap();
+    assert!(!value);
+    assert_eq!(source.root(), Some(&equality));
+    assert!(candidates.next().is_none());
+    assert!(
+        context
+            .exact_memory_load_condition_candidates(&hidden)
+            .next()
+            .is_none()
+    );
+    assert!(equality.cached_condition_output().is_none());
+    assert!(call.cached_condition_output().is_none());
+}
+
+#[test]
+fn admission_indexes_keep_boolean_calls_exact_inside_compound_comparison_keys() {
+    use super::observation_comparisons::PropositionKey;
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::checked_call(KernelType::Bool, "exact_call".into(), vec![]);
+    let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
+    let fact = Proposition::condition_is(stored, true);
+    let mut context = PureFactContext::new();
+    context.adjust_pointer_class_fact(&fact);
+    context.adjust_comparison_view(&fact);
+    let compound = Proposition::And(
+        Box::new(fact.clone()),
+        Box::new(Proposition::condition_is(positive(594), true)),
+    );
+    let Some(PropositionKey::And(left, right)) = PropositionKey::for_source(&compound) else {
+        panic!("compound has a machine comparison")
+    };
+    assert!(matches!(*left, PropositionKey::Exact(source) if source == fact));
+    assert!(matches!(*right, PropositionKey::Comparison(_)));
+    assert!(call.cached_condition_output().is_none());
+}
+
 /// A chain of true equalities is one class, and a false equality between
 /// two of its members contradicts it.
 #[test]
