@@ -10894,3 +10894,29 @@ fn variable_substitution_keeps_contract_displacements_retained() {
     assert_eq!(unchanged.root(), stored.root());
     assert!(!unchanged.has_cached_native_offset());
 }
+
+#[cfg(test)]
+#[test]
+fn collect_bound_variables_from_both_integer_comparison_operands_without_export() {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let _session = crate::kernel::VerificationSession::enter();
+    let [a, b, c] = [Variable(999991), Variable(999992), Variable(999993)];
+    let left = IntegerTerm::add(IntegerTerm::var(a), IntegerTerm::var(b));
+    let right = IntegerTerm::var(c);
+    for op in [
+        Op::Equal,
+        Op::NotEqual,
+        Op::LessThan,
+        Op::LessEqual,
+        Op::GreaterThan,
+        Op::GreaterEqual,
+    ] {
+        let condition = op.written(left.clone().into(), right.clone().into());
+        let mut variables = BTreeSet::new();
+        let root = condition.root().unwrap();
+        assert!(root.cached_condition_output().is_none());
+        collect_stored_condition_bound_variables(&condition, &mut variables);
+        assert_eq!(variables, BTreeSet::from([a, b, c]), "{op:?}");
+        assert!(root.cached_condition_output().is_none(), "{op:?}");
+    }
+}
