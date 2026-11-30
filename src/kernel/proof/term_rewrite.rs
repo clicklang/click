@@ -2436,7 +2436,7 @@ pub(crate) struct TermRewrite<'a> {
     pointer_offset_exact: Option<OffsetReplacement<'a>>,
     /// A `Bool` equality's rewrite (Stage 5, rule L-Eq): every occurrence of
     /// the first condition is replaced by the second.
-    condition_exact: Option<(&'a OldConditionTerm, &'a OldConditionTerm)>,
+    condition_exact: Option<(BooleanOperandView<'a>, BooleanOperandView<'a>)>,
     conditions: Option<&'a HashMap<OldConditionTerm, bool>>,
     cited_conditions: Option<&'a crate::kernel::equality_graph::EqualityGraph>,
     cited_comparison_context: Option<&'a PureFactContext>,
@@ -2807,9 +2807,20 @@ impl<'a> TermRewrite<'a> {
     /// The rewrite by a true `Bool` equality `from == to` (rule L-Eq): the
     /// two have the same truth, so either may stand for the other wherever
     /// a `Bool` is read.
+    #[cfg(test)]
     pub(crate) fn for_condition_exact(
         from: &'a OldConditionTerm,
         to: &'a OldConditionTerm,
+    ) -> Self {
+        Self::for_condition_operands(
+            BooleanOperandView::Native(from),
+            BooleanOperandView::Native(to),
+        )
+    }
+
+    pub(crate) fn for_condition_operands(
+        from: BooleanOperandView<'a>,
+        to: BooleanOperandView<'a>,
     ) -> Self {
         let mut rewrite = Self::empty();
         rewrite.condition_exact = Some((from, to));
@@ -4146,6 +4157,12 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             Proposition::ConditionIs(condition, value) => {
+                if let Some(result) = self.rewrite_exact_boolean_field(condition) {
+                    if self.checked_work_exhausted() {
+                        return exhausted_proposition();
+                    }
+                    return result.producer_view().truth_claim(*value);
+                }
                 if let Some(call) = self.rewrite_stored_boolean_call(condition) {
                     if self.checked_work_exhausted() {
                         return exhausted_proposition();
@@ -4188,7 +4205,10 @@ impl<'a> TermRewrite<'a> {
                         );
                     }
                     if let Some((from, to)) = self.condition_exact
-                        && pair.matches_condition(from)
+                        && (from.pointer_values().is_some()
+                            || from.pointer_addresses().is_some()
+                            || from.pointer_offsets().is_some())
+                        && pair.matches_condition(from.native().as_ref())
                     {
                         self.changed = true;
                         return to.truth_claim(*value);
@@ -6596,8 +6616,7 @@ impl<'a> TermRewrite<'a> {
             return None;
         }
         let call = match condition.available_written() {
-            Some(OldConditionTerm::BoolApplication(call)) => call.clone(),
-            Some(_) => return None,
+            Some(written) => crate::kernel::BooleanOperandView::Native(written).written_call()?,
             None => root.boolean_call_application()?,
         };
         if !self.begin_stored_condition_visit(condition) {
@@ -6640,10 +6659,10 @@ impl<'a> TermRewrite<'a> {
             return OldConditionTerm::Constant(value);
         }
         if let Some((from, to)) = self.condition_exact
-            && v == from
+            && BooleanOperandView::Native(v).syntax_equal(from)
         {
             self.changed = true;
-            return to.clone();
+            return to.native().into_owned();
         }
         // A `Bool` atom guards the value it is read in, as the condition of
         // a conditional does: a fact about it decides that value. So does a

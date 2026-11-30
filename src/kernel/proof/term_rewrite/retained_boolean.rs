@@ -5,6 +5,83 @@ use super::*;
 use std::cell::RefCell;
 
 impl TermRewrite<'_> {
+    pub(super) fn rewrite_exact_boolean_field(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> Option<StoredConditionTerm> {
+        let (from, to) = self.condition_exact?;
+        let root = field.root()?;
+        if field.available_written().is_some() || !field.operand_view().is_bool_value_form() {
+            return None;
+        }
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            collect_stored_condition_carriers(field, &mut variables);
+            self.reserve_source_variables(variables);
+        }
+        if field.operand_view().syntax_equal(from) {
+            if !self.begin_condition_visit() {
+                return Some(StoredConditionTerm::constant(false));
+            }
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        let rewrite = RefCell::new(self);
+        let result = root
+            .map_boolean_with_connectives_cached(
+                |term| {
+                    if term == root || !BooleanOperandView::Shared(term).syntax_equal(from) {
+                        return None;
+                    }
+                    let mut rewrite = rewrite.borrow_mut();
+                    if !rewrite.begin_condition_visit() {
+                        return Some(KernelTerm::boolean_literal(false));
+                    }
+                    rewrite.changed = true;
+                    Some(match to {
+                        BooleanOperandView::Shared(root) => root.clone(),
+                        BooleanOperandView::Native(written) => {
+                            KernelTermImport::for_exact_field_inputs().condition(written)
+                        }
+                    })
+                },
+                |leaf| {
+                    let mut rewrite = rewrite.borrow_mut();
+                    if let KernelTermNode::Call { .. } = leaf.node() {
+                        if !rewrite.begin_condition_visit() {
+                            return Err(());
+                        }
+                        let call = KernelTermExport::written_boolean_call(leaf).map_err(|_| ())?;
+                        let result = call.map_arguments(|argument| rewrite.argument(argument));
+                        return Ok(KernelTermImport::for_exact_field_inputs().boolean_call(&result));
+                    }
+                    let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
+                    let rewritten = rewrite.condition(&written);
+                    Ok(KernelTermImport::for_exact_field_inputs().condition(&rewritten))
+                },
+                |term, children| {
+                    if !rewrite.borrow_mut().begin_condition_visit() {
+                        return Err(());
+                    }
+                    match (term.node(), children) {
+                        (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => {
+                            Ok(KernelTerm::boolean_if([
+                                common_boolean::folded_shared_machine_condition(guard.clone()),
+                                yes.clone(),
+                                no.clone(),
+                            ]))
+                        }
+                        (KernelTermNode::BoolEqual { .. }, [left, right]) => {
+                            Ok(KernelTerm::boolean_equal([left.clone(), right.clone()]))
+                        }
+                        _ => Err(()),
+                    }
+                },
+            )
+            .ok()?;
+        StoredConditionTerm::from_root(result)
+    }
+
     #[allow(dead_code)] // Activated after the remaining Term node families.
     pub(in crate::kernel) fn shared_boolean_operand(
         &mut self,

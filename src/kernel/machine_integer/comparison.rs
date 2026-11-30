@@ -1553,6 +1553,9 @@ pub(crate) fn comparison_view_through_integer_operations(
 /// has that comparison's readings.
 pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec<Proposition> {
     if let Proposition::ConditionIs(condition, value) = proposition {
+        if condition.producer_view().comparison().is_none() {
+            return Vec::new();
+        }
         let promoted = narrow_comparison_as_int32(condition.old_form());
         let widened = integer_comparisons_of_widenings(
             promoted.as_ref().unwrap_or(condition.old_form()),
@@ -1704,10 +1707,7 @@ pub(crate) fn integer_observations_of_native_comparison(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return Vec::new();
     };
-    if matches!(
-        condition.root().map(KernelTerm::node),
-        Some(KernelTermNode::IntegerCompare { .. })
-    ) {
+    if condition.producer_view().comparison().is_none() {
         return Vec::new();
     }
     let written = condition.old_form();

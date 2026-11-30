@@ -2281,7 +2281,7 @@ impl TermClasses {
         {
             return Some(self.intern_bool_call(&application));
         }
-        self.bool_node(value.old_form())
+        self.bool_operand_node(value.producer_view())
     }
 
     /// The class of a `Bool` value (`design/machine-integers.md`, Stage 5).
@@ -2296,41 +2296,40 @@ impl TermClasses {
     /// Each node is interned once, so the work is the value's size. `None`
     /// for a condition the graph does not intern.
     pub(in crate::kernel::equality_graph) fn bool_node(&mut self, condition: &C) -> Option<u64> {
-        let node = match condition {
-            C::Constant(value) => {
-                let node = self.intern_node(Node::BoolConstant(*value));
-                self.retain_condition_truth(node, if *value { 1 } else { 2 });
-                node
+        self.bool_operand_node(crate::kernel::BooleanOperandView::Native(condition))
+    }
+
+    fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
+        if let Some(value) = operand.constant() {
+            let node = self.intern_node(Node::BoolConstant(value));
+            self.retain_condition_truth(node, if value { 1 } else { 2 });
+            return Some(node);
+        }
+        if let Some(variable) = operand.variable() {
+            let fresh = !self.nodes.contains_key(&Node::BoolVariable(*variable));
+            let node = self.intern_node(Node::BoolVariable(*variable));
+            if fresh && let Some(truth) = self.bool_binder_truth.get(variable).copied() {
+                self.retain_condition_truth(node, truth);
             }
-            C::Variable(variable) => {
-                let fresh = !self.nodes.contains_key(&Node::BoolVariable(*variable));
-                let node = self.intern_node(Node::BoolVariable(*variable));
-                if fresh && let Some(truth) = self.bool_binder_truth.get(variable).copied() {
-                    self.retain_condition_truth(node, truth);
-                }
-                node
+            return Some(node);
+        }
+        if let Some(arguments) = operand.conditional() {
+            let mut node = self.intern_node(Node::BoolIf);
+            for arg in arguments {
+                let child = self.bool_operand_node(arg)?;
+                node = self.intern_node(Node::Apply(node, child));
             }
-            C::BoolApplication(application) => self.intern_bool_call(application),
-            C::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => {
-                let mut node = self.intern_node(Node::BoolIf);
-                for operand in [condition, then_condition, else_condition] {
-                    let operand = self.bool_node(operand)?;
-                    node = self.intern_node(Node::Apply(node, operand));
-                }
-                node
-            }
-            C::BoolEqual(left, right) => {
-                let left = self.bool_node(left)?;
-                let right = self.bool_node(right)?;
-                self.intern_node(Node::Condition(ConditionKind::BoolEq, left, right))
-            }
-            condition => self.condition_node(condition)?,
-        };
-        Some(node)
+            return Some(node);
+        }
+        if let Some([left, right]) = operand.equality() {
+            let left = self.bool_operand_node(left)?;
+            let right = self.bool_operand_node(right)?;
+            return Some(self.intern_node(Node::Condition(ConditionKind::BoolEq, left, right)));
+        }
+        if let Some(call) = operand.written_call() {
+            return Some(self.intern_bool_call(&call));
+        }
+        self.condition_node(operand.written_predicate_field()?.as_ref())
     }
 
     /// Admit a fact about a `Bool` value: its class's truth, and for a true
@@ -2365,6 +2364,21 @@ impl TermClasses {
         };
         self.admit_bool_node(node, kind, value);
         true
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_bool_connective(
+        &mut self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+        value: bool,
+    ) {
+        let kind = if condition.equality().is_some() {
+            ConditionKind::BoolEq
+        } else {
+            ConditionKind::BoolValue
+        };
+        if let Some(node) = self.bool_operand_node(condition) {
+            self.admit_bool_node(node, Some(kind), value);
+        }
     }
 
     pub(in crate::kernel::equality_graph) fn admit_bool_call(
@@ -2412,10 +2426,10 @@ impl TermClasses {
     /// value: its class's truth, or for a true equality its operands' meeting.
     pub(in crate::kernel::equality_graph) fn knows_bool_condition(
         &mut self,
-        condition: &C,
+        condition: crate::kernel::BooleanOperandView<'_>,
         value: bool,
     ) -> bool {
-        let Some(node) = self.bool_node(condition) else {
+        let Some(node) = self.bool_operand_node(condition) else {
             return false;
         };
         self.register_pending_loads();
@@ -2427,7 +2441,8 @@ impl TermClasses {
         {
             return true;
         }
-        if let (C::BoolEqual(..), true) = (condition, value)
+        if value
+            && condition.equality().is_some()
             && let Some(Application::Condition(_, left, right)) =
                 self.applications.get(&node).copied()
         {

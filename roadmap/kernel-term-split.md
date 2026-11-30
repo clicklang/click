@@ -299,11 +299,65 @@ in fresh processes, [PR 4732](https://github.com/clicklang/click/pull/4732)
 reduced distinct recorded export stacks from 21 to 9. With both exporters
 disabled, only the mixed array-call handoff passed at that point.
 
-The Boolean equation reader experiment reduced that count to 5. The mixed
+[PR 4733](https://github.com/clicklang/click/pull/4733) reduced that count to 5. The mixed
 array-call handoff and the two-polarity surface round trip both pass with
 both exporters disabled. All five remaining recorded stacks come from the
 Markdown proof. Its first strict failure occurs when fact assumption requests
 the written Boolean equation after unfolding a function.
+
+Running the eight theorems in that Markdown fixture individually exposed a
+shared dependency in fact admission. With both exporters disabled, six
+theorems initially stopped at the same variable index. Reading its inputs
+from the stored equation lets six of the eight theorems finish. The two
+remaining first failures are exact Boolean substitution in `two_is_even`
+and Integer promotion lookup in `unchosen`. The complete Markdown fixture
+is the acceptance check.
+
+Deleting the variant on [PR 4735](https://github.com/clicklang/click/pull/4735)
+produced 55 direct compile errors in 31 files, covering 34 production sites
+and 21 additional test sites. The intact proof still failed with both
+exporters disabled, even though six isolated theorems passed.
+
+[PR 4736](https://github.com/clicklang/click/pull/4736) moved exact Boolean
+substitution and the known-fact readers to stored operands. Seven of the
+eight isolated theorems then passed with the exporters disabled. Surface
+fact presentation still requested the written condition of `even(2)` while
+checking for pointer and store facts.
+
+With the surface checks reading their own operand kinds, all three fixtures
+pass with both old exporters disabled. All eight theorems also pass in
+separate processes. The intact Markdown proof records zero calls to either
+exporter and zero requests for stored Boolean call fields through
+`StoredConditionTerm::old_form`, including cache hits. The regression that
+deliberately requests written calls still triggers that probe. The
+remaining step 4a exit check is deletion of the variant and its consumers.
+
+[PR 4738](https://github.com/clicklang/click/pull/4738) passed the three
+cutover fixtures and reduced the deletion build to 33 production sites and
+21 additional test sites. A wider diagnostic run selected all 22 tracked
+Markdown fixtures declaring a Boolean function. Eight finished with both
+exporters disabled. Four C++ fixtures first stopped in the execution facts'
+upper-bound lookup, and four heap fixtures first stopped when opening a
+contract. One nightly C++ fixture also failed its separation obligation
+with exports enabled on the earlier baseline.
+
+Checking the bound and contract readers against their stored operands lets
+`shared_heap_one_heap_parent_missing_child_ref.md` finish too. Five of the
+remaining fixtures reach the check for a load-variable definition. All three
+original cutover fixtures still pass with zero call exports.
+
+The load-definition checks now select written operands only for an asserted
+machine equality. Surface arithmetic reads the format, relation and polarity
+from the stored comparison. With those changes, ten of the 22 fixtures
+pass, including `shared_heap_two_parent_caller.md`. Six of the remaining
+fixtures first request a Boolean call while rebuilding memory-load fact
+indexes.
+
+The diagnostic printers now traverse stored calls, conditionals and equalities.
+The deletion build reports 29 production sites and 21 additional test sites
+in 28 files. Rendering a negated call in a Boolean disequality exercises both
+printers and leaves the legacy output caches empty. The memory-load index
+change moved six fixture failures to the condition-match index rebuild.
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined

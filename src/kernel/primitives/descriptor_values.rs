@@ -985,6 +985,23 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
+        let view = self.producer_view();
+        view.pointer_addresses()
+            .is_some_and(|[a, b]| a.syntax_equal(&b))
+            || view
+                .pointer_values()
+                .is_some_and(|[a, b]| a.condition_syntax_equal(&b))
+    }
+
+    pub(crate) fn compared_pointer_addresses(&self) -> Option<[SharedAddress; 2]> {
+        let view = self.producer_view();
+        view.pointer_addresses().or_else(|| {
+            view.pointer_values()
+                .map(|pair| pair.map(|p| p.node().address.clone()))
+        })
+    }
+
     /// Logical lowering keeps a reflexive thin, non-null pointer comparison
     /// as written evidence. Both address operands carry the left declaration.
     pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
@@ -1119,7 +1136,7 @@ impl StoredConditionTerm {
 
     /// Inspect a stored condition at its producer boundary. Prefer its exact
     /// supplied spelling and leave an unwritten shared root intact.
-    pub(in crate::kernel) fn producer_view(&self) -> BooleanOperandView<'_> {
+    pub(crate) fn producer_view(&self) -> BooleanOperandView<'_> {
         self.available_written()
             .map(BooleanOperandView::Native)
             .unwrap_or_else(|| self.operand_view())

@@ -73,6 +73,14 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
         return holds;
     }
     let value = match goal {
+        Proposition::ConditionIs(condition, truth)
+            if condition.producer_view().is_bool_value_form() =>
+        {
+            condition
+                .producer_view()
+                .equality()
+                .and_then(|[left, right]| left.syntax_equal(right).then_some(*truth))
+        }
         Proposition::ConditionIs(condition, truth) => condition
             .operand_view()
             .closed_float_predicate_value()

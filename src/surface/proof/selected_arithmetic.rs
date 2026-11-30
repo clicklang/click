@@ -93,60 +93,16 @@ impl MachineOrder {
         if let Some(carrier) = Carrier::of(proposition) {
             return Some(Self::Wide(carrier));
         }
-        match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, _)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        ..
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        match proposition.machine_comparison_kind()? {
+            (MachineIntegerType::Int32, relation, _) if relation != CompareRelation::Equal => {
                 Some(Self::Int32)
             }
-            // An `int32` equality; a `uint32` one is refused by the `int32`
-            // bridges and left out.
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        ..
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                Some(Self::Int32)
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        ..
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                Some(Self::Equal64)
-            }
+            (
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                true,
+            ) => Some(Self::Int32),
+            (MachineIntegerType::Int64, CompareRelation::Equal, true) => Some(Self::Equal64),
             _ => None,
         }
     }
@@ -438,23 +394,6 @@ fn unanchored_equality(surface: &SyntaxProposition) -> Option<SyntaxProposition>
 }
 
 /// The two sides of an algebraic equality fact.
-fn algebraic_sides(
-    fact: &Proposition,
-) -> Option<(&crate::kernel::AlgebraicTerm, &crate::kernel::AlgebraicTerm)> {
-    match fact {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AlgebraicEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            Some((left.old_form(), right.old_form()))
-        }
-        _ => None,
-    }
-}
-
 fn is_constructor(term: &crate::kernel::AlgebraicTerm) -> bool {
     matches!(
         term.node,

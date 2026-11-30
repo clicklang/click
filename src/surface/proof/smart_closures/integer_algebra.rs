@@ -874,10 +874,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         while let Proposition::Not(body) = goal {
             goal = body;
         }
-        if !matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((crate::kernel::integer_comparison_condition!(_, _), _))))
-        {
+        let Some((crate::kernel::integer_comparison_condition!(a, b), _)) =
+            goal.written_integer_condition()
+        else {
             return Ok(None);
-        }
+        };
         if input
             .goal()
             .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf)
@@ -887,10 +888,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Only inspect the written mathematical arithmetic spine; opaque values
         // keep their meaning and domain. Exact additive leaves need no planner;
         // value-preserving widenings first need their explicit known equations.
-        let Some((crate::kernel::integer_comparison_condition!(a, b), _)) = goal.old_condition()
-        else {
-            return Ok(None);
-        };
         let mut pending = vec![a.clone(), b.clone()];
         let mut seen = std::collections::HashSet::new();
         let mut requires_expansion = false;

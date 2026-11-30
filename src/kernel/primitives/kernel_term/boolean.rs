@@ -211,6 +211,51 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
+    pub(in crate::kernel) fn stored_field(self) -> StoredConditionTerm {
+        match self {
+            Self::Shared(root) => {
+                StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
+            }
+            Self::Native(written) => StoredConditionTerm::from(written.clone()),
+        }
+    }
+
+    pub(in crate::kernel) fn truth_claim(mut self, mut value: bool) -> Proposition {
+        while let Some([guard, yes, no]) = self.conditional() {
+            if yes.constant() != Some(false) || no.constant() != Some(true) {
+                break;
+            }
+            self = guard;
+            value = !value;
+        }
+        Proposition::condition_is(self.stored_field(), value)
+    }
+
+    fn native_call(self) -> Option<&'a SharedPureApplication> {
+        match self {
+            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn call_name(self) -> Option<&'a str> {
+        match self {
+            Self::Shared(root) if root.ty() == &KernelType::Bool => match root.node() {
+                KernelTermNode::Call { name, .. } => Some(name),
+                _ => None,
+            },
+            _ => self.native_call().map(|call| call.name()),
+        }
+    }
+
+    /// Exact argument descriptors of this call as it occurs in its enclosing field.
+    pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
+        match self {
+            Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
+            _ => self.native_call().cloned(),
+        }
+    }
+
     pub(in crate::kernel) fn call_identity(self) -> Option<Arc<PureApplicationIdentity>> {
         match self {
             Self::Shared(root)
@@ -219,8 +264,7 @@ impl<'a> BooleanOperandView<'a> {
             {
                 Some(root.condition_storage_key().call_identity())
             }
-            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.identity()),
-            _ => None,
+            _ => self.native_call().map(|call| call.identity()),
         }
     }
 

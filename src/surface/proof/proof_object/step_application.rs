@@ -1856,6 +1856,11 @@ fn describe_known_goal(goal: &Proposition) -> &'static str {
         Proposition::ForAll { .. } => "a universal proposition",
         Proposition::Exists { .. } => "an existential proposition",
         Proposition::MemoryLoadable { .. } => "a memory-viewability fact",
+        Proposition::ConditionIs(condition, _)
+            if !condition.operand_view().is_integer_comparison() =>
+        {
+            "a condition fact"
+        }
         Proposition::ConditionIs(condition, _) => match condition.old_form() {
             OldConditionTerm::IntegerLessThan(..) => "an Integer less-than fact",
             OldConditionTerm::IntegerLessEqual(..) => "an Integer less-or-equal fact",

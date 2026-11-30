@@ -10654,7 +10654,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // forms when present; do not invent spellings by searching history.
         if (is_reflexive_pointer_equality(kernel)
             || matches!(kernel, Proposition::ConditionIs(condition, value)
-                if crate::kernel::is_store_fact(condition.old_form(), *value)))
+                if *value && condition.operand_view().comparison().is_some()
+                    && crate::kernel::is_store_fact(condition.old_form(), true)))
             && surface_facts.surfaces(kernel).next().is_none()
             && search_input
                 .local_surface_facts()
@@ -10691,12 +10692,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ..
                 }),)));
         let retained_branch_equality = match kernel {
-            condition_source_0 @ Proposition::ConditionIs(_, _)
-                if let Some((
-                    OldConditionTerm::IntegerEqual(left, right)
-                    | OldConditionTerm::IntegerNotEqual(left, right),
-                    _,
-                )) = condition_source_0.old_condition() =>
+            Proposition::ConditionIs(condition, _)
+                if condition.operand_view().is_integer_comparison()
+                    && let OldConditionTerm::IntegerEqual(left, right)
+                    | OldConditionTerm::IntegerNotEqual(left, right) = condition.old_form() =>
             {
                 [left, right].iter().any(|term| match term.as_ref() {
                     crate::kernel::IntegerTerm::Machine(value) => {
@@ -10709,19 +10708,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => false,
         };
-        let pointer_addresses = match kernel.old_condition() {
-            Some((OldConditionTerm::AddressEqual(left, right), _)) => {
-                Some([left.as_ref(), right.as_ref()])
-            }
-            Some((OldConditionTerm::PointerEqual(left, right), _)) => {
-                Some([left.address(), right.address()])
-            }
+        let pointer_addresses = match kernel {
+            Proposition::ConditionIs(condition, _) => condition.compared_pointer_addresses(),
             _ => None,
         };
-        let pointer_read_equality = pointer_addresses.is_some_and(|addresses| {
-            addresses
-                .iter()
-                .any(|address| address.as_loaded_value().is_some())
+        let pointer_read_equality = pointer_addresses.as_ref().is_some_and(|pair| {
+            pair.iter()
+                .any(|address| matches!(address.atom(), crate::kernel::AddressBase::Load(_)))
         });
         let matches_kernel = |candidate: &SyntaxProposition, allow_recorded_pair: bool| {
             if crate::instrumentation::deadline_exceeded() {
@@ -10866,10 +10859,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let view = search_input.premise_fixed_state_view();
         if let (Some(addresses), Some(view)) = (pointer_addresses, view)
             && addresses.into_iter().any(|address| {
-                view.fixed_state
-                    .recorded_states
-                    .allocation_result(address)
-                    .is_some()
+                address.written().is_ok_and(|address| {
+                    view.fixed_state
+                        .recorded_states
+                        .allocation_result(address)
+                        .is_some()
+                })
             })
             && let Some(surface) = search_input.structural_proposition_candidate(kernel)
             && matches_kernel(&surface, false).is_some()
@@ -10886,7 +10881,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A selected fact can instead name a fresh loop-head value in the
         // current state. Recover it there before searching older states
         // which cannot name that value at all.
-        let pointer_goal = matches!(&search_input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(_, _)) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..), _))));
+        let pointer_goal = matches!(search_input.goal(), Some(Proposition::ConditionIs(condition, _))
+            if condition.operand_view().pointer_addresses().is_some());
         if pointer_goal
             && let Some(surface) = surface_facts
                 .surfaces(kernel)

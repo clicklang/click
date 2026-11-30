@@ -1578,10 +1578,13 @@ pub(crate) fn intrinsic_pointer_alignment(result: &Proposition) -> bool {
 /// Select a formation premise by the written base, offset and alignment.
 /// Replay validates the selected premise with the ordinary alignment rule.
 pub(crate) fn known_pointer_alignment(result: &Proposition, facts: &PureFactContext) -> bool {
-    let Some((condition, expected)) = result.old_condition() else {
+    let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
-    let Some((pointer, alignment)) = checked_pointer_alignment(condition) else {
+    let Some((pointer, alignment)) = condition
+        .written_numeric_comparison()
+        .and_then(checked_pointer_alignment)
+    else {
         return false;
     };
     charge_pointer(pointer)
@@ -1596,7 +1599,9 @@ fn pointer_alignment(premise: Option<&Proposition>, result: &Proposition) -> boo
     let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
-    let Some((goal_pointer, goal_alignment)) = checked_pointer_alignment(condition.old_form())
+    let Some((goal_pointer, goal_alignment)) = condition
+        .written_numeric_comparison()
+        .and_then(checked_pointer_alignment)
     else {
         return false;
     };
@@ -1607,7 +1612,9 @@ fn pointer_alignment(premise: Option<&Proposition>, result: &Proposition) -> boo
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        checked_pointer_alignment(condition.old_form())
+        condition
+            .written_numeric_comparison()
+            .and_then(checked_pointer_alignment)
     });
     if premise.is_some() && premise_alignment.is_none() {
         return false;

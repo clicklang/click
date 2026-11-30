@@ -1288,9 +1288,12 @@ fn str_bytes::first_byte(s: &str) -> u8 {
 }
 ```
 
-The result must be bound to a local first: `s.as_bytes().len()` is refused as
-an unnamed compiler local, as any call's slice result read in place is. An
-index into the bound local that may be out of bounds is refused with its
+A method may be called on the result in place, `s.as_bytes().len()` or
+`whole(bytes).len()` for a crate `fn` returning `&[u8]`; a failure spells
+that unnamed value as the call's result,
+`at(statement(0).region(6).exit, statement(0).call(str::as_bytes, 0).result).len()`
+(`tests/fixtures/rust-verification/call-slice-methods`). An
+index into a bound local that may be out of bounds is refused with its
 condition over the local, `0u64 < bytes.len()`. A
 byte read through the result is the string's byte, so
 `ensures result == click::rust::str::as_bytes(s)[0];` is proved. A

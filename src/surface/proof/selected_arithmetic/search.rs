@@ -1042,7 +1042,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if equations.len() >= CONSTRUCTOR_EQUATIONS {
                 break;
             }
-            let Some((left, right)) = algebraic_sides(equality) else {
+            let Some((left, right)) = equality.written_algebraic_sides() else {
                 continue;
             };
             let (left_built, right_built) = (is_constructor(left), is_constructor(right));
