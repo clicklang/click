@@ -453,6 +453,13 @@ Storage keys, dependency collection, surface synthesis and diagnostic rendering
 now read Boolean literals directly. The storage key uses the existing constant
 identity so a literal and its old spelling still compare and hash alike.
 
+The final 4b change deletes `OldConditionTerm::Constant`. A stored literal
+retains the written Boolean value. A premise separately records the polarity
+the proof assumes, including a premise that asserts a false literal. Checking
+whether a cited premise is available uses that recorded polarity. Computing
+the value of a closed comparison uses the literal itself. Symbolic Integer
+comparisons keep their typed root and written operands for affine proof rules.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record
