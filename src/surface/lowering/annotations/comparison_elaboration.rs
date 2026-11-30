@@ -1316,17 +1316,18 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             return match self.native_let_value(&value, click_type.as_ref(), typing) {
-                Some((bound, declared)) => {
-                    SurfaceTerm::NativeLet {
-                        body: Box::new(self.native_surface_term(
+                Some((bound, declared)) => SurfaceTerm::NativeLet {
+                    body: Box::new(match declared {
+                        Some(declared) => self.native_surface_term(
                             *body,
                             &typing.with_declared(name.clone(), declared),
-                        )),
-                        name,
-                        click_type,
-                        value: Box::new(bound),
-                    }
-                }
+                        ),
+                        None => self.native_surface_term(*body, typing),
+                    }),
+                    name,
+                    click_type,
+                    value: Box::new(bound),
+                },
                 None => SurfaceTerm::Untyped(SyntaxTerm::Let {
                     name,
                     click_type,
@@ -1639,32 +1640,28 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The value a native `let` binds and the type its body reads the name
-    /// at, as lowering decides: an algebraic value at its algebraic type, or
-    /// a native one at the declared type or its own. An Integer value, which
-    /// lowering refuses in a native operand, and a value whose type is not
-    /// known here have none.
+    /// The value a native `let` binds, as lowering decides, and the type
+    /// its body reads the name at where the `let` declares one: an
+    /// algebraic or a native value. An Integer value, which lowering refuses
+    /// in a native operand, has none. The value's own type is not read:
+    /// where it is known depends on the scope elaboration runs in.
     fn native_let_value(
         &self,
         value: &SyntaxTerm,
         click_type: Option<&ClickType>,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<(crate::surface::SurfaceLetValue, ClickType)> {
-        let own_type =
-            || self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new());
+    ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
         if contract_expression_is_algebraic(
             value,
             self.definitions.functions,
             typing,
             &mut Vec::new(),
         ) {
-            let declared = match click_type {
-                Some(declared @ ClickType::Algebraic(_)) => declared.clone(),
-                _ => own_type().filter(|ty| matches!(ty, ClickType::Algebraic(_)))?,
-            };
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(value.clone()),
-                declared,
+                click_type
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
+                    .cloned(),
             ));
         }
         if matches!(click_type, Some(ClickType::Integer))
@@ -1672,14 +1669,13 @@ impl Elaborator<'_> {
         {
             return None;
         }
-        let declared = click_type.cloned().or_else(own_type)?;
         let term = self.native_operand(value, typing)?;
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
                 click_type: click_type.cloned(),
             },
-            declared,
+            click_type.cloned(),
         ))
     }
 
