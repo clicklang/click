@@ -1,10 +1,9 @@
 //! Click `Bool`, the logical sort (`design/machine-integers.md`, Stage 5).
 //!
-//! A `Bool` term is a [`OldConditionTerm`]. `Constant` and `Variable` are its
-//! literals and binders, and every comparison is a `Bool` value. This module
-//! holds the constructors for logical applications, conditionals and equality, the
-//! structural helpers every traversal uses for them, and the statements of
-//! the logic rules:
+//! Logical calls use a Boolean `KernelTerm`. A stored Boolean operand can also
+//! hold a written `OldConditionTerm`, including literals, variables, comparisons
+//! and connectives. This module defines the legacy connective constructors and
+//! traversal used by the following rules.
 //!
 //! - **L-If** ([`OldConditionTerm::open_bool_if`]):
 //!   `ConditionIs(if c { a } else { b }, t)` holds exactly when
@@ -44,16 +43,7 @@ impl OldConditionTerm {
     /// Whether this is one of the `Bool` value forms that are not
     /// comparisons. One match on the root.
     pub(crate) fn is_bool_value_form(&self) -> bool {
-        matches!(
-            self,
-            Self::BoolApplication(_) | Self::BoolIf { .. } | Self::BoolEqual(..)
-        )
-    }
-
-    /// The application of the `-> Bool` pure function `name`.
-    #[cfg(test)]
-    pub(crate) fn bool_application(name: &str, arguments: Vec<PureFunctionArgument>) -> Self {
-        Self::BoolApplication(SharedPureApplication::intern(name.to_owned(), arguments))
+        matches!(self, Self::BoolIf { .. } | Self::BoolEqual(..))
     }
 
     /// `if condition { then } else { else }` over `Bool`, folded where its
@@ -194,18 +184,14 @@ impl OldConditionTerm {
     }
 
     /// A `Bool` value form rebuilt with `child` applied to each child
-    /// condition and `argument` to each argument of an application.
+    /// condition.
     /// The constructors are the plain nodes, not the folding ones, so a
     /// substitution changes only what it rewrites.
     pub(crate) fn map_bool_value_form(
         &self,
         mut child: impl FnMut(&OldConditionTerm) -> OldConditionTerm,
-        argument: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
     ) -> Option<OldConditionTerm> {
         Some(match self {
-            Self::BoolApplication(application) => {
-                Self::BoolApplication(application.map_arguments(argument))
-            }
             Self::BoolIf {
                 condition,
                 then_condition,

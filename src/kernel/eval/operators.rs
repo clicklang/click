@@ -3047,7 +3047,7 @@ fn pointer_offset_by_elements_paths(
         context.proves_exact(&zero)
             || context.contains_known(&zero)
             || matches!(&zero, Proposition::ConditionIs(condition, value)
-                if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value))
+                if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value))
             || (wide && context.wide_constant_from_equalities(&offset) == Some(0))
     };
     let displaces = !(zero_is_known(assumptions)
@@ -3064,7 +3064,7 @@ fn pointer_offset_by_elements_paths(
     // Only a literal zero offset spells the result as the pointer itself;
     // an offset the facts prove zero keeps its written displacement.
     let literally_zero = matches!(&zero, Proposition::ConditionIs(condition, value)
-        if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value));
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value));
     let result = if literally_zero {
         pointer.clone()
     } else {

@@ -401,12 +401,14 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
         machine_binary!(Int32, BitwiseXor, load.clone(), u32_value.clone()),
         machine_unary!(Int32, BitwiseNot, load.clone()),
         OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load.clone()),
-                right: Box::new(u32_value.clone()),
-            }),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::Equal,
+                    left: Box::new(load.clone()),
+                    right: Box::new(u32_value.clone()),
+                },
+            ),
             then_term: Box::new(load.clone()),
             else_term: Box::new(u32_value.clone()),
         },
@@ -473,12 +475,14 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
                 Int32,
                 Add,
                 Box::new(OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(term),
-                        right: Box::new(OldMachineTerm::constant(depth as u32)),
-                    }),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        OldConditionTerm::Compare {
+                            format: MachineIntegerType::Int32,
+                            relation: CompareRelation::Equal,
+                            left: Box::new(term),
+                            right: Box::new(OldMachineTerm::constant(depth as u32)),
+                        }
+                    ),
                     then_term: Box::new(unresolved_canonicalization_test_load()),
                     else_term: Box::new(OldMachineTerm::constant(depth as u32 + 1)),
                 }),
@@ -605,20 +609,24 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         crate::kernel::LoadKind::Int32,
     );
     let overflow = OldMachineTerm::If {
-        condition: Box::new(OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(load.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        }),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Overflows {
+                format: MachineIntegerType::Int32,
+                op: OverflowOperation::Add,
+                left: Box::new(load.clone()),
+                right: Box::new(OldMachineTerm::constant(1)),
+            },
+        ),
         then_term: Box::new(OldMachineTerm::constant(2)),
         else_term: Box::new(OldMachineTerm::constant(3)),
     };
     let pointer_offset = OldMachineTerm::If {
-        condition: Box::new(OldConditionTerm::AddressOffsetEqual(
-            Box::new(AddressOffset::scaled_int32_node(load.clone(), 4)),
-            Box::new(AddressOffset::constant(28)),
-        )),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::AddressOffsetEqual(
+                Box::new(AddressOffset::scaled_int32_node(load.clone(), 4)),
+                Box::new(AddressOffset::constant(28)),
+            ),
+        ),
         then_term: Box::new(OldMachineTerm::constant(4)),
         else_term: Box::new(OldMachineTerm::constant(5)),
     };
@@ -628,7 +636,7 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         panic!("expected conditional term");
     };
     assert!(matches!(
-        condition.as_ref(),
+        condition.old_form(),
         OldConditionTerm::Overflows { format: MachineIntegerType::Int32, op: OverflowOperation::Add, left, right: _ }
             if left.as_ref() == &OldMachineTerm::constant(7)
     ));
@@ -638,7 +646,7 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         panic!("expected conditional term");
     };
     assert!(matches!(
-        condition.as_ref(),
+        condition.old_form(),
         OldConditionTerm::AddressOffsetEqual(left, _)
             if left.as_ref() == &AddressOffset::scaled_int32_node(load.clone(), 4)
     ));

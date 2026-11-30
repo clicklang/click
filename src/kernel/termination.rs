@@ -727,7 +727,7 @@ fn assume_structural_path(
         let decided = match proposition {
             Proposition::MemoryLoadable { .. } => true,
             Proposition::ConditionIs(condition, value) => {
-                assumptions.decide(condition.old_form()) == Some(*value)
+                assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
             proposition => assumptions.proves_exact(proposition),
         };
@@ -3080,7 +3080,7 @@ fn ranking_measure_term_unfolded(
             Ok(RankingMachineTerm {
                 machine_type,
                 term: OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },

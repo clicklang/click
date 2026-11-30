@@ -352,6 +352,7 @@ fn allocation_result_names_use_one_index_as_recorded_history_grows() {
 
 #[test]
 fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm};
     let mut costs = Vec::new();
     for size in [4usize, 16, 64, 256] {
         let mut names = BTreeMap::<Variable, SurfaceBinder>::new();
@@ -359,16 +360,9 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
             names.insert(Variable(9100 + i as u64), format!("unused_{i}").into());
         }
         names.insert(Variable(9000), "flag".into());
-        let flag = OldConditionTerm::Variable(Variable(9000));
-        let fact = Proposition::condition_is(
-            OldConditionTerm::bool_application(
-                "choose",
-                vec![crate::kernel::PureFunctionArgument::Value(
-                    ProgramValue::of_bool(flag),
-                )],
-            ),
-            true,
-        );
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(9000));
+        let call = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag]);
+        let fact = Proposition::condition_is(StoredConditionTerm::from_root(call).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition_with_bound_variable_names(
                 &fact,
@@ -385,15 +379,16 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
         "{costs:?}"
     );
     for size in [4usize, 8, 16, 32] {
-        let mut condition = OldConditionTerm::Constant(false);
+        let mut condition = KernelTerm::boolean_literal(false);
         for i in 0..size {
-            condition = OldConditionTerm::bool_if(
-                OldConditionTerm::bool_application(&format!("p{i}"), vec![]),
-                OldConditionTerm::Constant(true),
+            condition = KernelTerm::boolean_if([
+                KernelTerm::checked_call(KernelType::Bool, format!("p{i}"), vec![]),
+                KernelTerm::boolean_literal(true),
                 condition,
-            );
+            ]);
         }
-        let fact = Proposition::condition_is(condition, true);
+        let fact =
+            Proposition::condition_is(StoredConditionTerm::from_root(condition).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition(
                 &fact,

@@ -590,7 +590,7 @@ fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
                 condition,
                 then_term,
                 else_term,
-            } if has_exact_condition_import(condition) => {
+            } if condition.root().is_some() || has_exact_condition_import(condition.old_form()) => {
                 pending.push(else_term);
                 pending.push(then_term);
             }
@@ -632,9 +632,6 @@ fn written_predicate_root(
     value: &OldConditionTerm,
     import: &mut KernelTermImport,
 ) -> Option<KernelTerm> {
-    if let Some(application) = BooleanOperandView::Native(value).written_call() {
-        return Some(import.boolean_call(&application));
-    }
     match value {
         OldConditionTerm::Overflows {
             format,
@@ -917,7 +914,7 @@ impl PointerEquality<'_> {
     }
 }
 impl StoredConditionTerm {
-    pub(in crate::kernel) fn from_native_input(value: OldConditionTerm) -> Self {
+    pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
         Self(StoredCondition::Input(Arc::new(NativeConditionInput {
             value,
             connective_key: std::sync::OnceLock::new(),
@@ -933,9 +930,7 @@ impl StoredConditionTerm {
             .map_or_else(|| pair.stored(), Self::constant)
     }
 
-    pub(in crate::kernel) fn pointer_offset_sides(
-        &self,
-    ) -> Option<(&AddressOffset, &AddressOffset)> {
+    pub(crate) fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
         if self.root().is_none() {
             return self.old_form().pointer_offset_sides();
         }
@@ -1152,11 +1147,11 @@ impl StoredConditionTerm {
     /// pairs may have additional matches through arithmetic or memory facts.
     pub(in crate::kernel) fn logical_syntax_match(
         &self,
-        target: &OldConditionTerm,
+        target: BooleanOperandView<'_>,
     ) -> Option<bool> {
         let view = self.producer_view();
         match (view.is_bool_value_form(), target.is_bool_value_form()) {
-            (true, true) => Some(view.syntax_equal(BooleanOperandView::Native(target))),
+            (true, true) => Some(view.syntax_equal(target)),
             (false, false) => None,
             _ => Some(false),
         }
@@ -1191,25 +1186,30 @@ impl StoredConditionTerm {
             StoredCondition::Shared(root) => std::ptr::from_ref(root.node()) as usize,
         }
     }
-    pub(crate) fn old_form(&self) -> &OldConditionTerm {
+    pub(crate) fn try_old_form(&self) -> Option<&OldConditionTerm> {
         match &self.0 {
-            StoredCondition::Input(input) => &input.value,
+            StoredCondition::Input(input) => Some(&input.value),
             StoredCondition::Shared(root) => {
                 if let KernelTermNode::BoolLiteral(value) = root.node() {
-                    return if *value {
+                    return Some(if *value {
                         &OldConditionTerm::Constant(true)
                     } else {
                         &OldConditionTerm::Constant(false)
-                    };
+                    });
                 }
                 let ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) =
-                    root.old_boolean_value().expect("logical Bool output")
+                    root.old_boolean_value()?
                 else {
                     unreachable!("condition output");
                 };
-                value.old_form()
+                value.try_old_form()
             }
         }
+    }
+
+    pub(crate) fn old_form(&self) -> &OldConditionTerm {
+        self.try_old_form()
+            .expect("condition has a legacy representation")
     }
 }
 
@@ -1371,7 +1371,7 @@ impl std::hash::Hash for StoredAlgebraicTerm {
 }
 impl std::fmt::Debug for StoredConditionTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.old_form().fmt(f)
+        self.producer_view().fmt(f)
     }
 }
 impl StoredConditionTerm {

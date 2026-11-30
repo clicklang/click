@@ -568,7 +568,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Bitvector(*then_term));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Condition(*condition));
+                        tasks.push(match condition.producer_view() {
+                            BooleanOperandView::Native(written) => {
+                                HavocIdentityTask::Condition(written.clone())
+                            }
+                            BooleanOperandView::Shared(root) => {
+                                HavocIdentityTask::SharedCondition(root.clone())
+                            }
+                        });
                     }
                     OldMachineTerm::RangeFold {
                         start,
@@ -761,12 +768,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             [left, right].map(|v| HavocIdentityTask::Condition(*v)),
                         );
                     }
-                    call => {
-                        let id = BooleanOperandView::Native(&call)
-                            .call_identity()
-                            .expect("Boolean call");
-                        write_havoc_call(&mut identity, &id);
-                    }
                 }
             }
         }
@@ -798,14 +799,20 @@ mod call_havoc_local_retention_tests {
         let native = OldConditionTerm::BoolIf {
             condition: Box::new(OldConditionTerm::Variable(Variable(91))),
             then_condition: Box::new(OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::bool_application("havoc_guard", vec![])),
+                Box::new(OldConditionTerm::Variable(Variable(92))),
                 Box::new(OldConditionTerm::Constant(false)),
             )),
             else_condition: Box::new(OldConditionTerm::Constant(true)),
         };
-        for field in [
-            StoredConditionTerm::from_native_input(native),
-            StoredConditionTerm::from_root(guard.clone()).unwrap(),
+        for (field, expected) in [
+            (
+                StoredConditionTerm::from_native_input(native),
+                "tbcastUInt8(bif(cv91;,beq(cv92;,ccfalse;),cctrue;))",
+            ),
+            (
+                StoredConditionTerm::from_root(guard.clone()).unwrap(),
+                expected.as_str(),
+            ),
         ] {
             let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field);
             assert_eq!(
@@ -2368,7 +2375,9 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 arguments: Vec::new(),
             },
             N::MachineIf { .. } => OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(false)),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Constant(false),
+                ),
                 then_term: zero(),
                 else_term: zero(),
             },

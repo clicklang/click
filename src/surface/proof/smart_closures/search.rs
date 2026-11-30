@@ -7676,11 +7676,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if facts.pure_known_available(goal)
             || search_input.premise_fixed_state_view().is_none()
             || !matches!(goal, Proposition::ConditionIs(condition, true)
-            if condition.old_form().pointer_offset_sides().is_some()
-                || matches!(condition.old_form(), OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal, ..
-                }))
+            if condition.pointer_offset_sides().is_some()
+                || matches!(condition.producer_view().comparison(), Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _
+                ))))
         {
             return Ok(None);
         }

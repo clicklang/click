@@ -340,13 +340,11 @@ impl PureFactContext {
         let mut propositions = Vec::new();
         for premise in premises {
             match premise {
-                Proposition::ConditionIs(condition, value) => {
-                    conditions.push((condition.old_form().clone(), value))
-                }
+                Proposition::ConditionIs(condition, value) => conditions.push((condition, value)),
                 other => propositions.push(other),
             }
         }
-        let restricted = self.restricted_to_facts(&conditions, &propositions);
+        let restricted = self.restricted_to_stored_facts(&conditions, &propositions);
         let id = PureFactContextIdScope::enter(&restricted).id;
         Some((restricted, id))
     }
@@ -522,8 +520,18 @@ impl PureFactContext {
                 || self.balanced_unit_sum_domain_proven(proposition);
         }
         match proposition {
+            Proposition::ConditionIs(condition, value)
+                if condition.producer_view().is_bool_value_form() =>
+            {
+                self.decide_boolean_operand(condition.producer_view()) == Some(*value)
+                    || if premises {
+                        self.proves_condition_from_premises(condition.producer_view(), *value)
+                    } else {
+                        self.condition_facts.stored_value(condition) == Some(*value)
+                    }
+            }
             Proposition::ConditionIs(condition, value) => {
-                self.decide(condition.old_form()) == Some(*value)
+                self.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     || self.balanced_unit_sum_domain_proven(proposition)
                     // The memory DAG answers first where it can.
                     || *value
@@ -556,7 +564,7 @@ impl PureFactContext {
                                     )
                         )
                     || if premises {
-                        self.proves_condition_from_premises(condition.old_form(), *value)
+                        self.proves_condition_from_premises(condition.producer_view(), *value)
                     } else {
                         self.condition_facts.stored_value(condition) == Some(*value)
                             || self.proves_condition_from_derived_order_facts(condition.old_form(), *value)
@@ -577,7 +585,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match body.as_ref() {
                 Proposition::ConditionIs(condition, value) => {
-                    self.decide(condition.old_form()) == Some(!*value)
+                    self.decide_boolean_operand(condition.producer_view()) == Some(!*value)
                 }
                 _ => {
                     self.algebraic_constructor_no_confusion_source(proposition)
@@ -939,7 +947,7 @@ impl PureFactContext {
             };
             let candidates = match target_condition {
                 Some((condition, _)) => {
-                    Self::guided_forall_condition_candidates(**var, body, condition.old_form())
+                    Self::guided_forall_condition_candidates(**var, body, condition.producer_view())
                 }
                 None => BTreeSet::new(),
             };
@@ -953,7 +961,11 @@ impl PureFactContext {
                 }
                 let conclusion_matches = conclusion == *proposition
                     || target_condition.is_some_and(|(condition, value)| {
-                        self.proposition_proves_condition(&conclusion, condition.old_form(), value)
+                        self.proposition_proves_condition(
+                            &conclusion,
+                            condition.producer_view(),
+                            value,
+                        )
                     });
                 if !conclusion_matches {
                     continue;
@@ -1150,7 +1162,8 @@ impl SelectedFacts<'_> {
             return (result, premises_id);
         }
         if let Proposition::ConditionIs(condition, value) = proposition
-            && self.decide_widened_sum_bound(condition.old_form()) == Some(*value)
+            && let Some(written) = condition.written_numeric_comparison()
+            && self.decide_widened_sum_bound(written) == Some(*value)
         {
             return (
                 Some(AtomicPropositionDerivationEvidence::WidenedUnsignedSumBound),
@@ -1217,9 +1230,11 @@ impl SelectedFacts<'_> {
             _ => None,
         };
         let signed_order_evidence = match proposition {
-            Proposition::ConditionIs(condition, value) => {
+            Proposition::ConditionIs(condition, value)
+                if let Some(written) = condition.written_numeric_comparison() =>
+            {
                 super::condition_reasoning::order_view_at_format(
-                    condition.old_form(),
+                    written,
                     *value,
                     MachineIntegerType::Int32,
                 )
@@ -1240,7 +1255,7 @@ impl SelectedFacts<'_> {
                     .into_iter()
                     .find_map(|format| {
                         let view = super::condition_reasoning::order_view_at_format(
-                            condition.old_form(),
+                            condition.written_numeric_comparison()?,
                             *value,
                             format,
                         )?;
@@ -1943,7 +1958,9 @@ impl SelectedFacts<'_> {
         let pointer_word_evidence = match proposition {
             Proposition::ConditionIs(condition, value) => {
                 let mut used = crate::kernel::eval::pointer_tags::UsedFacts::new();
-                self.decide_pointer_comparison_citing(condition.old_form(), &mut used)
+                condition
+                    .written_numeric_comparison()
+                    .and_then(|written| self.decide_pointer_comparison_citing(written, &mut used))
                     .filter(|decided| decided == value && used.complete)
                     .map(|_| {
                         AtomicPropositionDerivationEvidence::PointerWord(Box::new(
@@ -1957,8 +1974,8 @@ impl SelectedFacts<'_> {
         };
         let pointer_alignment_evidence = match proposition {
             Proposition::ConditionIs(condition, value) => condition
-                .old_form()
-                .as_pointer_alignment()
+                .written_numeric_comparison()
+                .and_then(OldConditionTerm::as_pointer_alignment)
                 .and_then(|(pointer, alignment)| {
                     self.pointer_alignment_certificate_decision(pointer, alignment)
                 })
@@ -2017,12 +2034,11 @@ impl SelectedFacts<'_> {
                 let proved = if extended_rules {
                     match proposition {
                         Proposition::ConditionIs(condition, value) => {
-                            self.decide_selected_condition(condition.old_form()) == Some(*value)
+                            self.decide_selected_field(condition) == Some(*value)
                         }
                         Proposition::Not(body) => match body.as_ref() {
                             Proposition::ConditionIs(condition, value) => {
-                                self.decide_selected_condition(condition.old_form())
-                                    == Some(!*value)
+                                self.decide_selected_field(condition) == Some(!*value)
                             }
                             _ => self.prop_facts.contains(proposition),
                         },
@@ -2182,9 +2198,12 @@ impl SelectedFacts<'_> {
             }
             return conclusion == *proposition
                 || match proposition {
-                    Proposition::ConditionIs(condition, value) => {
-                        self.proposition_proves_condition(&conclusion, condition.old_form(), *value)
-                    }
+                    Proposition::ConditionIs(condition, value) => self
+                        .proposition_proves_condition(
+                            &conclusion,
+                            condition.producer_view(),
+                            *value,
+                        ),
                     _ => false,
                 };
         }
@@ -3427,7 +3446,7 @@ impl PureFactContext {
     pub(crate) fn proves_condition_from_facts(
         &self,
         permission: crate::SearchPermission,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         value: bool,
     ) -> bool {
         self.condition_facts
@@ -3439,11 +3458,16 @@ impl PureFactContext {
                 .prop_facts
                 .scan_for_search(&permission)
                 .any(|proposition| self.proposition_proves_condition(proposition, condition, value))
-            || self.proves_condition_from_derived_order_facts(condition, value)
+            || (!condition.is_bool_value_form()
+                && self.proves_condition_from_derived_order_facts(&condition.native(), value))
     }
 
     /// [`Self::proves_condition_from_facts`] over a step's explicit premises.
-    fn proves_condition_from_premises(&self, condition: &OldConditionTerm, value: bool) -> bool {
+    fn proves_condition_from_premises(
+        &self,
+        condition: BooleanOperandView<'_>,
+        value: bool,
+    ) -> bool {
         self.condition_facts
             .stored_explicit_input()
             .any(|(fact_condition, fact_value)| {
@@ -3453,7 +3477,8 @@ impl PureFactContext {
                 .prop_facts
                 .scan_explicit_input()
                 .any(|proposition| self.proposition_proves_condition(proposition, condition, value))
-            || self.proves_condition_from_derived_order_facts(condition, value)
+            || (!condition.is_bool_value_form()
+                && self.proves_condition_from_derived_order_facts(&condition.native(), value))
     }
 
     pub(in crate::kernel) fn proves_condition_from_derived_order_facts(
@@ -3502,7 +3527,7 @@ impl PureFactContext {
     pub(crate) fn proposition_proves_condition(
         &self,
         proposition: &Proposition,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         value: bool,
     ) -> bool {
         match proposition {
@@ -3531,7 +3556,7 @@ impl PureFactContext {
                 }
                 self.proposition_proves_condition(body, condition, value)
                     || self
-                        .forall_instantiations_for_condition(proposition, condition)
+                        .forall_instantiations_for_condition_view(proposition, condition)
                         .iter()
                         .any(|body| self.proposition_proves_condition(body, condition, value))
                     || self
@@ -3715,6 +3740,17 @@ impl PureFactContext {
         proposition: &Proposition,
         condition: &OldConditionTerm,
     ) -> Vec<Proposition> {
+        self.forall_instantiations_for_condition_view(
+            proposition,
+            BooleanOperandView::Native(condition),
+        )
+    }
+
+    pub(in crate::kernel::assumptions) fn forall_instantiations_for_condition_view(
+        &self,
+        proposition: &Proposition,
+        condition: BooleanOperandView<'_>,
+    ) -> Vec<Proposition> {
         let Proposition::ForAll { var, body, .. } = proposition else {
             return Vec::new();
         };
@@ -3730,8 +3766,18 @@ impl PureFactContext {
     pub(crate) fn guided_forall_condition_candidates(
         var: Variable,
         body: &Proposition,
-        condition: &OldConditionTerm,
+        target: BooleanOperandView<'_>,
     ) -> BTreeSet<OldMachineTerm> {
+        if target.is_bool_value_form() {
+            let mut variables = BTreeSet::new();
+            crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
+            return variables
+                .into_iter()
+                .map(OldMachineTerm::Variable)
+                .collect();
+        }
+        let native = target.native();
+        let condition = native.as_ref();
         fn collect_offset_candidates(
             pattern: &AddressOffset,
             target: &AddressOffset,
@@ -4163,6 +4209,9 @@ impl PureFactContext {
         ) {
             match proposition {
                 Proposition::ConditionIs(pattern, _) => {
+                    if pattern.producer_view().is_bool_value_form() {
+                        return;
+                    }
                     collect_condition_candidates(pattern.old_form(), target, bound, candidates);
                     // A native 8- or 16-bit comparison and the `int32`
                     // comparison of its widenings are one fact (rule K8):
@@ -4213,13 +4262,13 @@ impl PureFactContext {
         candidates
     }
 
-    fn stored_condition_matches(
+    pub(super) fn stored_condition_matches(
         &self,
         fact: &crate::kernel::StoredConditionTerm,
-        target: &OldConditionTerm,
+        target: BooleanOperandView<'_>,
     ) -> bool {
         fact.logical_syntax_match(target)
-            .unwrap_or_else(|| self.condition_matches(fact.old_form(), target))
+            .unwrap_or_else(|| self.condition_matches(fact.old_form(), &target.native()))
     }
 
     pub(in crate::kernel) fn condition_matches(
@@ -5039,8 +5088,8 @@ impl PureFactContext {
         };
 
         (left_condition == right_condition
-            || self.condition_matches(left_condition, right_condition)
-            || self.condition_matches(right_condition, left_condition))
+            || self.stored_condition_matches(left_condition, right_condition.producer_view())
+            || self.stored_condition_matches(right_condition, left_condition.producer_view()))
             && self.bitvector_terms_proven_equal(left_then, right_then)
             && self.bitvector_terms_proven_equal(left_else, right_else)
     }
@@ -5134,7 +5183,7 @@ impl PureFactContext {
 
         let directly_proven = match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self.decide(condition.old_form()) == Some(*value)
+                self.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
             Proposition::And(left, right) => {
                 self.proves_without_prop_facts(left) && self.proves_without_prop_facts(right)
@@ -5144,7 +5193,7 @@ impl PureFactContext {
             }
             Proposition::Not(body) => match body.as_ref() {
                 Proposition::ConditionIs(condition, value) => {
-                    self.decide(condition.old_form()) == Some(!*value)
+                    self.decide_boolean_operand(condition.producer_view()) == Some(!*value)
                 }
                 _ => false,
             },
@@ -5534,7 +5583,7 @@ pub(super) fn order_endpoint_key(term: &OldMachineTerm) -> OldMachineTerm {
             count: usize,
             constant: u32,
         },
-        RebuildIf(OldConditionTerm),
+        RebuildIf(crate::kernel::StoredConditionTerm),
     }
 
     let mut tasks = vec![Task::Visit(term.clone())];
@@ -5566,7 +5615,7 @@ pub(super) fn order_endpoint_key(term: &OldMachineTerm) -> OldMachineTerm {
                         then_term,
                         else_term,
                     } => {
-                        tasks.push(Task::RebuildIf(*condition));
+                        tasks.push(Task::RebuildIf(condition));
                         tasks.push(Task::Visit(*else_term));
                         tasks.push(Task::Visit(*then_term));
                     }
@@ -5602,7 +5651,7 @@ pub(super) fn order_endpoint_key(term: &OldMachineTerm) -> OldMachineTerm {
                 let else_term = results.pop().expect("visited else endpoint");
                 let then_term = results.pop().expect("visited then endpoint");
                 results.push(OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -5708,7 +5757,7 @@ mod guided_condition_instantiation_tests {
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
                 &body(),
-                &target
+                crate::kernel::BooleanOperandView::Native(&target)
             ),
             BTreeSet::from([variable(998_101)])
         );
@@ -5718,7 +5767,7 @@ mod guided_condition_instantiation_tests {
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
                 &body(),
-                &wrong_kind
+                crate::kernel::BooleanOperandView::Native(&wrong_kind)
             )
             .is_empty()
         );

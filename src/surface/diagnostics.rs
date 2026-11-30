@@ -8737,7 +8737,9 @@ pub(super) fn describe_bitvector_with_context(
             else_term,
         } => format!(
             "(if {} {{ {} }} else {{ {} }})",
-            describe_condition_with_context(condition, parameter_binding),
+            describe_logical_condition(condition.producer_view()).unwrap_or_else(|| {
+                describe_condition_with_context(condition.old_form(), parameter_binding)
+            }),
             describe_bitvector_with_context(then_term, parameter_binding),
             describe_bitvector_with_context(else_term, parameter_binding)
         ),

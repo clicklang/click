@@ -395,7 +395,7 @@ impl TermRewrite<'_> {
                             // rules while the Integer arms stay in the DAG.
                             let guard = KernelTermExport::condition(&arguments[0]).ok()?;
                             if let Some(conditions) = &mut self.collected_conditions {
-                                conditions.push(guard.clone());
+                                conditions.push(guard.clone().into());
                             }
                             let preserve = self.preserves_closed_value_conditional(&guard);
                             let guard = self.condition(&guard);
@@ -818,7 +818,7 @@ mod conditional_tests {
         ] {
             for no in [IntegerTerm::Variable(other), IntegerTerm::constant_i64(3)] {
                 let input = IntegerTerm::If {
-                    condition: Box::new(condition.clone()),
+                    condition: condition.clone().into(),
                     then_term: IntegerTerm::Variable(from).into(),
                     else_term: no.into(),
                 };
@@ -930,7 +930,7 @@ mod conditional_tests {
         let from = Variable(995121);
         let to = Variable(995122);
         let input = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(995123))),
+            condition: OldConditionTerm::Variable(Variable(995123)).into(),
             then_term: IntegerTerm::Variable(from).into(),
             else_term: IntegerTerm::Variable(to).into(),
         };
@@ -971,7 +971,7 @@ mod conditional_tests {
                     [IntegerTerm::constant_i64(3), large.clone()]
                 };
                 let input = IntegerTerm::If {
-                    condition: Box::new(OldConditionTerm::Variable(guard)),
+                    condition: OldConditionTerm::Variable(guard).into(),
                     then_term: arms[0].clone().into(),
                     else_term: arms[1].clone().into(),
                 };

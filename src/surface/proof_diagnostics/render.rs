@@ -2113,7 +2113,7 @@ impl Renderer<'_> {
                 else_term,
             } => {
                 self.push("if(");
-                self.condition(condition);
+                self.condition_operand(condition.producer_view());
                 self.push(", ");
                 self.algebraic(then_term);
                 self.push(", ");
@@ -2439,7 +2439,7 @@ impl Renderer<'_> {
                 else_term,
             } => {
                 self.push("if(");
-                self.condition(condition);
+                self.condition_operand(condition.producer_view());
                 self.push(", ");
                 self.integer_shared(then_term);
                 self.push(", ");

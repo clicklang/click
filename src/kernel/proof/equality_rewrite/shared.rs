@@ -1372,8 +1372,10 @@ mod tests {
                 word(&OldMachineTerm::constant(9)),
             ],
         );
-        let cast =
-            OldMachineTerm::bool_cast_raw(T::UInt8, KernelTermExport::condition(&call).unwrap());
+        let cast = OldMachineTerm::BoolCast {
+            to: T::UInt8,
+            value: crate::kernel::StoredConditionTerm::from_root(call.clone()).unwrap(),
+        };
         for (from, to) in [
             (&x, &y),
             (&cast, &OldMachineTerm::constant(0)),

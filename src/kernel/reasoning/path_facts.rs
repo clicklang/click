@@ -1613,11 +1613,11 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
         crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, proposition);
         return true;
     }
-    if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value) {
+    if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value) {
         return true;
     }
     !assumptions.should_defer_non_exact_condition_reasoning()
-        && assumptions.decide(condition.old_form()) == Some(*value)
+        && assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
 }
 
 /// Retain logical input evidence from the incoming checked context only.
@@ -1633,7 +1633,7 @@ pub(in crate::kernel) fn call_input_fact_is_already_known(
             || assumptions.proves_exact(side)
             || assumptions.contains_known(side)
             || matches!(side, Proposition::ConditionIs(condition, value)
-                if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value)
+                if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
                     || !matches!(condition.old_form(),
                         OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, .. }
                         | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
@@ -2032,7 +2032,7 @@ fn merge_obligations_with_changes(
             if let Proposition::ConditionIs(condition, value) = obligation.proposition()
                 && (assumptions
                     .proves_exact(&Proposition::condition_is(condition.clone(), !*value))
-                    || PureFactContext::decide_intrinsically(condition.old_form())
+                    || PureFactContext::decide_intrinsic_operand(condition.producer_view())
                         .is_some_and(|known| known != *value)
                     || obligations.iter().any(|existing| {
                         matches!(

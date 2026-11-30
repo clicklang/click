@@ -544,7 +544,8 @@ fn algebraic_arm(
         && [(true, then_term), (false, else_term)]
             .into_iter()
             .any(|(polarity, arm)| {
-                arm.as_ref() == other && holds(&condition.truth_claim(polarity), available)
+                arm.as_ref() == other
+                    && holds(&condition.producer_view().truth_claim(polarity), available)
             })
 }
 
@@ -1184,7 +1185,7 @@ mod tests {
         let a = IntegerTerm::var(Variable(995708));
         let b = IntegerTerm::var(Variable(995709));
         let value = IntegerTerm::If {
-            condition: Box::new(guard.clone()),
+            condition: guard.clone().into(),
             then_term: a.clone().into(),
             else_term: b.clone().into(),
         };
@@ -1203,7 +1204,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let a = IntegerTerm::var(Variable(995708));
         let value = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(995707))),
+            condition: OldConditionTerm::Variable(Variable(995707)).into(),
             then_term: a.clone().into(),
             else_term: a.clone().into(),
         };

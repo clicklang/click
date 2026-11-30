@@ -71,7 +71,7 @@ pub(super) fn describe_derivation_failure(
         // search's miss is then not the news, and neither smaller steps nor
         // listed premises would supply the condition.
         let consulted = available.pure_context();
-        if consulted.decide(condition.old_form()) == Some(!*value) {
+        if consulted.decide_boolean_operand(condition.producer_view()) == Some(!*value) {
             return crate::surface::diagnostics::describe_refuted_condition(
                 proposition,
                 available,

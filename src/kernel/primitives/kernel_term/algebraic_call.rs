@@ -292,7 +292,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: Box::new(native_guard),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native_guard),
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

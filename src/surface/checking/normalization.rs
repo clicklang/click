@@ -174,7 +174,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             KernelTermNode::IntegerCompare { .. } => {
                 return normalize_integer_comparison(BooleanOperandView::Shared(root));
             }
-            KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolEqual { .. } => {
+            KernelTermNode::BoolCompare { .. } => {
                 if let Some(value) =
                     crate::kernel::machine_integer::comparison::closed_condition_value(
                         BooleanOperandView::Shared(root),
@@ -182,6 +182,10 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                 {
                     return Some(value);
                 }
+            }
+            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
+                return crate::kernel::SelectedFacts::from_propositions(&[])
+                    .decide_selected_field(condition);
             }
             // Surface leaves these predicates undecided, even for reflexive addresses.
             KernelTermNode::Variable(_)
@@ -567,7 +571,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
             condition,
             then_term,
             else_term,
-        } => match normalize_native_condition(condition)? {
+        } => match normalize_condition_without_assumptions(condition)? {
             true => evaluate_bitvector_constant(then_term),
             false => evaluate_bitvector_constant(else_term),
         },
@@ -634,11 +638,11 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             condition,
             then_term,
             else_term,
-        } => match normalize_native_condition(condition) {
+        } => match normalize_condition_without_assumptions(condition) {
             Some(true) => normalize_bitvector(then_term),
             Some(false) => normalize_bitvector(else_term),
-            None => OldMachineTerm::if_then_else(
-                condition.as_ref().clone(),
+            None => OldMachineTerm::if_then_else_stored(
+                condition.clone(),
                 normalize_bitvector(then_term),
                 normalize_bitvector(else_term),
             ),
@@ -732,6 +736,25 @@ mod tests {
         let root = KernelTerm::checked_call(KernelType::Bool, "undecided".into(), vec![]);
         let field = StoredConditionTerm::from_root(root.clone()).unwrap();
         assert_eq!(normalize_condition_without_assumptions(&field), None);
+        let choice = KernelTerm::boolean_if_raw([
+            KernelTerm::boolean_literal(true),
+            KernelTerm::boolean_literal(false),
+            root.clone(),
+        ]);
+        assert_eq!(
+            normalize_condition_without_assumptions(
+                &StoredConditionTerm::from_root(choice).unwrap()
+            ),
+            Some(false)
+        );
+        let comparison =
+            KernelTerm::boolean_equal_raw([root.clone(), KernelTerm::boolean_literal(false)]);
+        assert_eq!(
+            normalize_condition_without_assumptions(
+                &StoredConditionTerm::from_root(comparison).unwrap()
+            ),
+            None
+        );
         let word = OldMachineTerm::BoolCast {
             to: MachineIntegerType::Int32,
             value: field,

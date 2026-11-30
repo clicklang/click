@@ -1127,7 +1127,8 @@ impl KernelTerm {
             KernelTermNode::IntegerIf {
                 arguments: [guard, yes, no],
             } => IntegerTerm::If {
-                condition: Box::new(KernelTermExport::condition(guard)?),
+                condition: StoredConditionTerm::from_root(guard.clone())
+                    .expect("Integer conditional guard"),
                 then_term: child(yes),
                 else_term: child(no),
             },
@@ -1318,10 +1319,11 @@ impl KernelTerm {
                 KernelTermNode::IntegerIf {
                     arguments: [condition, yes, no],
                 } => {
-                    let condition = KernelTermExport::condition(condition).expect("Integer guard");
-
+                    let condition =
+                        crate::kernel::StoredConditionTerm::from_root(condition.clone())
+                            .expect("Integer guard");
                     (
-                        IntegerShallowKey::If(Box::new(condition), child_id(yes), child_id(no)),
+                        IntegerShallowKey::If(condition, child_id(yes), child_id(no)),
                         None,
                     )
                 }
@@ -1582,7 +1584,7 @@ impl KernelTerm {
             }) => Self::machine_if_shared(
                 format,
                 [
-                    KernelTermImport::default().condition(condition),
+                    condition.kernel_operand(),
                     Self::retained_machine_operand(format, MachineOperandView::Old(then_term)),
                     Self::retained_machine_operand(format, MachineOperandView::Old(else_term)),
                 ],
@@ -1983,7 +1985,7 @@ impl KernelTermImport {
                 else_term,
             } => KernelTerm::intern_native_integer(KernelTermNode::IntegerIf {
                 arguments: [
-                    self.condition(condition),
+                    self.stored_condition(condition),
                     self.integer(then_term),
                     self.integer(else_term),
                 ],
@@ -2005,7 +2007,7 @@ mod tests {
     fn retained_integer_handles_have_constant_work_across_sessions() {
         use crate::instrumentation::measure_deterministic_work;
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(87654329))),
+            condition: OldConditionTerm::Variable(Variable(87654329)).into(),
             then_term: IntegerTerm::constant_i64(17).into(),
             else_term: IntegerTerm::constant_i64(18).into(),
         }
@@ -2045,7 +2047,7 @@ mod tests {
     #[test]
     fn integer_handles_share_the_same_root_without_a_native_view() {
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(87654321))),
+            condition: OldConditionTerm::Variable(Variable(87654321)).into(),
             then_term: IntegerTerm::constant_i64(19).into(),
             else_term: IntegerTerm::constant_i64(20).into(),
         }
@@ -2377,7 +2379,7 @@ mod tests {
     fn integer_conditional_has_common_children_after_source_drop() {
         let _session = crate::kernel::VerificationSession::enter();
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(993402))),
+            condition: OldConditionTerm::Variable(Variable(993402)).into(),
             then_term: IntegerTerm::Variable(Variable(993403)).into(),
             else_term: IntegerTerm::constant_i64(-1).into(),
         }
@@ -2392,6 +2394,61 @@ mod tests {
         assert!(!common.has_cached_native_argument());
         let restored = KernelTermExport::default().integer(&common).unwrap();
         assert_eq!(KernelTermImport::default().integer(&restored), common);
+    }
+
+    #[test]
+    fn borrowed_integer_conditional_preserves_the_call_guard() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "integer_guard".into(), vec![]);
+        let yes: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
+        let no: SharedIntegerTerm = IntegerTerm::constant_i64(4).into();
+        let conditional =
+            KernelTerm::integer_if_raw([call.clone(), yes.root().clone(), no.root().clone()]);
+        let integer = SharedIntegerTerm::from_root(conditional);
+        let IntegerTerm::If {
+            condition,
+            then_term,
+            else_term,
+        } = integer.as_ref()
+        else {
+            panic!("expected an Integer conditional")
+        };
+        assert_eq!(condition.root(), Some(&call));
+        assert_eq!((then_term, else_term), (&yes, &no));
+        assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn machine_and_algebraic_conditional_outputs_keep_their_call_guard() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let format = MachineIntegerType::Int32;
+        let machine = KernelTerm::machine_if_shared(
+            format,
+            [
+                call.clone(),
+                import.machine(format, &OldMachineTerm::constant(3)),
+                import.machine(format, &OldMachineTerm::constant(4)),
+            ],
+        );
+        let output = KernelTermExport::machine(&machine).unwrap();
+        let OldMachineTerm::If { condition, .. } = &output else {
+            panic!("machine conditional")
+        };
+        assert_eq!(condition.root(), Some(&call));
+        assert_eq!(import.machine(format, &output), machine);
+
+        let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
+        let arm = |id| KernelTerm::variable(KernelType::Algebraic(ty.clone()), Variable(id));
+        let algebraic = KernelTerm::algebraic_if_raw(ty.clone(), [call.clone(), arm(7), arm(8)]);
+        let output = KernelTermExport::default().algebraic(&algebraic).unwrap();
+        let AlgebraicTermNode::If { condition, .. } = &output.node else {
+            panic!("algebraic conditional")
+        };
+        assert_eq!(condition.root(), Some(&call));
+        assert_eq!(import.algebraic(&output), algebraic);
+        assert!(call.cached_condition_output().is_none());
     }
 
     #[test]
@@ -2442,7 +2499,7 @@ mod tests {
         assert_eq!(export.argument(&root_term).unwrap(), root);
         assert_eq!(export.argument(&member_term).unwrap(), member);
         let conditional: SharedIntegerTerm = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: OldConditionTerm::Constant(true).into(),
             then_term: IntegerTerm::constant_i64(1).into(),
             else_term: IntegerTerm::constant_i64(2).into(),
         }

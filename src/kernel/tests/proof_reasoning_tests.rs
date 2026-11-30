@@ -530,7 +530,7 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
     collect_condition_bitvector_variables(&rewritten, &mut rewritten_variables);
     assert!(rewritten_variables.is_empty());
     let value = OldMachineTerm::If {
-        condition: Box::new(condition),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
         then_term: Box::new(OldMachineTerm::constant(1)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };

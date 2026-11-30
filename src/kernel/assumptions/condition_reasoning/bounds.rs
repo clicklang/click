@@ -148,10 +148,10 @@ impl PureFactContext {
                 self.guard_is_decided(left) && self.guard_is_decided(right)
             }
             Proposition::ConditionIs(condition, value) => {
-                PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value)
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
                     || self.exact_condition_value(condition.old_form()) == Some(*value)
                     || !self.should_defer_non_exact_condition_reasoning()
-                        && self.decide(condition.old_form()) == Some(*value)
+                        && self.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
             _ => self.proves_exact(guard),
         }

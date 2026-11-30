@@ -72,8 +72,9 @@ fn bool_equality_merges_cost_constant_work_per_link() {
             context.assume_condition(binder(510_000), true)
         });
         let last = applied("level", 511_000 + size - 1);
-        let (value, decided) =
-            crate::instrumentation::measure_deterministic_work(|| context.decide(&last));
+        let (value, decided) = crate::instrumentation::measure_deterministic_work(|| {
+            context.decide_boolean_operand(last.operand_view())
+        });
         assert_eq!(value, Some(true), "size={size}");
         assume_work.push(assumed);
         decide_work.push(decided);
@@ -100,7 +101,7 @@ fn rule_c1_links_cost_constant_work_per_cast() {
         let (context, assumed) = crate::instrumentation::measure_deterministic_work(|| {
             let mut context = PureFactContext::new();
             for link in 0..size {
-                let cast = OldMachineTerm::bool_cast(
+                let cast = OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::Int32,
                     applied("member", 520_000 + link),
                 );
@@ -114,8 +115,9 @@ fn rule_c1_links_cost_constant_work_per_cast() {
             context
         });
         let last = applied("member", 520_000 + size - 1);
-        let (value, decided) =
-            crate::instrumentation::measure_deterministic_work(|| context.decide(&last));
+        let (value, decided) = crate::instrumentation::measure_deterministic_work(|| {
+            context.decide_boolean_operand(last.operand_view())
+        });
         assert_eq!(value, Some(false), "size={size}");
         assume_work.push(assumed);
         decide_work.push(decided);

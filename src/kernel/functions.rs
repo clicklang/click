@@ -17095,13 +17095,14 @@ pub(crate) fn evaluate_guarded_contract_condition_with_loop_entry(
     let proves_body_condition = |proposition: &Proposition| match proposition {
         Proposition::ConditionIs(condition, value) => {
             assumptions.proves_condition_exact(condition.old_form(), *value)
-                || assumptions.decide(condition.old_form()) == Some(*value)
+                || assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
                 || assumptions.proves_atomic_without_search(proposition)
         }
         Proposition::Not(body) => match body.as_ref() {
             Proposition::ConditionIs(condition, value) => {
                 assumptions.proves_condition_exact(condition.old_form(), !*value)
-                    || assumptions.decide(condition.old_form()) == Some(!*value)
+                    || assumptions.decide_boolean_operand(condition.producer_view())
+                        == Some(!*value)
                     || assumptions.proves_atomic_without_search(&Proposition::condition_is(
                         condition.clone(),
                         !*value,

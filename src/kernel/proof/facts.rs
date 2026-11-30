@@ -3101,7 +3101,7 @@ fn collect_integer_bitvector_atoms(
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
+            collect_condition_bitvector_atoms(condition.producer_view(), atoms);
             collect_integer_bitvector_atoms(then_term, atoms, visited);
             collect_integer_bitvector_atoms(else_term, atoms, visited);
         }
@@ -3133,7 +3133,7 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
+            collect_condition_bitvector_atoms(condition.producer_view(), atoms);
             collect_bitvector_atoms(then_term, atoms);
             collect_bitvector_atoms(else_term, atoms);
         }

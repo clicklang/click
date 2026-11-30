@@ -61,7 +61,7 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
     if vacuously_guarded(goal) {
         return true;
     }
-    if let Proposition::ConditionIs(condition, value) = goal {
+    let numeric = if let Proposition::ConditionIs(condition, value) = goal {
         if let Some(root) = condition.root()
             && let KernelTermNode::IntegerCompare {
                 operator:
@@ -74,57 +74,42 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
         {
             return *value == (*operator == IntegerComparisonOperator::Equal);
         }
-        match condition.old_form() {
-            OldConditionTerm::IntegerEqual(left, right) if left == right => return *value,
-            OldConditionTerm::IntegerNotEqual(left, right) if left == right => return !*value,
-            OldConditionTerm::IntegerEqual(left, right)
-                if super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true) =>
+        let numeric = condition.written_numeric_comparison();
+        match numeric {
+            Some(
+                OldConditionTerm::IntegerEqual(left, right)
+                | OldConditionTerm::IntegerNotEqual(left, right),
+            ) if left == right
+                || super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true) =>
             {
-                return *value;
-            }
-            OldConditionTerm::IntegerNotEqual(left, right)
-                if super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true) =>
-            {
-                return !*value;
+                return *value == matches!(numeric, Some(OldConditionTerm::IntegerEqual(..)));
             }
             _ => {}
         }
-    }
+        numeric.map(|native| (native, *value))
+    } else {
+        None
+    };
     if crate::kernel::reasoning::path_facts::solve_builtin_prop(goal) {
         return true;
     }
-    if let Proposition::ConditionIs(condition, expected) = goal
-        && let Some(actual) = computation::known_int32_match_comparison_value(condition.old_form())
-    {
-        return actual == *expected;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(equal) = computation::machine_affine_equality(
-            condition.old_form(),
-            crate::kernel::eval::canonical_term,
-        )
-    {
-        return equal == *value;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_affine_comparison(condition.old_form())
-    {
-        return holds == *value;
-    }
-    if let Proposition::ConditionIs(condition, true) = goal
-        && computation::integer_distribution_step(condition.old_form())
-    {
-        return true;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_linear_comparison(condition.old_form())
-    {
-        return holds == *value;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_operation_bound_comparison(condition.old_form())
-    {
-        return holds == *value;
+    if let Some((condition, expected)) = numeric {
+        let value = computation::known_int32_match_comparison_value(condition)
+            .or_else(|| {
+                computation::machine_affine_equality(condition, crate::kernel::eval::canonical_term)
+            })
+            .or_else(|| computation::integer_affine_comparison(condition));
+        if let Some(value) = value {
+            return value == expected;
+        }
+        if expected && computation::integer_distribution_step(condition) {
+            return true;
+        }
+        if let Some(value) = computation::integer_linear_comparison(condition)
+            .or_else(|| computation::integer_operation_bound_comparison(condition))
+        {
+            return value == expected;
+        }
     }
     // Constructor congruence is definitional reduction over the goal's own
     // structure: two applications of one constructor are equal when their
@@ -1291,7 +1276,8 @@ pub(crate) fn listed_comparison_fact_is_available(
         }
         let flatten = crate::kernel::spec::single_condition;
         if let (Some((a, av)), Some((b, bv))) = (flatten(fact), flatten(required))
-            && retained_comparison_equivalent(&a.written(), av, &b.written(), bv, true)
+            && let (Some(a), Some(b)) = (a.try_written(), b.try_written())
+            && retained_comparison_equivalent(&a, av, &b, bv, true)
         {
             return true;
         }
@@ -1307,7 +1293,10 @@ pub(crate) fn listed_equality_fact_is_available(
     let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition.written())
+    let Some(written) = condition.try_written() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::structural_comparison_view(&written)
         .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
@@ -1570,7 +1559,19 @@ fn polarity_equivalent_by(
     else {
         return false;
     };
-    let (left_condition, right_condition) = (left_condition.written(), right_condition.written());
+    match (
+        left_condition.logical_operand(),
+        right_condition.logical_operand(),
+    ) {
+        (Some(left), Some(right)) => return left_value == right_value && left.syntax_equal(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    let (Some(left_condition), Some(right_condition)) =
+        (left_condition.try_written(), right_condition.try_written())
+    else {
+        return false;
+    };
     if left_condition == right_condition && left_value == right_value {
         return true;
     }
@@ -4658,7 +4659,7 @@ mod annotated_address_condition_tests {
         Proposition::condition_is(
             OldConditionTerm::equal(
                 OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },
@@ -4934,12 +4935,12 @@ pub(crate) fn holds_by_lookup_or_decision(
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            context.decide(condition.old_form()) == Some(*value)
+            context.decide_boolean_operand(condition.producer_view()) == Some(*value)
         }
         Proposition::Not(body) => matches!(
             body.as_ref(),
             Proposition::ConditionIs(condition, value)
-                if context.decide(condition.old_form()) == Some(!*value)
+                if context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
         ),
         _ => false,
     }

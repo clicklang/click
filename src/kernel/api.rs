@@ -4845,7 +4845,11 @@ pub fn forall_instantiation_candidate_values(
     };
     let mut candidates = match target {
         Proposition::ConditionIs(condition, _) => {
-            PureFactContext::guided_forall_condition_candidates(**var, body, condition.old_form())
+            PureFactContext::guided_forall_condition_candidates(
+                **var,
+                body,
+                condition.producer_view(),
+            )
         }
         _ => BTreeSet::new(),
     };
@@ -4881,9 +4885,13 @@ pub fn forall_guided_instantiation_candidate_values(
     };
     match target {
         Proposition::ConditionIs(condition, _) => {
-            PureFactContext::guided_forall_condition_candidates(**var, body, condition.old_form())
-                .into_iter()
-                .collect()
+            PureFactContext::guided_forall_condition_candidates(
+                **var,
+                body,
+                condition.producer_view(),
+            )
+            .into_iter()
+            .collect()
         }
         Proposition::MemoryReadDefined {
             pointer,

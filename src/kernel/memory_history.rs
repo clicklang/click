@@ -4883,7 +4883,10 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 } => {
                     pending.push(Node::Term(else_term, depth + 1));
                     pending.push(Node::Term(then_term, depth + 1));
-                    pending.push(Node::Condition(condition, depth + 1));
+                    if condition.root().is_some() && condition.operand_view().is_bool_value_form() {
+                        return false;
+                    }
+                    pending.push(Node::Condition(condition.old_form(), depth + 1));
                 }
                 OldMachineTerm::RangeFold {
                     start,
@@ -4958,7 +4961,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
 
 enum AtomicCanonicalizationTask<'a> {
     Visit(&'a OldMachineTerm),
-    VisitCondition(&'a OldConditionTerm),
+    VisitCondition(&'a crate::kernel::StoredConditionTerm),
     VisitOffset(&'a AddressOffset),
     RebuildBinary(BitvectorBinaryOp),
     RebuildUnary(BitvectorUnaryOp),
@@ -5552,20 +5555,17 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     },
                 }
             }
-            AtomicCanonicalizationTask::VisitCondition(condition) => match condition {
-                OldConditionTerm::AlgebraicEqual(_, _) | OldConditionTerm::PointerEqual(..) => {
-                    condition_results.push(condition.clone())
-                }
-                crate::kernel::integer_comparison_condition!(_, _) => {
-                    condition_results.push(condition.clone())
-                }
-                OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {
-                    condition_results.push(condition.clone())
-                }
-                // `Bool` values are kept as built, as algebraic equalities are.
-                condition if condition.is_bool_value_form() => {
-                    condition_results.push(condition.clone())
-                }
+            AtomicCanonicalizationTask::VisitCondition(field)
+                if field.producer_view().is_bool_value_form() =>
+            {
+                condition_results.push(field.clone())
+            }
+            AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
+                OldConditionTerm::AlgebraicEqual(_, _)
+                | OldConditionTerm::PointerEqual(..)
+                | crate::kernel::integer_comparison_condition!(_, _)
+                | OldConditionTerm::Constant(_)
+                | OldConditionTerm::Variable(_) => condition_results.push(field.clone()),
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
                         FloatCondition::Comparison { .. } => 2,
@@ -5699,7 +5699,9 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             AtomicCanonicalizationTask::RebuildConditionBinary(op) => {
                 let right = results.pop().expect("visited right condition operand");
                 let left = results.pop().expect("visited left condition operand");
-                condition_results.push(op.build_raw(left, right));
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    op.build_raw(left, right),
+                ));
             }
             AtomicCanonicalizationTask::RebuildFloatCondition {
                 is_float64,
@@ -5714,18 +5716,19 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     term
                 });
                 results.truncate(first);
-                condition_results.push(if is_float64 {
-                    OldConditionTerm::Float64(rebuilt)
-                } else {
-                    OldConditionTerm::Float32(rebuilt)
-                });
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    if is_float64 {
+                        OldConditionTerm::Float64(rebuilt)
+                    } else {
+                        OldConditionTerm::Float32(rebuilt)
+                    },
+                ));
             }
             AtomicCanonicalizationTask::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressOffsetEqual(
-                    Box::new(left),
-                    Box::new(right),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
                 ));
             }
             AtomicCanonicalizationTask::RebuildAddressEqual {
@@ -5734,9 +5737,11 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             } => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressEqual(
-                    Box::new(Address::new(left_block, left)),
-                    Box::new(Address::new(right_block, right)),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressEqual(
+                        Box::new(Address::new(left_block, left)),
+                        Box::new(Address::new(right_block, right)),
+                    ),
                 ));
             }
             AtomicCanonicalizationTask::RebuildOffsetAdd => {
@@ -5749,7 +5754,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 let then_term = results.pop().expect("visited then term");
                 let condition = condition_results.pop().expect("visited condition");
                 results.push(OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -6373,7 +6378,7 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
             then_term,
             else_term,
         } => {
-            collect_condition_operand_memories(BooleanOperandView::Native(condition), memories);
+            collect_condition_operand_memories(condition.producer_view(), memories);
             collect_bitvector_memories(then_term, memories);
             collect_bitvector_memories(else_term, memories);
         }
@@ -6801,11 +6806,9 @@ fn transport_framed_atomic_bitvector(
             then_term,
             else_term,
         } => OldMachineTerm::If {
-            condition: Box::new(transport_framed_atomic_condition(
-                condition,
-                after,
-                assumptions,
-            )?),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(
+                transport_framed_atomic_condition(condition.try_old_form()?, after, assumptions)?,
+            ),
             then_term: Box::new(transport_framed_atomic_bitvector(
                 then_term,
                 after,
@@ -6851,7 +6854,7 @@ fn transport_framed_atomic_bitvector(
         }
         OldMachineTerm::BoolCast { to, value } => OldMachineTerm::bool_cast_raw(
             *to,
-            transport_framed_atomic_condition(value.old_form(), after, assumptions)?,
+            transport_framed_atomic_condition(value.try_old_form()?, after, assumptions)?,
         ),
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
@@ -6970,7 +6973,7 @@ enum ExactLoadNormalizationTask {
     Visit(OldMachineTerm),
     RebuildBinary(BitvectorBinaryOp),
     RebuildUnary(BitvectorUnaryOp),
-    RebuildIf(OldConditionTerm),
+    RebuildIf(crate::kernel::StoredConditionTerm),
     RebuildPureFunction { name: String, argument_count: usize },
     LeaveLoad(OldMachineTerm),
 }
@@ -7109,7 +7112,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         then_term,
                         else_term,
                     } => {
-                        tasks.push(ExactLoadNormalizationTask::RebuildIf(*condition));
+                        tasks.push(ExactLoadNormalizationTask::RebuildIf(condition));
                         tasks.push(ExactLoadNormalizationTask::Visit(*else_term));
                         tasks.push(ExactLoadNormalizationTask::Visit(*then_term));
                     }
@@ -7177,7 +7180,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                 let else_term = results.pop().expect("visited else term");
                 let then_term = results.pop().expect("visited then term");
                 results.push(OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -9015,21 +9018,22 @@ mod retained_boolean_dependency_tests {
                 LoadKind::Int32,
             )
         };
-        let source = OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(read(ProgramPoint::at(&first))),
-                right: Box::new(read(ProgramPoint::at(&second))),
-            }),
-            Box::new(OldConditionTerm::bool_application(
-                "opaque_memory_dependency",
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
-                    ProgramPoint::at(&hidden),
-                )))],
-            )),
+        let source = OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation: CompareRelation::Equal,
+            left: Box::new(read(ProgramPoint::at(&first))),
+            right: Box::new(read(ProgramPoint::at(&second))),
+        };
+        let call = crate::kernel::SharedPureApplication::intern(
+            "opaque_memory_dependency".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+                ProgramPoint::at(&hidden),
+            )))],
         );
-        let root = KernelTermImport::default().condition(&source);
+        let root = crate::kernel::KernelTerm::boolean_equal_raw([
+            KernelTermImport::default().condition(&source),
+            StoredConditionTerm::from_written_call(&call).kernel_operand(),
+        ]);
         let mut native = Vec::new();
         let mut common = Vec::new();
         collect_condition_operand_memories(BooleanOperandView::Native(&source), &mut native);

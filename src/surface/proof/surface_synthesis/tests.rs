@@ -4037,37 +4037,27 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let state = ExecutionState::new()
         .with_local("flag", ProgramValue::of_bool(flag.clone()))
         .with_local("x", ProgramValue::Int32(x.clone()));
-    let positive = OldConditionTerm::bool_application(
-        "positive",
-        vec![crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(x.clone()),
-        )],
-    );
-    let chosen = OldConditionTerm::bool_application(
-        "choose",
-        vec![
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::of_bool(flag.clone())),
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(x)),
-        ],
-    );
-    for condition in [
+    use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
+    let x = KernelTermImport::default().machine(MachineIntegerType::Int32, &x);
+    let flag = KernelTermImport::default().condition(&flag);
+    let positive = KernelTerm::checked_call(KernelType::Bool, "positive".into(), vec![x.clone()]);
+    let chosen = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
+    let yes = KernelTerm::boolean_literal(true);
+    let no = KernelTerm::boolean_literal(false);
+    let negated = KernelTerm::boolean_if_raw([positive.clone(), no.clone(), yes.clone()]);
+    for root in [
         flag.clone(),
         positive.clone(),
         chosen,
-        OldConditionTerm::bool_if(flag, positive.clone(), OldConditionTerm::Constant(false)),
-        OldConditionTerm::bool_equal(positive.clone(), OldConditionTerm::bool_not(positive)),
-        OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::Constant(true)),
-            Box::new(OldConditionTerm::Constant(false)),
-        ),
+        KernelTerm::boolean_if([flag, positive.clone(), no.clone()]),
+        KernelTerm::boolean_equal([positive, negated]),
+        KernelTerm::boolean_equal_raw([yes, no]),
     ] {
         for truth in [false, true] {
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
-            let retained = Proposition::ConditionIs(
-                crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap(),
+            let retained = Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
                 truth,
             );
-            let fact = condition.truth_claim(truth);
             let surface =
                 synthesize_surface_proposition(&retained, ParameterBinding::default(), &state)
                     .expect("retained Bool fact spelling");
@@ -4078,7 +4068,7 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
                 SpecDefinitions::new(&PredicateEnvironment::new(&[]), &ClickFunctionEnvironment::new(file.click_function_definitions())),
                 FixedStateLoweringOptions::default(),
             ).unwrap().0;
-            assert_eq!(lowered, fact, "{surface:?}");
+            assert_eq!(lowered, retained, "{surface:?}");
         }
     }
 }

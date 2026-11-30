@@ -892,7 +892,9 @@ mod tests {
                 let written =
                     OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
                 let guarded = OldMachineTerm::If {
-                    condition: Box::new(written.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        written.clone(),
+                    ),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
@@ -900,7 +902,7 @@ mod tests {
                 else {
                     panic!("expected a guarded word")
                 };
-                let OldConditionTerm::AddressEqual(left, _) = condition.as_ref() else {
+                let OldConditionTerm::AddressEqual(left, _) = condition.old_form() else {
                     panic!("expected the address guard")
                 };
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
@@ -957,7 +959,9 @@ mod tests {
                 let operand = AlgebraicTerm {
                     algebraic_type: branch.algebraic_type.clone(),
                     node: AlgebraicTermNode::If {
-                        condition: Box::new(term.old_form().clone()),
+                        condition: crate::kernel::StoredConditionTerm::from_native_input(
+                            term.old_form().clone(),
+                        ),
                         then_term: Box::new(branch.clone()),
                         else_term: Box::new(branch.clone()),
                     },

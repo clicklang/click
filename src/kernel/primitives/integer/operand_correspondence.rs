@@ -315,7 +315,9 @@ pub(crate) fn machine_operand_syntax_cmp(
         let zero = || Box::new(OldMachineTerm::constant(0));
         if view.conditional_view().is_some() {
             OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(false)),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Constant(false),
+                ),
                 then_term: zero(),
                 else_term: zero(),
             }

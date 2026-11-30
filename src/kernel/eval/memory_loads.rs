@@ -5027,7 +5027,7 @@ fn select_scalar_reads_impl(
 ) -> OldMachineTerm {
     enum Task<'a> {
         VisitTerm(&'a OldMachineTerm),
-        VisitCondition(&'a OldConditionTerm),
+        VisitCondition(&'a crate::kernel::StoredConditionTerm),
         VisitOffset(&'a AddressOffset),
         RebuildBinary(BitvectorBinaryOp),
         RebuildUnary(BitvectorUnaryOp),
@@ -5115,7 +5115,7 @@ fn select_scalar_reads_impl(
                     }
                     OldMachineTerm::BoolCast { to, value } => {
                         tasks.push(Task::RebuildBoolCast(*to));
-                        tasks.push(Task::VisitCondition(value.old_form()));
+                        tasks.push(Task::VisitCondition(value));
                     }
                     // A fold is a binder boundary: loads in its body can mention
                     // bound variables and therefore do not have a global load
@@ -5144,10 +5144,10 @@ fn select_scalar_reads_impl(
                     },
                 }
             }
-            Task::VisitCondition(condition) => match condition {
-                _ if keeps_written_condition(BooleanOperandView::Native(condition)) => {
-                    condition_results.push(condition.clone())
-                }
+            Task::VisitCondition(field) if keeps_written_condition(field.producer_view()) => {
+                condition_results.push(field.clone())
+            }
+            Task::VisitCondition(field) => match field.old_form() {
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
                         FloatCondition::Comparison { .. } => 2,
@@ -5285,14 +5285,14 @@ fn select_scalar_reads_impl(
             }
             Task::RebuildBoolCast(to) => {
                 let value = condition_results.pop().expect("visited cast operand");
-                term_results.push(OldMachineTerm::bool_cast_raw(to, value));
+                term_results.push(OldMachineTerm::BoolCast { to, value });
             }
             Task::RebuildIf => {
                 let else_term = term_results.pop().expect("visited else term");
                 let then_term = term_results.pop().expect("visited then term");
                 let condition = condition_results.pop().expect("visited condition");
                 term_results.push(OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -5308,7 +5308,9 @@ fn select_scalar_reads_impl(
             Task::RebuildConditionBinary(op) => {
                 let right = term_results.pop().expect("visited right condition operand");
                 let left = term_results.pop().expect("visited left condition operand");
-                condition_results.push(op.build_raw(left, right));
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    op.build_raw(left, right),
+                ));
             }
             Task::RebuildFloatCondition {
                 is_float64,
@@ -5323,18 +5325,19 @@ fn select_scalar_reads_impl(
                     term
                 });
                 term_results.truncate(first);
-                condition_results.push(if is_float64 {
-                    OldConditionTerm::Float64(rebuilt)
-                } else {
-                    OldConditionTerm::Float32(rebuilt)
-                });
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    if is_float64 {
+                        OldConditionTerm::Float64(rebuilt)
+                    } else {
+                        OldConditionTerm::Float32(rebuilt)
+                    },
+                ));
             }
             Task::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressOffsetEqual(
-                    Box::new(left),
-                    Box::new(right),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
                 ));
             }
             Task::RebuildAddressEqual {
@@ -5343,9 +5346,11 @@ fn select_scalar_reads_impl(
             } => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressEqual(
-                    Box::new(Address::new(left_block, left)),
-                    Box::new(Address::new(right_block, right)),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressEqual(
+                        Box::new(Address::new(left_block, left)),
+                        Box::new(Address::new(right_block, right)),
+                    ),
                 ));
             }
             Task::RebuildOffsetAdd => {
@@ -5501,7 +5506,7 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             then_term,
             else_term,
         } => {
-            condition_mentions_a_memory_load(condition)
+            guard_mentions_a_memory_load(condition.producer_view())
                 || term_mentions_a_memory_load(then_term)
                 || term_mentions_a_memory_load(else_term)
         }
@@ -11236,7 +11241,8 @@ mod structural_read_connective_tests {
         let equality = KernelTerm::boolean_equal_raw([variable.clone(), literal.clone()]);
         let conditional =
             KernelTerm::boolean_if_raw([variable.clone(), equality.clone(), literal.clone()]);
-        let call = OldConditionTerm::bool_application("canonical_fact_predicate", vec![]);
+        let call =
+            KernelTerm::checked_call(KernelType::Bool, "canonical_fact_predicate".into(), vec![]);
         let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982215));
         let limit = KernelTermImport::default()
             .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7));
@@ -11255,7 +11261,7 @@ mod structural_read_connective_tests {
             literal,
             equality,
             conditional,
-            KernelTermImport::default().condition(&call),
+            call,
             KernelTerm::integer_comparison(
                 IntegerComparisonOperator::LessEqual,
                 [integer.clone(), integer],

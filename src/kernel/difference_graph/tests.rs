@@ -1297,7 +1297,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     };
     assert_eq!(pinned.decide(&positive), Some(true));
     let correction = T::If {
-        condition: Box::new(positive.clone()),
+        condition: positive.clone().into(),
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };
@@ -1347,7 +1347,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         None
     );
     let either = T::If {
-        condition: Box::new(positive),
+        condition: positive.into(),
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };

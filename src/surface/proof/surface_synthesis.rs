@@ -7100,7 +7100,7 @@ fn synthesize_surface_bitvector(
             };
             Some(SyntaxTerm::If {
                 condition: Box::new(synthesize_surface_proposition_with_bound_variables(
-                    &Proposition::condition_is((**condition).clone(), true),
+                    &Proposition::condition_is(condition.clone(), true),
                     parameter_binding,
                     state,
                     bound_variables,

@@ -167,10 +167,10 @@ impl PureFactContext {
     fn stored_condition_matches_after_memory_resolution(
         &self,
         fact: &StoredConditionTerm,
-        target: &OldConditionTerm,
+        target: BooleanOperandView<'_>,
     ) -> bool {
         fact.logical_syntax_match(target).unwrap_or_else(|| {
-            self.condition_matches_after_memory_resolution(fact.old_form(), target)
+            self.condition_matches_after_memory_resolution(fact.old_form(), &target.native())
         })
     }
 
@@ -415,7 +415,10 @@ mod memory_condition_match_tests {
                 assert!(
                     facts
                         .selected_for_test()
-                        .proves_condition_from_selected_facts(&goal, value)
+                        .proves_condition_from_selected_facts(
+                            crate::kernel::BooleanOperandView::Native(&goal),
+                            value
+                        )
                 );
                 assert!(!facts.has_matching_condition_fact_for_memory_resolution(&goal, value));
                 let explicit = facts.assume_condition(goal.clone(), value);
@@ -454,6 +457,31 @@ mod memory_condition_match_tests {
 }
 
 impl SelectedFacts<'_> {
+    pub(crate) fn decide_selected_field(&self, field: &StoredConditionTerm) -> Option<bool> {
+        let view = field.producer_view();
+        if !view.is_bool_value_form() {
+            return self.decide_selected_condition(field.old_form());
+        }
+        self.known_boolean_field(field)
+            .or_else(|| {
+                [true, false]
+                    .into_iter()
+                    .find(|v| self.proves_condition_from_selected_facts(view, *v))
+            })
+            .or_else(|| self.decide_boolean_operand(view))
+    }
+
+    fn known_boolean_field(&self, field: &StoredConditionTerm) -> Option<bool> {
+        let value = self.condition_facts.stored_value(field).or_else(|| {
+            [true, false].into_iter().find(|v| {
+                self.equality_graph
+                    .knows_bool_value(field.producer_view(), *v)
+            })
+        })?;
+        record_implicit_consulted_premises(self, &Proposition::condition_is(field.clone(), value));
+        Some(value)
+    }
+
     pub(crate) fn decide_selected_condition(&self, condition: &OldConditionTerm) -> Option<bool> {
         if let Some(value) = self.known_condition_value(condition) {
             return Some(value);
@@ -558,7 +586,10 @@ impl SelectedFacts<'_> {
                     return Some(left == right);
                 }
                 if bitvector_terms_proven_equal_for_memory_resolution(left, right, self)
-                    || self.proves_condition_from_selected_facts(condition, true)
+                    || self.proves_condition_from_selected_facts(
+                        BooleanOperandView::Native(condition),
+                        true,
+                    )
                 {
                     Some(true)
                 } else if bitvector_same_base_nonzero_const_offset(left, right) {
@@ -659,10 +690,16 @@ impl SelectedFacts<'_> {
                 Some(true)
             }
             _ => {
-                if self.proves_condition_from_selected_facts(condition, true) {
+                if self.proves_condition_from_selected_facts(
+                    BooleanOperandView::Native(condition),
+                    true,
+                ) {
                     return Some(true);
                 }
-                if self.proves_condition_from_selected_facts(condition, false) {
+                if self.proves_condition_from_selected_facts(
+                    BooleanOperandView::Native(condition),
+                    false,
+                ) {
                     return Some(false);
                 }
                 // This stronger normalization is tactic-local. Keep its atomic
@@ -767,6 +804,19 @@ impl SelectedFacts<'_> {
                 })
     }
 
+    fn decide_selected_field_without_propositions(
+        &self,
+        field: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let view = field.producer_view();
+        if view.is_bool_value_form() {
+            return self
+                .known_boolean_field(field)
+                .or_else(|| PureFactContext::intrinsic_context().decide_boolean_operand(view));
+        }
+        self.decide_selected_condition_without_propositions(field.old_form())
+    }
+
     fn decide_selected_condition_without_propositions(
         &self,
         condition: &OldConditionTerm,
@@ -822,7 +872,7 @@ impl SelectedFacts<'_> {
 
     fn proves_condition_from_selected_facts(
         &self,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         value: bool,
     ) -> bool {
         let Some(_proof) = SelectedFactReasoningGuard::enter(condition, value) else {
@@ -844,7 +894,7 @@ impl SelectedFacts<'_> {
     fn selected_proposition_proves_condition(
         &self,
         proposition: &Proposition,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         value: bool,
     ) -> bool {
         match proposition {
@@ -866,7 +916,7 @@ impl SelectedFacts<'_> {
             Proposition::ForAll { body, .. } => {
                 self.selected_proposition_proves_condition(body, condition, value)
                     || self
-                        .forall_instantiations_for_condition(proposition, condition)
+                        .forall_instantiations_for_condition_view(proposition, condition)
                         .iter()
                         .any(|instance| {
                             self.selected_proposition_proves_condition(instance, condition, value)
@@ -882,16 +932,14 @@ impl SelectedFacts<'_> {
         }
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                self.decide_selected_condition_without_propositions(condition.old_form())
-                    == Some(*value)
+                self.decide_selected_field_without_propositions(condition) == Some(*value)
             }
             Proposition::And(left, right) => {
                 self.proves_selected_proposition(left) && self.proves_selected_proposition(right)
             }
             Proposition::Not(body) => match body.as_ref() {
                 Proposition::ConditionIs(condition, value) => {
-                    self.decide_selected_condition_without_propositions(condition.old_form())
-                        == Some(!*value)
+                    self.decide_selected_field_without_propositions(condition) == Some(!*value)
                 }
                 _ => self.prop_facts.contains(proposition),
             },

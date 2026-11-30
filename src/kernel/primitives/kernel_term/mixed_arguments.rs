@@ -34,9 +34,14 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
             1008505,
         )))),
-        PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+        PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
-            OldConditionTerm::bool_application("mixed_bool", vec![]),
+            StoredConditionTerm::from_root(KernelTerm::checked_call(
+                KernelType::Bool,
+                "mixed_bool".into(),
+                vec![],
+            ))
+            .unwrap(),
         ))),
         PureFunctionArgument::Value(ProgramValue::Float64(
             OldMachineTerm::ClickFunctionApplication {
@@ -100,8 +105,8 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         )
     );
     assert_eq!(
-        format!("{:?}", KernelTermExport::condition(&boolean).unwrap()),
-        format!("{:?}", OldConditionTerm::BoolApplication(application))
+        format!("{:?}", BooleanOperandView::Shared(&boolean)),
+        format!("BoolApplication({application:?})")
     );
     let float = KernelTerm::float_call(
         KernelFloatType::Float64,

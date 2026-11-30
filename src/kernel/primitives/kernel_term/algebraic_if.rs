@@ -40,12 +40,25 @@ mod tests {
             IntegerTerm::var(Variable(999722)),
             IntegerTerm::constant_i64(0),
         );
-        let call = OldConditionTerm::BoolApplication(SharedPureApplication::intern(
+        let application = SharedPureApplication::intern(
             "algebraic_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
                 OldMachineTerm::Variable(Variable(999723)),
             ))],
-        ));
+        );
+        let call = StoredConditionTerm::from_written_call(&application).kernel_operand();
+        let a = KernelTermImport::default().algebraic(&left);
+        let b = KernelTermImport::default().algebraic(&right);
+        let branches = [call.clone(), a.clone(), b];
+        assert_eq!(
+            KernelTerm::algebraic_if(branches.clone()),
+            KernelTerm::algebraic_if_raw(left.algebraic_type.clone(), branches)
+        );
+        assert_eq!(
+            KernelTerm::algebraic_if([call.clone(), a.clone(), a.clone()]),
+            a
+        );
+        assert_eq!(call.boolean_call_application().unwrap(), application);
         let word = OldMachineTerm::Variable(Variable(999724));
         let limit = OldMachineTerm::uint32_constant(0x8000_0000);
         let shifted = OldMachineTerm::Binary {
@@ -97,7 +110,6 @@ mod tests {
                 },
                 right.clone(),
             ),
-            (call, right.clone()),
             (
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
@@ -123,7 +135,9 @@ mod tests {
             let raw = AlgebraicTerm {
                 algebraic_type: left.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(condition.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        condition.clone(),
+                    ),
                     then_term: Box::new(left.clone()),
                     else_term: Box::new(right.clone()),
                 },
@@ -183,7 +197,9 @@ mod tests {
         let native = AlgebraicTerm {
             algebraic_type: source.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::Variable(Variable(999729))),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Variable(Variable(999729)),
+                ),
                 then_term: Box::new(source),
                 else_term: Box::new(variable.clone()),
             },
@@ -219,7 +235,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: Box::new(native_condition),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native_condition),
                 then_term: Box::new(a),
                 else_term: Box::new(b),
             },

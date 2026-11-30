@@ -933,7 +933,7 @@ fn select_closed_algebraic_arm(mut term: &AlgebraicTerm) -> &AlgebraicTerm {
         else_term,
     } = &term.node
     {
-        let Some(truth) = literal_value_if_guard(condition) else {
+        let Some(truth) = condition.try_old_form().and_then(literal_value_if_guard) else {
             break;
         };
         crate::instrumentation::record_deterministic_work(1);
@@ -1167,14 +1167,14 @@ fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'
         } = &selected.node
         {
             crate::instrumentation::record_deterministic_work(1);
-            let truth = if let OldConditionTerm::Variable(variable) = condition.as_ref() {
+            let truth = if let Some(variable) = condition.producer_view().variable() {
                 let (_, payload) = payloads.get(variable)?;
                 let AlgebraicValue::Program(ProgramValue::Bool(word)) = payload.value else {
                     return None;
                 };
                 word.bool_constant_value()?
             } else {
-                literal_value_if_guard(condition)?
+                literal_value_if_guard(condition.try_old_form()?)?
             };
             selected = if truth { then_term } else { else_term };
             continue;

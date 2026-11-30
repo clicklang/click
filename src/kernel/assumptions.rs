@@ -292,8 +292,11 @@ fn terms_equal_with_load_atoms(
                 else_term: right_else,
             },
         ) => {
-            conditions_equal_with_load_atoms(left_condition, right_condition, loads_match)
-                && terms_equal_with_load_atoms(left_then, right_then, loads_match)
+            boolean_operands_equal_with_load_atoms(
+                left_condition.producer_view(),
+                right_condition.producer_view(),
+                loads_match,
+            ) && terms_equal_with_load_atoms(left_then, right_then, loads_match)
                 && terms_equal_with_load_atoms(left_else, right_else, loads_match)
         }
         _ => {
@@ -937,9 +940,9 @@ pub(in crate::kernel) fn equality_graph_term_key(term: &OldMachineTerm) -> OldMa
 }
 
 thread_local! {
-    static SOLVE_FACT_CONDITIONS_IN_PROGRESS: RefCell<BTreeSet<(OldConditionTerm, bool)>> =
+    static SOLVE_FACT_CONDITIONS_IN_PROGRESS: RefCell<BTreeSet<(StoredConditionTerm, bool)>> =
         const { RefCell::new(BTreeSet::new()) };
-    static CONDITION_DECISIONS_IN_PROGRESS: RefCell<BTreeSet<(Option<MachineIntegerType>, OldConditionTerm)>> =
+    static CONDITION_DECISIONS_IN_PROGRESS: RefCell<BTreeSet<(Option<MachineIntegerType>, ConditionDecisionKey)>> =
         const { RefCell::new(BTreeSet::new()) };
     static CONSULTED_PREMISES_STACK: RefCell<Vec<ConsultedPremisesFrame>> =
         const { RefCell::new(Vec::new()) };
@@ -1258,7 +1261,7 @@ thread_local! {
     static INTRINSIC_CONTEXT: RefCell<Option<std::rc::Rc<PureFactContext>>> =
         const { RefCell::new(None) };
     static INCOMPLETE_REASONING_EPOCH: Cell<u64> = const { Cell::new(0) };
-    static DECIDE_MEMO: RefCell<std::collections::HashMap<(u64, OldConditionTerm), Option<bool>>> =
+    static DECIDE_MEMO: RefCell<std::collections::HashMap<(u64, ConditionDecisionKey), Option<bool>>> =
         RefCell::new(std::collections::HashMap::new());
     static ASSUMPTIONS_MEMO_IDS: RefCell<std::collections::HashMap<PureFactContext, u64>> =
         RefCell::new(std::collections::HashMap::new());
@@ -1578,12 +1581,12 @@ pub(crate) fn solve_reasoning_interrupted() -> bool {
 /// path. Distinct conditions nest freely, bounded by the conditions the
 /// facts connect to the query.
 struct SelectedFactReasoningGuard {
-    key: (OldConditionTerm, bool),
+    key: (StoredConditionTerm, bool),
 }
 
 impl SelectedFactReasoningGuard {
-    fn enter(condition: &OldConditionTerm, value: bool) -> Option<Self> {
-        let key = (condition.clone(), value);
+    fn enter(condition: BooleanOperandView<'_>, value: bool) -> Option<Self> {
+        let key = (condition.stored_field(), value);
         let entered = SOLVE_FACT_CONDITIONS_IN_PROGRESS
             .with(|conditions| conditions.borrow_mut().insert(key.clone()));
         if !entered {
@@ -1619,9 +1622,10 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
         OldMachineTerm::constant(2),
     );
     let epoch_before = incomplete_reasoning_epoch();
-    let outer = SelectedFactReasoningGuard::enter(&first, true).expect("the first proof registers");
+    let outer = SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&first), true)
+        .expect("the first proof registers");
     assert!(
-        SelectedFactReasoningGuard::enter(&first, true).is_none(),
+        SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&first), true).is_none(),
         "re-entering the condition is a cycle"
     );
     assert_eq!(
@@ -1629,15 +1633,15 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
         epoch_before + 1,
         "the cycle makes an enclosing negative answer unsafe to memoize"
     );
-    let nested = SelectedFactReasoningGuard::enter(&second, true);
+    let nested = SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&second), true);
     assert!(nested.is_some(), "a distinct condition nests");
     assert!(
-        SelectedFactReasoningGuard::enter(&first, false).is_some(),
+        SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&first), false).is_some(),
         "the other polarity is a distinct proof"
     );
     drop(nested);
     assert!(
-        SelectedFactReasoningGuard::enter(&first, true).is_none(),
+        SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&first), true).is_none(),
         "the refused re-entry left the outer proof registered"
     );
     assert_eq!(
@@ -1646,11 +1650,17 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
         "each refused query advances the incompleteness epoch"
     );
     drop(outer);
-    assert!(SelectedFactReasoningGuard::enter(&first, true).is_some());
+    assert!(SelectedFactReasoningGuard::enter(BooleanOperandView::Native(&first), true).is_some());
+}
+
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
+enum ConditionDecisionKey {
+    Written(OldConditionTerm),
+    SharedBoolean(u64),
 }
 
 struct ConditionDecisionGuard {
-    key: (Option<MachineIntegerType>, OldConditionTerm),
+    key: (Option<MachineIntegerType>, ConditionDecisionKey),
 }
 
 impl ConditionDecisionGuard {
@@ -1658,14 +1668,21 @@ impl ConditionDecisionGuard {
     // whose pointer arithmetic re-enters the original order query. Repeating
     // an in-progress query cannot add evidence, so stop that branch
     // conservatively instead of recursing through the Rust stack.
+    #[cfg(test)]
     fn enter(condition: &OldConditionTerm) -> Option<Self> {
+        Self::enter_key(&ConditionDecisionKey::Written(condition.clone()))
+    }
+
+    fn enter_key(condition: &ConditionDecisionKey) -> Option<Self> {
         // Fact identity equates a narrow comparison with its promoted
         // spelling. Decision dispatch must still visit that wider carrier:
         // its indexed order authority lives there. Retain the written format
         // in the cycle key, while repeated queries at either format remain
         // blocked, including a wider query that returns to the narrow one.
         let format = match condition {
-            OldConditionTerm::Compare { format, .. } => Some(*format),
+            ConditionDecisionKey::Written(OldConditionTerm::Compare { format, .. }) => {
+                Some(*format)
+            }
             _ => None,
         };
         let key = (format, condition.clone());
@@ -2388,7 +2405,7 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             else_term,
         } => {
             std::hash::Hash::hash(
-                &memory_blind_condition_fingerprint(BooleanOperandView::Native(condition)),
+                &memory_blind_condition_fingerprint(condition.producer_view()),
                 hasher,
             );
             hash_memory_blind_bitvector(then_term, hasher);
@@ -2568,7 +2585,7 @@ fn collect_bitvector_memory_load_keys(
             then_term,
             else_term,
         } => {
-            collect_condition_memory_load_keys(condition, keys);
+            collect_stored_condition_memory_load_keys(condition, keys);
             collect_bitvector_memory_load_keys(then_term, keys);
             collect_bitvector_memory_load_keys(else_term, keys);
         }
@@ -3022,7 +3039,7 @@ fn collect_bitvector_memory_loads_with_width(
             else_term,
         } => {
             collect_condition_operand_memory_loads(
-                BooleanOperandView::Native(condition),
+                condition.producer_view(),
                 current_memory,
                 loads,
                 seen_integers,
@@ -3272,7 +3289,7 @@ fn collect_algebraic_memory_loads(
             else_term,
         } => {
             collect_condition_operand_memory_loads(
-                BooleanOperandView::Native(condition),
+                condition.producer_view(),
                 current_memory,
                 loads,
                 seen_integers,
@@ -3521,7 +3538,7 @@ fn collect_integer_node_memory_loads(
             else_term,
         } => {
             collect_condition_operand_memory_loads(
-                BooleanOperandView::Native(condition),
+                condition.producer_view(),
                 current_memory,
                 loads,
                 seen_integers,
@@ -3622,7 +3639,7 @@ impl Proposition {
 /// and the equality of the branch that remains.
 fn decided_algebraic_if(
     proposition: &Proposition,
-) -> Option<(OldConditionTerm, bool, Proposition)> {
+) -> Option<(StoredConditionTerm, bool, Proposition)> {
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition else {
         return None;
     };
@@ -3651,7 +3668,7 @@ fn decided_algebraic_if(
         return None;
     };
     Some((
-        condition.as_ref().clone(),
+        condition.clone(),
         value,
         Proposition::Equal(
             Term::Algebraic(selected.as_ref().clone().into()),
@@ -7549,6 +7566,12 @@ impl PureFactContext {
             }
             Proposition::ResourceSeparate { .. } => self.states_memory_separation(proposition),
             Proposition::Not(body) => match body.as_ref() {
+                Proposition::ConditionIs(condition, value)
+                    if condition.producer_view().is_bool_value_form() =>
+                {
+                    self.equality_graph
+                        .knows_bool_value(condition.producer_view(), !*value)
+                }
                 Proposition::ConditionIs(condition, value) => {
                     self.knows_condition_or_stated_separation(condition.old_form(), !*value)
                 }
@@ -8374,12 +8397,12 @@ impl PureFactContext {
     /// gives them.
     fn assume_decided_algebraic_if(
         mut self,
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
         value: bool,
         selected: Proposition,
     ) -> Self {
         self.decided_algebraic_ifs = true;
-        self = self.assume_condition_uncharged(condition, value);
+        self = self.assume_stored_condition(condition, value, None);
         let fields = algebraic_constructor_field_equalities(&selected);
         self = self.assume_proposition_uncharged(selected);
         for field in fields.into_iter().flatten() {
@@ -8396,19 +8419,29 @@ impl PureFactContext {
         if !self.decided_algebraic_ifs {
             return None;
         }
-        let decided =
+        let mut native = std::collections::HashMap::new();
+        let mut logical = std::collections::HashMap::new();
+        for guard in
             crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(proposition)
-                .into_iter()
-                .filter_map(|condition| {
-                    let value = self.selected_comparison_value(&condition)?;
-                    Some((condition, value))
-                })
-                .collect::<std::collections::HashMap<_, _>>();
-        if decided.is_empty() {
+        {
+            if let Some(written) = guard.try_old_form() {
+                if let Some(value) = self.selected_comparison_value(written) {
+                    native.insert(written.clone(), value);
+                }
+            } else if let Some(value) = self.condition_facts.stored_value(&guard) {
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(guard.clone(), value),
+                );
+                logical.insert(guard, value);
+            }
+        }
+        if native.is_empty() && logical.is_empty() {
             return None;
         }
-        let reduced = crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(&decided)
-            .proposition(proposition);
+        let reduced =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_decided_guards(&native, &logical)
+                .proposition(proposition);
         (&reduced != proposition).then_some(reduced)
     }
 
@@ -11777,7 +11810,7 @@ mod dynamic_current_load_tests {
         // machine load still has producer-local identity and correctly stays
         // outside the shared arithmetic storage fragment.
         IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: OldConditionTerm::Constant(true).into(),
             then_term: load,
             else_term: IntegerTerm::constant_i64(0).into(),
         }
@@ -11848,13 +11881,11 @@ mod dynamic_current_load_tests {
 
     #[test]
     fn opaque_boolean_call_refuses_current_loads_in_guard_and_cast() {
-        use crate::kernel::{KernelTermImport, StoredConditionTerm, VerificationSession};
+        use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm, VerificationSession};
         let _session = VerificationSession::enter();
-        let written = OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::Constant(false)),
-            Box::new(OldConditionTerm::bool_application("hidden_read", vec![])),
-        );
-        let root = KernelTermImport::default().condition(&written);
+        let call = KernelTerm::checked_call(KernelType::Bool, "hidden_read".into(), vec![]);
+        let root =
+            KernelTerm::boolean_equal_raw([KernelTerm::boolean_literal(false), call.clone()]);
         let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
         let cast = OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
@@ -11863,7 +11894,7 @@ mod dynamic_current_load_tests {
         let memory = SymbolicMemory::new();
         let refusal = "opaque Click function may hide a current memory load";
         for guard in [
-            Term::Condition(StoredConditionTerm::from_native_input(written)),
+            Term::Condition(StoredConditionTerm::from_root(call).unwrap()),
             Term::Condition(stored),
         ] {
             assert_eq!(
@@ -14737,18 +14768,20 @@ mod pointer_index_walk_tests {
         let flag = KernelTerm::variable(KernelType::Bool, Variable(1007211));
         let shared = KernelTerm::boolean_equal_raw([call.clone(), flag.clone()]);
         let reversed = KernelTerm::boolean_equal_raw([flag, call.clone()]);
-        let written = OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::bool_application(
-                "fingerprint_guard",
-                vec![],
-            )),
-            Box::new(OldConditionTerm::Variable(Variable(1007211))),
-        );
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let application =
+            crate::kernel::SharedPureApplication::intern("fingerprint_guard".into(), vec![]);
+        let mut call_hash = DefaultHasher::new();
+        1u8.hash(&mut call_hash);
+        application.identity().hash(&mut call_hash);
+        let flag_hash = memory_blind_condition_fingerprint(BooleanOperandView::Native(
+            &OldConditionTerm::Variable(Variable(1007211)),
+        ));
+        let mut expected = DefaultHasher::new();
+        2usize.hash(&mut expected);
+        [call_hash.finish(), flag_hash].hash(&mut expected);
         let fingerprint = memory_blind_condition_fingerprint(BooleanOperandView::Shared(&shared));
-        assert_eq!(
-            fingerprint,
-            memory_blind_condition_fingerprint(BooleanOperandView::Native(&written))
-        );
+        assert_eq!(fingerprint, expected.finish());
         assert_ne!(
             fingerprint,
             memory_blind_condition_fingerprint(BooleanOperandView::Shared(&reversed))

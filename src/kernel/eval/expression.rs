@@ -3409,6 +3409,12 @@ fn add_retained_local_range_facts(
     assumptions: &PureFactContext,
     value: &ExecutionValue,
 ) {
+    if let Some(root) = value.shared()
+        && root.is_compound_boolean()
+    {
+        let word = root.boolean_value().expect("logical Boolean");
+        return add_narrow_integer_range_execution_pure_facts(facts, assumptions, &word);
+    }
     if let Some(native) = value.native_payload() {
         return add_narrow_integer_range_execution_pure_facts(facts, assumptions, native);
     }

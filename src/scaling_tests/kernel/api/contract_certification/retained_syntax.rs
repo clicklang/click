@@ -156,7 +156,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
             algebraic = AlgebraicTerm {
                 algebraic_type: variable.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(atom.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(atom.clone()),
                     then_term: Box::new(algebraic),
                     else_term: Box::new(variable.clone()),
                 },
