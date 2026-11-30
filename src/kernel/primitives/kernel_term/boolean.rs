@@ -211,6 +211,26 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
+    pub(in crate::kernel) fn stored_field(self) -> StoredConditionTerm {
+        match self {
+            Self::Shared(root) => {
+                StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
+            }
+            Self::Native(written) => StoredConditionTerm::from(written.clone()),
+        }
+    }
+
+    pub(in crate::kernel) fn truth_claim(mut self, mut value: bool) -> Proposition {
+        while let Some([guard, yes, no]) = self.conditional() {
+            if yes.constant() != Some(false) || no.constant() != Some(true) {
+                break;
+            }
+            self = guard;
+            value = !value;
+        }
+        Proposition::condition_is(self.stored_field(), value)
+    }
+
     /// Exact argument descriptors of this call as it occurs in its enclosing field.
     pub(in crate::kernel) fn written_call(self) -> Option<SharedPureApplication> {
         match self {

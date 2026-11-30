@@ -510,24 +510,20 @@ fn signed_quotient_observation(
         && signed_division_overflow_excluded(ty, dividend, divisor, available)
 }
 
-fn bool_arm(
-    value: &OldConditionTerm,
-    matches_arm: impl Fn(&OldConditionTerm) -> bool,
+fn bool_arm<'a>(
+    value: BooleanOperandView<'a>,
+    matches_arm: impl Fn(BooleanOperandView<'a>) -> bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let OldConditionTerm::BoolIf {
-        condition,
-        then_condition,
-        else_condition,
-    } = value
-    else {
+    let Some([guard, then_arm, else_arm]) = value.conditional() else {
         return false;
     };
-    [(true, then_condition), (false, else_condition)]
+    [(true, then_arm), (false, else_arm)]
         .into_iter()
-        .any(|(polarity, arm)| {
+        .any(|(truth, arm)| {
             matches_arm(arm)
-                && guard_holds(BooleanOperandView::Native(condition), polarity, available)
+                && (holds(&guard.truth_claim(truth), available)
+                    || guard_holds(guard, truth, available))
         })
 }
 
@@ -685,6 +681,24 @@ pub(crate) fn known_bridge_leaf(
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
+    if let Proposition::ConditionIs(condition, truth) = goal {
+        let view = condition.producer_view();
+        if let Some([left, right]) = view.equality() {
+            return *truth
+                && (bool_arm(left, |arm| arm.syntax_equal(right), available)
+                    || bool_arm(right, |arm| arm.syntax_equal(left), available));
+        }
+        if view.conditional().is_some() {
+            return bool_arm(
+                view,
+                |arm| holds(&arm.truth_claim(*truth), available),
+                available,
+            );
+        }
+        if view.call_identity().is_some() {
+            return false;
+        }
+    }
     if let Some(reading) = super::closed_algebraic_if_comparison(goal)
         && holds(&reading, available)
     {
@@ -828,23 +842,6 @@ pub(crate) fn known_bridge_leaf(
                                     .all(|guard| holds(&guard.truth_claim(true), available))
                             })
                     })
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::BoolEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            bool_arm(a, |arm| arm == b.as_ref(), available)
-                || bool_arm(b, |arm| arm == a.as_ref(), available)
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, truth)
-            if let Some((condition @ OldConditionTerm::BoolIf { .. }, _)) =
-                condition_source_0.old_condition() =>
-        {
-            bool_arm(
-                condition,
-                |arm| holds(&arm.truth_claim(*truth), available),
-                available,
-            )
         }
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
             algebraic_arm(a.old_form(), b.old_form(), available)

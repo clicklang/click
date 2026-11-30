@@ -574,6 +574,15 @@ fn rewrite_with_admitted_equality_reading(
                     };
                     match rewritten {
                         Ok(Proposition::ConditionIs(condition, value)) => {
+                            if condition.producer_view().is_bool_value_form() {
+                                let claim = boolean_equality_literal_claim(
+                                    condition.producer_view(),
+                                    value,
+                                )
+                                .unwrap_or_else(|| Proposition::ConditionIs(condition, value));
+                                results.push((claim, true));
+                                continue;
+                            }
                             if matches!(
                                 condition.root().map(KernelTerm::node),
                                 Some(
@@ -592,22 +601,10 @@ fn rewrite_with_admitted_equality_reading(
                             );
                             // Lowering spells a comparison with exactly one Boolean
                             // literal as a truth claim on the other operand.
-                            let rewritten = match &condition {
-                                OldConditionTerm::BoolEqual(left, right) => {
-                                    match (left.as_ref(), right.as_ref()) {
-                                        (
-                                            OldConditionTerm::Constant(_),
-                                            OldConditionTerm::Constant(_),
-                                        ) => None,
-                                        (OldConditionTerm::Constant(literal), operand)
-                                        | (operand, OldConditionTerm::Constant(literal)) => {
-                                            Some(operand.truth_claim(*literal == value))
-                                        }
-                                        _ => None,
-                                    }
-                                }
-                                _ => None,
-                            };
+                            let rewritten = boolean_equality_literal_claim(
+                                crate::kernel::BooleanOperandView::Native(&condition),
+                                value,
+                            );
                             results.push((
                                 rewritten
                                     .unwrap_or_else(|| Proposition::condition_is(condition, value)),
@@ -1377,6 +1374,18 @@ fn rewrite_offset_goal(
     ))
 }
 
+fn boolean_equality_literal_claim(
+    view: crate::kernel::BooleanOperandView<'_>,
+    value: bool,
+) -> Option<Proposition> {
+    let [left, right] = view.equality()?;
+    match (left.constant(), right.constant()) {
+        (Some(literal), None) => Some(right.truth_claim(literal == value)),
+        (None, Some(literal)) => Some(left.truth_claim(literal == value)),
+        _ => None,
+    }
+}
+
 fn rewrite_atomic_proposition_by_exact_equality(
     goal: &Proposition,
     equality: &Proposition,
@@ -1428,21 +1437,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // its right wherever a `Bool` is read. A `Bool` value's equality with a
     // literal, `b == true` or `b == false`, lowers to the claim on `b`, and
     // replaces `b` by that literal.
-    let literal = |value: bool| OldConditionTerm::Constant(value);
-    let bool_equation = match equality {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::BoolEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((left.as_ref().clone(), right.as_ref().clone()))
+    let bool_equation = if let Proposition::ConditionIs(condition, truth) = equality {
+        let operand = condition.producer_view();
+        if *truth && let Some([left, right]) = operand.equality() {
+            Some((left, right))
+        } else if operand.is_bool_value_form() {
+            let literal = if *truth {
+                &OldConditionTerm::Constant(true)
+            } else {
+                &OldConditionTerm::Constant(false)
+            };
+            Some((operand, crate::kernel::BooleanOperandView::Native(literal)))
+        } else {
+            None
         }
-        Proposition::ConditionIs(value, truth) if value.old_form().is_bool_value_form() => {
-            Some((value.old_form().clone(), literal(*truth)))
-        }
-        _ => None,
+    } else {
+        None
     };
-    if let Some((left, right)) = &bool_equation {
-        let mut rewrite = super::term_rewrite::TermRewrite::for_condition_exact(left, right);
+    if let Some((left, right)) = bool_equation {
+        let mut rewrite = super::term_rewrite::TermRewrite::for_condition_operands(left, right);
         let rewritten = rewrite.proposition(goal);
         if rewrite.refusal().is_some() {
             return Err(AtomicRewriteRefusal::Refused(

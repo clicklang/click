@@ -393,3 +393,45 @@ fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
         assert_eq!(rewritten, Proposition::condition_is(after.clone(), !truth));
     }
 }
+
+#[test]
+fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
+    let _session = VerificationSession::enter();
+    let call = |name: &str| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]);
+    let before = call("before_stored");
+    let after = call("after_stored");
+    let other = call("other_stored");
+    let replacement = KernelTerm::boolean_if_raw([
+        after.clone(),
+        KernelTerm::boolean_literal(false),
+        KernelTerm::boolean_literal(true),
+    ]);
+    let subject = KernelTerm::boolean_equal_raw([before.clone(), other.clone()]);
+    for truth in [false, true] {
+        let rewrite = |root: &KernelTerm| {
+            TermRewrite::for_condition_operands(
+                BooleanOperandView::Shared(&before),
+                BooleanOperandView::Shared(&replacement),
+            )
+            .proposition(&Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
+                truth,
+            ))
+        };
+        assert_eq!(
+            rewrite(&before),
+            Proposition::condition_is(
+                StoredConditionTerm::from_root(after.clone()).unwrap(),
+                !truth
+            )
+        );
+        let expected = KernelTerm::boolean_equal_raw([replacement.clone(), other.clone()]);
+        assert_eq!(
+            rewrite(&subject),
+            Proposition::condition_is(StoredConditionTerm::from_root(expected).unwrap(), truth)
+        );
+    }
+    for root in [&before, &after, &replacement, &subject, &other] {
+        assert!(root.cached_condition_output().is_none());
+    }
+}

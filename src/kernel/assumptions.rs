@@ -11980,6 +11980,9 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::ConditionIs(condition, value) => {
+            if !condition.producer_view().is_integer_comparison() {
+                return proposition.clone();
+            }
             if let Some(KernelTermNode::IntegerCompare { arguments, .. }) =
                 condition.root().map(KernelTerm::node)
                 && arguments.iter().any(|argument| {

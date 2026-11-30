@@ -313,6 +313,11 @@ remaining first failures are exact Boolean substitution in `two_is_even`
 and Integer promotion lookup in `unchosen`. The complete Markdown fixture
 is the acceptance check.
 
+Deleting the variant on [PR 4735](https://github.com/clicklang/click/pull/4735)
+produced 55 direct compile errors in 31 files, covering 34 production sites
+and 21 additional test sites. The intact proof still failed with both
+exporters disabled, even though six isolated theorems passed.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding
