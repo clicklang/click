@@ -6732,7 +6732,12 @@ impl<'a> TermRewrite<'a> {
                 self.integer_with_match_retention(operand, retain_match)
                     .into()
             });
-            return self.finish_condition(operator.written(left, right));
+            // The legacy finisher inspects written guard patterns. Give it a
+            // local input so its inspections cannot cache a native argument
+            // on an interned Boolean shared by the retained rewrite path.
+            return self.finish_condition(StoredConditionTerm::from_native_input(
+                operator.written_condition(left, right),
+            ));
         }
         let result = match v {
             OldConditionTerm::AlgebraicEqual(a, b) => OldConditionTerm::AlgebraicEqual(
