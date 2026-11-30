@@ -20,9 +20,7 @@
 use super::representation::{self, Division};
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::{
-    IntegerTerm, OldConditionTerm, OldMachineTerm, Proposition, SharedMachineIntegerTerm,
-};
+use crate::kernel::{IntegerTerm, OldMachineTerm, Proposition, SharedMachineIntegerTerm};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
 };

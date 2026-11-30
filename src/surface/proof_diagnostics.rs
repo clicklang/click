@@ -913,9 +913,7 @@ mod tests {
 
     #[test]
     fn trace_context_retains_a_refined_integer_goal_without_a_source_spelling() {
-        use crate::kernel::{
-            IntegerTerm, MachineIntegerType, OldConditionTerm, OldMachineTerm, Variable,
-        };
+        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
         let goal = Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(

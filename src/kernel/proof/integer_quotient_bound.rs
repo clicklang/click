@@ -68,7 +68,6 @@ pub(super) fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::OldConditionTerm;
     use crate::kernel::Variable;
     use num_bigint::BigInt;
     use num_traits::Signed;

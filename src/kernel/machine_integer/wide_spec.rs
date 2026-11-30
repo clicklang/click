@@ -1,8 +1,7 @@
 //! Definedness and mathematical results for 128-bit specification arithmetic.
 use crate::kernel::eval::SpecDivision;
 use crate::kernel::{
-    IntegerTerm, MachineBinaryOp, MachineIntegerType, OldConditionTerm, ProofObligation,
-    Proposition,
+    IntegerTerm, MachineBinaryOp, MachineIntegerType, ProofObligation, Proposition,
 };
 
 pub(in crate::kernel) fn result_type(

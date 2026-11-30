@@ -4,9 +4,11 @@ use super::fact_keys::retained_integer_fold_alpha_key;
 pub(crate) use super::integer_affine_atoms::IntegerAffineAtom;
 use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_key};
 
+#[cfg(test)]
+use crate::kernel::OldConditionTerm;
 use crate::kernel::{
     IntegerComparisonOperator, IntegerTerm, KernelIntegerOperator, KernelTerm, KernelTermNode,
-    OldConditionTerm, Proposition, SharedIntegerTerm, StoredConditionTerm,
+    Proposition, SharedIntegerTerm, StoredConditionTerm,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Zero};

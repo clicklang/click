@@ -4,8 +4,8 @@
 //! holds of every observation with no premise.
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldConditionTerm, OldMachineTerm,
-    Proposition, SharedMachineIntegerTerm,
+    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldMachineTerm, Proposition,
+    SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
 

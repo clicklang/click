@@ -773,7 +773,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
 
 #[test]
 fn computed_negations_known_work_scales_with_the_goal() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm, VerificationSession};
+    use crate::kernel::{IntegerTerm, VerificationSession};
 
     let mut goal_costs = Vec::new();
     for leaves in [4, 16, 64] {
@@ -1159,7 +1159,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
 
 #[test]
 fn known_computation_work_is_linear_in_shared_integer_terms() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm};
+    use crate::kernel::IntegerTerm;
     let mut costs = Vec::new();
     for depth in [16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();

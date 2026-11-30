@@ -448,7 +448,7 @@ fn certificate_from_farkas(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{IntegerTerm, OldConditionTerm, Variable};
+    use crate::kernel::{IntegerTerm, Variable};
 
     fn x(id: u64) -> IntegerTerm {
         IntegerTerm::Variable(Variable(id))

@@ -3045,8 +3045,7 @@ mod tests {
         use crate::instrumentation::measure_deterministic_work;
         use crate::kernel::{
             AlgebraicBitvectorMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicType,
-            AlgebraicValue, IntegerTerm, MachineIntegerType, OldConditionTerm, ProgramValue,
-            VerificationSession,
+            AlgebraicValue, IntegerTerm, MachineIntegerType, ProgramValue, VerificationSession,
         };
         let _session = VerificationSession::enter();
         let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
@@ -3121,9 +3120,7 @@ mod tests {
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn checked_product_bounds_use_exact_citations_as_fact_sets_grow() {
         use crate::instrumentation::measure_deterministic_work;
-        use crate::kernel::{
-            IntegerTerm, MachineIntegerType, OldConditionTerm, VerificationSession,
-        };
+        use crate::kernel::{IntegerTerm, MachineIntegerType, VerificationSession};
         let _session = VerificationSession::enter();
         let observe = |value| {
             IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(value))
