@@ -1264,11 +1264,13 @@ fn mixed_index_offsets_equal(
     }
     let wide = wide.operand_view().observe(MachineIntegerType::UInt64)?;
     let narrow = narrow.operand_view().observe(MachineIntegerType::Int32)?;
-    for (left, right) in [(wide.clone(), narrow.clone()), (narrow, wide)] {
+    let wide = wide.into();
+    let narrow = narrow.into();
+    for (left, right) in [(&wide, &narrow), (&narrow, &wide)] {
         crate::instrumentation::record_deterministic_work(1);
-        if assumptions
-            .exact_condition_value(&OldConditionTerm::IntegerEqual(left.into(), right.into()))
-            == Some(true)
+        if assumptions.exact_written_condition_value(
+            &crate::kernel::IntegerComparisonOperator::Equal.written_lookup(left, right),
+        ) == Some(true)
         {
             return Some(true);
         }
@@ -5390,14 +5392,12 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
         IntegerTerm::from_machine(MachineIntegerType::UInt64, wide.clone()).unwrap();
     let observed_narrow =
         IntegerTerm::from_machine(MachineIntegerType::Int32, narrow.clone()).unwrap();
-    let fact = OldConditionTerm::IntegerEqual(
-        observed_wide.clone().into(),
-        observed_narrow.clone().into(),
-    );
+    let fact = crate::kernel::IntegerComparisonOperator::Equal
+        .written(observed_wide.clone().into(), observed_narrow.clone().into());
     let native = |width| AddressOffset::scale_int64(wide.clone(), width, true);
     let signed = |width| AddressOffset::scale_int32(narrow.clone(), width);
     let empty = PureFactContext::new();
-    let checked = empty.clone().assume_condition(fact.clone(), true);
+    let checked = empty.clone().assume_condition_field(fact.clone(), true);
     for width in [1, 2, 4, 8, 16] {
         for (left, right) in [
             (native(width), signed(width)),
@@ -5435,7 +5435,7 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
         pointer_offsets_equal_for_memory_resolution(&native(1), &signed(4), &checked),
         None
     );
-    let denied = empty.clone().assume_condition(fact, false);
+    let denied = empty.clone().assume_condition_field(fact, false);
     assert_eq!(
         pointer_offsets_equal_for_memory_resolution(&native(1), &signed(1), &denied),
         None
