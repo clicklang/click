@@ -171,7 +171,13 @@ Every read is one of three shapes today:
 2. **Point and memory**: every other read. A "point-named" read
    (`ReadKey::Point`) differs only in what it compares by; it still holds
    the memory, and code still reads that memory.
-3. **Point only**: does not exist yet.
+3. **Point only**: a point whose memory is the state its node recorded holds
+   no memory of its own (`PointMemory::OfPoint`); its accessors read the
+   node's. Every point is settled into this form when its view is the
+   node's recorded state, so a read built at such a point holds only the
+   point (`ProgramPoint::is_point_only`). Shape 2 is what remains: points
+   that carry a view of their node's state, a walked state, or a memory with
+   no node.
 
 The plan moves every read to shape 3. Each step is a change whose effect can
 be read off the code; a step that needs a census to choose is too large and is
