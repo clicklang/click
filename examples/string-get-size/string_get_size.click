@@ -453,6 +453,8 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             have 1024 <= to_integer(at(head, size));
                             have 1u64 <= size;
                             have size < at(head, size);
+                            have to_integer(at(head, size) % 1024u64) <= 1023;
+                            have to_integer(remainder) == to_integer(at(head, size) % 1024u64);
                             have remainder <= 1023u32;
                             have (units & 1u32) != 1u32 implies remainder <= 999u32;
                             have at(head, i) < at(loop(2).entry, i) + 6 by {
@@ -539,6 +541,8 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             have 1000 <= to_integer(at(head, size));
                             have 1u64 <= size;
                             have size < at(head, size);
+                            have to_integer(at(head, size) % 1000u64) <= 999;
+                            have to_integer(remainder) == to_integer(at(head, size) % 1000u64);
                             have remainder <= 1023u32;
                             have remainder <= 999u32;
                             have (units & 1u32) != 1u32 implies remainder <= 999u32;
