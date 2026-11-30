@@ -4396,7 +4396,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapFreed {
                     base,
                     allocation_base: pointer.clone(),
-                    bytes: bytes.bytes().clone(),
+                    bytes,
                 },
             );
         }
@@ -4693,7 +4693,7 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn retire_contract_heap_allocation_claim(
         mut self,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: &AllocationSize,
         assumptions: &PureFactContext,
     ) -> Self {
         let prior = intern_derivation_base(&mut self);
@@ -4753,7 +4753,7 @@ impl SymbolicMemory {
         // retirement inside its own call's havoc keeps that havoc's mark
         // instead: see `retirement_keeps_its_call_havocs_forget_mark`.
         use crate::kernel::resource_tracker::cell_source::retirement_keeps_its_call_havocs_forget_mark;
-        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes) {
+        if !retirement_keeps_its_call_havocs_forget_mark(&prior, base, bytes.bytes()) {
             self.mark_forgotten_from(&prior);
         }
         record_memory_derivation(
@@ -12098,7 +12098,7 @@ mod contract_retirement_tests {
         assert!(memory.has_initialized_bytes_at(&aliases[0], 4));
         let retired = memory.retire_contract_heap_allocation_claim(
             &base,
-            &OldMachineTerm::constant(4),
+            &AllocationSize::int32(4),
             &assumptions,
         );
         for alias in &aliases {

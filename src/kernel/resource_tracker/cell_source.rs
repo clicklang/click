@@ -1595,7 +1595,7 @@ pub(in crate::kernel) fn retirement_inside_its_call_havoc(step: &MemoryDerivatio
     else {
         return false;
     };
-    retired_allocation_inside_call_havoc(base, allocation_base, bytes)
+    retired_allocation_inside_call_havoc(base, allocation_base, bytes.bytes())
 }
 
 /// Whether a retirement of `allocation_base[0..bytes]` taken from `base` may

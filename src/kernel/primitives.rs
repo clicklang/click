@@ -10685,7 +10685,7 @@ pub enum MemoryDerivation {
     ContractAllocationRetired {
         base: SharedMemory,
         allocation_base: Address,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with one complete heap allocation lifetime ended.
     ///
@@ -10696,7 +10696,7 @@ pub enum MemoryDerivation {
     HeapFreed {
         base: SharedMemory,
         allocation_base: Address,
-        bytes: OldMachineTerm,
+        bytes: AllocationSize,
     },
     /// `base` with only the initialized-byte record extended. The writes
     /// establishing those bytes have their own earlier edges; recording this

@@ -953,7 +953,7 @@ fn heap_free_deallocates_the_complete_block_and_rejects_double_free() {
     assert!(matches!(
         derivation.as_ref(),
         MemoryDerivation::HeapFreed { allocation_base, bytes, .. }
-            if allocation_base == pointer.address() && *bytes == OldMachineTerm::constant(16)
+            if allocation_base == pointer.address() && *bytes == AllocationSize::int32(16)
     ));
 
     let double = execute_execution_statement_paths(
@@ -2223,7 +2223,7 @@ fn contract_retire_forgets_zeroed_reading_and_records_the_change() {
     let retired = success
         .memory()
         .clone()
-        .retire_contract_heap_allocation_claim(&base, &OldMachineTerm::constant(4), &assumptions);
+        .retire_contract_heap_allocation_claim(&base, &AllocationSize::int32(4), &assumptions);
     assert!(
         !retired.is_zeroed_heap_address(&base, 4, &assumptions)
             && !retired.is_zeroed_heap_address(&alias, 4, &assumptions),
