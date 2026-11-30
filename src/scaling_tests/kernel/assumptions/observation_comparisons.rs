@@ -21,7 +21,7 @@ fn native_order_sources_do_not_add_native_query_work() {
                 true,
             );
             index.adjust(
-                OldConditionTerm::signed_less_than(operand_at(id), bound.clone()).old_form(),
+                &OldConditionTerm::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
         }
@@ -34,7 +34,7 @@ fn native_order_sources_do_not_add_native_query_work() {
             // must not add comparison-reading work to those queries.
             assert!(index.source(native.old_form(), true).is_none());
             assert!(index.source(native.old_form(), false).is_none());
-            index.adjust(equality.old_form(), true);
+            index.adjust(&equality, true);
         });
         assert_eq!(work, 0, "{size} native order sources");
         let root = KernelTermImport::default()
