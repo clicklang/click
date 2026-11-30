@@ -1,9 +1,9 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::CompareRelation;
-use crate::kernel::{MachineIntegerType, OverflowOperation};
+use crate::kernel::binary_term;
+use crate::kernel::{MachineIntegerType, MachineOperandView, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
 
 pub(in crate::surface::proof) fn explicit_loop_preservation_tactics(
@@ -755,8 +755,15 @@ fn source_range_capability_is_supported(proposition: &Proposition) -> Option<boo
             return None;
         };
         let guard = |p: &Proposition| {
-            matches!(&p, condition_source_0 @ Proposition::ConditionIs(_, false) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Overflows { format: MachineIntegerType::Int32, op: OverflowOperation::Add, left, right }, _)) if (left.as_ref() == &OldMachineTerm::Variable(**var)
-                    && right.as_ref() == &OldMachineTerm::constant(1))))
+            let Proposition::ConditionIs(field, false) = p else {
+                return false;
+            };
+            matches!(
+                field.producer_view().overflow(),
+                Some((MachineIntegerType::Int32, OverflowOperation::Add, [left, right]))
+                    if left.variable() == Some(&**var)
+                        && right.literal() == Some(OldMachineTerm::constant(1))
+            )
         };
         let range = if guard(left) {
             right
@@ -881,9 +888,8 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
     };
     enum Work<'a> {
         Proposition(&'a Proposition, usize),
-        Condition(&'a OldConditionTerm),
-        Bitvector(&'a OldMachineTerm),
-        Shared(&'a crate::kernel::KernelTerm),
+        Condition(crate::kernel::BooleanOperandView<'a>),
+        Machine(MachineOperandView<'a>),
         PointerOffset(&'a AddressOffset),
     }
     /// The walk's flags and its shared counters. A scaled index's operand
@@ -900,7 +906,11 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
         saw_external_range: bool,
     }
     /// `Ok(false)` refuses the requirement; `Ok(true)` finishes the walk.
-    fn walk<'a>(mut work: Vec<Work<'a>>, state: &mut Walk) -> Result<bool, ClickError> {
+    fn walk<'a>(
+        mut work: Vec<Work<'a>>,
+        state: &mut Walk,
+        inspect_written_arguments: bool,
+    ) -> Result<bool, ClickError> {
         let quantified_external_range = state.quantified_external_range;
         let guarded_external_range = state.guarded_external_range;
         let explicit_range = state.explicit_range;
@@ -915,17 +925,12 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
             }
             super::super::check_verification_deadline()?;
             match item {
-                Work::Proposition(condition_source_0 @ Proposition::ConditionIs(_, true), _)
-                    if let Some((
-                        OldConditionTerm::Overflows {
-                            format: MachineIntegerType::Int32,
-                            op: OverflowOperation::Add,
-                            left: _,
-                            right: _,
-                        },
-                        _,
-                    )) = condition_source_0.old_condition()
-                        && (quantified_external_range) =>
+                Work::Proposition(Proposition::ConditionIs(field, true), _)
+                    if quantified_external_range
+                        && matches!(
+                            field.producer_view().overflow(),
+                            Some((MachineIntegerType::Int32, OverflowOperation::Add, _))
+                        ) =>
                 {
                     return Ok(false);
                 }
@@ -937,10 +942,8 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                         if crate::kernel::is_load_variable(variable) {
                             return Ok(false);
                         }
-                    } else if let Some(written) = condition.try_old_form() {
-                        work.push(Work::Condition(written));
                     } else {
-                        return Ok(false);
+                        work.push(Work::Condition(condition.producer_view()));
                     }
                 }
                 Work::Proposition(Proposition::And(left, right), depth)
@@ -966,7 +969,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                         && (is_one_byte_external_range(bytes.old_form()) || explicit_range) =>
                 {
                     state.saw_external_range = true;
-                    work.push(Work::Bitvector(bytes.old_form()));
+                    work.push(Work::Machine(bytes.operand_view()));
                     work.push(Work::PointerOffset(&base.offset));
                 }
                 Work::Proposition(
@@ -982,96 +985,66 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     work.push(Work::PointerOffset(&pointer.offset));
                 }
                 Work::Proposition(_, _) => return Ok(false),
-                Work::Condition(crate::kernel::binary_bitvector_condition!(left, right)) => {
-                    work.push(Work::Bitvector(right));
-                    work.push(Work::Bitvector(left));
+                Work::Condition(view) => {
+                    let Some((_, operands)) = view.machine_arguments() else {
+                        return Ok(false);
+                    };
+                    work.extend(operands.into_iter().rev().map(Work::Machine));
                 }
-                Work::Condition(_) => return Ok(false),
-                Work::Shared(root) => {
-                    use crate::kernel::{KernelTermNode as N, MachineOperandView as V};
-                    if let Some(leaf) = root
-                        .machine_conversion_leaf()
-                        .or_else(|| root.machine_read_leaf())
-                    {
-                        work.push(Work::Bitvector(leaf));
-                    } else {
-                        match root.node() {
-                            N::MachineBinary {
-                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                                arguments,
-                                ..
-                            } => {
-                                work.push(Work::Shared(&arguments[1]));
-                                work.push(Work::Shared(&arguments[0]));
-                            }
-                            N::MachineUnary {
-                                format: MachineIntegerType::Int32,
-                                operator: crate::kernel::MachineUnaryOp::BitwiseNot,
-                                operand,
-                            } => work.push(Work::Shared(operand)),
-                            N::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
-                            }
-                            N::Variable(variable)
-                                if quantified_external_range
-                                    && crate::kernel::registered_load_for_variable(variable)
-                                        .is_some() => {}
-                            N::Variable(variable)
-                                if static_state.is_some_and(|retained_state| {
-                                    registered_static_load_matches_state(variable, retained_state)
-                                }) =>
-                            {
-                                state.saw_static_load = true
-                            }
-                            N::MachineLiteral(_)
-                                if matches!(
-                                    V::Shared(root).literal(),
-                                    Some(
-                                        bits32_constant!(_)
-                                            | int64_constant!(_)
-                                            | uint64_constant!(_)
-                                    )
-                                ) => {}
-                            _ => return Ok(false),
+                Work::Machine(view) => {
+                    // Predicate and byte-count inputs expose their exact producer
+                    // arguments. A scaled pointer index has its own bounded syntax.
+                    let view = match view {
+                        MachineOperandView::Shared(root) if inspect_written_arguments => root
+                            .written_machine_input()
+                            .map(MachineOperandView::Old)
+                            .unwrap_or(view),
+                        _ => view,
+                    };
+                    if let Some(variable) = view.variable() {
+                        if !crate::kernel::is_load_variable(variable)
+                            || (quantified_external_range
+                                && crate::kernel::registered_load_for_variable(variable).is_some())
+                        {
+                            continue;
                         }
+                        if !static_state.is_some_and(|state| {
+                            registered_static_load_matches_state(variable, state)
+                        }) {
+                            return Ok(false);
+                        }
+                        state.saw_static_load = true;
+                    } else if view.read_kind().is_some() {
+                        if quantified_external_range {
+                            continue;
+                        }
+                        if !static_state.is_some_and(|state| {
+                            registered_static_memory_load_matches_state(view, state)
+                        }) {
+                            return Ok(false);
+                        }
+                        state.saw_static_load = true;
+                    } else if let Some((
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        _,
+                        children,
+                    )) = view.binary()
+                    {
+                        work.extend(children.into_iter().rev().map(Work::Machine));
+                    } else if let Some((
+                        MachineIntegerType::Int32,
+                        MachineUnaryOp::BitwiseNot,
+                        child,
+                    )) = view.unary()
+                    {
+                        work.push(Work::Machine(child));
+                    } else if !matches!(
+                        view.literal(),
+                        Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
+                    ) {
+                        return Ok(false);
                     }
                 }
-                Work::Bitvector(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_)) => {
-                }
-                Work::Bitvector(OldMachineTerm::MemoryLoad(..)) if quantified_external_range => {}
-                Work::Bitvector(term @ OldMachineTerm::MemoryLoad(_, _, _))
-                    if static_state.is_some_and(|_| {
-                        registered_static_memory_load_matches_state(
-                            term,
-                            static_state.expect("static capability has a source state"),
-                        )
-                    }) =>
-                {
-                    state.saw_static_load = true;
-                }
-                Work::Bitvector(OldMachineTerm::Variable(variable))
-                    if !crate::kernel::is_load_variable(variable) => {}
-                Work::Bitvector(OldMachineTerm::Variable(variable))
-                    if quantified_external_range
-                        && crate::kernel::is_load_variable(variable)
-                        && crate::kernel::registered_load_for_variable(variable).is_some() => {}
-                Work::Bitvector(OldMachineTerm::Variable(variable))
-                    if static_state.is_some_and(|_| {
-                        registered_static_load_matches_state(
-                            variable,
-                            static_state.expect("static capability has a source state"),
-                        )
-                    }) =>
-                {
-                    state.saw_static_load = true;
-                }
-                Work::Bitvector(crate::kernel::binary_bitvector32_term!(left, right)) => {
-                    work.push(Work::Bitvector(right));
-                    work.push(Work::Bitvector(left));
-                }
-                Work::Bitvector(unary_term!(Int32, BitwiseNot, body)) => {
-                    work.push(Work::Bitvector(body));
-                }
-                Work::Bitvector(_) => return Ok(false),
                 Work::PointerOffset(offset) => match offset.view() {
                     OffsetView::Constant(_) => {}
                     OffsetView::Variable(variable) => {
@@ -1087,13 +1060,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     }
                     OffsetView::Int32Scaled { index, .. }
                     | OffsetView::Int64Scaled { index, .. } => {
-                        let operand = match index.shared_operand() {
-                            Some(root) => Work::Shared(root),
-                            None => Work::Bitvector(
-                                index.retained_written_operand().expect("native index"),
-                            ),
-                        };
-                        if !walk(vec![operand], state)? {
+                        if !walk(vec![Work::Machine(index.operand_view())], state, false)? {
                             return Ok(false);
                         }
                     }
@@ -1111,7 +1078,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
         saw_static_load: false,
         saw_external_range: false,
     };
-    if !walk(vec![Work::Proposition(proposition, 0)], &mut state)? {
+    if !walk(vec![Work::Proposition(proposition, 0)], &mut state, true)? {
         return Ok(false);
     }
     let Walk {
@@ -1161,12 +1128,10 @@ fn registered_static_load_matches_state(
 }
 
 fn registered_static_memory_load_matches_state(
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     source_memory_state: crate::kernel::MemoryStateIdentity,
 ) -> bool {
-    let Some(read) =
-        crate::kernel::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))
-    else {
+    let Some(read) = crate::kernel::scalar_read_observation(term) else {
         return false;
     };
     let Some(origin) = read.origin else {
@@ -1339,15 +1304,34 @@ mod tests {
             crate::kernel::load_access_width_or_widest(&memory, &pointer),
             &memory,
         );
-        let proposition = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::constant(0)),
-            },
-            true,
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
+            PureFunctionArgument, SharedPureApplication, StoredConditionTerm,
+        };
+        let application = SharedPureApplication::intern(
+            "static_load_argument".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::Variable(variable),
+            ))],
         );
+        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let KernelTermNode::Call { arguments, .. } = call.node() else {
+            unreachable!()
+        };
+        let format = MachineIntegerType::Int32;
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [arguments[0].clone(), KernelTerm::int32_literal(1)],
+        );
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [sum, KernelTerm::int32_literal(0)],
+        );
+        let proposition =
+            Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
+        let exports = KernelTermExport::machine_export_count();
         let source_memory_state = crate::kernel::MemoryStateIdentity::of(memory.memory());
         assert!(
             source_backed_requirement_is_supported(
@@ -1358,6 +1342,8 @@ mod tests {
             )
             .unwrap()
         );
+        assert!(root.cached_condition_output().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let memory_load = Proposition::condition_is(
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
@@ -1461,18 +1447,19 @@ mod tests {
         );
         assert!(!source_backed_requirement_is_supported(&range, Some(0), false, None,).unwrap());
 
+        let successor_overflows = |variable| {
+            crate::kernel::StoredConditionTerm::signed_add_overflows(
+                OldMachineTerm::Variable(variable),
+                OldMachineTerm::constant(1),
+            )
+        };
         let guarded = crate::kernel::quantifiers::test_exists(
             "len".to_string(),
             Variable(3_100_001),
             Sort::ProgramInt32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(3_100_001))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(quantified.clone()),
@@ -1501,12 +1488,7 @@ mod tests {
             Sort::ProgramInt32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(3_100_001))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(3_100_001)),
                     true,
                 )),
                 Box::new(quantified.clone()),
@@ -1524,12 +1506,7 @@ mod tests {
             Sort::ProgramInt32,
             *Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(1 << 40))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(1 << 40)),
                     false,
                 )),
                 Box::new(quantified.clone()),
@@ -1568,12 +1545,7 @@ mod tests {
             Sort::ProgramInt32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(3_100_001))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(wide_range),
@@ -1599,12 +1571,7 @@ mod tests {
             Sort::ProgramInt32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(3_100_001))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(unregistered_range),
@@ -1621,12 +1588,7 @@ mod tests {
             Sort::ProgramInt32,
             Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(3_100_001))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    successor_overflows(Variable(3_100_001)),
                     false,
                 )),
                 Box::new(Proposition::And(

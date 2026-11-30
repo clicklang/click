@@ -15,6 +15,7 @@
 
 use super::*;
 use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 use crate::surface::proof_diagnostics::render;
@@ -220,8 +221,7 @@ fn spell_condition(
         crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(condition)
             .map(|query| Proposition::condition_is(query, false));
     if let Proposition::ConditionIs(condition, false) = ordinary_query.as_ref().unwrap_or(condition)
-        && let Some(written) = condition.try_old_form()
-        && let Some(operation) = overflowing_operation(written)
+        && let Some(operation) = overflowing_operation(condition.producer_view())
         && let Some(operation) = site.spell_term(&operation)
     {
         return SpelledCondition {
@@ -371,83 +371,56 @@ fn conversion_bound(
 }
 
 /// The machine operation a signed-overflow guard is about.
-fn overflowing_operation(condition: &OldConditionTerm) -> Option<OldMachineTerm> {
-    match condition {
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => Some(binary_node!(Int32, Add, left.clone(), right.clone())),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => Some(binary_node!(Int32, Subtract, left.clone(), right.clone())),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            left,
-            right,
-        } => Some(binary_node!(Int32, Multiply, left.clone(), right.clone())),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => Some(OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Add,
-            left: left.clone(),
-            right: right.clone(),
-        }),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => Some(OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Subtract,
-            left: left.clone(),
-            right: right.clone(),
-        }),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Multiply,
-            left,
-            right,
-        } => Some(OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Multiply,
-            left: left.clone(),
-            right: right.clone(),
-        }),
-        _ => None,
-    }
+fn overflowing_operation(
+    condition: crate::kernel::BooleanOperandView<'_>,
+) -> Option<OldMachineTerm> {
+    let (format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64), op, operands) =
+        condition.overflow()?
+    else {
+        return None;
+    };
+    let op = match op {
+        OverflowOperation::Add => MachineBinaryOp::Add,
+        OverflowOperation::Subtract => MachineBinaryOp::Subtract,
+        OverflowOperation::Multiply => MachineBinaryOp::Multiply,
+        _ => return None,
+    };
+    let [left, right] = operands.map(|operand| match operand {
+        crate::kernel::MachineOperandView::Old(value) => Some(value.clone()),
+        crate::kernel::MachineOperandView::Shared(root) => {
+            crate::kernel::KernelTermExport::machine(root).ok()
+        }
+    });
+    Some(OldMachineTerm::Binary {
+        format,
+        op,
+        left: Box::new(left?),
+        right: Box::new(right?),
+    })
 }
 
 /// The cell read by the equation naming one memory read, when this condition
 /// is such an equation.
 fn load_definition_cell(condition: &Proposition) -> Option<&Address> {
-    let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = condition.old_condition()
+    let Proposition::ConditionIs(field, true) = condition else {
+        return None;
+    };
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        [left, right],
+    ) = field.producer_view().comparison()?
     else {
         return None;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (OldMachineTerm::Variable(_), OldMachineTerm::MemoryLoad(_, pointer, _))
-        | (OldMachineTerm::MemoryLoad(_, pointer, _), OldMachineTerm::Variable(_)) => Some(pointer),
-        _ => None,
-    }
+    let read = if left.variable().is_some() {
+        right
+    } else if right.variable().is_some() {
+        left
+    } else {
+        return None;
+    };
+    Some(read.read()?.1)
 }
 
 /// The premises the refusing lowering consulted, in source spelling.

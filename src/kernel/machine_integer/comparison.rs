@@ -932,7 +932,7 @@ impl ComparisonOperand<'_> {
         }
     }
 
-    pub(super) fn boxed_value(&self) -> &OldMachineTerm {
+    pub(crate) fn boxed_value(&self) -> &OldMachineTerm {
         match self {
             Self::Observation(machine) => machine.value(),
             Self::Constant(value) => value,

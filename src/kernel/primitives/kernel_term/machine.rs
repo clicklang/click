@@ -46,7 +46,7 @@ impl KernelTerm {
     }
 
     /// Borrow a machine operand inside a generic scalar or argument descriptor.
-    pub(in crate::kernel) fn written_machine_input(&self) -> Option<&OldMachineTerm> {
+    pub(crate) fn written_machine_input(&self) -> Option<&OldMachineTerm> {
         if let KernelTermNode::ImportedScalar(input) = self.node() {
             MachineIntegerType::from_program_type(input.carrier())?;
             return Some(input.value());

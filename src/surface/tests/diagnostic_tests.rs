@@ -1625,6 +1625,35 @@ fn a_uint32_order_is_named_as_unsigned() {
             kind
         );
     }
+
+    use crate::kernel::{
+        BooleanOperandView, CompareRelation, KernelTerm, KernelTermExport, KernelTermImport,
+        MachineIntegerType, OverflowOperation,
+    };
+    let ty = MachineIntegerType::UInt32;
+    let mut import = KernelTermImport::default();
+    let term = OldMachineTerm::add(x, y);
+    let operands = [
+        import.machine(ty, &term),
+        import.machine(ty, &OldMachineTerm::constant(5)),
+    ];
+    let exports = KernelTermExport::machine_export_count();
+    for (condition, kind) in [
+        (
+            KernelTerm::boolean_comparison_raw(ty, CompareRelation::GreaterThan, operands.clone()),
+            "uint32 greater-than",
+        ),
+        (
+            KernelTerm::boolean_overflow_raw(ty, OverflowOperation::Multiply, operands),
+            "machine overflow test",
+        ),
+    ] {
+        assert_eq!(
+            super::diagnostics::condition_kind(BooleanOperandView::Shared(&condition)),
+            kind
+        );
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

@@ -818,181 +818,54 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
             Op::NotEqual => "Integer disequality",
         };
     }
+    if let Some((format, operator, _)) = view.comparison() {
+        use CompareRelation as R;
+        use MachineIntegerType as Ty;
+        return match (format, operator) {
+            (Ty::Int32, R::LessThan) => "signed less-than",
+            (Ty::Int32, R::LessEqual) => "signed less-or-equal",
+            (Ty::Int32, R::GreaterThan) => "signed greater-than",
+            (Ty::Int32, R::GreaterEqual) => "signed greater-or-equal",
+            (Ty::Int32 | Ty::UInt32, R::Equal) => "int32 equality",
+            (Ty::Int64, R::LessThan) => "int64 signed less-than",
+            (Ty::Int64, R::LessEqual) => "int64 signed less-or-equal",
+            (Ty::Int64, R::GreaterThan) => "int64 signed greater-than",
+            (Ty::Int64, R::GreaterEqual) => "int64 signed greater-or-equal",
+            (Ty::UInt64, R::LessThan) => "uint64 less-than",
+            (Ty::UInt64, R::LessEqual) => "uint64 less-or-equal",
+            (Ty::UInt64, R::GreaterThan) => "uint64 greater-than",
+            (Ty::UInt64, R::GreaterEqual) => "uint64 greater-or-equal",
+            (Ty::UInt32, R::LessThan) => "uint32 less-than",
+            (Ty::UInt32, R::LessEqual) => "uint32 less-or-equal",
+            (Ty::UInt32, R::GreaterThan) => "uint32 greater-than",
+            (Ty::UInt32, R::GreaterEqual) => "uint32 greater-or-equal",
+            (Ty::Int64, R::Equal) => "64-bit equality",
+            _ => "machine comparison",
+        };
+    }
+    if let Some((format, operator, _)) = view.overflow() {
+        use MachineIntegerType as Ty;
+        use OverflowOperation as Op;
+        return match (format, operator) {
+            (Ty::Int32, Op::Add) => "addition overflow",
+            (Ty::Int32, Op::Subtract) => "subtraction overflow",
+            (Ty::Int32, Op::Multiply) => "multiplication overflow",
+            (Ty::Int32, Op::Divide) => "division overflow",
+            (Ty::Int32, Op::ShiftLeft) => "left-shift overflow",
+            (Ty::Int64, Op::Add) => "int64 addition overflow",
+            (Ty::Int64, Op::Subtract) => "int64 subtraction overflow",
+            (Ty::Int64, Op::Multiply) => "int64 multiplication overflow",
+            (Ty::Int64, Op::Divide) => "int64 division overflow",
+            (Ty::Int64, Op::ShiftLeft) => "int64 left-shift overflow",
+            _ => "machine overflow test",
+        };
+    }
     match view.native().as_ref() {
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
-
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
-
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: _,
-            right: _,
-        } => "signed less-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left: _,
-            right: _,
-        } => "signed less-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left: _,
-            right: _,
-        } => "signed greater-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left: _,
-            right: _,
-        } => "signed greater-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: _,
-            right: _,
-        } => "int32 equality",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: _,
-            right: _,
-        } => "addition overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: _,
-            right: _,
-        } => "subtraction overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            left: _,
-            right: _,
-        } => "multiplication overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            left: _,
-            right: _,
-        } => "division overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            left: _,
-            right: _,
-        } => "left-shift overflow",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left: _,
-            right: _,
-        } => "int64 signed less-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessEqual,
-            left: _,
-            right: _,
-        } => "int64 signed less-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterThan,
-            left: _,
-            right: _,
-        } => "int64 signed greater-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterEqual,
-            left: _,
-            right: _,
-        } => "int64 signed greater-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: _,
-            right: _,
-        } => "uint64 less-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left: _,
-            right: _,
-        } => "uint64 less-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left: _,
-            right: _,
-        } => "uint64 greater-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterEqual,
-            left: _,
-            right: _,
-        } => "uint64 greater-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::LessThan,
-            left: _,
-            right: _,
-        } => "uint32 less-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::LessEqual,
-            left: _,
-            right: _,
-        } => "uint32 less-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::GreaterThan,
-            left: _,
-            right: _,
-        } => "uint32 greater-than",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::GreaterEqual,
-            left: _,
-            right: _,
-        } => "uint32 greater-or-equal",
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: _,
-            right: _,
-        } => "64-bit equality",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left: _,
-            right: _,
-        } => "int64 addition overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            left: _,
-            right: _,
-        } => "int64 subtraction overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Multiply,
-            left: _,
-            right: _,
-        } => "int64 multiplication overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Divide,
-            left: _,
-            right: _,
-        } => "int64 division overflow",
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::ShiftLeft,
-            left: _,
-            right: _,
-        } => "int64 left-shift overflow",
-        OldConditionTerm::Compare { .. } => "machine comparison",
-        OldConditionTerm::Overflows { .. } => "machine overflow test",
+        OldConditionTerm::Compare { .. } | OldConditionTerm::Overflows { .. } => {
+            unreachable!("machine predicates are classified above")
+        }
         OldConditionTerm::Float32(FloatCondition::Comparison { .. }) => "float32 comparison",
         OldConditionTerm::Float32(FloatCondition::Classification { .. }) => {
             "float32 classification"

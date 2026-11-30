@@ -11,7 +11,7 @@ use crate::kernel::SignedDefinedWidth;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::proof::arithmetic_special::{
-    signed_definedness_operands, signed_width_constant,
+    SignedDefinedOperation, signed_definedness_query, signed_width_constant,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -215,24 +215,13 @@ fn substitute_constant_summands(
 /// The overflow conjuncts of a definedness conjunction whose operation is
 /// not itself an operand of another conjunct: the candidates for the
 /// written expression's outermost operation.
-fn outermost_overflow_conjuncts(
-    goal: &Proposition,
-) -> Vec<(SignedDefinedWidth, &OldMachineTerm, &OldMachineTerm)> {
-    fn collect<'a>(
-        proposition: &'a Proposition,
-        out: &mut Vec<(
-            SignedDefinedWidth,
-            &'a OldMachineTerm,
-            &'a OldMachineTerm,
-            bool,
-        )>,
-    ) {
-        match proposition {
-            Proposition::And(left, right) => {
-                collect(left, out);
-                collect(right, out);
-            }
-            other => out.extend(signed_definedness_operands(other)),
+fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperation<'_>> {
+    fn collect<'a>(proposition: &'a Proposition, out: &mut Vec<SignedDefinedOperation<'a>>) {
+        if let Some(operation) = signed_definedness_query(proposition) {
+            out.push(operation);
+        } else if let Proposition::And(left, right) = proposition {
+            collect(left, out);
+            collect(right, out);
         }
     }
     let Proposition::And(_, _) = goal else {
@@ -250,13 +239,15 @@ fn outermost_overflow_conjuncts(
     };
     conjuncts
         .iter()
-        .filter(|(_, left, right, subtract)| {
-            let term = operation(left, right, *subtract);
-            !conjuncts.iter().any(|(_, other_left, other_right, _)| {
-                **other_left == term || **other_right == term
+        .filter(|(_, [left, right], subtract)| {
+            let term = operation(left.boxed_value(), right.boxed_value(), *subtract);
+            !conjuncts.iter().any(|(_, operands, _)| {
+                operands
+                    .iter()
+                    .any(|operand| operand.boxed_value() == &term)
             })
         })
-        .map(|(width, left, right, _)| (*width, *left, *right))
+        .cloned()
         .collect()
 }
 
