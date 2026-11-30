@@ -32,7 +32,7 @@ fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
             .outcome;
         let mut base = PureFactContext::new();
         for index in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(691_000 + index)),
                     OldMachineTerm::constant(1000),
@@ -40,9 +40,9 @@ fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
                 true,
             );
         }
-        let parent = base.clone().assume_condition(zero.clone(), true);
-        let nonzero = base.assume_condition(zero.clone(), false);
-        let impossible = parent.clone().assume_condition(zero.clone(), false);
+        let parent = base.clone().assume_condition_field(zero.clone(), true);
+        let nonzero = base.assume_condition_field(zero.clone(), false);
+        let impossible = parent.clone().assume_condition_field(zero.clone(), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 let undefined = value_path(division_paths(&parent)).unwrap();
@@ -60,7 +60,7 @@ fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
                 assert_eq!(unreachable.obligations.len(), 1);
                 assert!(
                     impossible.contains_assumed_exact(&Proposition::condition_is(
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                         true
                     ))
                 );
@@ -80,7 +80,7 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(695_000 + i)),
                     1000u32.into(),
@@ -139,13 +139,13 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
         let variable = OldMachineTerm::Variable(Variable(696_000));
         let mut context = PureFactContext::new();
         for i in 0..related {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(variable.clone(), (1000 + i as u32).into()),
                 true,
             );
         }
         for i in 0..unrelated {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(697_000 + i)),
                     1000u32.into(),
@@ -154,7 +154,7 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
             );
         }
         let overflow = OldConditionTerm::signed_add_overflows(variable.clone(), 1u32.into());
-        context = context.assume_condition(overflow.clone(), false);
+        context = context.assume_condition_field(overflow.clone(), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..claims {
                 let paths = apply_spec_arithmetic(
@@ -231,7 +231,7 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
     for size in [32, 128, 512] {
         let mut base = PureFactContext::new();
         for i in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(697_000 + i)),
                     OldMachineTerm::constant(1000),
@@ -239,9 +239,11 @@ fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
                 true,
             );
         }
-        let defined = base.clone().assume_condition(invalid.clone(), false);
-        let undefined = base.assume_condition(invalid.clone(), true);
-        let contradictory = undefined.clone().assume_condition(invalid.clone(), false);
+        let defined = base.clone().assume_condition_field(invalid.clone(), false);
+        let undefined = base.assume_condition_field(invalid.clone(), true);
+        let contradictory = undefined
+            .clone()
+            .assume_condition_field(invalid.clone(), false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for context in [&defined, &undefined, &contradictory] {
                 let actual = lower(context);
@@ -284,7 +286,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
     for size in [32, 128, 512] {
         let mut context = PureFactContext::new();
         for i in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::int64_equal(
                     OldMachineTerm::Variable(Variable(699_000 + i)),
                     OldMachineTerm::int64_constant(i as i64),
@@ -292,7 +294,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
                 true,
             );
         }
-        context = context.assume_condition(
+        context = context.assume_condition_field(
             OldConditionTerm::int64_equal(operand.clone(), OldMachineTerm::int64_constant(0)),
             true,
         );
@@ -320,7 +322,7 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
             let value = OldMachineTerm::Variable(Variable(780_000 + size * 4));
             let mut context = PureFactContext::new();
             for i in 0..size {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::equal(
                         value.clone(),
                         OldMachineTerm::Variable(Variable(790_000 + i)),
@@ -329,7 +331,7 @@ fn complete_arithmetic_domain_checks_ignore_related_alias_stars() {
                 );
             }
             if established {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         value.clone(),
                         OldMachineTerm::constant(i32::MAX as u32),

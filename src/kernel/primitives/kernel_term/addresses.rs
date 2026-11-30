@@ -768,22 +768,22 @@ mod tests {
                 )),
                 right: Box::new(OldMachineTerm::uint64_constant(1)),
             };
-            let nested = OldConditionTerm::BoolEqual(
-                Box::new(overflow.clone()),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                overflow.clone(),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
-            [overflow, nested].map(StoredConditionTerm::from)
+            [StoredConditionTerm::from(overflow), nested]
         });
         assert_eq!(predicates[0], predicates[1]);
         for ([direct, nested], (name, ty)) in predicates.iter().zip(declarations) {
             let direct = KernelTermExport::condition(direct.root().unwrap()).unwrap();
             let root = nested.root().expect("shared equality over overflow");
             assert!(!root.has_cached_native_argument());
-            let OldConditionTerm::BoolEqual(left, _) = KernelTermExport::condition(root).unwrap()
-            else {
-                panic!("expected Boolean equality");
+            let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                panic!("expected Boolean equality")
             };
-            for predicate in [direct, *left] {
+            let left = KernelTermExport::condition(&arguments[0]).unwrap();
+            for predicate in [direct, left] {
                 let OldConditionTerm::Overflows { left, .. } = predicate else {
                     panic!("expected written overflow predicate");
                 };
@@ -892,7 +892,9 @@ mod tests {
                 let written =
                     OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
                 let guarded = OldMachineTerm::If {
-                    condition: Box::new(written.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        written.clone(),
+                    ),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
@@ -900,7 +902,7 @@ mod tests {
                 else {
                     panic!("expected a guarded word")
                 };
-                let OldConditionTerm::AddressEqual(left, _) = condition.as_ref() else {
+                let OldConditionTerm::AddressEqual(left, _) = condition.old_form() else {
                     panic!("expected the address guard")
                 };
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
@@ -939,9 +941,9 @@ mod tests {
                 assert_eq!(facts.stored_value(&stored[1]), Some(truth));
             }
             let nested = stored.each_ref().map(|term| {
-                StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                    Box::new(OldConditionTerm::Constant(false)),
-                    Box::new(term.old_form().clone()),
+                StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                    crate::kernel::StoredConditionTerm::constant(false),
+                    term.old_form().clone(),
                 ))
             });
             assert_eq!(nested[0], nested[1]);
@@ -957,17 +959,21 @@ mod tests {
                 let operand = AlgebraicTerm {
                     algebraic_type: branch.algebraic_type.clone(),
                     node: AlgebraicTermNode::If {
-                        condition: Box::new(term.old_form().clone()),
+                        condition: crate::kernel::StoredConditionTerm::from_native_input(
+                            term.old_form().clone(),
+                        ),
                         then_term: Box::new(branch.clone()),
                         else_term: Box::new(branch.clone()),
                     },
                 };
                 let equality =
                     OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
-                let nested = StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                    Box::new(equality),
-                    Box::new(OldConditionTerm::Constant(false)),
-                ));
+                let nested = StoredConditionTerm::from(
+                    crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                        equality,
+                        crate::kernel::StoredConditionTerm::constant(false),
+                    ),
+                );
                 let root = nested.root().expect("shared nested algebraic conditional");
                 let conditional = &root.children()[0].children()[0];
                 let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {

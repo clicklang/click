@@ -1257,7 +1257,7 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
     let left = intern_memory(before.clone().store(at(block("local:f:i"), 0), one()));
     let right = intern_memory(before.store(alias.clone(), one()));
     let bare = PureFactContext::new();
-    let separated = bare.clone().assume_condition(
+    let separated = bare.clone().assume_condition_field(
         OldConditionTerm::address_equal(alias, at(cell.base.clone(), 8)),
         true,
     );
@@ -1544,27 +1544,28 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
             LoadKind::Int32,
         )
     };
-    let source = OldConditionTerm::BoolIf {
-        condition: Box::new(OldConditionTerm::Compare {
+    let source = OldConditionTerm::Compare {
+        format: MachineIntegerType::Int32,
+        relation: CompareRelation::Equal,
+        left: Box::new(OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(read("global:g")),
-                right: Box::new(read("global:h")),
-            }),
-            right: Box::new(OldMachineTerm::constant(0)),
+            op: crate::kernel::MachineBinaryOp::Add,
+            left: Box::new(read("global:g")),
+            right: Box::new(read("global:h")),
         }),
-        then_condition: Box::new(OldConditionTerm::bool_application(
-            "opaque_dependency",
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
-                "local:f:i",
-            )))],
-        )),
-        else_condition: Box::new(OldConditionTerm::Constant(false)),
+        right: Box::new(OldMachineTerm::constant(0)),
     };
-    let root = KernelTermImport::default().condition(&source);
+    let application = crate::kernel::SharedPureApplication::intern(
+        "opaque_dependency".into(),
+        vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+            "local:f:i",
+        )))],
+    );
+    let root = crate::kernel::KernelTerm::boolean_if_raw([
+        KernelTermImport::default().condition(&source),
+        StoredConditionTerm::from_written_call(&application).kernel_operand(),
+        crate::kernel::KernelTerm::boolean_literal(false),
+    ]);
     let mut native = Vec::new();
     collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
     let fact =
@@ -1710,7 +1711,6 @@ fn complete_pointer_conditions_keep_read_order() {
 
 #[test]
 fn boolean_reads_report_only_the_one_byte_cell() {
-    use crate::kernel::{BooleanOperandView, KernelTermImport};
     let memory = intern_memory(entry_memory());
     let pointer = Address::new(
         AddressBase::Symbolic(Variable(999350)),
@@ -1724,24 +1724,20 @@ fn boolean_reads_report_only_the_one_byte_cell() {
         ),
     );
     crate::kernel::eval::record_load_access_width(memory.memory(), &pointer, 1);
-    let source = OldConditionTerm::boolean_cell_read(
+    let source = crate::kernel::StoredConditionTerm::boolean_cell_read(
         crate::kernel::ProgramPoint::at(&memory),
         pointer.clone(),
     );
-    let root = KernelTermImport::default().condition(&source);
-    let mut native = Vec::new();
-    let mut shared = Vec::new();
-    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
-    collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut shared);
+    let mut reads = Vec::new();
+    collect_condition_operand_reads(source.operand_view(), &mut reads);
     assert_eq!(
-        native[0].resource,
+        reads[0].resource,
         OwnedResource::Cell {
             pointer,
             bytes: 1.into()
         }
     );
-    assert_eq!(native.len(), 1);
-    assert_eq!(shared, native);
+    assert_eq!(reads.len(), 1);
 }
 
 /// A state at `block`'s cell 0 holding each value of `values` in turn, one

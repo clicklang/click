@@ -174,7 +174,7 @@ fn wide_read_and_packed_word_congruence_compose_early_and_late() {
         }
         assert!(proved(&context, &goal));
         assert!(!proved(&context.restricted_to_facts(&[], &[]), &goal));
-        let impossible = context.clone().assume_condition(
+        let impossible = context.clone().assume_condition_field(
             OldConditionTerm::address_equal(q.clone(), sid.clone()),
             false,
         );
@@ -411,7 +411,7 @@ fn machine_observation_cast_round_trip_is_congruent_inside_arithmetic() {
             parent(leaf),
         );
         assert_eq!(
-            crate::kernel::PureFactContext::new().decide(&goal),
+            crate::kernel::PureFactContext::new().decide_boolean_operand(goal.producer_view()),
             Some(true),
             "{format:?}"
         );
@@ -441,10 +441,13 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
             true,
         );
         let parent = PureFactContext::new();
-        assert_eq!(parent.decide(&goal), None);
+        assert_eq!(parent.decide_boolean_operand(goal.producer_view()), None);
         let child = parent.clone().assume_proposition(edge.clone());
-        assert_eq!(child.decide(&goal), Some(true));
-        assert_eq!(parent.decide(&goal), None);
+        assert_eq!(
+            child.decide_boolean_operand(goal.producer_view()),
+            Some(true)
+        );
+        assert_eq!(parent.decide_boolean_operand(goal.producer_view()), None);
     }
     // Integer-to-machine conversion is range-checked, not a wrapping cast.
     // Equal widths alone cannot justify converting a negative signed value
@@ -458,10 +461,10 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
         value: IntegerTerm::Machine(signed).into(),
     };
     assert_ne!(
-        PureFactContext::new().decide(&OldConditionTerm::equal(
-            changed_sign,
-            OldMachineTerm::constant(u32::MAX)
-        )),
+        PureFactContext::new().decide_boolean_operand(
+            OldConditionTerm::equal(changed_sign, OldMachineTerm::constant(u32::MAX))
+                .producer_view()
+        ),
         Some(true)
     );
     let wide = SharedMachineIntegerTerm::intern(
@@ -473,10 +476,9 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
         value: IntegerTerm::Machine(wide).into(),
     };
     assert_ne!(
-        PureFactContext::new().decide(&OldConditionTerm::equal(
-            narrowed,
-            OldMachineTerm::constant(0)
-        )),
+        PureFactContext::new().decide_boolean_operand(
+            OldConditionTerm::equal(narrowed, OldMachineTerm::constant(0)).producer_view()
+        ),
         Some(true)
     );
 }

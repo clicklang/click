@@ -14,7 +14,7 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         0u32.into(),
                         OldMachineTerm::Variable(Variable(994000 + index)),
@@ -26,21 +26,21 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
                     MachineBinaryOp::Multiply,
                     [root.clone(), root.clone()],
                 );
-                let query = OldConditionTerm::integer_less_than(
+                let query = crate::kernel::IntegerComparisonOperator::LessThan.condition(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
                     ),
                     target.clone(),
                 );
-                assert!(!facts.proves_order_condition_for_memory_resolution(&query, true));
-                let child = facts.clone().assume_condition(query.clone(), true);
+                assert!(!facts.proves_stored_order_condition_for_memory_resolution(&query, true));
+                let child = facts.clone().assume_condition_field(query.clone(), true);
                 assert!(
-                    child.proves_order_condition_for_memory_resolution(&query, true),
+                    child.proves_stored_order_condition_for_memory_resolution(&query, true),
                     "size {size}, prefix {index}: exact {:?}, graph {}",
-                    child.exact_condition_value(&query),
-                    child.difference_graph_proves(&query)
+                    child.exact_written_condition_value(&query),
+                    child.difference_graph_proves_stored(&query)
                 );
-                assert!(!facts.proves_order_condition_for_memory_resolution(&query, true));
+                assert!(!facts.proves_stored_order_condition_for_memory_resolution(&query, true));
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -86,7 +86,7 @@ fn shared_read_order_bucket_ignores_unrelated_addresses() {
                     MachineOperandView::Old(&upper),
                 ],
             );
-            context = context.assume_condition(condition, true);
+            context = context.assume_condition_field(condition, true);
         }
         let (count, work) = crate::instrumentation::measure_deterministic_work(|| {
             context
@@ -128,7 +128,7 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
         }
         let weak = context.clone();
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(996_100 + index as u64)),
                     write_index.clone(),

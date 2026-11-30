@@ -138,8 +138,10 @@ pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 /// `byte`: the byte rule (Stage 5), the `Bool` `byte != 0` at `uint8`,
 /// carried as its cast (rule C1).
 pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::of_bool(OldConditionTerm::truth_of_bool_word(
-        &byte.into().in_narrow_format(MachineIntegerType::UInt8),
+    let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
+    ProgramValue::Bool(OldMachineTerm::bool_word_as(
+        MachineIntegerType::UInt8,
+        &byte,
     ))
 }
 
@@ -2049,9 +2051,9 @@ fn abstract_execution_state_for_join_across_with_policy(
             match program_type {
                 ProgramType::Void => continue,
                 // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                ProgramType::Bool => ProgramValue::of_bool(OldConditionTerm::Variable(
-                    join_variable(&mut variables, &mut budget)?,
-                )),
+                ProgramType::Bool => {
+                    ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
+                }
                 ProgramType::Int8 => int8(OldMachineTerm::Variable(join_variable(
                     &mut variables,
                     &mut budget,
@@ -4807,7 +4809,7 @@ pub fn proposition_and(left: Proposition, right: Proposition) -> Proposition {
 
 pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
     if propositions.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        return Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     }
     while propositions.len() > 1 {
         let mut next = Vec::with_capacity(propositions.len().div_ceil(2));
@@ -4845,7 +4847,11 @@ pub fn forall_instantiation_candidate_values(
     };
     let mut candidates = match target {
         Proposition::ConditionIs(condition, _) => {
-            PureFactContext::guided_forall_condition_candidates(**var, body, condition.old_form())
+            PureFactContext::guided_forall_condition_candidates(
+                **var,
+                body,
+                condition.producer_view(),
+            )
         }
         _ => BTreeSet::new(),
     };
@@ -4881,9 +4887,13 @@ pub fn forall_guided_instantiation_candidate_values(
     };
     match target {
         Proposition::ConditionIs(condition, _) => {
-            PureFactContext::guided_forall_condition_candidates(**var, body, condition.old_form())
-                .into_iter()
-                .collect()
+            PureFactContext::guided_forall_condition_candidates(
+                **var,
+                body,
+                condition.producer_view(),
+            )
+            .into_iter()
+            .collect()
         }
         Proposition::MemoryReadDefined {
             pointer,
@@ -4997,7 +5007,7 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
 }
 
 #[cfg(test)]
-pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> OldConditionTerm {
+pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
     OldConditionTerm::signed_less_than(a, b)
 }
 
@@ -6915,7 +6925,7 @@ pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Th
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
     let state = program_max_state(a_value, b_value.clone());
-    let assumptions = PureFactContext::new().assume_condition(condition.clone(), true);
+    let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
 
     if outcome
@@ -6951,7 +6961,7 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits, b_bits);
     let state = program_max_state(a_value.clone(), b_value);
-    let assumptions = PureFactContext::new().assume_condition(condition.clone(), false);
+    let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), false);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
 
     if outcome
@@ -7119,7 +7129,7 @@ fn fold_endpoint_order(
     relation: CompareRelation,
     left: &SharedIntegerRangeEndpoint,
     right: &SharedIntegerRangeEndpoint,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     crate::kernel::machine_integer::comparison::condition_for_operand_views(
         format,
         relation,
@@ -7152,14 +7162,15 @@ pub fn prove_integer_range_fold_empty(
             start,
         ),
         IntegerRangeFoldIndex::Integer { start, end } => {
-            OldConditionTerm::integer_less_equal(end.as_ref().clone(), start.as_ref().clone())
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(end.as_ref().clone(), start.as_ref().clone())
         }
     };
     let fold = IntegerTerm::range_fold(index, initial.clone(), accumulator, item, body);
     implication(
         [Proposition::condition_is(guard, true)],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(fold.into(), initial.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(fold.into(), initial.into()),
             true,
         ),
     )
@@ -7255,8 +7266,8 @@ pub fn prove_integer_range_fold_append(
         }
         IntegerRangeFoldIndex::Integer { start, end } => {
             let increment = IntegerTerm::add(end.as_ref().clone(), IntegerTerm::constant_i64(1));
-            let guard =
-                OldConditionTerm::integer_less_equal(start.as_ref().clone(), end.as_ref().clone());
+            let guard = crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(start.as_ref().clone(), end.as_ref().clone());
             let extended = IntegerRangeFoldIndex::Integer {
                 start: start.clone(),
                 end: increment.into(),
@@ -7285,7 +7296,8 @@ pub fn prove_integer_range_fold_append(
     Some(implication(
         [guard],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(extended_fold.into(), stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(extended_fold.into(), stepped.into()),
             true,
         ),
     ))
@@ -7454,10 +7466,14 @@ pub fn substitute_integer_term_in_proposition(
         memo: &mut std::collections::HashMap<u64, SharedIntegerTerm>,
     ) -> Proposition {
         match proposition {
-            Proposition::ConditionIs(condition, expected) => Proposition::condition_is(
-                walk_condition(condition.old_form(), from, to, changed, memo),
-                *expected,
-            ),
+            Proposition::ConditionIs(condition, expected)
+                if condition.producer_view().is_integer_comparison() =>
+            {
+                Proposition::condition_is(
+                    walk_condition(condition.old_form(), from, to, changed, memo),
+                    *expected,
+                )
+            }
             Proposition::And(left, right) => Proposition::And(
                 Box::new(walk(left, from, to, changed, memo)),
                 Box::new(walk(right, from, to, changed, memo)),
@@ -7493,7 +7509,7 @@ pub fn substitute_integer_term_in_proposition(
 /// that law; all of its guards still become ordinary checked obligations.
 pub(crate) fn integer_range_fold_predecessor_guard(
     index: &IntegerRangeFoldIndex,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let (prior, _) = integer_range_fold_predecessor_index(index)?;
     Some(match prior {
         IntegerRangeFoldIndex::Int32 { start, end } => fold_endpoint_order(
@@ -7509,7 +7525,8 @@ pub(crate) fn integer_range_fold_predecessor_guard(
             &end,
         ),
         IntegerRangeFoldIndex::Integer { start, end } => {
-            OldConditionTerm::integer_less_equal(start.as_ref().clone(), end.as_ref().clone())
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(start.as_ref().clone(), end.as_ref().clone())
         }
     })
 }
@@ -7630,7 +7647,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
         body.clone(),
     );
     let whole_is_fold = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(whole.clone().into(), fold.clone().into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(whole.clone().into(), fold.clone().into()),
         true,
     );
     let Some(prior) = prior else {
@@ -7644,7 +7662,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
                 Box::new(guard.as_ref().clone()),
             )],
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(whole.into(), initial.into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(whole.into(), initial.into()),
                 true,
             ),
         ));
@@ -7681,7 +7700,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
     let prior_fold =
         IntegerTerm::range_fold(predecessor_index, initial, accumulator, item, body.clone());
     let prior_is_fold = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(prior.clone().into(), prior_fold.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(prior.clone().into(), prior_fold.into()),
         true,
     );
     let stepped = crate::kernel::reasoning::instantiate_integer_range_fold_step(
@@ -7704,7 +7724,7 @@ pub fn prove_integer_range_fold_over_equal_terms(
             Box::new(guard.as_ref().clone()),
         )],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(whole.into(), stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(whole.into(), stepped.into()),
             true,
         ),
     ))
@@ -8599,7 +8619,8 @@ fn prove_uint32_integer_division_bridge(
         false,
     );
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(divisor.clone(), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
     let (machine, exact) = if remainder {
@@ -8614,7 +8635,8 @@ fn prove_uint32_integer_division_bridge(
         )
     };
     let conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observe(machine).into(), exact.into()),
         true,
     );
     implication([native_nonzero, integer_nonzero], conclusion)
@@ -8717,7 +8739,7 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
             Proposition::condition_is(high_bound, true),
         ],
         Proposition::condition_is(
-            OldConditionTerm::integer_equal(observe(packed)?, exact),
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observe(packed)?, exact),
             true,
         ),
     ))
@@ -8859,7 +8881,8 @@ pub fn prove_uint64_integer_bridge(
         false,
     );
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(b.clone(), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(b.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
     let (machine, exact) = if name == "click::integer::uint64_divide_to_integer" {
@@ -8884,7 +8907,8 @@ pub fn prove_uint64_integer_bridge(
         )
     };
     let conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observe(machine).into(), exact.into()),
         true,
     );
     Some(implication([native_nonzero, integer_nonzero], conclusion))
@@ -8901,7 +8925,8 @@ pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineT
     let native_defined =
         Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right);
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(observe(right.clone()), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(observe(right.clone()), IntegerTerm::constant_i64(0)),
         true,
     );
     let exact = IntegerTerm::truncating_remainder(observe(left.clone()), observe(right.clone()));
@@ -8909,7 +8934,8 @@ pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineT
     implication(
         [native_defined, integer_nonzero],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(observe(machine).into(), exact.into()),
             true,
         ),
     )
@@ -8928,7 +8954,7 @@ fn implication<const N: usize>(premises: [Proposition; N], conclusion: Propositi
 }
 
 #[cfg(test)]
-fn uint32_implication(premise: OldConditionTerm, conclusion: OldConditionTerm) -> Theorem {
+fn uint32_implication(premise: StoredConditionTerm, conclusion: StoredConditionTerm) -> Theorem {
     implication(
         [Proposition::condition_is(premise, true)],
         Proposition::condition_is(conclusion, true),
@@ -8937,9 +8963,9 @@ fn uint32_implication(premise: OldConditionTerm, conclusion: OldConditionTerm) -
 
 #[cfg(test)]
 fn uint32_transitivity(
-    first: OldConditionTerm,
-    second: OldConditionTerm,
-    conclusion: OldConditionTerm,
+    first: StoredConditionTerm,
+    second: StoredConditionTerm,
+    conclusion: StoredConditionTerm,
 ) -> Theorem {
     implication(
         [

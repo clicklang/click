@@ -50,7 +50,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
     let entry = CreationEvents::new()
         .import_observable_contract_population(&description, 0)
         .unwrap();
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         crate::kernel::OldConditionTerm::equal(
             entry.observe_symbolic(&description).unwrap().entry_count,
             OldMachineTerm::constant(0),
@@ -89,11 +89,11 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
     let description = member_description(block.clone());
     let quantity = OldMachineTerm::Variable(Variable(940_150));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_add_overflows(quantity.clone(), OldMachineTerm::constant(3)),
             false,
         );
@@ -276,7 +276,7 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
 fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
     let quantity = OldMachineTerm::Variable(Variable(940_131));
     let description = member_description(AddressBase::ExternalArgument);
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
@@ -574,7 +574,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                     None,
                 )
                 .unwrap();
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(991_000 + index)),
                     OldMachineTerm::constant(index as u32),
@@ -591,7 +591,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                 None,
             )
             .unwrap();
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(1_000_000_000)),
             true,
         );
@@ -686,7 +686,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     None,
                 )
                 .unwrap();
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(993_000 + index)),
                     OldMachineTerm::constant(index as u32),
@@ -704,7 +704,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             )
             .unwrap();
         for quantity in [&first_quantity, &second_quantity] {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_greater_equal(
                     quantity.clone(),
                     OldMachineTerm::constant(0),
@@ -734,7 +734,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             "nonnegative quantities alone do not establish a non-wrapping total"
         );
         let current = OldMachineTerm::add(OldMachineTerm::constant(0), first_quantity.clone());
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::signed_add_overflows(current, second_quantity.clone()),
             false,
         );
@@ -811,7 +811,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     .symbolic_delta,
                 Some((true, total.clone()))
             );
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_greater_equal(total.clone(), OldMachineTerm::constant(0)),
                 true,
             );

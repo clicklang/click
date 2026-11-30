@@ -6,13 +6,13 @@ fn offset(id: u64) -> AddressOffset {
     AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(id)), 4)
 }
 
-fn guard() -> OldConditionTerm {
+fn guard() -> StoredConditionTerm {
     OldConditionTerm::address_offset_equal(offset(51), offset(52))
 }
 
 fn choice() -> OldMachineTerm {
     OldMachineTerm::If {
-        condition: Box::new(guard()),
+        condition: guard(),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     }
@@ -138,6 +138,7 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
             OldConditionTerm::uint64_less_equal(a.clone(), b.clone()),
             OldConditionTerm::uint64_less_than(a.clone(), b.clone()),
         ]
+        .map(StoredConditionTerm::from)
     );
     let conditions = HashMap::new();
     let mut graph = EqualityGraph::default();
@@ -205,7 +206,7 @@ fn check_binder_bodies(scalar: bool) {
         }
     };
     let choice = || OldMachineTerm::If {
-        condition: Box::new(guard()),
+        condition: guard(),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -214,7 +215,7 @@ fn check_binder_bodies(scalar: bool) {
         &OldMachineTerm::Variable(Variable(51)),
         &OldMachineTerm::Variable(Variable(52)),
     );
-    let cited = HashMap::from([(guard(), true)]);
+    let cited = HashMap::from([(guard().old_form().clone(), true)]);
     let empty = HashMap::new();
     let machine_fold = OldMachineTerm::RangeFold {
         start: Box::new(OldMachineTerm::constant(0)),
@@ -304,13 +305,16 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
     let b = OldMachineTerm::Variable(Variable(82));
     let c = OldMachineTerm::Variable(Variable(83));
     let context = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(a.clone(), b.clone()), true)
-        .assume_condition(OldConditionTerm::equal(b.clone(), c.clone()), false);
+        .assume_condition_field(OldConditionTerm::equal(a.clone(), b.clone()), true)
+        .assume_condition_field(OldConditionTerm::equal(b.clone(), c.clone()), false);
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
-        rewrite.condition(&OldConditionTerm::equal(a.clone(), b.clone())),
-        OldConditionTerm::Constant(true)
+        rewrite
+            .condition(OldConditionTerm::equal(a.clone(), b.clone()).old_form())
+            .operand_view()
+            .constant(),
+        Some(true)
     );
     for condition in [
         OldConditionTerm::equal(b.clone(), c),
@@ -319,7 +323,8 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             relation: CompareRelation::Equal,
             left: Box::new(a.clone()),
             right: Box::new(b.clone()),
-        },
+        }
+        .into(),
         OldConditionTerm::IntegerEqual(
             IntegerTerm::from_machine(MachineIntegerType::Int32, a)
                 .unwrap()
@@ -327,9 +332,10 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             IntegerTerm::from_machine(MachineIntegerType::Int32, b)
                 .unwrap()
                 .into(),
-        ),
+        )
+        .into(),
     ] {
-        assert_eq!(rewrite.condition(&condition), condition);
+        assert_eq!(rewrite.condition(condition.old_form()), condition);
     }
 }
 
@@ -347,7 +353,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
         Pointer::new(addresses[0].clone(), ProgramType::Int32Pointer)
             .with_element_count(OldMachineTerm::uint64_constant(count))
     });
-    let after = OldConditionTerm::bool_application("after_pointer_equation", vec![]);
+    let after = KernelTerm::checked_call(KernelType::Bool, "after_pointer_equation".into(), vec![]);
     for root in [
         KernelTerm::address_equal_raw(addresses.each_ref().map(|a| a.shared().clone())),
         KernelTerm::address_offset_equal_raw(offsets.each_ref().map(|a| a.shared().clone())),
@@ -360,9 +366,20 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
                 truth,
             );
-            for replacement in [after.clone(), OldConditionTerm::bool_not(after.clone())] {
+            for replacement in [
+                after.clone(),
+                KernelTerm::boolean_if_raw([
+                    after.clone(),
+                    KernelTerm::boolean_literal(false),
+                    KernelTerm::boolean_literal(true),
+                ]),
+            ] {
                 let equality = Proposition::condition_is(
-                    OldConditionTerm::bool_equal(from.clone(), replacement.clone()),
+                    StoredConditionTerm::from_root(KernelTerm::boolean_equal([
+                        root.clone(),
+                        replacement.clone(),
+                    ]))
+                    .unwrap(),
                     true,
                 );
                 let rewritten =
@@ -372,8 +389,14 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
                         std::slice::from_ref(&equality),
                     )
                     .unwrap();
-                assert_eq!(rewritten, replacement.truth_claim(truth));
-                let mut rewrite = TermRewrite::for_condition_exact(&reversed, &replacement);
+                assert_eq!(
+                    rewritten,
+                    BooleanOperandView::Shared(&replacement).truth_claim(truth)
+                );
+                let mut rewrite = TermRewrite::for_condition_operands(
+                    BooleanOperandView::Native(&reversed),
+                    BooleanOperandView::Shared(&replacement),
+                );
                 assert_eq!(rewrite.proposition(&goal), goal);
                 assert!(!rewrite.changed);
                 assert!(!root.has_cached_native_argument());
@@ -384,13 +407,28 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
 
 #[test]
 fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
-    let from = OldConditionTerm::bool_application("before", vec![]);
-    let after = OldConditionTerm::bool_application("after", vec![]);
-    let replacement = OldConditionTerm::bool_not(after.clone());
+    let from = KernelTerm::checked_call(KernelType::Bool, "before".into(), vec![]);
+    let after = KernelTerm::checked_call(KernelType::Bool, "after".into(), vec![]);
+    let replacement = KernelTerm::boolean_if_raw([
+        after.clone(),
+        KernelTerm::boolean_literal(false),
+        KernelTerm::boolean_literal(true),
+    ]);
     for truth in [false, true] {
-        let claim = Proposition::condition_is(from.clone(), truth);
-        let rewritten = TermRewrite::for_condition_exact(&from, &replacement).proposition(&claim);
-        assert_eq!(rewritten, Proposition::condition_is(after.clone(), !truth));
+        let claim =
+            Proposition::condition_is(StoredConditionTerm::from_root(from.clone()).unwrap(), truth);
+        let rewritten = TermRewrite::for_condition_operands(
+            BooleanOperandView::Shared(&from),
+            BooleanOperandView::Shared(&replacement),
+        )
+        .proposition(&claim);
+        assert_eq!(
+            rewritten,
+            Proposition::condition_is(
+                StoredConditionTerm::from_root(after.clone()).unwrap(),
+                !truth
+            )
+        );
     }
 }
 
@@ -425,10 +463,10 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
                 !truth
             )
         );
-        let flag = OldConditionTerm::Variable(Variable(93045));
-        let written = StoredConditionTerm::from_native_input(flag.clone());
+        let flag = crate::kernel::StoredConditionTerm::variable(Variable(93045));
+        let written = flag.clone();
         let mut from_flag = TermRewrite::for_condition_operands(
-            BooleanOperandView::Native(&flag),
+            flag.operand_view(),
             BooleanOperandView::Shared(&replacement),
         );
         assert_eq!(
@@ -481,4 +519,26 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
         assert!(subject.root().unwrap().cached_condition_output().is_none());
         assert!(original.cached_condition_output().is_none());
     }
+}
+
+#[test]
+fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::checked_call(KernelType::Bool, "selected_guard".into(), vec![]);
+    let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
+    let proposition = Proposition::condition_is(guard.clone(), true);
+    assert_eq!(
+        TermRewrite::conditional_guards(&proposition),
+        [guard.clone()]
+    );
+    for truth in [false, true] {
+        let native = HashMap::new();
+        let logical = HashMap::from([(guard.clone(), truth)]);
+        let reduced = TermRewrite::for_decided_guards(&native, &logical).proposition(&proposition);
+        assert_eq!(
+            reduced,
+            Proposition::condition_is(StoredConditionTerm::constant(truth), true)
+        );
+    }
+    assert!(call.cached_condition_output().is_none());
 }

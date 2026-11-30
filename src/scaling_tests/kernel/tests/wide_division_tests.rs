@@ -13,11 +13,13 @@ fn promoted_divisor_guard_queries_ignore_unrelated_ambient_facts() {
             let expression = promoted_division_expression(ty, false);
             let mut context = PureFactContext::new().defer_non_exact_condition_reasoning();
             for index in 0..size {
-                context = context
-                    .assume_condition(OldConditionTerm::Variable(Variable(157_000 + index)), true);
+                context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(157_000 + index)),
+                    true,
+                ));
             }
             context = context
-                .assume_condition(native_divisor_equal(ty, 0), false)
+                .assume_condition_field(native_divisor_equal(ty, 0), false)
                 .assume_proposition(promoted_division_safe_guard(ty));
             let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
                 evaluate_program_expression_paths(
@@ -53,16 +55,18 @@ fn wide_division_guard_queries_do_not_scan_unrelated_ambient_facts() {
                 let (nonzero, inequality_safe) = inequality_guards(MachineIntegerType::Int128);
                 let mut context = PureFactContext::new();
                 for i in 0..size {
-                    context = context
-                        .assume_condition(OldConditionTerm::Variable(Variable(156_000 + i)), true);
+                    context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(156_000 + i)),
+                        true,
+                    ));
                 }
                 context = if inequalities {
                     context
-                        .assume_condition(nonzero.clone(), true)
+                        .assume_condition_field(nonzero.clone(), true)
                         .assume_proposition(inequality_safe.clone())
                 } else {
                     context
-                        .assume_condition(zero.clone(), false)
+                        .assume_condition_field(zero.clone(), false)
                         .assume_proposition(safe.clone())
                 };
                 let (output, work) = crate::instrumentation::measure_deterministic_work(|| {

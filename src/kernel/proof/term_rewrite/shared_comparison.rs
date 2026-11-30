@@ -80,7 +80,7 @@ impl TermRewrite<'_> {
             .bitvector
             .map(|(from, _)| super::super::machine_source_match::MachineSourceMatcher::new(from));
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
-        let mut guards = HashMap::<u64, (OldConditionTerm, KernelTerm, bool)>::new();
+        let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
         while let Some((term, finish)) = pending.pop() {
             self.visit();
@@ -161,22 +161,19 @@ impl TermRewrite<'_> {
                 }
             }
             if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
-                let condition = KernelTermExport::condition(&arguments[0]).ok()?;
-                if let Some(collected) = &mut self.collected_conditions {
-                    collected.push(condition.clone());
-                }
-                let original = condition;
-                let preserve = self.preserves_machine_conditional(&original);
-                let condition = self.condition(&original);
-                let condition = if preserve {
-                    condition
-                } else {
-                    folded_machine_condition(condition)
-                };
-                let guard = if condition == original {
+                let original = arguments[0].written_boolean_atom()?;
+                let preserve = self.integer_exact.is_some()
+                    || original
+                        .try_old_form()
+                        .is_some_and(|guard| self.preserves_machine_conditional(guard));
+                let condition = self.rewrite_conditional_guard(&original, preserve);
+                let guard = if condition
+                    .producer_view()
+                    .syntax_equal(original.operand_view())
+                {
                     arguments[0].clone()
                 } else {
-                    KernelTermImport::default().condition(&condition)
+                    KernelTermImport::default().stored_condition(&condition)
                 };
                 // Substitution can replace a variable by shared arithmetic.
                 // Rebuild that changed guard through the same root-only
@@ -195,18 +192,21 @@ impl TermRewrite<'_> {
                                 *relation,
                                 arguments.each_ref().map(MachineOperandView::Shared),
                             );
-                        KernelTermImport::default().condition(&condition)
+                        condition.kernel_operand()
                     } else {
                         guard
                     }
                 } else {
                     guard
                 };
-                guards.insert(term.id(), (condition, guard, preserve));
+                guards.insert(
+                    term.id(),
+                    (condition.operand_view().constant(), guard, preserve),
+                );
             }
             let children: Vec<_> = match term.node() {
                 KernelTermNode::MachineIf { arguments } => match guards.get(&term.id()) {
-                    Some((OldConditionTerm::Constant(value), _, false)) => {
+                    Some((Some(value), _, false)) => {
                         vec![arguments[if *value { 1 } else { 2 }].clone()]
                     }
                     _ => arguments[1..].to_vec(),
@@ -233,7 +233,7 @@ impl TermRewrite<'_> {
                 KernelTermNode::MachineIf { arguments } => {
                     let (condition, guard, preserve) =
                         guards.remove(&term.id()).expect("visited guard");
-                    if !preserve && let OldConditionTerm::Constant(value) = condition {
+                    if !preserve && let Some(value) = condition {
                         get(&arguments[if value { 1 } else { 2 }])?
                     } else {
                         let left = get(&arguments[1])?;
@@ -388,14 +388,16 @@ impl TermRewrite<'_> {
 }
 
 impl TermRewrite<'_> {
-    fn shared_guard_holds(&self, guard: &OldConditionTerm) -> bool {
+    fn shared_guard_holds(&self, guard: &StoredConditionTerm) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        self.conditions
-            .is_some_and(|conditions| conditions.get(guard) == Some(&true))
-            || self
-                .cited_comparison_context
-                .is_some_and(|context| context.selected_comparison_value(guard) == Some(true))
-            || folded_machine_condition(guard.clone()) == OldConditionTerm::Constant(true)
+        self.exact_guard_value(guard) == Some(true)
+            || self.cited_comparison_context.is_some_and(|context| {
+                context.selected_stored_comparison_value(guard) == Some(true)
+            })
+            || folded_stored_machine_condition(guard.clone())
+                .producer_view()
+                .constant()
+                == Some(true)
     }
 
     fn widened_narrowed_shared_carrier(
@@ -436,8 +438,13 @@ impl TermRewrite<'_> {
             shared_narrowed_cast_identity(original, original_source, source)?;
         let (bounds, carrier) = shared_narrowed_cast_identity(rewritten, rewritten_source, source)?;
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(original_bounds.into_iter().flatten());
-            collected.extend(bounds.into_iter().flatten());
+            collected.extend(
+                original_bounds
+                    .into_iter()
+                    .flatten()
+                    .map(StoredConditionTerm::from),
+            );
+            collected.extend(bounds.into_iter().flatten().map(StoredConditionTerm::from));
             return None;
         }
         self.conditions?;
@@ -460,7 +467,7 @@ impl TermRewrite<'_> {
             return value;
         };
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(guards.iter().cloned());
+            collected.extend(guards.iter().cloned().map(StoredConditionTerm::from));
         }
         if self.conditions.is_some() && guards.iter().all(|guard| self.shared_guard_holds(guard)) {
             replacement
@@ -474,7 +481,7 @@ fn shared_narrowed_cast_identity(
     value: &KernelTerm,
     source: MachineIntegerType,
     destination: MachineIntegerType,
-) -> Option<(Vec<Vec<OldConditionTerm>>, KernelTerm)> {
+) -> Option<(Vec<Vec<StoredConditionTerm>>, KernelTerm)> {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use MachineIntegerType as T;
     use MachineOperandView as V;
@@ -540,7 +547,7 @@ fn shared_narrowed_cast_identity(
     Some((bounds, carrier))
 }
 
-fn shared_remainder_rewrite(value: &KernelTerm) -> Option<(Vec<OldConditionTerm>, KernelTerm)> {
+fn shared_remainder_rewrite(value: &KernelTerm) -> Option<(Vec<StoredConditionTerm>, KernelTerm)> {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     use MachineBinaryOp as O;
     use MachineIntegerType as T;
@@ -555,8 +562,12 @@ fn shared_remainder_rewrite(value: &KernelTerm) -> Option<(Vec<OldConditionTerm>
     };
     let compare = |ty, relation, a: &KernelTerm, b: &KernelTerm| {
         let condition = condition_for_operand_views(ty, relation, [V::Shared(a), V::Shared(b)]);
-        crate::kernel::assumptions::observation_comparisons::constant_observation_value(&condition)
-            .map(OldConditionTerm::Constant)
+        condition
+            .try_old_form()
+            .and_then(
+                crate::kernel::assumptions::observation_comparisons::constant_observation_value,
+            )
+            .map(StoredConditionTerm::constant)
             .unwrap_or(condition)
     };
     if *format == T::UInt64 {
@@ -901,30 +912,35 @@ mod tests {
     fn check_conditional_parity(
         format: MachineIntegerType,
         native: OldMachineTerm,
-        guards: Vec<OldConditionTerm>,
+        guards: Vec<StoredConditionTerm>,
     ) {
         let root = imported(format, native.clone());
         for omitted in 0..=guards.len() {
             for refuted in [false, true] {
                 let mut selected = PureFactContext::new();
                 let mut conditions = HashMap::new();
+                let mut logical = HashMap::new();
                 for (index, guard) in guards.iter().enumerate() {
                     if index == omitted && !refuted {
                         continue;
                     }
                     let truth = index != omitted;
-                    conditions.insert(guard.clone(), truth);
-                    selected = selected.assume_condition(guard.clone(), truth);
+                    if let Some(native) = guard.try_old_form() {
+                        conditions.insert(native.clone(), truth);
+                    } else {
+                        logical.insert(guard.clone(), truth);
+                    }
+                    selected = selected.assume_condition_field(guard.clone(), truth);
                 }
-                let expected = TermRewrite::for_conditions(&conditions).bits(&native);
+                let expected = TermRewrite::for_decided_guards(&conditions, &logical).bits(&native);
                 let exports = KernelTermExport::machine_export_count();
-                let actual = TermRewrite::for_cited_conditions_with_context(
+                let mut rewrite = TermRewrite::for_cited_conditions_with_context(
                     &conditions,
                     &selected,
                     &selected,
-                )
-                .shared_machine_operand(&root)
-                .unwrap();
+                );
+                rewrite.logical_conditions = Some(&logical);
+                let actual = rewrite.shared_machine_operand(&root).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(
                     actual,
@@ -1474,7 +1490,7 @@ mod tests {
             );
         }
         let proposition = Proposition::condition_is(
-            OldConditionTerm::integer_less_than(
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap()),
                 IntegerTerm::constant_i64(0),
             ),
@@ -1514,7 +1530,7 @@ mod tests {
                     let Proposition::ConditionIs(condition, true) = normalized else {
                         unreachable!()
                     };
-                    facts.decide(condition.old_form())
+                    facts.decide_boolean_operand(condition.producer_view())
                 },
                 expected,
                 "{left:?} == {right:?}"
@@ -1578,18 +1594,28 @@ mod tests {
         assert_eq!(carriers.program_values, BTreeSet::from([a, c]));
         assert_eq!(carriers.integer, BTreeSet::from([a]));
         assert!(carriers.algebraic.is_empty());
-        let condition = OldConditionTerm::integer_equal(
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::Machine(observed(left.clone())),
             IntegerTerm::Machine(observed(right)),
         );
         let parent = PureFactContext::new();
-        assert_eq!(parent.decide(&condition), None);
-        let child = parent.clone().assume_condition(
-            OldConditionTerm::integer_equal(IntegerTerm::Variable(a), IntegerTerm::Variable(b)),
+        assert_eq!(
+            parent.decide_boolean_operand(condition.producer_view()),
+            None
+        );
+        let child = parent.clone().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(IntegerTerm::Variable(a), IntegerTerm::Variable(b)),
             true,
         );
-        assert_eq!(child.decide(&condition), Some(true));
-        assert_eq!(parent.decide(&condition), None);
+        assert_eq!(
+            child.decide_boolean_operand(condition.producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            parent.decide_boolean_operand(condition.producer_view()),
+            None
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         // Explicit output still reconstructs the exact source and imports to
         // the same identity after the original boxed source has been dropped.

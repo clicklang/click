@@ -170,22 +170,24 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
             constant_word(unsigned, &1.into()).unwrap(),
             count.clone(),
         );
-        let nonzero_goal = OldConditionTerm::IntegerNotEqual(
-            shifted_one.into(),
-            IntegerTerm::constant_i64(0).into(),
-        )
-        .truth_claim(true);
+        let nonzero_goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .written(shifted_one.into(), IntegerTerm::constant_i64(0).into()),
+            true,
+        );
         let bound = |d, endpoint: u32| {
             let endpoint = constant_word(unsigned, &endpoint.into()).unwrap();
-            condition_for_operand_views(
-                unsigned,
-                CompareRelation::LessThan,
-                [
-                    MachineOperandView::Old(d),
-                    MachineOperandView::Old(&endpoint),
-                ],
+            Proposition::condition_is(
+                condition_for_operand_views(
+                    unsigned,
+                    CompareRelation::LessThan,
+                    [
+                        MachineOperandView::Old(d),
+                        MachineOperandView::Old(&endpoint),
+                    ],
+                ),
+                true,
             )
-            .truth_claim(true)
         };
         for related in [false, true] {
             let mut expected_work = None;
@@ -299,7 +301,8 @@ fn observation_leaves_keep_growing_arithmetic_and_comparison_dags_shared() {
             CompareRelation::GreaterThan,
             operands,
         );
-        let complementary = PureFactStore::from_ordered(&[complementary.truth_claim(true)]);
+        let complementary =
+            PureFactStore::from_ordered(&[complementary.producer_view().truth_claim(true)]);
         let narrow = MachineIntegerType::UInt8;
         let narrow_arm =
             KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, ty, narrow, root.clone());
@@ -448,11 +451,14 @@ fn finite_float_reflexivity_uses_one_exact_classification() {
 #[test]
 fn non_numeric_arm_equations_use_only_the_written_guard() {
     let _session = VerificationSession::enter();
-    let guard = OldConditionTerm::Variable(Variable(998000));
-    let a = OldConditionTerm::Variable(Variable(998001));
-    let b = OldConditionTerm::Variable(Variable(998002));
+    let guard = crate::kernel::StoredConditionTerm::variable(Variable(998000));
+    let a = crate::kernel::StoredConditionTerm::variable(Variable(998001));
+    let b = crate::kernel::StoredConditionTerm::variable(Variable(998002));
     let boolean = Proposition::condition_is(
-        OldConditionTerm::bool_equal(OldConditionTerm::bool_if(guard.clone(), a.clone(), b), a),
+        crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            crate::kernel::StoredConditionTerm::boolean_if_raw(guard.clone(), a.clone(), b),
+            a,
+        ),
         true,
     );
     let variants: std::sync::Arc<[AlgebraicVariantType]> = ["A", "B"]
@@ -486,18 +492,22 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
     let a = constructor("A");
     let algebraic = Proposition::Equal(
         Term::Algebraic(
-            AlgebraicTerm::if_then_else(guard.clone(), a.clone(), constructor("B")).into(),
+            AlgebraicTerm::if_then_else_stored(guard.clone(), a.clone(), constructor("B")).into(),
         ),
         Term::Algebraic(a.into()),
     );
     let mut costs = Vec::new();
     for size in [8, 32, 128, 512] {
         let unrelated = (0..size)
-            .map(|index| OldConditionTerm::Variable(Variable(998100 + index)).truth_claim(true))
+            .map(|index| {
+                crate::kernel::StoredConditionTerm::variable(Variable(998100 + index))
+                    .operand_view()
+                    .truth_claim(true)
+            })
             .collect::<Vec<_>>();
         let contexts = [None, Some(false), Some(true)].map(|polarity| {
             let mut premises = unrelated.clone();
-            premises.extend(polarity.map(|polarity| guard.truth_claim(polarity)));
+            premises.extend(polarity.map(|polarity| guard.operand_view().truth_claim(polarity)));
             (polarity, PureFactStore::from_ordered(&premises))
         });
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -506,8 +516,8 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
                     assert_eq!(
                         known_bridge_leaf(goal, &|premise| {
                             assert!(
-                                premise == &guard.truth_claim(true)
-                                    || premise == &guard.truth_claim(false)
+                                premise == &guard.operand_view().truth_claim(true)
+                                    || premise == &guard.operand_view().truth_claim(false)
                             );
                             facts.pure_known_available(premise)
                         }),

@@ -306,7 +306,7 @@ mod tests {
                 let expected = OldConditionTerm::pointer_equal(a.clone(), b.clone());
                 let root = KernelTerm::pointer_equal(shared);
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{expected:?}")
                 );
                 let native =
@@ -330,7 +330,7 @@ mod tests {
                 assert_eq!(right.shared(), b.shared());
                 assert!(matches!(root.node(), KernelTermNode::PointerEqual(_)));
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{native:?}")
                 );
             }
@@ -382,7 +382,7 @@ mod tests {
                 let root = condition.root().unwrap();
                 assert_eq!(truth, polarity);
                 assert!(!root.has_cached_native_argument());
-                assert_eq!(KernelTermExport::condition(root).unwrap(), expected);
+                assert_eq!(KernelTermExport::stored_condition(root).unwrap(), expected);
             }
         }
     }
@@ -406,14 +406,18 @@ mod tests {
                         ProgramType::Int32Pointer,
                     )),
                 );
-                for source in [
-                    source.clone(),
-                    OldConditionTerm::BoolEqual(
-                        Box::new(source),
-                        Box::new(OldConditionTerm::Constant(false)),
-                    ),
-                ] {
-                    let root = KernelTermImport::default().condition(&source);
+                for nested in [false, true] {
+                    let wrap = |atom: KernelTerm| {
+                        if nested {
+                            KernelTerm::boolean_equal_raw([
+                                atom,
+                                KernelTerm::boolean_literal(false),
+                            ])
+                        } else {
+                            atom
+                        }
+                    };
+                    let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
                     let bits = OldMachineTerm::constant(3);
                     let expected =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
@@ -423,8 +427,10 @@ mod tests {
                         );
                     let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&bits).unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}"),
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(
+                            KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
+                        )),
                         "bits {source:?}"
                     );
                     let expected =
@@ -444,8 +450,8 @@ mod tests {
                         )
                         .unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}"),
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(expected.kernel_operand())),
                         "pointer {source:?}, target {to:?}"
                     );
                 }

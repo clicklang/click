@@ -1369,7 +1369,7 @@ pub(super) fn authority_release_retires_control(
         else {
             continue;
         };
-        if let Some((ranges, _)) = matched_instance_body_ownership(
+        if let Some(ranges) = matched_instance_body_ownership(
             owned,
             interface.composite_resource_definitions(),
             entry,

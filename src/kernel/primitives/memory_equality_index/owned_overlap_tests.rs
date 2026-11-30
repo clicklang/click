@@ -23,7 +23,7 @@ fn indexed_ownership_overlap_keeps_geometry_and_persistent_branches() {
     let empty = PureFactContext::new();
     let q = at(0);
     let p = at(1);
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(p.clone(), q.offset_by_bytes(2)),
         true,
     );
@@ -164,7 +164,7 @@ fn pooled_literal_ownership_keeps_the_existing_memory_algebra_policy() {
     };
     let left = literal("overlap:left");
     let right = literal("overlap:right");
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(left.clone(), right.clone()),
         true,
     );
@@ -232,11 +232,11 @@ fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
     let bounded = |lo: u32, hi: u32| {
         empty
             .clone()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(lo.into(), x.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(x.clone(), hi.into()),
                 true,
             )
@@ -288,7 +288,7 @@ fn a_complete_empty_class_is_clear_even_at_a_symbolic_coordinate() {
     ));
     // A whole-pointer alias can make affine coordinates incomplete. It must
     // never be mistaken for an empty owner class after extending the facts.
-    let alias = facts.clone().assume_condition(
+    let alias = facts.clone().assume_condition_field(
         OldConditionTerm::address_equal(pointer, held.memory_own_range().unwrap().base().clone()),
         true,
     );
@@ -328,7 +328,7 @@ fn cold_automatic_partitions_use_the_storage_index_and_exclude_opaque_owners() {
         context.constant_owned_overlap(&owner(local("first"), 1, 3), &facts),
         ConstantOwnedOverlap::Overlap(_)
     ));
-    let named_pointer = facts.clone().assume_condition(
+    let named_pointer = facts.clone().assume_condition_field(
         OldConditionTerm::address_equal(local("first"), at(92)),
         true,
     );
@@ -348,7 +348,7 @@ fn cold_automatic_partitions_use_the_storage_index_and_exclude_opaque_owners() {
         mixed.constant_owned_overlap(&owner(local("third"), 0, 4), &facts),
         ConstantOwnedOverlap::Unsupported
     ));
-    let alias = facts.clone().assume_condition(
+    let alias = facts.clone().assume_condition_field(
         OldConditionTerm::address_equal(opaque, local("third")),
         true,
     );
@@ -388,7 +388,7 @@ fn hidden_local_coverage_is_invalidated_when_addressability_changes() {
         ConstantOwnedOverlap::Clear
     ));
     crate::kernel::clear_never_address_taken_locals();
-    let aliased = facts.assume_condition(
+    let aliased = facts.assume_condition_field(
         OldConditionTerm::address_equal(
             at(100),
             Address::new("local:hidden_a".into(), AddressOffset::constant(0)),

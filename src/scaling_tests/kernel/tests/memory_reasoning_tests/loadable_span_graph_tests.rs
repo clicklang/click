@@ -19,8 +19,8 @@ fn direct_loadable_span_graph_queries_scale_without_fact_index() {
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
-            context =
-                context.assume_condition(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context
+                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -129,9 +129,9 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
     };
     let mut parent = PureFactContext::new();
     for id in 0..64 {
-        parent = parent.assume_condition(load_condition(id), true);
+        parent = parent.assume_condition_field(load_condition(id), true);
     }
-    let admitted = crate::kernel::StoredConditionTerm::from_native_input(load_condition(1_000));
+    let admitted = load_condition(1_000);
     let fork = parent
         .clone()
         .assume_proposition(Proposition::condition_is(admitted.clone(), true));
@@ -181,7 +181,7 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
     for count in [16, 32, 64] {
         let mut facts = PureFactContext::new();
         for i in 0..count {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::equal(read.clone(), var(9_331_000 + i)),
                 true,
             );
@@ -194,7 +194,9 @@ fn integer_read_facts_do_not_grow_load_time_transport_work() {
         assert_eq!(candidates, 0);
         assert!(work <= 1);
         assert_eq!(
-            facts.decide(&OldConditionTerm::equal(read.clone(), var(9_331_000))),
+            facts.decide_boolean_operand(
+                OldConditionTerm::equal(read.clone(), var(9_331_000)).producer_view()
+            ),
             Some(true)
         );
     }

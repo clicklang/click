@@ -140,14 +140,14 @@ fn aliased_byte_output_fixture(
     let mut previous = alias.clone();
     for i in 0..size {
         let next = Address::symbolic(Variable(987_001 + u64::from(i)));
-        assumptions = assumptions.assume_condition(
+        assumptions = assumptions.assume_condition_field(
             OldConditionTerm::address_equal(previous, next.clone()),
             true,
         );
         previous = next;
         memory = memory.with_block(format!("unrelated-output-{i}"), 4);
     }
-    assumptions = assumptions.assume_condition(
+    assumptions = assumptions.assume_condition_field(
         OldConditionTerm::address_equal(previous, word.clone()),
         true,
     );

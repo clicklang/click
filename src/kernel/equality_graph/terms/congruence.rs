@@ -2193,9 +2193,6 @@ impl TermClasses {
                 left: a,
                 right: b,
             } => (Int32AddOverflow, self.intern_int32(a), self.intern_int32(b)),
-            condition if condition.is_bool_value_form() => {
-                return self.bool_node(condition);
-            }
             _ => return None,
         };
         Some(self.intern_node(Node::Condition(kind, left, right)))
@@ -2265,8 +2262,6 @@ impl TermClasses {
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
-            C::BoolEqual(..) => ConditionKind::BoolEq,
-            condition if condition.is_bool_value_form() => ConditionKind::BoolValue,
             _ => return None,
         })
     }
@@ -2300,6 +2295,55 @@ impl TermClasses {
     }
 
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
+        use crate::kernel::BooleanOperandView;
+        if let BooleanOperandView::Shared(root) = operand
+            && (operand.conditional().is_some() || operand.equality().is_some())
+        {
+            let graph = std::cell::RefCell::new(self);
+            return root
+                .map_boolean_with_connectives_cached(
+                    |term| {
+                        graph
+                            .borrow()
+                            .shared_boolean_classes
+                            .get(&term.id())
+                            .map(|(_, node)| *node)
+                    },
+                    |leaf| {
+                        graph
+                            .borrow_mut()
+                            .bool_atom_node(BooleanOperandView::Shared(leaf))
+                            .ok_or(())
+                    },
+                    |term, children| {
+                        let mut graph = graph.borrow_mut();
+                        let node = match children {
+                            [guard, yes, no] => {
+                                let mut node = graph.intern_node(Node::BoolIf);
+                                for &child in [guard, yes, no] {
+                                    node = graph.intern_node(Node::Apply(node, child));
+                                }
+                                node
+                            }
+                            &[left, right] => graph.intern_node(Node::Condition(
+                                ConditionKind::BoolEq,
+                                left,
+                                right,
+                            )),
+                            _ => unreachable!("Boolean connective arity"),
+                        };
+                        graph
+                            .shared_boolean_classes
+                            .insert(term.id(), (term.clone(), node));
+                        Ok(node)
+                    },
+                )
+                .ok();
+        }
+        self.bool_atom_node(operand)
+    }
+
+    fn bool_atom_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
         if let Some(value) = operand.constant() {
             let node = self.intern_node(Node::BoolConstant(value));
             self.retain_condition_truth(node, if value { 1 } else { 2 });
@@ -2313,19 +2357,6 @@ impl TermClasses {
             }
             return Some(node);
         }
-        if let Some(arguments) = operand.conditional() {
-            let mut node = self.intern_node(Node::BoolIf);
-            for arg in arguments {
-                let child = self.bool_operand_node(arg)?;
-                node = self.intern_node(Node::Apply(node, child));
-            }
-            return Some(node);
-        }
-        if let Some([left, right]) = operand.equality() {
-            let left = self.bool_operand_node(left)?;
-            let right = self.bool_operand_node(right)?;
-            return Some(self.intern_node(Node::Condition(ConditionKind::BoolEq, left, right)));
-        }
         if let Some(call) = operand.written_call() {
             return Some(self.intern_bool_call(&call));
         }
@@ -2337,33 +2368,19 @@ impl TermClasses {
     /// fact is admitted only once some `Bool` value has interned the binder,
     /// so a fact no `Bool` value names adds nothing. One node per subterm,
     /// one merge.
-    pub(in crate::kernel::equality_graph) fn admit_bool_condition(
+    pub(in crate::kernel::equality_graph) fn admit_bool_binder(
         &mut self,
-        condition: &C,
+        variable: crate::kernel::Variable,
         value: bool,
-    ) -> bool {
+    ) {
         let truth = if value { 1 } else { 2 };
-        let (node, kind) = match condition {
-            C::Variable(variable) => {
-                let known = self.bool_binder_truth.get(variable).copied().unwrap_or(0);
-                if known | truth != known {
-                    self.bool_binder_truth.insert(*variable, known | truth);
-                }
-                match self.nodes.get(&Node::BoolVariable(*variable)) {
-                    Some(node) => (*node, None),
-                    None => return false,
-                }
-            }
-            condition if condition.is_bool_value_form() => {
-                let Some(node) = self.bool_node(condition) else {
-                    return false;
-                };
-                (node, Self::condition_kind(condition))
-            }
-            _ => return false,
-        };
-        self.admit_bool_node(node, kind, value);
-        true
+        let known = self.bool_binder_truth.get(&variable).copied().unwrap_or(0);
+        if known | truth != known {
+            self.bool_binder_truth.insert(variable, known | truth);
+        }
+        if let Some(node) = self.nodes.get(&Node::BoolVariable(variable)).copied() {
+            self.admit_bool_node(node, None, value);
+        }
     }
 
     pub(in crate::kernel::equality_graph) fn admit_bool_connective(

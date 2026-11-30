@@ -129,15 +129,19 @@ pub(in crate::surface) fn comparison_proposition(
         };
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::int64_equal(left, right)
+                OldConditionTerm::int64_equal(left, right).into()
             }
-            ComparisonOperator::LessThan => OldConditionTerm::int64_signed_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::int64_signed_less_equal(left, right),
+            ComparisonOperator::LessThan => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            ComparisonOperator::LessEqual => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
             ComparisonOperator::GreaterThan => {
-                OldConditionTerm::int64_signed_greater_than(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_than(left, right)
             }
             ComparisonOperator::GreaterEqual => {
-                OldConditionTerm::int64_signed_greater_equal(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
             }
             ComparisonOperator::In => {
                 return Err(ClickError::new("membership is not a scalar comparison"));
@@ -516,84 +520,34 @@ pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTe
 pub(in crate::surface) fn signed_less_than(
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldConditionTerm::Constant((constant_u32(*left) as i32) < (constant_u32(*right) as i32))
-        }
-        _ => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-    }
+) -> StoredConditionTerm {
+    StoredConditionTerm::signed_word32_comparison(CompareRelation::LessThan, left, right)
 }
 
 pub(in crate::surface) fn signed_less_equal(
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => OldConditionTerm::Constant(
-            (constant_u32(*left) as i32) <= (constant_u32(*right) as i32),
-        ),
-        _ => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-    }
+) -> StoredConditionTerm {
+    StoredConditionTerm::signed_word32_comparison(CompareRelation::LessEqual, left, right)
 }
 
 pub(in crate::surface) fn signed_greater_than(
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldConditionTerm::Constant((constant_u32(*left) as i32) > (constant_u32(*right) as i32))
-        }
-        _ => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-    }
+) -> StoredConditionTerm {
+    StoredConditionTerm::signed_word32_comparison(CompareRelation::GreaterThan, left, right)
 }
 
 pub(in crate::surface) fn signed_greater_equal(
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => OldConditionTerm::Constant(
-            (constant_u32(*left) as i32) >= (constant_u32(*right) as i32),
-        ),
-        _ => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-    }
+) -> StoredConditionTerm {
+    StoredConditionTerm::signed_word32_comparison(CompareRelation::GreaterEqual, left, right)
 }
 
 pub(in crate::surface) fn bitvector32_equal(
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldConditionTerm::Constant(constant_u32(*left) == constant_u32(*right))
-        }
-        _ => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(right),
-        },
-    }
+) -> StoredConditionTerm {
+    StoredConditionTerm::signed_word32_comparison(CompareRelation::Equal, left, right)
 }

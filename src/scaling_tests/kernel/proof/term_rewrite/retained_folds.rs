@@ -234,7 +234,7 @@ fn literal_integer_conditionals_in_folds_keep_retained_arms() {
         let item = Variable(98_002);
         let value = KernelTerm::variable(KernelType::Integer, source);
         let zero = KernelTerm::integer_literal(0.into());
-        let guard = KernelTermImport::default().condition(&OldConditionTerm::Constant(false));
+        let guard = KernelTerm::boolean_literal(false);
         let mut body = value.clone();
         for _ in 0..depth {
             body = KernelTerm::integer_if_raw([guard.clone(), body.clone(), body]);
@@ -328,9 +328,9 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
         ] {
             let program = BTreeMap::from([(
                 variable,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
                     MachineIntegerType::UInt8,
-                    OldConditionTerm::Constant(truth),
+                    truth,
                 )),
             )]);
             let integers = BTreeMap::new();

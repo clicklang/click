@@ -109,8 +109,12 @@ impl PureFactContext {
             || self.memory_loads_proven_equal(left, right)
     }
 
-    pub(crate) fn proves_condition_exact(&self, condition: &OldConditionTerm, value: bool) -> bool {
-        self.condition_facts.get(condition) == Some(&value)
+    pub(crate) fn proves_condition_exact(
+        &self,
+        condition: &StoredConditionTerm,
+        value: bool,
+    ) -> bool {
+        self.condition_facts.stored_value(condition) == Some(value)
     }
 
     /// Whether a fact proves `condition`, an equality of values of an

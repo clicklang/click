@@ -760,10 +760,16 @@ mod handle_tests {
                 native.clone(),
                 OldMachineTerm::uint64_constant(number),
             );
-            assert_eq!(PureFactContext::new().decide(&equality), None);
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(equality.producer_view()),
+                None
+            );
             let stated = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(equality.clone(), true));
-            assert_eq!(stated.decide(&equality), Some(true));
+            assert_eq!(
+                stated.decide_boolean_operand(equality.producer_view()),
+                Some(true)
+            );
             assert_eq!(
                 ThreadHandle::from_program_value(&ProgramValue::UInt64(
                     OldMachineTerm::uint64_constant(number)

@@ -20,7 +20,7 @@ fn rewrite_observation(
         SharedMachineIntegerTerm::intern(format, expression)
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::IntegerLessEqual(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
             IntegerTerm::Machine(machine).into(),
             IntegerTerm::constant_i64(5).into(),
         ),
@@ -85,7 +85,7 @@ fn newly_closed_word32_arithmetic_has_the_same_value_for_native_and_shared_sourc
                 assert_eq!(
                     rewrite_observation(format, expression, &variable, word(value), shared),
                     Proposition::condition_is(
-                        OldConditionTerm::IntegerLessEqual(
+                        crate::kernel::IntegerComparisonOperator::LessEqual.written(
                             IntegerTerm::constant_i64(expected).into(),
                             IntegerTerm::constant_i64(5).into()
                         ),
@@ -159,9 +159,9 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                 let literal =
                     crate::kernel::machine_integer::range::constant_word(format, &value.into())
                         .unwrap();
-                let flag = OldConditionTerm::Variable(Variable(992597));
+                let flag = crate::kernel::StoredConditionTerm::variable(Variable(992597));
                 let choice = OldMachineTerm::If {
-                    condition: Box::new(flag.clone()),
+                    condition: flag.clone(),
                     then_term: Box::new(OldMachineTerm::Variable(Variable(992598))),
                     else_term: Box::new(literal.clone()),
                 };
@@ -177,17 +177,19 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                         left: Box::new(left),
                         right: Box::new(right),
                     };
-                    let result =
-                        TermRewrite::for_condition_exact(&flag, &OldConditionTerm::Constant(false))
-                            .condition(&input);
+                    let result = TermRewrite::for_condition_operands(
+                        flag.producer_view(),
+                        crate::kernel::StoredConditionTerm::constant(false).producer_view(),
+                    )
+                    .condition(&input);
                     let expected = if format.format().bits() == 32 {
                         literal.clone().into_word32()
                     } else {
                         literal.clone()
                     };
                     assert_eq!(
-                        result,
-                        OldConditionTerm::Compare {
+                        result.old_form(),
+                        &OldConditionTerm::Compare {
                             format,
                             relation,
                             left: Box::new(expected.clone()),
@@ -211,12 +213,12 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
             format,
             relation: CompareRelation::LessEqual,
             left: Box::new(OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::machine_compare(
+                condition: OldConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     variable.clone(),
                     word(10),
-                )),
+                ),
                 then_term: Box::new(variable),
                 else_term: Box::new(word(literal)),
             }),

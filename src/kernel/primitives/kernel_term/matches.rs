@@ -507,8 +507,10 @@ mod tests {
     fn numeric_match_arms_retain_boolean_casts_in_arithmetic_storage() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let cast =
-                OldMachineTerm::bool_cast_raw(format, OldConditionTerm::Variable(Variable(991982)));
+            let cast = OldMachineTerm::bool_cast_stored(
+                format,
+                crate::kernel::StoredConditionTerm::variable(Variable(991982)),
+            );
             for body in [
                 cast.clone(),
                 OldMachineTerm::add(cast, OldMachineTerm::constant(1)),
@@ -643,9 +645,9 @@ mod tests {
             .map(|condition| condition.root().expect("shared equality"));
         assert_ne!(roots[0], roots[1]);
         let nested = comparisons.each_ref().map(|comparison| {
-            StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                Box::new(comparison.old_form().clone()),
-                Box::new(OldConditionTerm::Constant(false)),
+            StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                comparison.old_form().clone(),
+                crate::kernel::StoredConditionTerm::constant(false),
             ))
         });
         assert_eq!(nested[0], nested[1]);

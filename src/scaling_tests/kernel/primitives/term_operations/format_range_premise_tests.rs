@@ -26,10 +26,8 @@ fn intrinsic_format_queries_retain_growing_shared_prefixes() {
                 )
                 .into();
                 let proposition = Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
-                        value,
-                        IntegerTerm::constant_i64(i64::from(i32::MAX)).into(),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(value, IntegerTerm::constant_i64(i64::from(i32::MAX)).into()),
                     true,
                 );
                 assert!(holds_by_format_range(&proposition));

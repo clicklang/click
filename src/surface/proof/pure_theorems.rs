@@ -556,6 +556,7 @@ pub(super) fn pure_induction_hypothesis(
                 left: Box::new(value.clone()),
                 right: Box::new(OldMachineTerm::Variable(*current_variable)),
             }
+            .into()
         },
         true,
     );
@@ -914,10 +915,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                 InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
                 // A `Bool` parameter is a binder of the kernel sort (Stage 5),
                 // carried as its cast to `uint8` (rule C1).
-                InterfaceType::Bool => ProgramValue::Bool(OldMachineTerm::bool_cast(
-                    crate::kernel::MachineIntegerType::UInt8,
-                    crate::kernel::OldConditionTerm::Variable(Variable(index as u64)),
-                )),
+                InterfaceType::Bool => ProgramValue::bool_variable(Variable(index as u64)),
                 InterfaceType::VoidPointer
                 | InterfaceType::VoidPointerPointer
                 | InterfaceType::Pointer => ProgramValue::typed_pointer(
@@ -3205,8 +3203,10 @@ fn lower_pure_theorem_proposition_opaque(
 fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
     use crate::kernel::OldConditionTerm as Condition;
     match proposition {
-        Proposition::ConditionIs(condition, value) => {
-            let oriented = match condition.old_form() {
+        Proposition::ConditionIs(condition, value)
+            if let Some(written) = condition.written_numeric_comparison() =>
+        {
+            let oriented = match written {
                 Condition::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::GreaterThan,
@@ -3279,7 +3279,7 @@ fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
                 Condition::IntegerGreaterEqual(left, right) => {
                     Condition::IntegerLessEqual(right.clone(), left.clone())
                 }
-                other => other.clone(),
+                _ => return proposition.clone(),
             };
             Proposition::condition_is(oriented, *value)
         }

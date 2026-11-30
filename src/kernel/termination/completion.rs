@@ -494,7 +494,7 @@ mod tests {
                     crate::kernel::program_while(
                         crate::kernel::program_expression::int32_literal(1),
                         vec![Proposition::condition_is(
-                            OldConditionTerm::Constant(true),
+                            crate::kernel::StoredConditionTerm::constant(true),
                             true,
                         )],
                         ProgramStatement::Skip,
@@ -550,7 +550,7 @@ mod tests {
                 crate::kernel::program_while(
                     crate::kernel::program_expression::int32_literal(1),
                     vec![Proposition::condition_is(
-                        OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     )],
                     ProgramStatement::Skip,

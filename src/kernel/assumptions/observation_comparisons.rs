@@ -115,7 +115,11 @@ fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Opt
     )
     .then(|| retained_arithmetic_comparison(written))
     .flatten();
-    let view = comparison_view(retained.as_ref().unwrap_or(written), truth)?;
+    let written = match &retained {
+        Some(field) => field.try_old_form()?,
+        None => written,
+    };
+    let view = comparison_view(written, truth)?;
     Some(key(&view.widened().unwrap_or(view)))
 }
 
@@ -268,11 +272,14 @@ pub(in crate::kernel) fn same_comparison(
     let Proposition::ConditionIs(other, value) = source else {
         return false;
     };
+    let Some(other) = other.try_old_form() else {
+        return false;
+    };
     match (
         crate::kernel::machine_integer::comparison::structural_native_comparison_view(
             condition, truth,
         ),
-        comparison_view(other.old_form(), *value),
+        comparison_view(other, *value),
     ) {
         (Some(left), Some(right)) => key(&left) == key(&right),
         _ => false,
@@ -594,10 +601,7 @@ impl ObservationComparisons {
         condition: &OldConditionTerm,
         truth: bool,
     ) -> Option<&Proposition> {
-        match condition {
-            OldConditionTerm::Constant(value) => self.literal_source(*value, truth),
-            _ => self.lookup_source(|| Some(key(&comparison_view(condition, truth)?))),
-        }
+        self.lookup_source(|| Some(key(&comparison_view(condition, truth)?)))
     }
 
     pub(super) fn literal_source(&self, literal: bool, truth: bool) -> Option<&Proposition> {
@@ -641,7 +645,7 @@ mod compound_observation_lookup_tests {
                     );
                     Proposition::condition_is(
                         if shared {
-                            retained_arithmetic_comparison(&native).unwrap()
+                            retained_arithmetic_comparison(native.old_form()).unwrap()
                         } else {
                             native
                         },
@@ -748,15 +752,16 @@ mod compound_observation_lookup_tests {
                 );
                 let parent = PureFactContext::new();
                 let mut child = parent.clone();
-                let source_root = KernelTermImport::default().condition(&native);
+                let source_root = KernelTermImport::default().condition(native.old_form());
                 let stored =
                     crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
-                child.adjust_signed_order_bound(&native, truth, &stored);
+                child.adjust_signed_order_bound(native.old_form(), truth, &stored);
                 let exports = KernelTermExport::machine_export_count();
-                let raw = comparison_view(&native, truth).unwrap();
+                let raw = comparison_view(native.old_form(), truth).unwrap();
                 let observed =
                     crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                        &query, truth,
+                        query.old_form(),
+                        truth,
                     )
                     .unwrap();
                 let keys = |view: &NativeComparisonView<'_>| {
@@ -776,14 +781,24 @@ mod compound_observation_lookup_tests {
                         .each_ref()
                         .map(|operand| operand.operand_view().literal())
                 );
-                let source = child.selected_comparison_source(&query, truth).unwrap();
+                let source = child
+                    .selected_comparison_source(query.old_form(), truth)
+                    .unwrap();
                 assert_eq!(source, &Proposition::condition_is(native.clone(), truth));
                 let Proposition::ConditionIs(condition, _) = source else {
                     panic!("expected an order condition");
                 };
                 assert_eq!(condition.root(), Some(&source_root));
-                assert!(child.selected_comparison_source(&query, !truth).is_none());
-                assert!(parent.selected_comparison_source(&query, truth).is_none());
+                assert!(
+                    child
+                        .selected_comparison_source(query.old_form(), !truth)
+                        .is_none()
+                );
+                assert!(
+                    parent
+                        .selected_comparison_source(query.old_form(), truth)
+                        .is_none()
+                );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
@@ -802,11 +817,14 @@ mod compound_observation_lookup_tests {
             ],
         );
         let retained = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-        let shared = OldConditionTerm::integer_not_equal(
+        let shared = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
             IntegerTerm::Machine(retained.clone()),
             IntegerTerm::constant_i64(-1),
         );
-        let other = Proposition::condition_is(OldConditionTerm::Variable(Variable(989003)), true);
+        let other = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(989003)),
+            true,
+        );
         let guard = |condition, truth| {
             Proposition::Or(
                 Box::new(Proposition::condition_is(condition, truth)),
@@ -857,7 +875,8 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         if let (MachineOperandView::Old(a), MachineOperandView::Old(b)) = (left, right) {
-            return self.exact_condition_value(&OldConditionTerm::equal(a.clone(), b.clone()));
+            return self
+                .exact_written_condition_value(&OldConditionTerm::equal(a.clone(), b.clone()));
         }
         let mut operands = [left, right].map(|operand| {
             if let Some(value) = operand.word32_constant() {
@@ -889,15 +908,22 @@ impl PureFactContext {
         None
     }
 
+    pub(in crate::kernel) fn selected_stored_comparison_value(
+        &self,
+        field: &StoredConditionTerm,
+    ) -> Option<bool> {
+        if let Some(literal) = field.producer_view().constant() {
+            return Some(literal);
+        }
+        self.selected_comparison_value(field.try_old_form()?)
+    }
+
     /// Read a selected comparison (a rewrite guard or range check), retaining its exact
     /// supporting premise. General condition decision keeps its own lookup.
     pub(in crate::kernel) fn selected_comparison_value(
         &self,
         condition: &OldConditionTerm,
     ) -> Option<bool> {
-        if let OldConditionTerm::Constant(value) = condition {
-            return Some(*value);
-        }
         if matches!(condition, OldConditionTerm::Compare { .. }) {
             return self.exact_condition_value(condition);
         }

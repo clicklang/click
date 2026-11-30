@@ -402,25 +402,22 @@ pub(in crate::kernel) fn evaluate_indexed_read(
         };
     }
     if value_type == ProgramType::Bool {
-        let ProgramValue::Bool(stored) = version
+        let stored = version
             .indexed_stored_value()
-            .expect("indexed Boolean store")
-            .native()
-            .numeric_value()
-        else {
-            unreachable!("indexed Boolean store");
-        };
-        let stored = OldConditionTerm::truth_of_bool_word(stored);
-        let read = OldConditionTerm::boolean_cell_read(version, pointer.clone());
+            .and_then(|stored| stored.value().boolean())
+            .expect("indexed Boolean store");
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(version, pointer.clone());
+        let read_root = KernelTermImport::for_exact_field_inputs().stored_condition(&read);
+        let equality = KernelTerm::boolean_equal([read_root, stored]);
         facts.push(ExecutionPureFact {
             logical_read_equation: true,
             ..ExecutionPureFact::certified(Proposition::condition_is(
-                OldConditionTerm::bool_equal(read.clone(), stored),
+                StoredConditionTerm::from_root(equality).expect("Boolean equality"),
                 true,
             ))
         });
         return ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::of_bool(read)),
+            outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(read)),
             facts,
             obligations,
         };
@@ -534,7 +531,7 @@ fn exact_logical_read_value(
     let point = point.for_exact_read();
     record_load_access_width(point.memory(), pointer, value_type.byte_width());
     let value = if value_type == ProgramType::Bool {
-        ProgramValue::of_bool(OldConditionTerm::boolean_cell_read(
+        ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
             point.clone(),
             pointer.clone(),
         ))
@@ -1886,12 +1883,14 @@ fn evaluate_retained_memory_load_case(
                     // The next case is checked under this branch's new
                     // disequality. Extend the current context by that one
                     // condition; do not replay all earlier case facts.
-                    assumptions: Some(assumptions.clone().assume_condition(
-                        OldConditionTerm::address_offset_equal(
-                            pointer.offset.clone(),
-                            stored_pointer.offset.clone(),
+                    assumptions: Some(assumptions.clone().assume_proposition(
+                        Proposition::condition_is(
+                            OldConditionTerm::address_offset_equal(
+                                pointer.offset.clone(),
+                                stored_pointer.offset.clone(),
+                            ),
+                            false,
                         ),
-                        false,
                     )),
                 });
             } else {
@@ -2529,8 +2528,8 @@ fn symbolic_index_run_load(
                         *live_low <= first
                             && first < *live_high
                             && *live_high <= run.count()
-                            && assumptions.decide(
-                                &crate::kernel::assumptions::wide_index_comparison(
+                            && assumptions.decide_boolean_operand(
+                                crate::kernel::assumptions::wide_index_comparison(
                                     CompareRelation::LessThan,
                                     index.operand_view(),
                                     crate::kernel::MachineOperandView::Old(
@@ -2538,7 +2537,8 @@ fn symbolic_index_run_load(
                                             *live_high - first,
                                         )),
                                     ),
-                                ),
+                                )
+                                .producer_view(),
                             ) == Some(true)
                     })
             } else {
@@ -3398,19 +3398,27 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let left_read = read_over_write_boolean(left);
             let right_read = read_over_write_boolean(right);
             if left_read.is_some() || right_read.is_some() {
-                let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
-                    unreachable!("selected Boolean equality");
+                let mut import = KernelTermImport::for_exact_field_inputs();
+                let mut operand = |read: Option<KernelTerm>, original: BooleanOperandView<'_>| {
+                    read.unwrap_or_else(|| match original {
+                        BooleanOperandView::Shared(root) => root.clone(),
+                        BooleanOperandView::Native(written) => import.condition(written),
+                    })
                 };
+                let equality = KernelTerm::boolean_equal([
+                    operand(left_read, left),
+                    operand(right_read, right),
+                ]);
                 return Some(Proposition::condition_is(
-                    OldConditionTerm::bool_equal(
-                        left_read.unwrap_or_else(|| left.as_ref().clone()),
-                        right_read.unwrap_or_else(|| right.as_ref().clone()),
-                    ),
+                    StoredConditionTerm::from_root(equality).expect("Boolean equality"),
                     *value,
                 ));
             }
         } else if let Some(read) = read_over_write_boolean(view) {
-            return Some(Proposition::condition_is(read, *value));
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(read).expect("Boolean read"),
+                *value,
+            ));
         }
     }
     // SymbolicMemory states stay opaque: only the proposition's own terms are
@@ -3464,9 +3472,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     (&resolved != proposition).then_some(resolved)
 }
 
-fn read_over_write_pointer_equality(
-    stored: &crate::kernel::StoredConditionTerm,
-) -> Option<OldConditionTerm> {
+fn read_over_write_pointer_equality(stored: &StoredConditionTerm) -> Option<StoredConditionTerm> {
     use crate::kernel::{PointerEquality, WrittenPointerEquality};
     if let Some(written) = stored.available_written() {
         return read_over_write_pointer_pair(WrittenPointerEquality::from_condition(written)?);
@@ -3479,7 +3485,7 @@ fn read_over_write_pointer_equality(
 
 fn read_over_write_pointer_pair(
     pair: crate::kernel::WrittenPointerEquality<'_>,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     use crate::kernel::WrittenPointerEquality;
     if let WrittenPointerEquality::Address([left, right]) = pair {
         let left_value = pointer_read_over_write_value(left);
@@ -3490,9 +3496,9 @@ fn read_over_write_pointer_pair(
             // Two reads of one stored pointer compare equal; the comparison
             // form is a lookup aid, so it states that outright.
             let condition = if left == right {
-                OldConditionTerm::Constant(true)
+                StoredConditionTerm::constant(true)
             } else {
-                OldConditionTerm::address_equal(left, right)
+                StoredConditionTerm::address_equal(&left, &right)
             };
             return Some(condition);
         }
@@ -3524,16 +3530,18 @@ fn read_over_write_pointer_pair(
         if left_value.is_some() || right_value.is_some() {
             let left = left_value.unwrap_or_else(|| left.clone());
             let right = right_value.unwrap_or_else(|| right.clone());
-            let condition = match OldConditionTerm::pointer_equal(left, right) {
-                OldConditionTerm::AddressEqual(left, right) if left == right => {
-                    OldConditionTerm::Constant(true)
-                }
-                // Two reads of one stored slice, count included.
-                OldConditionTerm::PointerEqual(left, right) if left.is_wide() && left == right => {
-                    OldConditionTerm::Constant(true)
-                }
-                condition => condition,
-            };
+            let condition: StoredConditionTerm =
+                OldConditionTerm::pointer_equal(left, right).into();
+            let reflexive = condition.pointer_equality().is_some_and(|pair| {
+                pair.with_written(|pair| match pair {
+                    WrittenPointerEquality::Address([a, b]) => a == b,
+                    WrittenPointerEquality::Pointer([a, b]) => a.is_wide() && a == b,
+                    WrittenPointerEquality::Offset(_) => false,
+                })
+            });
+            if reflexive {
+                return Some(StoredConditionTerm::constant(true));
+            }
             return Some(condition);
         }
     }
@@ -3542,7 +3550,7 @@ fn read_over_write_pointer_pair(
 
 /// A Boolean read gets the logical value of its recorded store. For an
 /// exact read, the selected point's index can supply that store directly.
-fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
+fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<KernelTerm> {
     let [guard, yes, no] = condition.conditional()?;
     if yes.constant() != Some(false)
         || no.constant() != Some(true)
@@ -3576,10 +3584,7 @@ fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldCondi
     } else {
         point
     };
-    let ProgramValue::Bool(stored) = point.indexed_stored_value()?.native() else {
-        return None;
-    };
-    Some(OldConditionTerm::truth_of_bool_word(stored))
+    point.indexed_stored_value()?.value().boolean()
 }
 
 /// Arithmetic congruence for selected comparison queries. Unlike the
@@ -4778,7 +4783,9 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
         static SEEN: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
-    if !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some()) {
+    if view.variable().is_some()
+        || !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some())
+    {
         return;
     }
     let written = view.native();
@@ -4931,10 +4938,7 @@ fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
             },
             BooleanOperandView::Native(condition) => matches!(
                 condition,
-                OldConditionTerm::Constant(_)
-                    | OldConditionTerm::Variable(_)
-                    | OldConditionTerm::AlgebraicEqual(..)
-                    | OldConditionTerm::PointerEqual(..)
+                OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::PointerEqual(..)
             ),
         }
 }
@@ -5027,7 +5031,7 @@ fn select_scalar_reads_impl(
 ) -> OldMachineTerm {
     enum Task<'a> {
         VisitTerm(&'a OldMachineTerm),
-        VisitCondition(&'a OldConditionTerm),
+        VisitCondition(&'a crate::kernel::StoredConditionTerm),
         VisitOffset(&'a AddressOffset),
         RebuildBinary(BitvectorBinaryOp),
         RebuildUnary(BitvectorUnaryOp),
@@ -5115,7 +5119,7 @@ fn select_scalar_reads_impl(
                     }
                     OldMachineTerm::BoolCast { to, value } => {
                         tasks.push(Task::RebuildBoolCast(*to));
-                        tasks.push(Task::VisitCondition(value.old_form()));
+                        tasks.push(Task::VisitCondition(value));
                     }
                     // A fold is a binder boundary: loads in its body can mention
                     // bound variables and therefore do not have a global load
@@ -5144,10 +5148,10 @@ fn select_scalar_reads_impl(
                     },
                 }
             }
-            Task::VisitCondition(condition) => match condition {
-                _ if keeps_written_condition(BooleanOperandView::Native(condition)) => {
-                    condition_results.push(condition.clone())
-                }
+            Task::VisitCondition(field) if keeps_written_condition(field.producer_view()) => {
+                condition_results.push(field.clone())
+            }
+            Task::VisitCondition(field) => match field.old_form() {
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
                         FloatCondition::Comparison { .. } => 2,
@@ -5285,14 +5289,14 @@ fn select_scalar_reads_impl(
             }
             Task::RebuildBoolCast(to) => {
                 let value = condition_results.pop().expect("visited cast operand");
-                term_results.push(OldMachineTerm::bool_cast_raw(to, value));
+                term_results.push(OldMachineTerm::BoolCast { to, value });
             }
             Task::RebuildIf => {
                 let else_term = term_results.pop().expect("visited else term");
                 let then_term = term_results.pop().expect("visited then term");
                 let condition = condition_results.pop().expect("visited condition");
                 term_results.push(OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -5308,7 +5312,9 @@ fn select_scalar_reads_impl(
             Task::RebuildConditionBinary(op) => {
                 let right = term_results.pop().expect("visited right condition operand");
                 let left = term_results.pop().expect("visited left condition operand");
-                condition_results.push(op.build_raw(left, right));
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    op.build_raw(left, right),
+                ));
             }
             Task::RebuildFloatCondition {
                 is_float64,
@@ -5323,18 +5329,19 @@ fn select_scalar_reads_impl(
                     term
                 });
                 term_results.truncate(first);
-                condition_results.push(if is_float64 {
-                    OldConditionTerm::Float64(rebuilt)
-                } else {
-                    OldConditionTerm::Float32(rebuilt)
-                });
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    if is_float64 {
+                        OldConditionTerm::Float64(rebuilt)
+                    } else {
+                        OldConditionTerm::Float32(rebuilt)
+                    },
+                ));
             }
             Task::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressOffsetEqual(
-                    Box::new(left),
-                    Box::new(right),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
                 ));
             }
             Task::RebuildAddressEqual {
@@ -5343,9 +5350,11 @@ fn select_scalar_reads_impl(
             } => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(OldConditionTerm::AddressEqual(
-                    Box::new(Address::new(left_block, left)),
-                    Box::new(Address::new(right_block, right)),
+                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::AddressEqual(
+                        Box::new(Address::new(left_block, left)),
+                        Box::new(Address::new(right_block, right)),
+                    ),
                 ));
             }
             Task::RebuildOffsetAdd => {
@@ -5501,7 +5510,7 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             then_term,
             else_term,
         } => {
-            condition_mentions_a_memory_load(condition)
+            guard_mentions_a_memory_load(condition.producer_view())
                 || term_mentions_a_memory_load(then_term)
                 || term_mentions_a_memory_load(else_term)
         }
@@ -5579,7 +5588,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
         // Until memory canonicalization traverses ADTs, conservatively disable
         // the memory-free fast path for this logical condition.
         OldConditionTerm::AlgebraicEqual(_, _) => true,
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => false,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }
@@ -5598,7 +5606,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 || offset_mentions_a_memory_load(&right.offset)
         }
         crate::kernel::integer_comparison_condition!(_, _) => false,
-        _ => true,
     }
 }
 
@@ -5735,7 +5742,7 @@ pub(crate) mod load_variable_fact_census {
             true,
         );
         let integer = Proposition::condition_is(
-            OldConditionTerm::integer_less_than(
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 crate::kernel::IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
                     OldMachineTerm::Variable(variable),
@@ -6505,10 +6512,12 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
             parameter,
         )),
         ProgramType::Void | ProgramType::VoidPointer => None,
-        ProgramType::Bool => Some(ProgramValue::of_bool(OldConditionTerm::boolean_cell_read(
-            ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
-            pointer.clone(),
-        ))),
+        ProgramType::Bool => Some(ProgramValue::of_stored_bool(
+            crate::kernel::StoredConditionTerm::boolean_cell_read(
+                ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
+                pointer.clone(),
+            ),
+        )),
         ProgramType::Int8 => Some(memory.symbolic_int8_load(site, pointer)),
         ProgramType::Int16 => Some(memory.symbolic_int16_load(site, pointer)),
         ProgramType::Int32 => Some(memory.symbolic_int32_load(site, pointer)),
@@ -7171,6 +7180,39 @@ mod tests {
     }
 
     #[test]
+    fn indexed_boolean_read_resolves_the_stored_call_without_exporting_its_equality() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("local:stored-boolean".into(), AddressOffset::constant(0));
+        let call = KernelTerm::checked_call(KernelType::Bool, "stored_guard".into(), vec![]);
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let memory = entry
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), call.clone().into());
+        let origin = entry.with_memory(memory).program_point();
+        let version = origin
+            .indexed_typed_version(&cell, ProgramType::Bool)
+            .unwrap();
+        let path = evaluate_indexed_read(
+            version,
+            &origin,
+            cell,
+            ProgramType::Bool,
+            ExecutionFacts::new(),
+            vec![],
+        );
+        let fact = &path.facts[0];
+        assert!(fact.is_logical_read_equation());
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+            panic!("read equation")
+        };
+        assert_eq!(condition.root().unwrap().children()[1], call);
+        let resolved = comparison_form(fact.proposition()).unwrap();
+        assert_eq!(resolved.literal_condition(), Some((true, true)));
+        assert!(!call.has_cached_native_argument());
+    }
+
+    #[test]
     fn indexed_parameter_read_equation_keeps_the_stored_algebraic_root() {
         use crate::kernel::TypeParameterName;
         let _session = crate::kernel::VerificationSession::enter();
@@ -7702,7 +7744,8 @@ mod tests {
         );
         let facts: ExecutionFacts = vec![fact.clone()].into();
         assert!(!facts.has_path_conditions());
-        let goal = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let goal =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         assert_eq!(wrap_path_context(goal.clone(), &facts, &[]), goal);
         let path = crate::kernel::spec::SpecPropositionPath {
             proposition: goal.clone(),
@@ -7789,7 +7832,7 @@ mod tests {
         let model = Address::symbolic(Variable(955_004));
         let base_context = empty
             .clone()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(alias.clone(), address.clone()),
                 true,
             )
@@ -8271,7 +8314,7 @@ mod tests {
             AddressOffset::constant(4),
             AddressOffset::scale_int32(index.clone(), 4),
         ));
-        let assumptions = PureFactContext::new().assume_condition(
+        let assumptions = PureFactContext::new().assume_condition_field(
             OldConditionTerm::equal(index, OldMachineTerm::constant(1)),
             true,
         );
@@ -8334,7 +8377,7 @@ mod tests {
         let empty = PureFactContext::new();
         assert!(!cache.resolution_equal(&left, &right, &empty));
 
-        let equal = empty.assume_condition(
+        let equal = empty.assume_condition_field(
             OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone()),
             true,
         );
@@ -8362,12 +8405,12 @@ mod tests {
         let ancestor_memory = SymbolicMemory::new().store(retained, int32(1));
         let ancestor = intern_memory_ref(&ancestor_memory);
         let current = ancestor_memory.store(written.clone(), int32(2));
-        let distinct = PureFactContext::new().assume_condition(
+        let distinct = PureFactContext::new().assume_condition_field(
             OldConditionTerm::equal(read_index.clone(), written_index.clone()),
             false,
         );
         let aliasing = PureFactContext::new()
-            .assume_condition(OldConditionTerm::equal(read_index, written_index), true);
+            .assume_condition_field(OldConditionTerm::equal(read_index, written_index), true);
         let mut cache = MemoryLoadAliasCache::default();
 
         let distinct_paths = evaluate_memory_load_paths_with_alias_cache(
@@ -8795,7 +8838,7 @@ mod tests {
         let without_alias = bare
             .clone()
             .assume_proposition(Proposition::ResourceComposition(resources));
-        let context = without_alias.clone().assume_condition(
+        let context = without_alias.clone().assume_condition_field(
             OldConditionTerm::address_equal(owner.clone(), alias.clone()),
             true,
         );
@@ -8868,7 +8911,7 @@ mod tests {
             .keep_spec_loads_symbolic();
         let facts = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(slot, alias.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(slot, alias.clone()), true);
         let read = |context: &PureFactContext| {
             let paths = evaluate_logical_memory_load_paths(
                 &memory,
@@ -8903,14 +8946,14 @@ mod tests {
         let alias = owner.with_offset(AddressOffset::variable(Variable(95_012)));
         let context = PureFactContext::new()
             .allow_symbolic_contract_loads()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(95_011)),
                     OldMachineTerm::constant(3),
                 ),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(alias.clone(), owner.offset_by_bytes(12)),
                 true,
             );
@@ -8969,7 +9012,7 @@ mod tests {
                 bytes: 8u32.into(),
                 wide: false,
             });
-        let context = without_alias.clone().assume_condition(
+        let context = without_alias.clone().assume_condition_field(
             OldConditionTerm::address_equal(owner.clone(), alias.clone()),
             true,
         );
@@ -9065,7 +9108,7 @@ mod tests {
         assert!(!before.pointers_known_equal(&x, &y));
         let branch = before
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(branch.pointers_known_equal(&x, &y));
         assert!(!sibling.pointers_known_equal(&x, &y));
         assert!(!before.pointers_known_equal(&x, &y));
@@ -9083,7 +9126,7 @@ mod tests {
         // Definitions survive reconstruction, but the required address fact
         // must still be supplied by the new context itself.
         let reconstructed = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(reconstructed.pointers_known_equal(&x, &y));
         assert_eq!(reconstructed.pure_facts().len(), 1);
     }
@@ -9919,7 +9962,7 @@ mod tests {
         let variable = load_variable_for_term(&read).unwrap().0;
         let value = ProgramValue::Int32(OldMachineTerm::Variable(variable));
         let empty = PureFactContext::new();
-        let facts = empty.clone().assume_condition(
+        let facts = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(source, destination.clone()),
             true,
         );
@@ -9954,7 +9997,7 @@ mod tests {
         let a = Address::symbolic(Variable(940_097));
         let b = Address::symbolic(Variable(940_098));
         let context = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let read = |address: &Address| {
             let paths = evaluate_memory_load_paths(
                 &memory,
@@ -10011,7 +10054,7 @@ mod tests {
         let memory = base
             .store(slot_a.clone(), first)
             .store(slot_b.clone(), second);
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(
                 Pointer::new(a, ProgramType::Int32Pointer),
                 Pointer::new(b, ProgramType::Int32Pointer),
@@ -10105,7 +10148,7 @@ mod tests {
         }
         let context = before
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let _late_scope = context.enter_id_scope();
         assert_eq!(logical_pointer_read(&memory, &a, &context), x);
         assert_eq!(logical_pointer_read(&memory, &b, &context), y);
@@ -10368,7 +10411,7 @@ mod tests {
         let base = Address::new(AddressBase::Heap(92_312), AddressOffset::constant(0));
         let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer)
             .with_bounds(Some(SubobjectBounds::new(base, 4u32.into())));
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(original.clone(), bounded.clone()),
             true,
         );
@@ -10485,7 +10528,7 @@ mod tests {
         assert!(!empty.pointers_known_equal(&x, &y));
         let branch = available
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(branch.equality_graph.are_equal(&a, &b));
         assert!(
             branch
@@ -10507,7 +10550,7 @@ mod tests {
         assert!(owner.memory_write_range(&y, 4, &branch).is_some());
         let address_first = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let address_first = x_facts
             .iter()
             .chain(&y_facts)
@@ -10521,7 +10564,7 @@ mod tests {
         // them. Authority still comes only from the owner.
         let address_only = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b), true);
         assert!(address_only.pointers_known_equal(&x, &y));
         assert!(owner.permits_memory_read(&y, 4, &address_only));
         assert!(!ResourceContext::new().permits_memory_read(&y, 4, &address_only));
@@ -10860,10 +10903,13 @@ mod tests {
         // Recording a definition does not settle a value or grant a cell.
         let assumptions = PureFactContext::new();
         assert_eq!(
-            assumptions.decide(&OldConditionTerm::address_equal(
-                value.address().clone(),
-                Address::symbolic(Variable(190_002)),
-            )),
+            assumptions.decide_boolean_operand(
+                OldConditionTerm::address_equal(
+                    value.address().clone(),
+                    Address::symbolic(Variable(190_002)),
+                )
+                .producer_view()
+            ),
             None
         );
         assert!(!memory.is_loadable_concretely(&address, 8));
@@ -11236,7 +11282,8 @@ mod structural_read_connective_tests {
         let equality = KernelTerm::boolean_equal_raw([variable.clone(), literal.clone()]);
         let conditional =
             KernelTerm::boolean_if_raw([variable.clone(), equality.clone(), literal.clone()]);
-        let call = OldConditionTerm::bool_application("canonical_fact_predicate", vec![]);
+        let call =
+            KernelTerm::checked_call(KernelType::Bool, "canonical_fact_predicate".into(), vec![]);
         let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982215));
         let limit = KernelTermImport::default()
             .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7));
@@ -11255,7 +11302,7 @@ mod structural_read_connective_tests {
             literal,
             equality,
             conditional,
-            KernelTermImport::default().condition(&call),
+            call,
             KernelTerm::integer_comparison(
                 IntegerComparisonOperator::LessEqual,
                 [integer.clone(), integer],
@@ -11323,11 +11370,13 @@ mod structural_read_connective_tests {
         );
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
         let leaf = Proposition::condition_is(
-            OldConditionTerm::integer_equal(observed, IntegerTerm::constant_i64(37)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed, IntegerTerm::constant_i64(37)),
             true,
         );
         let expected = comparison_form(&leaf).expect("stored value comparison");
-        let guard = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let guard =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let wrap = |body: Proposition| {
             Proposition::Implies(
                 Box::new(guard.clone()),
@@ -11398,7 +11447,7 @@ fn symbolic_copied_run_reads_keep_the_original_source_address_and_point() {
         ProgramPoint::of_memory(entry.memory()),
     ] {
         for wide in [false, true] {
-            let assumptions = PureFactContext::new().assume_condition(
+            let assumptions = PureFactContext::new().assume_condition_field(
                 if wide {
                     OldConditionTerm::uint64_equal(
                         index.clone(),
@@ -11542,7 +11591,7 @@ mod float_memory_handoff_tests {
             let index = OldMachineTerm::Variable(Variable(986_234));
             let pointer =
                 base.with_offset(AddressOffset::scale_int32(index.clone(), i64::from(bytes)));
-            let assumptions = PureFactContext::new().assume_condition(
+            let assumptions = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
                 true,
             );

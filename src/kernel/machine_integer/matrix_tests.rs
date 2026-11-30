@@ -246,7 +246,9 @@ fn exact_comparison_decides_alike_at_every_format() {
                     .unwrap();
                     assert_eq!(
                         folded,
-                        OldConditionTerm::Constant(truth == holds(relation, &x, &y)),
+                        crate::kernel::StoredConditionTerm::constant(
+                            truth == holds(relation, &x, &y)
+                        ),
                         "{ty:?} {x} {relation:?} {y}"
                     );
                 }
@@ -280,7 +282,8 @@ fn every_order_is_native_at_its_own_format() {
                     relation: compare,
                     left: Box::new(a.clone()),
                     right: Box::new(b.clone()),
-                },
+                }
+                .into(),
                 "{ty:?} {relation:?}"
             );
             let readings = comparison::integer_observations_of_native_comparison(
@@ -329,23 +332,20 @@ fn in_range_identity_holds_at_every_format() {
             let bounds = |low: BigInt, high: BigInt| {
                 vec![
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            IntegerTerm::constant(low),
-                            value.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(IntegerTerm::constant(low), value.clone()),
                         true,
                     ),
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            value.clone(),
-                            IntegerTerm::constant(high),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(value.clone(), IntegerTerm::constant(high)),
                         true,
                     ),
                 ]
             };
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_equal(observed.clone(), value.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observed.clone(), value.clone()),
                 true,
             );
 
@@ -406,7 +406,7 @@ fn folded_overflow(
     operation: Operation,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     let op = match operation {
         Operation::Add => OverflowOperation::Add,
         Operation::Subtract => OverflowOperation::Subtract,
@@ -458,14 +458,13 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
                 bounds,
                 vec![
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            value.clone(),
-                            IntegerTerm::constant(max)
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(value.clone(), IntegerTerm::constant(max)),
                         true,
                     ),
                     Proposition::condition_is(
-                        OldConditionTerm::integer_greater_equal(value, IntegerTerm::constant(min)),
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(value, IntegerTerm::constant(min)),
                         true,
                     ),
                 ],
@@ -489,7 +488,10 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
                 for y in samples(ty) {
                     assert_eq!(
                         folded_overflow(ty, operation, constant(ty, &x), constant(ty, &y)),
-                        OldConditionTerm::Constant(!contains(ty, &exact(operation, &x, &y))),
+                        crate::kernel::StoredConditionTerm::constant(!contains(
+                            ty,
+                            &exact(operation, &x, &y)
+                        )),
                         "{ty:?} {x} {operation:?} {y}"
                     );
                 }
@@ -675,7 +677,7 @@ fn modular_equality_reduces_at_every_width() {
     let native_spelling = |condition: OldConditionTerm| {
         comparison::native_comparison_of_integer_observation(&condition, true)
             .map(|value| value.0)
-            .unwrap_or(condition)
+            .unwrap_or(condition.into())
     };
 
     for ty in FORMATS {

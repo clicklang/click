@@ -150,15 +150,11 @@ pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
             condition,
             then_term,
             else_term,
-        } if !matches!(
-            condition.as_ref(),
-            crate::kernel::integer_comparison_condition!(_, _)
-        ) && !condition.is_bool_value_form() =>
+        } if !condition.producer_view().is_integer_comparison()
+            && !condition.producer_view().is_bool_value_form() =>
         {
             Node::If(
-                Box::new(memory_erased_boolean_operand_key(
-                    crate::kernel::BooleanOperandView::Native(condition),
-                )),
+                Box::new(memory_erased_boolean_operand_key(condition.producer_view())),
                 memory_erased_bitvector_key(then_term),
                 memory_erased_bitvector_key(else_term),
             )
@@ -348,18 +344,18 @@ mod tests {
     fn conditional_keys_preserve_guard_policy_and_shared_arms() {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
-            OldConditionTerm::Variable(Variable(998203)),
+            crate::kernel::StoredConditionTerm::variable(Variable(998203)),
             OldConditionTerm::equal(
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
             ),
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::IntegerEqual(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),
-            ),
+            )),
         ] {
             let native = OldMachineTerm::If {
-                condition: Box::new(condition),
+                condition,
                 then_term: Box::new(OldMachineTerm::Variable(Variable(998206))),
                 else_term: Box::new(OldMachineTerm::constant(1)),
             };

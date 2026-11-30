@@ -35,11 +35,11 @@ fn plus(term: &OldMachineTerm, value: i32) -> OldMachineTerm {
     )
 }
 
-fn lt(a: &OldMachineTerm, b: &OldMachineTerm) -> OldConditionTerm {
+fn lt(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::signed_less_than(a.clone(), b.clone())
 }
 
-fn le(a: &OldMachineTerm, b: &OldMachineTerm) -> OldConditionTerm {
+fn le(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::signed_less_equal(a.clone(), b.clone())
 }
 
@@ -52,10 +52,10 @@ fn add_overflows(a: &OldMachineTerm, b: &OldMachineTerm) -> OldConditionTerm {
     }
 }
 
-fn graph(facts: &[(OldConditionTerm, bool)]) -> DifferenceGraph {
+fn graph(facts: &[(crate::kernel::StoredConditionTerm, bool)]) -> DifferenceGraph {
     let mut graph = DifferenceGraph::new();
     for (condition, value) in facts {
-        graph.assume_condition(condition, *value);
+        graph.assume_stored_condition(condition, *value);
     }
     graph
 }
@@ -64,30 +64,33 @@ fn graph(facts: &[(OldConditionTerm, bool)]) -> DifferenceGraph {
 fn constant_bounds_decide_orders_and_overflow() {
     let i = variable(0);
     let graph = graph(&[(le(&constant(0), &i), true), (lt(&i, &constant(4)), true)]);
-    assert_eq!(graph.decide(&lt(&i, &constant(4))), Some(true));
-    assert_eq!(graph.decide(&lt(&i, &constant(0))), Some(false));
-    assert_eq!(graph.decide(&lt(&i, &constant(3))), None);
+    assert_eq!(graph.decide_stored(&lt(&i, &constant(4))), Some(true));
+    assert_eq!(graph.decide_stored(&lt(&i, &constant(0))), Some(false));
+    assert_eq!(graph.decide_stored(&lt(&i, &constant(3))), None);
     // `i + 1` cannot overflow for `0 <= i < 4`.
     assert_eq!(graph.decide(&add_overflows(&i, &constant(1))), Some(false));
-    assert_eq!(graph.decide(&lt(&plus(&i, 1), &constant(5))), Some(true));
+    assert_eq!(
+        graph.decide_stored(&lt(&plus(&i, 1), &constant(5))),
+        Some(true)
+    );
 }
 
 #[test]
 fn relations_between_values_decide_through_paths() {
     let (index, n, length) = (variable(0), variable(1), variable(2));
     let graph = graph(&[(lt(&index, &n), true), (le(&n, &length), true)]);
-    assert_eq!(graph.decide(&lt(&index, &length)), Some(true));
-    assert_eq!(graph.decide(&le(&length, &index)), Some(false));
-    assert_eq!(graph.decide(&lt(&n, &index)), Some(false));
-    assert_eq!(graph.decide(&lt(&length, &n)), Some(false));
-    assert_eq!(graph.decide(&lt(&n, &length)), None);
+    assert_eq!(graph.decide_stored(&lt(&index, &length)), Some(true));
+    assert_eq!(graph.decide_stored(&le(&length, &index)), Some(false));
+    assert_eq!(graph.decide_stored(&lt(&n, &index)), Some(false));
+    assert_eq!(graph.decide_stored(&lt(&length, &n)), Some(false));
+    assert_eq!(graph.decide_stored(&lt(&n, &length)), None);
 }
 
 #[test]
 fn a_false_fact_states_its_negation() {
     let (x, y) = (variable(0), variable(1));
     let graph = graph(&[(lt(&x, &y), false)]);
-    assert_eq!(graph.decide(&le(&y, &x)), Some(true));
+    assert_eq!(graph.decide_stored(&le(&y, &x)), Some(true));
 }
 
 #[test]
@@ -96,20 +99,20 @@ fn a_sum_is_linked_only_when_it_cannot_wrap() {
     let max = constant(i32::MAX);
     // Unbounded `x`: `x + 1` may wrap, so it says nothing about `x`.
     let unbounded = graph(&[(lt(&plus(&x, 1), &constant(10)), true)]);
-    assert_eq!(unbounded.decide(&lt(&x, &constant(9))), None);
+    assert_eq!(unbounded.decide_stored(&lt(&x, &constant(9))), None);
     assert_eq!(unbounded.decide(&add_overflows(&x, &constant(1))), None);
     // Bounded below `INT_MAX`: the sum is exact, and its bound reaches `x`.
     let bounded = graph(&[
         (lt(&x, &max), true),
         (lt(&plus(&x, 1), &constant(10)), true),
     ]);
-    assert_eq!(bounded.decide(&lt(&x, &constant(9))), Some(true));
+    assert_eq!(bounded.decide_stored(&lt(&x, &constant(9))), Some(true));
     // A bound that arrives after the sum still links it.
     let late = graph(&[
         (lt(&plus(&x, 1), &constant(10)), true),
         (lt(&x, &max), true),
     ]);
-    assert_eq!(late.decide(&lt(&x, &constant(9))), Some(true));
+    assert_eq!(late.decide_stored(&lt(&x, &constant(9))), Some(true));
 }
 
 /// Only the absence of overflow is answered: a certain overflow stays
@@ -136,7 +139,7 @@ fn unsigned_conversion_keeps_a_nonnegative_value() {
         left: Box::new(wide),
         right: Box::new(length.clone()),
     };
-    let graph = graph(&[(le(&constant(0), &i), true), (below, true)]);
+    let graph = graph(&[(le(&constant(0), &i), true), (below.into(), true)]);
     let length_positive = OldConditionTerm::Compare {
         format: MachineIntegerType::UInt64,
         relation: CompareRelation::LessThan,
@@ -151,7 +154,7 @@ fn contradictions_are_detected_and_decide_no_order() {
     let (x, y) = (variable(0), variable(1));
     let cycle = graph(&[(lt(&x, &y), true), (lt(&y, &x), true)]);
     assert!(cycle.is_contradictory());
-    assert_eq!(cycle.decide(&lt(&x, &y)), None);
+    assert_eq!(cycle.decide_stored(&lt(&x, &y)), None);
     let bounds = graph(&[(lt(&x, &constant(3)), true), (lt(&constant(5), &x), true)]);
     assert!(bounds.is_contradictory());
 }
@@ -161,9 +164,9 @@ fn a_clone_is_a_branch() {
     let (x, y) = (variable(0), variable(1));
     let trunk = graph(&[(lt(&x, &y), true)]);
     let mut branch = trunk.clone();
-    branch.assume_condition(&lt(&y, &constant(0)), true);
-    assert_eq!(branch.decide(&lt(&x, &constant(-1))), Some(true));
-    assert_eq!(trunk.decide(&lt(&x, &constant(-1))), None);
+    branch.assume_stored_condition(&lt(&y, &constant(0)), true);
+    assert_eq!(branch.decide_stored(&lt(&x, &constant(-1))), Some(true));
+    assert_eq!(trunk.decide_stored(&lt(&x, &constant(-1))), None);
 }
 
 /// Generated fact sets over three variables bounded to [-4, 4], two constant
@@ -194,12 +197,13 @@ fn decisions_hold_in_every_model_and_are_complete() {
             _ => model[variables.iter().position(|v| v == term).unwrap()],
         }
     };
-    let holds = |condition: &OldConditionTerm, model: &[i128]| -> bool {
+    let holds = |condition: &crate::kernel::StoredConditionTerm, model: &[i128]| -> bool {
         // The constructors fold a comparison of two constants.
-        if let OldConditionTerm::Constant(value) = condition {
-            return *value;
+        if let Some(value) = condition.producer_view().constant() {
+            return value;
         }
-        let [(_, ref lower, ref upper, strict)] = condition_orders(condition, true)[..] else {
+        let [(_, ref lower, ref upper, strict)] = condition_orders(condition.old_form(), true)[..]
+        else {
             unreachable!("{condition:?}")
         };
         let (lower, upper) = (value(lower, model), value(upper, model));
@@ -237,7 +241,7 @@ fn decisions_hold_in_every_model_and_are_complete() {
         let graph = graph(&facts);
         let mut context = PureFactContext::new();
         for (condition, value) in &facts {
-            context = context.assume_condition(condition.clone(), *value);
+            context = context.assume_condition_field(condition.clone(), *value);
         }
         let satisfying = models
             .iter()
@@ -262,7 +266,7 @@ fn decisions_hold_in_every_model_and_are_complete() {
                         .map(|model| holds(&query, model))
                         .collect::<std::collections::BTreeSet<_>>();
                     let entailed = (truths.len() == 1).then(|| truths.contains(&true));
-                    let answer = graph.decide(&query);
+                    let answer = graph.decide_stored(&query);
                     assert!(
                         answer.is_none() || answer == entailed,
                         "{query:?} decided {answer:?} but the models say {entailed:?} under {facts:?}"
@@ -271,7 +275,10 @@ fn decisions_hold_in_every_model_and_are_complete() {
                         answer, entailed,
                         "{query:?} is entailed but undecided under {facts:?}"
                     );
-                    if let (Some(answer), Some(general)) = (answer, context.decide(&query)) {
+                    if let (Some(answer), Some(general)) = (
+                        answer,
+                        context.decide_boolean_operand(query.producer_view()),
+                    ) {
                         assert_eq!(answer, general, "{query:?} under {facts:?}");
                         compared += 1;
                     }
@@ -294,21 +301,30 @@ fn a_context_graph_follows_its_facts() {
     let below = (lt(&i, &n), true);
     let bounded = (le(&n, &constant(10)), true);
     let context = PureFactContext::new()
-        .assume_condition(below.0.clone(), below.1)
-        .assume_condition(bounded.0.clone(), bounded.1);
+        .assume_condition_field(below.0.clone(), below.1)
+        .assume_condition_field(bounded.0.clone(), bounded.1);
     let query = lt(&i, &constant(10));
-    assert_eq!(context.difference_decision(&query, &[]), Some(true));
-    // A path's facts not yet in the context are read on top of it.
-    let unconstrained = PureFactContext::new().assume_condition(below.0.clone(), below.1);
-    assert_eq!(unconstrained.difference_decision(&query, &[]), None);
     assert_eq!(
-        unconstrained.difference_decision(&query, std::slice::from_ref(&bounded)),
+        context.difference_decision(query.old_form(), &[]),
         Some(true)
     );
-    let restricted = context.restricted_to_facts(&[bounded], &[]);
-    assert_eq!(restricted.difference_decision(&query, &[]), None);
+    // A path's facts not yet in the context are read on top of it.
+    let unconstrained = PureFactContext::new().assume_condition_field(below.0.clone(), below.1);
     assert_eq!(
-        restricted.difference_decision(&le(&n, &constant(10)), &[]),
+        unconstrained.difference_decision(query.old_form(), &[]),
+        None
+    );
+    assert_eq!(
+        unconstrained.difference_decision(
+            query.old_form(),
+            &[(bounded.0.old_form().clone(), bounded.1)]
+        ),
+        Some(true)
+    );
+    let restricted = context.restricted_to_stored_facts(&[bounded], &[]);
+    assert_eq!(restricted.difference_decision(query.old_form(), &[]), None);
+    assert_eq!(
+        restricted.difference_decision(le(&n, &constant(10)).old_form(), &[]),
         Some(true)
     );
 }
@@ -420,10 +436,12 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
         boxed(&constant(-3))
     ));
     let constants = [i32::MIN, -1, 0, 1, i32::MAX].map(constant);
-    let holds = |condition: &OldConditionTerm, model: &[i32]| -> bool {
+    let holds = |condition: &crate::kernel::StoredConditionTerm, model: &[i32]| -> bool {
         let v = |term: &OldMachineTerm| value(term, &variables, model);
-        match condition {
-            OldConditionTerm::Constant(value) => *value,
+        if let Some(value) = condition.producer_view().constant() {
+            return value;
+        }
+        match condition.old_form() {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
@@ -579,7 +597,8 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                     op: OverflowOperation::Add,
                     left: boxed(a),
                     right: boxed(&pool[next(pool.len())]),
-                },
+                }
+                .into(),
             };
             facts.push((fact, next(3) != 0));
         }
@@ -713,7 +732,7 @@ fn a_disequality_at_a_range_end_tightens_it() {
     let not_minus_one = graph(&[(OldConditionTerm::equal(y.clone(), constant(-1)), false)]);
     assert_eq!(not_minus_one.decide(&divide), Some(false));
     assert_eq!(
-        not_minus_one.decide(&OldConditionTerm::equal(y.clone(), constant(-1))),
+        not_minus_one.decide_stored(&OldConditionTerm::equal(y.clone(), constant(-1))),
         Some(false)
     );
     // An exclusion recorded inside the interval takes effect once a bound
@@ -722,7 +741,7 @@ fn a_disequality_at_a_range_end_tightens_it() {
         (OldConditionTerm::equal(x.clone(), constant(3)), false),
         (le(&constant(3), &x), true),
     ]);
-    assert_eq!(later.decide(&lt(&constant(3), &x)), Some(true));
+    assert_eq!(later.decide_stored(&lt(&constant(3), &x)), Some(true));
     let pinned = graph(&[
         (le(&constant(3), &x), true),
         (le(&x, &constant(3)), true),
@@ -731,7 +750,7 @@ fn a_disequality_at_a_range_end_tightens_it() {
     assert!(pinned.is_contradictory());
     // A dead path answers only that an overflow is absent.
     assert_eq!(pinned.decide(&divide), Some(false));
-    assert_eq!(pinned.decide(&lt(&x, &y)), None);
+    assert_eq!(pinned.decide_stored(&lt(&x, &y)), None);
 }
 
 #[test]
@@ -741,21 +760,32 @@ fn tightening_bounds_skips_exclusion_runs_in_each_fork() {
     for size in [4, 16, 64, 256] {
         let mut parent = DifferenceGraph::new();
         for value in -size..=size {
-            parent.assume_condition(&OldConditionTerm::equal(x.clone(), constant(value)), false);
+            parent.assume_stored_condition(
+                &OldConditionTerm::equal(x.clone(), constant(value)),
+                false,
+            );
         }
         let mut below = parent.clone();
-        let (_, below_work) = graph_work(|| below.assume_condition(&lt(&x, &constant(0)), true));
-        assert_eq!(below.decide(&le(&x, &constant(-size - 1))), Some(true));
+        let (_, below_work) =
+            graph_work(|| below.assume_stored_condition(&lt(&x, &constant(0)), true));
+        assert_eq!(
+            below.decide_stored(&le(&x, &constant(-size - 1))),
+            Some(true)
+        );
 
         let mut above = parent.clone();
-        let (_, above_work) = graph_work(|| above.assume_condition(&le(&constant(0), &x), true));
-        assert_eq!(above.decide(&le(&constant(size + 1), &x)), Some(true));
-        assert_eq!(above.decide(&lt(&x, &constant(0))), Some(false));
-        assert_eq!(parent.decide(&lt(&x, &constant(0))), None);
+        let (_, above_work) =
+            graph_work(|| above.assume_stored_condition(&le(&constant(0), &x), true));
+        assert_eq!(
+            above.decide_stored(&le(&constant(size + 1), &x)),
+            Some(true)
+        );
+        assert_eq!(above.decide_stored(&lt(&x, &constant(0))), Some(false));
+        assert_eq!(parent.decide_stored(&lt(&x, &constant(0))), None);
         samples.push((below_work, above_work));
 
         let mut exhausted = below.clone();
-        exhausted.assume_condition(&le(&constant(-size), &x), true);
+        exhausted.assume_stored_condition(&le(&constant(-size), &x), true);
         assert!(exhausted.is_contradictory());
         assert!(!below.is_contradictory());
     }
@@ -804,7 +834,8 @@ fn overflow_facts_shifts_and_products_are_read() {
             op: OverflowOperation::Add,
             left: boxed(&x),
             right: boxed(&y),
-        },
+        }
+        .into(),
         false,
     )]);
     assert_eq!(
@@ -824,7 +855,8 @@ fn overflow_facts_shifts_and_products_are_read() {
                 op: OverflowOperation::Add,
                 left: boxed(&x),
                 right: boxed(&y),
-            },
+            }
+            .into(),
             false,
         ),
         (OldConditionTerm::equal(alias.clone(), x.clone()), true),
@@ -875,20 +907,20 @@ fn an_unsigned_order_bounds_both_readings() {
         (le(&constant(0), &b), true),
         (le(&b, &constant(4)), true),
     ]);
-    assert_eq!(graph.decide(&le(&constant(0), &a)), Some(true));
-    assert_eq!(graph.decide(&le(&a, &constant(3))), Some(true));
-    assert_eq!(graph.decide(&lt(&a, &b)), Some(true));
+    assert_eq!(graph.decide_stored(&le(&constant(0), &a)), Some(true));
+    assert_eq!(graph.decide_stored(&le(&a, &constant(3))), Some(true));
+    assert_eq!(graph.decide_stored(&lt(&a, &b)), Some(true));
     // A negative word is above every non-negative one as unsigned.
     let negative = graph_of_negative(&a);
     assert_eq!(
-        negative.decide(&OldConditionTerm::unsigned_less_than(
+        negative.decide_stored(&OldConditionTerm::unsigned_less_than(
             constant(i32::MAX),
             a.clone()
         )),
         Some(true)
     );
     assert_eq!(
-        negative.decide(&OldConditionTerm::unsigned_less_equal(
+        negative.decide_stored(&OldConditionTerm::unsigned_less_equal(
             a.clone(),
             constant(7)
         )),
@@ -910,25 +942,31 @@ fn a_remainder_by_a_constant_is_bounded() {
     let remainder = |k: i32| binary_node!(Int32, Remainder, boxed(&x), boxed(&constant(k)));
     let zero = graph(&[(OldConditionTerm::equal(x.clone(), constant(0)), true)]);
     assert_eq!(
-        zero.decide(&OldConditionTerm::equal(remainder(2), constant(0))),
+        zero.decide_stored(&OldConditionTerm::equal(remainder(2), constant(0))),
         Some(true)
     );
     let nonnegative = graph(&[(le(&constant(0), &x), true)]);
     assert_eq!(
-        nonnegative.decide(&lt(&remainder(4), &constant(4))),
+        nonnegative.decide_stored(&lt(&remainder(4), &constant(4))),
         Some(true)
     );
     assert_eq!(
-        nonnegative.decide(&le(&constant(0), &remainder(4))),
+        nonnegative.decide_stored(&le(&constant(0), &remainder(4))),
         Some(true)
     );
     // `x % 4` can be 3: the bound is exact.
-    assert_eq!(nonnegative.decide(&le(&remainder(4), &constant(2))), None);
     assert_eq!(
-        graph(&[]).decide(&lt(&remainder(4), &constant(4))),
+        nonnegative.decide_stored(&le(&remainder(4), &constant(2))),
+        None
+    );
+    assert_eq!(
+        graph(&[]).decide_stored(&lt(&remainder(4), &constant(4))),
         Some(true)
     );
-    assert_eq!(graph(&[]).decide(&le(&constant(0), &remainder(4))), None);
+    assert_eq!(
+        graph(&[]).decide_stored(&le(&constant(0), &remainder(4))),
+        None
+    );
 }
 
 /// The `int64` division guard also holds for a zero divisor (its
@@ -940,7 +978,7 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
     let (n, d) = (variable(0), variable(1));
     let int64 = OldMachineTerm::int64_constant;
     let nonnegative = graph(&[(
-        OldConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
+        crate::kernel::StoredConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
         true,
     )]);
     let divide = OldConditionTerm::Overflows {
@@ -953,13 +991,13 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
     let zero = graph(&[(OldConditionTerm::int64_equal(d.clone(), int64(0)), true)]);
     assert_eq!(zero.decide(&divide), None);
     let positive = graph(&[(
-        OldConditionTerm::int64_signed_less_than(int64(0), d.clone()),
+        crate::kernel::StoredConditionTerm::int64_signed_less_than(int64(0), d.clone()),
         true,
     )]);
     assert_eq!(positive.decide(&divide), Some(false));
     let nonzero = graph(&[
         (
-            OldConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
+            crate::kernel::StoredConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
             true,
         ),
         (OldConditionTerm::int64_equal(d.clone(), int64(0)), false),
@@ -992,13 +1030,13 @@ fn a_load_spelled_as_itself_reads_facts_about_its_load_variable() {
     );
     let named = crate::kernel::eval::canonical_term(&load);
     assert_ne!(named, load, "the load takes a load variable");
-    let context = PureFactContext::new().assume_condition(le(&constant(0), &named), true);
+    let context = PureFactContext::new().assume_condition_field(le(&constant(0), &named), true);
     assert_eq!(
-        context.difference_decision(&le(&constant(0), &load), &[]),
+        context.difference_decision(le(&constant(0), &load).old_form(), &[]),
         Some(true)
     );
     assert_eq!(
-        context.difference_decision(&lt(&load, &constant(0)), &[]),
+        context.difference_decision(lt(&load, &constant(0)).old_form(), &[]),
         Some(false)
     );
 }
@@ -1037,10 +1075,10 @@ fn pointer_offsets_of_int32_elements_compare_as_indices() {
     );
     // A recorded offset equality is an index equality.
     let recorded = graph(&[
-        (offsets_equal(scaled(&i), scaled(&j)), true),
+        (offsets_equal(scaled(&i), scaled(&j)).into(), true),
         (le(&j, &constant(5)), true),
     ]);
-    assert_eq!(recorded.decide(&le(&i, &constant(5))), Some(true));
+    assert_eq!(recorded.decide_stored(&le(&i, &constant(5))), Some(true));
 }
 
 /// `Int64FromUInt32(x)` zero-extends `x`'s bit pattern: it equals `x` when
@@ -1127,7 +1165,8 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
                 relation: CompareRelation::Equal,
                 left: boxed(&x),
                 right: Box::new(T::uint64_constant(1 << 32)),
-            },
+            }
+            .into(),
             true,
         ),
         (
@@ -1136,7 +1175,8 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
                 relation: CompareRelation::Equal,
                 left: boxed(&y),
                 right: Box::new(T::uint64_constant(1 << 31)),
-            },
+            }
+            .into(),
             true,
         ),
     ]);
@@ -1148,7 +1188,8 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
                 relation: CompareRelation::Equal,
                 left: boxed(&x),
                 right: Box::new(T::uint64_constant(1 << 33)),
-            },
+            }
+            .into(),
             true,
         ),
         (
@@ -1157,7 +1198,8 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
                 relation: CompareRelation::Equal,
                 left: boxed(&y),
                 right: Box::new(T::uint64_constant(1 << 31)),
-            },
+            }
+            .into(),
             true,
         ),
     ]);
@@ -1192,7 +1234,8 @@ fn a_constant_mask_bounds_an_unsigned_value() {
             relation: CompareRelation::Equal,
             left: boxed(&x),
             right: Box::new(T::uint64_constant(65537)),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(one.decide(&at_least(65521)), Some(false));
@@ -1219,7 +1262,8 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
             relation: CompareRelation::Equal,
             left: boxed(&x),
             right: Box::new(T::uint64_constant(u64::MAX)),
-        },
+        }
+        .into(),
         true,
     )]);
     let increment_overflows = |value: &OldMachineTerm| OldConditionTerm::Overflows {
@@ -1244,7 +1288,8 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
             relation: CompareRelation::Equal,
             left: boxed(&x),
             right: Box::new(T::uint64_constant(i64::MAX as u64)),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(largest.decide(&increment_overflows(&x)), None);
@@ -1266,7 +1311,8 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
                 relation: CompareRelation::Equal,
                 left: boxed(&n),
                 right: Box::new(T::int64_constant(7)),
-            },
+            }
+            .into(),
             true,
         ),
         (
@@ -1275,7 +1321,8 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
                 relation: CompareRelation::Equal,
                 left: boxed(&d),
                 right: Box::new(T::constant(3)),
-            },
+            }
+            .into(),
             true,
         ),
     ]);
@@ -1297,7 +1344,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     };
     assert_eq!(pinned.decide(&positive), Some(true));
     let correction = T::If {
-        condition: Box::new(positive.clone()),
+        condition: positive.clone().into(),
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };
@@ -1347,7 +1394,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         None
     );
     let either = T::If {
-        condition: Box::new(positive),
+        condition: positive.into(),
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };
@@ -1433,7 +1480,8 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
             relation: CompareRelation::LessEqual,
             left: Box::new(T::uint64_constant(1)),
             right: Box::new(variable(1)),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(positive.decide(&dividend_bound), Some(true));
@@ -1450,7 +1498,8 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
             relation: CompareRelation::LessEqual,
             left: Box::new(T::uint64_constant(4)),
             right: boxed(&x),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(large.decide(&at_least_four(&rounded)), Some(true));
@@ -1461,7 +1510,8 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
             relation: CompareRelation::LessEqual,
             left: Box::new(T::uint64_constant(3)),
             right: boxed(&x),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(small.decide(&at_least_four(&rounded)), None);
@@ -1493,7 +1543,8 @@ fn a_sign_flip_of_known_sign_is_bounded() {
                 relation: CompareRelation::LessEqual,
                 left: boxed(&b),
                 right: boxed(&a),
-            },
+            }
+            .into(),
             true,
         ),
         (
@@ -1502,7 +1553,8 @@ fn a_sign_flip_of_known_sign_is_bounded() {
                 relation: CompareRelation::LessEqual,
                 left: Box::new(T::constant(0)),
                 right: boxed(&b),
-            },
+            }
+            .into(),
             true,
         ),
     ]);
@@ -1545,7 +1597,8 @@ fn an_unsigned_quotient_of_words_is_bounded() {
                     relation: CompareRelation::Equal,
                     left: boxed(&x),
                     right: Box::new(T::constant(u32::MAX)),
-                },
+                }
+                .into(),
                 true,
             ),
             (
@@ -1554,7 +1607,8 @@ fn an_unsigned_quotient_of_words_is_bounded() {
                     relation: CompareRelation::Equal,
                     left: boxed(&y),
                     right: Box::new(T::constant(y_value)),
-                },
+                }
+                .into(),
                 true,
             ),
         ])
@@ -1577,7 +1631,8 @@ fn field_offsets_from_equal_bases_are_equal() {
         OldConditionTerm::AddressOffsetEqual(
             Box::new(O::scale_int32(variable(0), 4)),
             Box::new(O::scale_int32(variable(1), 4)),
-        ),
+        )
+        .into(),
         true,
     )]);
     assert_eq!(equal.decide(&same_field), Some(true));
@@ -1587,7 +1642,8 @@ fn field_offsets_from_equal_bases_are_equal() {
             relation: CompareRelation::LessThan,
             left: Box::new(variable(0)),
             right: Box::new(variable(1)),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(ordered.decide(&same_field), Some(false));
@@ -1612,7 +1668,10 @@ fn field_offsets_from_pointers_stated_equal_are_equal() {
     let field = |index, bytes| O::raw_add(base(index), O::constant(bytes));
     let pointers = |a, b, value| {
         (
-            OldConditionTerm::AddressEqual(Box::new(argument(a)), Box::new(argument(b))),
+            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
+                Box::new(argument(a)),
+                Box::new(argument(b)),
+            )),
             value,
         )
     };
@@ -1657,24 +1716,27 @@ fn pointer_equalities_and_disequalities_compose() {
         OldConditionTerm::AddressOffsetEqual(Box::new(a.offset.clone()), Box::new(b.offset.clone()))
     };
     let (p, q, r) = (argument(0), argument(1), argument(2));
-    let split = graph(&[(equal(&p, &null), true), (equal(&q, &null), false)]);
+    let split = graph(&[
+        (equal(&p, &null).into(), true),
+        (equal(&q, &null).into(), false),
+    ]);
     assert_eq!(split.decide(&equal(&p, &q)), Some(false));
     assert_eq!(split.decide(&offsets(&p, &q)), Some(false));
     assert_eq!(split.decide(&equal(&p, &r)), None);
     // Equality is transitive across classes, and contradicts a recorded
     // disequality.
     let chained = graph(&[
-        (equal(&p, &null), true),
-        (equal(&r, &null), true),
-        (equal(&q, &r), false),
+        (equal(&p, &null).into(), true),
+        (equal(&r, &null).into(), true),
+        (equal(&q, &r).into(), false),
     ]);
     assert_eq!(chained.decide(&equal(&p, &r)), Some(true));
     assert_eq!(chained.decide(&offsets(&p, &r)), Some(true));
     assert_eq!(chained.decide(&equal(&q, &p)), Some(false));
     let contradictory = graph(&[
-        (equal(&p, &q), true),
-        (equal(&q, &r), true),
-        (equal(&p, &r), false),
+        (equal(&p, &q).into(), true),
+        (equal(&q, &r).into(), true),
+        (equal(&p, &r).into(), false),
     ]);
     assert!(contradictory.is_contradictory());
     assert_eq!(graph(&[]).decide(&equal(&p, &q)), None);
@@ -1725,7 +1787,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
                 .collect::<Vec<_>>();
             for x in [low, -56, 0, actual, 200, high] {
                 let Some(answer) =
-                    graph.decide(&OldConditionTerm::equal(v.clone(), constant(x as i32)))
+                    graph.decide_stored(&OldConditionTerm::equal(v.clone(), constant(x as i32)))
                 else {
                     continue;
                 };
@@ -1755,7 +1817,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
         ),
     ]);
     assert_eq!(
-        unsigned.decide(&OldConditionTerm::equal(v.clone(), constant(200))),
+        unsigned.decide_stored(&OldConditionTerm::equal(v.clone(), constant(200))),
         Some(true)
     );
     // Without the operand's range, the cast says nothing about it.
@@ -1772,7 +1834,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
         true,
     )]);
     assert_eq!(
-        unbounded.decide(&OldConditionTerm::equal(v.clone(), constant(200))),
+        unbounded.decide_stored(&OldConditionTerm::equal(v.clone(), constant(200))),
         None
     );
 }
@@ -1809,7 +1871,8 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
             relation: CompareRelation::LessEqual,
             left: boxed(&b),
             right: boxed(&a),
-        },
+        }
+        .into(),
         true,
     )]);
     assert_eq!(ordered.decide(&at_most), Some(true));
@@ -1821,7 +1884,8 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
                 relation: CompareRelation::LessEqual,
                 left: boxed(&b),
                 right: boxed(&a),
-            },
+            }
+            .into(),
             true,
         ),
         (
@@ -1830,7 +1894,8 @@ fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
                 relation: CompareRelation::LessEqual,
                 left: Box::new(T::uint64_constant(1)),
                 right: boxed(&b),
-            },
+            }
+            .into(),
             true,
         ),
     ]);
@@ -1878,7 +1943,7 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
         address(pointer(scaled(0, 4))),
         address(pointer(scaled(1, 4))),
     );
-    let aligned = |a: &OldMachineTerm| (equal(&and(a, 7), &u(0)), true);
+    let aligned = |a: &OldMachineTerm| (equal(&and(a, 7), &u(0)).into(), true);
     let graph = super::tests::graph(&[aligned(&p), aligned(&q)]);
     let tagged = add(&p, &u(1));
     assert_eq!(graph.decide(&equal(&and(&tagged, 3), &u(1))), Some(true));
@@ -1889,7 +1954,7 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
     // Bits above the known ones stay unknown.
     assert_eq!(graph.decide(&equal(&and(&tagged, 15), &u(1))), None);
     let word = variable(5);
-    let stated = super::tests::graph(&[aligned(&p), (equal(&word, &tagged), true)]);
+    let stated = super::tests::graph(&[aligned(&p), (equal(&word, &tagged).into(), true)]);
     assert_eq!(stated.decide(&equal(&and(&word, 1), &u(1))), Some(true));
     let displaced = |offset| address(pointer(O::raw_add(scaled(0, 4), offset)));
     assert_eq!(
@@ -1922,7 +1987,7 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
         right: boxed(&r),
     };
     let graph = graph(&[
-        (overflows(&l), false),
+        (overflows(&l).into(), false),
         (OldConditionTerm::equal(v.clone(), l.clone()), true),
     ]);
     assert_eq!(graph.decide(&overflows(&v)), Some(false));
@@ -1938,7 +2003,8 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
                 op: OverflowOperation::Add,
                 left: Box::new(binary_node!(Int32, Add, boxed(&constant(1)), boxed(l))),
                 right: boxed(r),
-            },
+            }
+            .into(),
             false,
         )])
     }
@@ -2024,7 +2090,7 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
         for polarity in [false, true] {
             let facts = graph(&[(equal.clone(), polarity)]);
             assert_eq!(
-                facts.decide(&OldConditionTerm::int64_equal(
+                facts.decide_stored(&OldConditionTerm::int64_equal(
                     i.clone(),
                     OldMachineTerm::uint64_constant(1)
                 )),
@@ -2033,9 +2099,9 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
         }
         let high = OldMachineTerm::uint64_constant((1u64 << 32) + 1);
         let facts = graph(&[(OldConditionTerm::int64_equal(i.clone(), high), true)]);
-        assert_eq!(facts.decide(&equal), Some(false));
+        assert_eq!(facts.decide_stored(&equal), Some(false));
         assert_eq!(
-            graph(&[(equal, true)]).decide(&OldConditionTerm::address_offset_equal(
+            graph(&[(equal, true)]).decide_stored(&OldConditionTerm::address_offset_equal(
                 scaled(i.clone()),
                 O::constant(16)
             )),
@@ -2060,7 +2126,7 @@ fn excluding_one_masked_wide_table_slot_selects_the_other() {
             false,
         )]);
         assert_eq!(
-            facts.decide(&OldConditionTerm::address_offset_equal(
+            facts.decide_stored(&OldConditionTerm::address_offset_equal(
                 offset.clone(),
                 O::constant(8 - first)
             )),
@@ -2095,7 +2161,7 @@ fn cached_context_graph_tracks_shared_order_addition() {
         ] {
             let source =
                 condition_for_operand_views(format, relation, [V::Shared(&a), V::Shared(&b)]);
-            let view = comparison_view(&source, true).unwrap();
+            let view = comparison_view(source.old_form(), true).unwrap();
             let native = OldConditionTerm::machine_compare(
                 format,
                 relation,
@@ -2113,9 +2179,9 @@ fn cached_context_graph_tracks_shared_order_addition() {
                 assert_eq!(parent.graph(Vec::new).decide_shared_order(&view), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
-                child.assume(&source, truth);
+                child.assume(source.old_form(), truth);
                 assert_eq!(
-                    child.built().unwrap().decide(&native),
+                    child.built().unwrap().decide_stored(&native),
                     Some(truth),
                     "native {format:?} {relation:?} {truth}"
                 );
@@ -2159,16 +2225,16 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
         );
         for truth in [false, true] {
             let parent = ContextDifferenceGraph::default();
-            assert_eq!(parent.graph(Vec::new).decide(&query), None);
+            assert_eq!(parent.graph(Vec::new).decide_stored(&query), None);
             let exports = KernelTermExport::machine_export_count();
             let mut child = parent.clone();
-            child.assume(&query, truth);
+            child.assume(query.old_form(), truth);
             assert_eq!(
-                child.built().unwrap().decide(&query),
+                child.built().unwrap().decide_stored(&query),
                 Some(truth),
                 "{format:?} {truth}"
             );
-            assert_eq!(parent.built().unwrap().decide(&query), None);
+            assert_eq!(parent.built().unwrap().decide_stored(&query), None);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let y = OldMachineTerm::Variable(Variable(993232));
@@ -2179,10 +2245,10 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
         );
         let exports = KernelTermExport::machine_export_count();
         let mut facts = DifferenceGraph::new();
-        facts.assume_condition(&alias, true);
-        assert_eq!(facts.decide(&alias), Some(true));
-        assert_eq!(facts.decide(&query), None);
-        facts.assume_condition(
+        facts.assume_stored_condition(&alias, true);
+        assert_eq!(facts.decide_stored(&alias), Some(true));
+        assert_eq!(facts.decide_stored(&query), None);
+        facts.assume_stored_condition(
             &condition_for_operand_views(
                 format,
                 CompareRelation::Equal,
@@ -2190,7 +2256,7 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
             ),
             true,
         );
-        assert_eq!(facts.decide(&query), Some(true));
+        assert_eq!(facts.decide_stored(&query), Some(true));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
@@ -2246,10 +2312,10 @@ fn retained_wide_residues_keep_wrapping_low_bits_and_require_sources() {
                 CompareRelation::Equal,
                 [V::Shared(&low), V::Old(&constant)],
             );
-            assert_eq!(DifferenceGraph::new().decide(&query), None);
+            assert_eq!(DifferenceGraph::new().decide_stored(&query), None);
             let mut facts = DifferenceGraph::new();
-            facts.assume_condition(&source, true);
-            assert_eq!(facts.decide(&query), Some(expected), "{format:?}");
+            facts.assume_stored_condition(&source, true);
+            assert_eq!(facts.decide_stored(&query), Some(expected), "{format:?}");
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -2295,12 +2361,13 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
         let target = OldConditionTerm::machine_compare(format, CompareRelation::LessEqual, y, five);
         let exports = KernelTermExport::machine_export_count();
         let mut facts = DifferenceGraph::new();
-        facts.assume_condition(&bound, true);
-        assert_eq!(facts.decide(&target), None);
-        facts.assume_condition(&native_alias, true);
-        assert_eq!(facts.decide(&target), Some(true), "{format:?}");
+        facts.assume_stored_condition(&bound, true);
+        assert_eq!(facts.decide_stored(&target), None);
+        facts.assume_stored_condition(&native_alias, true);
+        assert_eq!(facts.decide_stored(&target), Some(true), "{format:?}");
         let view =
-            crate::kernel::machine_integer::comparison::comparison_view(&bound, true).unwrap();
+            crate::kernel::machine_integer::comparison::comparison_view(bound.old_form(), true)
+                .unwrap();
         assert_eq!(facts.decide_shared_order(&view), Some(true));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -2346,13 +2413,14 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
             for truth in [false, true] {
                 let parent = ContextDifferenceGraph::default();
                 let decide = |g: &DifferenceGraph| {
-                    g.decide(&query)
-                        .or_else(|| g.decide_shared_order(&comparison_view(&query, true).unwrap()))
+                    g.decide_stored(&query).or_else(|| {
+                        g.decide_shared_order(&comparison_view(query.old_form(), true).unwrap())
+                    })
                 };
                 assert_eq!(decide(parent.graph(Vec::new)), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
-                child.assume(&query, truth);
+                child.assume(query.old_form(), truth);
                 assert_eq!(
                     decide(child.built().unwrap()),
                     Some(truth),
@@ -2360,12 +2428,12 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(
-                    child.built().unwrap().decide(&native_query),
+                    child.built().unwrap().decide_stored(&native_query),
                     Some(truth),
                     "shared source, native query: {format:?} {relation:?} {truth}"
                 );
                 let native_graph = graph(&[(native_query.clone(), truth)]);
-                assert_eq!(native_graph.decide(&native_query), Some(truth));
+                assert_eq!(native_graph.decide_stored(&native_query), Some(truth));
                 assert_eq!(
                     decide(&native_graph),
                     Some(truth),
@@ -2392,7 +2460,7 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
         let exports = KernelTermExport::machine_export_count();
         let facts = graph(&[(equality, true)]);
         assert_eq!(
-            facts.decide(&negative),
+            facts.decide_stored(&negative),
             Some(matches!(
                 format,
                 MachineIntegerType::Int8 | MachineIntegerType::Int16
@@ -2426,7 +2494,7 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
     };
     let length = variable(10);
     let divisor = variable(11);
-    let positive = (at_most(&T::uint64_constant(1), &divisor), true);
+    let positive = (at_most(&T::uint64_constant(1), &divisor).into(), true);
     let nested = round(
         round(length.clone(), divisor.clone()),
         T::uint64_constant(4),
@@ -2472,11 +2540,13 @@ fn offset_sources_retain_shared_indices_and_full_width() {
         let a = offset(x.clone());
         let b = offset(y.clone());
         let exports = KernelTermExport::machine_export_count();
-        let equality = offset_equality(&OldConditionTerm::address_offset_equal(a.clone(), b))
-            .expect("same stride");
-        let view =
-            crate::kernel::machine_integer::comparison::structural_comparison_view(&equality)
-                .unwrap();
+        let equality =
+            offset_equality(OldConditionTerm::address_offset_equal(a.clone(), b).old_form())
+                .expect("same stride");
+        let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+            equality.producer_view(),
+        )
+        .unwrap();
         assert_eq!(
             view.format,
             if wide {
@@ -2486,11 +2556,10 @@ fn offset_sources_retain_shared_indices_and_full_width() {
             }
         );
         assert!(
-            offset_equality(&OldConditionTerm::address_offset_equal(
-                a,
-                AddressOffset::constant(3)
-            ))
-            .is_none()
+            OldConditionTerm::address_offset_equal(a, AddressOffset::constant(3))
+                .try_old_form()
+                .and_then(offset_equality)
+                .is_none()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -2513,7 +2582,7 @@ fn nested_rounding_bounds_do_not_imply_a_strict_bound() {
     )]);
     // Both roundings of eight by four are eight, not strictly below eight.
     assert_ne!(
-        facts.decide(&OldConditionTerm::uint64_less_than(
+        facts.decide_stored(&OldConditionTerm::uint64_less_than(
             nested.clone(),
             length.clone()
         )),
@@ -2530,7 +2599,7 @@ fn nested_rounding_bounds_do_not_imply_a_strict_bound() {
             crate::kernel::MachineOperandView::Old(&length),
         ],
     );
-    assert_ne!(facts.decide(&shared), Some(true));
+    assert_ne!(facts.decide_stored(&shared), Some(true));
 }
 
 #[test]
@@ -2554,7 +2623,7 @@ fn shared_nested_rounding_preserves_unsigned_bounds() {
         true,
     )]);
     let native = OldConditionTerm::uint64_less_equal(nested.clone(), length.clone());
-    assert_eq!(positive.decide(&native), Some(true));
+    assert_eq!(positive.decide_stored(&native), Some(true));
     let root = KernelTermImport::default()
         .machine_arithmetic(MachineIntegerType::UInt64, &nested)
         .unwrap();
@@ -2564,12 +2633,12 @@ fn shared_nested_rounding_preserves_unsigned_bounds() {
         [V::Shared(&root), V::Old(&length)],
     );
     let exports = KernelTermExport::machine_export_count();
-    assert_eq!(positive.decide(&shared), Some(true));
-    assert_eq!(graph(&[]).decide(&shared), None);
+    assert_eq!(positive.decide_stored(&shared), Some(true));
+    assert_eq!(graph(&[]).decide_stored(&shared), None);
     let zero = graph(&[(
         OldConditionTerm::uint64_equal(divisor, OldMachineTerm::uint64_constant(0)),
         true,
     )]);
-    assert_ne!(zero.decide(&shared), Some(true));
+    assert_ne!(zero.decide_stored(&shared), Some(true));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

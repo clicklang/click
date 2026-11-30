@@ -6,7 +6,10 @@ use num_bigint::BigInt;
 use num_traits::Zero;
 
 fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
+    Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+        true,
+    )
 }
 
 fn holds(p: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
@@ -14,16 +17,19 @@ fn holds(p: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
 }
 
 fn comparison_holds(
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     truth: bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let premise = condition.truth_claim(truth);
+    let condition = condition.into();
+    let premise = Proposition::condition_is(condition.clone(), truth);
     holds(&premise, available)
-        || crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
-            &condition, truth,
+        || condition.try_old_form().and_then(|written|
+            crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
+                written, truth,
+            )
         )
-        .is_some_and(|(condition, truth)| holds(&condition.truth_claim(truth), available))
+        .is_some_and(|(condition, truth)| holds(&Proposition::condition_is(condition, truth), available))
         || super::order_claim_forms(&premise)
             .iter()
             .any(|form| form != &premise && available(form))
@@ -31,7 +37,7 @@ fn comparison_holds(
 
 /// Compare the result of a retained fold against the same written operand.
 /// The reduced comparison names a single premise for the exact-fact lookup.
-fn trivial_fold_comparison(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
+fn trivial_fold_comparison(condition: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
     super::computation::map_integer_comparison(condition, |operand| {
         let machine = operand.root().exact_shared_integer_observation()?;
         super::computation::observe_trivial_int32_fold(&machine)
@@ -50,9 +56,9 @@ fn in_range(
 
 // A native guard is already explicit input. Shared comparisons retain their
 // operand DAGs through observation handles; never export a shared guard tree.
-fn written_guard(view: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
+fn written_guard(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
     if let Some(native) = view.native_leaf() {
-        return Some(native.clone());
+        return Some(native.clone().into());
     }
     if let Some((format, relation, operands)) = view.comparison() {
         return Some(
@@ -63,12 +69,11 @@ fn written_guard(view: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
     }
     if let BooleanOperandView::Shared(root) = view {
         return match root.node() {
-            KernelTermNode::Variable(variable) => Some(OldConditionTerm::Variable(*variable)),
-            KernelTermNode::BoolLiteral(value) => Some(OldConditionTerm::Constant(*value)),
+            KernelTermNode::BoolLiteral(_) => Some(view.stored_field()),
             // These guards keep their exact scalar or pointer operands.
             KernelTermNode::IntegerCompare { .. }
             | KernelTermNode::PointerEqual(_)
-            | KernelTermNode::AddressEqual { .. } => KernelTermExport::condition(root).ok(),
+            | KernelTermNode::AddressEqual { .. } => Some(view.stored_field()),
             // Other shared guards need their own explicit logical steps.
             _ => None,
         };
@@ -81,8 +86,16 @@ fn guard_holds(
     truth: bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
+    if guard.variable().is_some()
+        && holds(
+            &Proposition::condition_is(guard.stored_field(), truth),
+            available,
+        )
+    {
+        return true;
+    }
     if let Some(condition) = written_guard(guard)
-        && holds(&condition.truth_claim(truth), available)
+        && holds(&Proposition::condition_is(condition, truth), available)
     {
         return true;
     }
@@ -100,7 +113,7 @@ fn guard_holds(
             let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format, complement, operands,
             );
-            if holds(&condition.truth_claim(!truth), available) {
+            if holds(&Proposition::condition_is(condition, !truth), available) {
                 return true;
             }
         }
@@ -503,7 +516,8 @@ fn signed_quotient_observation(
         && dividend.observe(ty).as_ref() == Some(n.as_ref())
         && divisor.observe(ty).as_ref() == Some(d.as_ref())
         && comparison_holds(
-            OldConditionTerm::integer_not_equal(d.as_ref().clone(), IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(d.as_ref().clone(), IntegerTerm::constant_i64(0)),
             true,
             available,
         )
@@ -544,7 +558,8 @@ fn algebraic_arm(
         && [(true, then_term), (false, else_term)]
             .into_iter()
             .any(|(polarity, arm)| {
-                arm.as_ref() == other && holds(&condition.truth_claim(polarity), available)
+                arm.as_ref() == other
+                    && holds(&condition.producer_view().truth_claim(polarity), available)
             })
 }
 
@@ -683,6 +698,13 @@ pub(crate) fn known_bridge_leaf(
     crate::instrumentation::record_deterministic_work(1);
     if let Proposition::ConditionIs(condition, truth) = goal {
         let view = condition.producer_view();
+        if *truth
+            && let Some((IntegerComparisonOperator::Equal, [left, right])) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+            && (integer_arm(&left, &right, available) || integer_arm(&right, &left, available))
+        {
+            return true;
+        }
         if let Some([left, right]) = view.equality() {
             return *truth
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
@@ -756,19 +778,20 @@ pub(crate) fn known_bridge_leaf(
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = super::closed_integer_if_comparison(condition.old_form())
+            if let Some(reduced) =
+                super::closed_integer_if_comparison(condition.operand_view())
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = trivial_fold_comparison(condition.old_form())
+            if let Some(reduced) = trivial_fold_comparison(condition.operand_view())
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
         }
         Proposition::ConditionIs(condition, true)
-            if let Some(wide) = pointer_projection_source(condition.old_form()) =>
+            if let Some(wide) = condition.try_old_form().and_then(pointer_projection_source) =>
         {
             comparison_holds(
                 OldConditionTerm::IntegerLessEqual(
@@ -780,8 +803,9 @@ pub(crate) fn known_bridge_leaf(
             )
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) =
-                super::reduce_known_int32_match_comparison(condition.old_form()) =>
+            if let Some(reduced) = condition
+                .try_old_form()
+                .and_then(super::reduce_known_int32_match_comparison) =>
         {
             comparison_holds(reduced, *truth, available)
         }
@@ -809,9 +833,7 @@ pub(crate) fn known_bridge_leaf(
             if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
                 condition_source_0.old_condition() =>
         {
-            integer_arm(a, b, available)
-                || integer_arm(b, a, available)
-                || identity(a.as_ref(), b.as_ref(), available)
+            identity(a.as_ref(), b.as_ref(), available)
                 || identity(b.as_ref(), a.as_ref(), available)
                 || signed_quotient_observation(a, b, available)
                 || signed_quotient_observation(b, a, available)
@@ -837,9 +859,12 @@ pub(crate) fn known_bridge_leaf(
                         condition
                             .nonnegative_division_bound_guards()
                             .is_some_and(|guards| {
-                                guards
-                                    .into_iter()
-                                    .all(|guard| holds(&guard.truth_claim(true), available))
+                                guards.into_iter().all(|guard| {
+                                    holds(
+                                        &Proposition::condition_is(guard.clone(), true),
+                                        available,
+                                    )
+                                })
                             })
                     })
         }
@@ -914,7 +939,10 @@ mod tests {
         known_bridge_leaf(goal, &|p| facts.pure_known_available(p))
     }
     fn equality(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
     fn operation(ty: MachineIntegerType, op: Operation) -> Option<(IntegerTerm, IntegerTerm)> {
         let a = OldMachineTerm::Variable(Variable(995701));
@@ -956,10 +984,8 @@ mod tests {
             let goal = equality(observed.clone(), exact);
             let premises = [
                 Proposition::condition_is(
-                    OldConditionTerm::integer_not_equal(
-                        divisor.clone(),
-                        IntegerTerm::constant_i64(0),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
                     true,
                 ),
                 Proposition::signed_division_exclusion(ty, &x, &y),
@@ -1180,11 +1206,11 @@ mod tests {
     #[test]
     fn known_conditional_equations_require_the_chosen_guard() {
         let _session = VerificationSession::enter();
-        let guard = OldConditionTerm::Variable(Variable(995707));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(995707));
         let a = IntegerTerm::var(Variable(995708));
         let b = IntegerTerm::var(Variable(995709));
         let value = IntegerTerm::If {
-            condition: Box::new(guard.clone()),
+            condition: guard.clone().into(),
             then_term: a.clone().into(),
             else_term: b.clone().into(),
         };
@@ -1203,7 +1229,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let a = IntegerTerm::var(Variable(995708));
         let value = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(995707))),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(995707)),
             then_term: a.clone().into(),
             else_term: a.clone().into(),
         };

@@ -48,11 +48,13 @@ mod constant_truth_tests {
 
     #[test]
     fn equivalent_false_polarities_are_available_only_in_their_scope() {
-        let positive_false = Proposition::condition_is(OldConditionTerm::Constant(false), true);
-        let negative_true = Proposition::condition_is(OldConditionTerm::Constant(true), false);
+        let positive_false =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+        let negative_true =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), false);
         let root = PureFactStore::from_ordered(&[]);
         let true_branch = root.with_fact(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
         for (held, requested) in [
@@ -68,8 +70,10 @@ mod constant_truth_tests {
 
     #[test]
     fn either_false_polarity_is_a_contradiction() {
-        let positive_false = Proposition::condition_is(OldConditionTerm::Constant(false), true);
-        let negative_true = Proposition::condition_is(OldConditionTerm::Constant(true), false);
+        let positive_false =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+        let negative_true =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), false);
         let root = PureFactStore::from_ordered(&[]);
         for held in [&positive_false, &negative_true] {
             let branch = root.with_fact(held.clone());
@@ -87,13 +91,17 @@ mod constant_truth_tests {
             crate::kernel::IntegerTerm::Variable(Variable(901_001)).into();
         let b: crate::kernel::SharedIntegerTerm =
             crate::kernel::IntegerTerm::Variable(Variable(901_002)).into();
-        let equality =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(a.clone(), b.clone()), true);
+        let equality = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.clone(), b.clone()),
+            true,
+        );
         let root = PureFactStore::from_ordered(std::slice::from_ref(&equality));
         assert!(!root.contradicts(&equality));
         for (left, right) in [(a.clone(), b.clone()), (b, a)] {
-            let disequality =
-                Proposition::condition_is(OldConditionTerm::IntegerNotEqual(left, right), true);
+            let disequality = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::NotEqual.written(left, right),
+                true,
+            );
             let branch = root.with_fact(disequality.clone());
             assert!(branch.contradicts(&equality));
             assert!(branch.contradicts(&disequality));
@@ -1304,7 +1312,8 @@ impl PureFactStore {
 
     /// Exact membership of false (or the equivalent negated true) in this branch.
     pub(crate) fn holds_false(&self) -> bool {
-        let falsehood = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let falsehood =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         self.contains(&falsehood)
             || self.assumptions.contains_assumed_exact(&falsehood)
             || self.contains_opposite_constant_polarity(&falsehood)
@@ -1497,7 +1506,7 @@ impl PureFactStore {
         };
         let (view, bounds) =
             crate::kernel::machine_integer::comparison::comparison_view_through_integer_operations(
-                condition.old_form(),
+                condition.try_old_form()?,
                 *truth,
             )?;
         if !bounds
@@ -2719,8 +2728,8 @@ fn index_guarded_implication_fact(
     let Proposition::ConditionIs(condition, _) = consequent.as_ref() else {
         return index;
     };
-    let Some(view) = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let Some(view) = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     ) else {
         return index;
     };
@@ -3075,7 +3084,6 @@ fn collect_written_predicate_atoms(
             collect_pointer_bitvector_atoms(left, atoms);
             collect_pointer_bitvector_atoms(right, atoms);
         }
-        _ => {}
     }
 }
 
@@ -3101,7 +3109,7 @@ fn collect_integer_bitvector_atoms(
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
+            collect_condition_bitvector_atoms(condition.producer_view(), atoms);
             collect_integer_bitvector_atoms(then_term, atoms, visited);
             collect_integer_bitvector_atoms(else_term, atoms, visited);
         }
@@ -3133,7 +3141,7 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
             then_term,
             else_term,
         } => {
-            collect_condition_bitvector_atoms(BooleanOperandView::Native(condition), atoms);
+            collect_condition_bitvector_atoms(condition.producer_view(), atoms);
             collect_bitvector_atoms(then_term, atoms);
             collect_bitvector_atoms(else_term, atoms);
         }
@@ -3646,21 +3654,21 @@ mod integer_equality_fact_index_tests {
 
     fn equality(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.into(), right.into()),
             true,
         )
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(left.into(), right.into()),
             true,
         )
     }
 
     fn less_than(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessThan(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left.into(), right.into()),
             true,
         )
     }
@@ -4129,7 +4137,8 @@ mod integer_equality_fact_index_tests {
         let renamed = loadable_exists(&memory, "caller", Variable(207_800), block, None, 4);
         let changed_memory_state =
             loadable_exists(&changed_memory, "caller", Variable(207_800), block, None, 4);
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let implication = Proposition::Implies(Box::new(antecedent.clone()), Box::new(consequent));
         let without_antecedent = PureFactStore::from_ordered(std::slice::from_ref(&implication));
         assert!(!without_antecedent.contains_discharged_implication_consequent(&renamed));
@@ -4164,7 +4173,8 @@ mod integer_equality_fact_index_tests {
         };
         let source = path_reaches("callee_path", Variable(207_750));
         let required = path_reaches("caller_path", Variable(207_751));
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let facts = PureFactStore::from_ordered(&[
             Proposition::Implies(Box::new(antecedent.clone()), Box::new(source)),
             antecedent,
@@ -4175,7 +4185,8 @@ mod integer_equality_fact_index_tests {
     #[test]
     fn quantified_implication_extract_does_not_scan_unrelated_consequents() {
         let memory = SymbolicMemory::new().with_block("selected-implication", 32);
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let selected = loadable_exists(
             &memory,
             "callee",
@@ -4341,10 +4352,8 @@ mod integer_equality_fact_index_tests {
         let source_fact = less_equal(source, IntegerTerm::constant_i64(9));
         let wrong_kind = less_than(required.clone(), IntegerTerm::constant_i64(9));
         let false_fact = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                required.into(),
-                IntegerTerm::constant_i64(9).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(required.into(), IntegerTerm::constant_i64(9).into()),
             false,
         );
         let free_binder = less_equal(
@@ -4987,7 +4996,7 @@ mod integer_witness_freshness_tests {
         let load = Variable((1 << 40) + 7);
         let integer_fact = |variable| {
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     crate::kernel::IntegerTerm::var(variable).into(),
                     crate::kernel::IntegerTerm::constant_i64(0).into(),
                 ),
@@ -5169,7 +5178,7 @@ mod retained_match_root_tests {
             true,
         );
         let common = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Machine(machine).into(),
                 crate::kernel::IntegerTerm::constant_i64(1).into(),
             ),

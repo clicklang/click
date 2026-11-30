@@ -163,7 +163,7 @@ mod tests {
         let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
         let empty = PureFactContext::new();
         assert!(!empty.pointer_provenance_match(&pointer, &null));
-        let context = empty.assume_condition(
+        let context = empty.assume_condition_field(
             OldConditionTerm::address_equal(pointer.address().clone(), Address::null()),
             true,
         );
@@ -179,7 +179,7 @@ mod tests {
     fn address_equality_preserves_memory_aliasing_without_granting_provenance() {
         let a = value(810_001);
         let b = value(810_002);
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(a.address().clone(), b.address().clone()),
             true,
         );
@@ -337,7 +337,7 @@ mod tests {
             &retained_state,
             b.address(),
         );
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(a.address().clone(), b.address().clone()),
             true,
         );

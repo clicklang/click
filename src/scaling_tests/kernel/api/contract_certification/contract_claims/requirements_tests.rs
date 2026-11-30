@@ -61,7 +61,10 @@ fn claim_requirements_use_indexed_facts_and_scale_with_their_output() {
         let _session = crate::kernel::VerificationSession::enter();
         let goal = ContractClaimGoal {
             target: FunctionContractClaimTarget::EnsureProposition(0),
-            proposition: Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             facts: vec![],
             obligations: (0..size)
                 .map(|index| {

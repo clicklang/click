@@ -6,7 +6,7 @@ fn refusal_fact_listing_is_bounded() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::Variable(Variable(710_000 + index)),
+                crate::kernel::StoredConditionTerm::variable(Variable(710_000 + index)),
                 true,
             ));
         }

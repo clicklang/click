@@ -509,7 +509,7 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
     );
     let condition = OldConditionTerm::uint64_less_equal(sum, OldMachineTerm::uint64_constant(127));
     let native = Proposition::condition_is(condition.clone(), true);
-    let retained_condition = retained_arithmetic_comparison(&condition).unwrap();
+    let retained_condition = retained_arithmetic_comparison(condition.old_form()).unwrap();
     let retained = Proposition::condition_is(retained_condition.clone(), true);
     let opposite = Proposition::condition_is(retained_condition, false);
     let mut work = Vec::new();
@@ -530,7 +530,7 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
                 PureFactStore::from_ordered(&unrelated).with_kernel_checked_fact(Proposition::And(
                     Box::new(source.clone()),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     )),
                 ));

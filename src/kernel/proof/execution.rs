@@ -16,10 +16,10 @@ use crate::kernel::population_authority::storage_creation::{
 use crate::kernel::{
     Address, CompositeResourceDefinition, ConditionOutcome, ExecutionBudget, ExecutionLimit,
     ExecutionPureFact, ExecutionState, FunctionExecutionCandidates, FunctionOutcome,
-    OldConditionTerm, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
-    ProgramValue, ProofObligation, Proposition, PureFactContext, Resource, ResourceContext,
-    ResourceFact, ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory,
-    Theorem, Variable, VerifiedLoopRule,
+    OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement, ProgramValue,
+    ProofObligation, Proposition, PureFactContext, Resource, ResourceContext, ResourceFact,
+    ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory, Theorem,
+    Variable, VerifiedLoopRule,
 };
 use crate::kernel::{BindingName, InstanceId};
 use crate::kernel::{ExecutionFactSource, ExecutionFacts};
@@ -1286,7 +1286,7 @@ fn cell_value_is_exactly_load(value: &ProgramValue, load: &OldMachineTerm) -> bo
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => term == load,
         ProgramValue::Bool(term) => {
-            term == &OldMachineTerm::if_then_else(
+            term == &OldMachineTerm::if_then_else_stored(
                 crate::kernel::OldConditionTerm::equal(load.clone(), OldMachineTerm::constant(0)),
                 OldMachineTerm::constant(0),
                 OldMachineTerm::constant(1),
@@ -3696,7 +3696,7 @@ impl CheckedProofCasePartition {
         let mut successor = self.clone();
         successor.identity = Arc::new(());
         successor.excluded[index] = Some(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         Some(Arc::new(successor))
@@ -6413,7 +6413,7 @@ pub(crate) fn checked_branch_fact_is_available(facts: &PureFactStore, fact: &Pro
         // shared comparison spellings use the same retained source; this
         // does not derive a weaker bound or search for a missing premise.
         || matches!(fact, Proposition::ConditionIs(condition, truth)
-            if facts.assumptions().selected_comparison_source(condition.old_form(), *truth).is_some())
+            if condition.written_numeric_comparison().is_some_and(|written| facts.assumptions().selected_comparison_source(written, *truth).is_some()))
         || matches!(&fact, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((crate::kernel::OldConditionTerm::Compare { .. }, _)) if crate::kernel::proposition_holds_without_facts(fact)))
         || matches!(fact, Proposition::And(left, right)
             if checked_branch_fact_is_available(facts, left)
@@ -9545,7 +9545,7 @@ impl ExecutionProofCore {
         let mut partition = (*live.partition).clone();
         partition.identity = Arc::new(());
         partition.excluded[dead.arm_index] = Some(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         let mut trace = parent_trace.clone();
@@ -9797,7 +9797,7 @@ impl ExecutionProofCore {
                 let mut arm_facts = facts.with_fact(case.clone());
                 if super::facts::is_constructor_clash(case) {
                     arm_facts = arm_facts.with_fact(Proposition::condition_is(
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                         true,
                     ));
                 }

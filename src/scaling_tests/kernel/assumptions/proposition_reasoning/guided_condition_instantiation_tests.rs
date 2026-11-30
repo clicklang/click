@@ -15,7 +15,7 @@ fn guided_condition_instantiation_skips_unrelated_target_variables_scaling() {
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
                 &body(),
-                &target
+                target.producer_view()
             )
             .is_empty()
         );

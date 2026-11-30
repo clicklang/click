@@ -6,6 +6,41 @@ use crate::kernel::binary_node;
 use crate::kernel::{constant_u32, int32_constant};
 
 #[test]
+fn logical_and_of_two_call_carriers_retains_both_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = crate::kernel::eval::ConditionValueScope::enter();
+    let calls = ["left_guard", "right_guard"]
+        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+    let [left, right] = calls.each_ref().map(|call| {
+        let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
+        Box::new(ProgramExpression::Value(ProgramValue::of_stored_bool(
+            guard,
+        )))
+    });
+    let paths = evaluate_program_expression_paths(
+        &ExecutionState::new(),
+        &ProgramExpression::And(left, right),
+        &PureFactContext::new(),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
+        panic!("expected one logical word");
+    };
+    let guard = word.bool_cast_operand().unwrap().root().unwrap();
+    assert_eq!(
+        guard.children(),
+        &[
+            calls[0].clone(),
+            calls[1].clone(),
+            KernelTerm::boolean_literal(false)
+        ]
+    );
+    assert!(calls.iter().all(|call| !call.has_cached_native_argument()));
+}
+
+#[test]
 fn pointer_values_do_not_adopt_fact_supplied_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(989_900));
@@ -79,8 +114,11 @@ fn a_specification_condition_folds_only_when_it_is_constant() {
 
     // Ambient facts are exactly what lowering must not consult: the same
     // condition stays undecided however much the surrounding context knows.
-    let knows_the_condition = PureFactContext::new().assume_condition(ambient.clone(), true);
-    assert_eq!(knows_the_condition.decide(&ambient), Some(true));
+    let knows_the_condition = PureFactContext::new().assume_condition_field(ambient.clone(), true);
+    assert_eq!(
+        knows_the_condition.decide_boolean_operand(ambient.producer_view()),
+        Some(true)
+    );
     for value in [true, false] {
         assert_eq!(
             constant_spec_condition_value(&Proposition::condition_is(ambient.clone(), value)),
@@ -94,11 +132,11 @@ fn a_specification_condition_folds_only_when_it_is_constant() {
 #[test]
 fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
     let value = OldMachineTerm::Variable(Variable(912));
-    let lower = OldConditionTerm::int64_signed_greater_equal(
+    let lower = crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
         value.clone(),
         OldMachineTerm::int64_constant(i64::from(i32::MIN)),
     );
-    let signed_upper = OldConditionTerm::int64_signed_less_equal(
+    let signed_upper = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         value.clone(),
         OldMachineTerm::int64_constant(i64::from(i32::MAX)),
     );
@@ -116,7 +154,7 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
         for provided in 0..=bounds.len() {
             let mut assumptions = PureFactContext::new();
             for bound in &bounds[..provided] {
-                assumptions = assumptions.assume_condition(bound.clone(), true);
+                assumptions = assumptions.assume_condition_field(bound.clone(), true);
             }
             let mut obligations = Vec::new();
             let modular = crate::kernel::eval::coerce_program_value_to_type(
@@ -229,18 +267,26 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
 fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
     let x = OldMachineTerm::Variable(Variable(950));
     let y = OldMachineTerm::Variable(Variable(951));
-    let signed_bound =
-        OldConditionTerm::int64_signed_less_equal(x.clone(), OldMachineTerm::int64_constant(0));
+    let signed_bound = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+        x.clone(),
+        OldMachineTerm::int64_constant(0),
+    );
     let unsigned_bound =
         OldConditionTerm::uint64_less_equal(x.clone(), OldMachineTerm::uint64_constant(0));
     let facts = PureFactContext::new()
-        .assume_condition(OldConditionTerm::uint64_equal(x.clone(), y.clone()), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::uint64_equal(x.clone(), y.clone()), true)
+        .assume_condition_field(
             OldConditionTerm::uint64_equal(y, OldMachineTerm::uint64_constant(u64::MAX)),
             true,
         );
-    assert_eq!(facts.decide(&signed_bound), Some(true));
-    assert_eq!(facts.decide(&unsigned_bound), Some(false));
+    assert_eq!(
+        facts.decide_boolean_operand(signed_bound.producer_view()),
+        Some(true)
+    );
+    assert_eq!(
+        facts.decide_boolean_operand(unsigned_bound.producer_view()),
+        Some(false)
+    );
     let narrowed = Proposition::condition_is(
         OldConditionTerm::equal(
             OldMachineTerm::uint32_from_64(x.clone()),
@@ -261,11 +307,14 @@ fn wide_equality_bounds_keep_width_sign_and_exact_premises() {
             .is_some()
     );
     // A 32-bit equality is not evidence about all 64 bits of a wide term.
-    let narrow_facts = PureFactContext::new().assume_condition(
+    let narrow_facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(x, OldMachineTerm::constant(0)),
         true,
     );
-    assert_eq!(narrow_facts.decide(&unsigned_bound), None);
+    assert_eq!(
+        narrow_facts.decide_boolean_operand(unsigned_bound.producer_view()),
+        None
+    );
     let proposition = Proposition::condition_is(signed_bound, true);
     let derivation =
         crate::kernel::search::ProofSearch::derive_atomic_proposition(&(facts), &proposition)
@@ -333,29 +382,27 @@ fn narrowed_shift_bounds_do_not_discard_possible_high_counts() {
                 ],
             );
             assert_eq!(
-                matches!(common, OldConditionTerm::Constant(true)),
-                matches!(native, OldConditionTerm::Constant(true)),
-                "{count}"
-            );
-            assert_eq!(
-                matches!(common, OldConditionTerm::Constant(false)),
-                matches!(native, OldConditionTerm::Constant(false)),
+                common.producer_view().constant(),
+                native.producer_view().constant(),
                 "{count}"
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         if (59..64).contains(&count) {
-            assert_eq!(below, OldConditionTerm::Constant(true));
-            assert_eq!(above, OldConditionTerm::Constant(false));
+            assert_eq!(below, crate::kernel::StoredConditionTerm::constant(true));
+            assert_eq!(above, crate::kernel::StoredConditionTerm::constant(false));
         } else {
-            assert_ne!(below, OldConditionTerm::Constant(true));
-            assert_ne!(above, OldConditionTerm::Constant(false));
+            assert_ne!(below, crate::kernel::StoredConditionTerm::constant(true));
+            assert_ne!(above, crate::kernel::StoredConditionTerm::constant(false));
         }
     }
     for mask in [0, 31, 32, u32::MAX] {
         let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::constant(mask));
         let below = OldConditionTerm::unsigned_less_than(masked, OldMachineTerm::constant(32));
-        assert_eq!(below == OldConditionTerm::Constant(true), mask < 32);
+        assert_eq!(
+            below == crate::kernel::StoredConditionTerm::constant(true),
+            mask < 32
+        );
     }
 }
 
@@ -1137,7 +1184,8 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                     } else {
                         crate::kernel::program_expression::shift_right(left, right)
                     };
-                    let assumptions = PureFactContext::new().assume_condition(count_fact, true);
+                    let assumptions =
+                        PureFactContext::new().assume_condition_field(count_fact, true);
                     let paths = evaluate_program_expression_paths(
                         &state,
                         &expression,
@@ -1354,19 +1402,19 @@ fn nonnegative_ordered_subtraction_does_not_overflow() {
     let position = OldMachineTerm::Variable(Variable(24));
     let length = OldMachineTerm::Variable(Variable(25));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(position.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(length.clone(), position.clone()),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_subtract_overflows(
-            length, position
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_subtract_overflows(length, position).producer_view()
+        ),
         Some(false)
     );
 }
@@ -1520,7 +1568,7 @@ fn explicit_wide_integer_pointer_cast_accepts_only_proven_null_without_origin() 
         for known_value in [None, Some(0), Some(4)] {
             let mut assumptions = PureFactContext::new();
             if let Some(known) = known_value {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::uint64_equal(
                         word.clone(),
                         OldMachineTerm::uint64_constant(known),
@@ -1662,22 +1710,24 @@ fn finite_float_context_proves_reflexive_comparisons() {
     let value = OldMachineTerm::Variable(Variable(22_102));
     let finite =
         OldConditionTerm::float64_classification(value.clone(), FloatClassification::Finite);
-    let assumptions = PureFactContext::new().assume_condition(finite, true);
+    let assumptions = PureFactContext::new().assume_condition_field(finite, true);
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::float64_compare(
-            value.clone(),
-            value.clone(),
-            ComparisonOperator::Equal,
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::float64_compare(
+                value.clone(),
+                value.clone(),
+                ComparisonOperator::Equal,
+            )
+            .producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::float64_compare(
-            value.clone(),
-            value,
-            ComparisonOperator::NotEqual,
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::float64_compare(value.clone(), value, ComparisonOperator::NotEqual,)
+                .producer_view()
+        ),
         Some(false)
     );
 }
@@ -1695,14 +1745,17 @@ fn finite_structural_float_read_proves_reflexive_comparison() {
     );
     let finite =
         OldConditionTerm::float64_classification(value.clone(), FloatClassification::Finite);
-    let assumptions = PureFactContext::new().assume_condition(finite.clone(), true);
-    assert_eq!(assumptions.decide(&finite), Some(true), "held finiteness");
+    let assumptions = PureFactContext::new().assume_condition_field(finite.clone(), true);
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::float64_compare(
-            value.clone(),
-            value,
-            ComparisonOperator::Equal,
-        )),
+        assumptions.decide_boolean_operand(finite.producer_view()),
+        Some(true),
+        "held finiteness"
+    );
+    assert_eq!(
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::float64_compare(value.clone(), value, ComparisonOperator::Equal,)
+                .producer_view()
+        ),
         Some(true)
     );
 }
@@ -1718,7 +1771,7 @@ fn spec_pointer_order_lowers_same_block_offsets() {
             &ProgramValue::pointer(right),
         ),
         Some(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         )),
     );
@@ -2457,7 +2510,7 @@ fn uint64_pointer_index_bounds_use_the_full_value() {
         crate::kernel::program_expression::variable("array"),
         crate::kernel::program_expression::variable("index"),
     );
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(0x1_0000_0003)),
         true,
     );
@@ -3069,9 +3122,11 @@ fn pointer_arithmetic_preserves_external_object_identity() {
     );
 
     let raw_address_equality = pointer_equality_condition(left.clone(), right.clone());
-    let equal_addresses = PureFactContext::new().assume_condition(raw_address_equality, true);
+    let equal_addresses = PureFactContext::new().assume_condition_field(raw_address_equality, true);
     assert_eq!(
-        equal_addresses.decide(&pointer_object_identity_condition(&left, &right)),
+        equal_addresses.decide_boolean_operand(
+            pointer_object_identity_condition(&left, &right).producer_view()
+        ),
         None,
         "address equality must not imply same-object provenance"
     );
@@ -3234,11 +3289,11 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
             .into(),
             wide: false,
         })
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(i_bits.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(i_bits.clone(), n_bits),
             true,
         );
@@ -3259,25 +3314,26 @@ fn signed_order_solver_knows_int32_universal_bounds() {
     let assumptions = PureFactContext::new();
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_less_equal(
-            x.clone(),
-            int_max.clone()
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_less_equal(x.clone(), int_max.clone()).producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_greater_than(x.clone(), int_max)),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_greater_than(x.clone(), int_max).producer_view()
+        ),
         Some(false)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_greater_equal(
-            x.clone(),
-            int_min.clone()
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_greater_equal(x.clone(), int_min.clone()).producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_less_than(x, int_min)),
+        assumptions
+            .decide_boolean_operand(OldConditionTerm::signed_less_than(x, int_min).producer_view()),
         Some(false)
     );
 }
@@ -3285,16 +3341,16 @@ fn signed_order_solver_knows_int32_universal_bounds() {
 #[test]
 fn strict_positive_bound_rules_out_decrement_overflow() {
     let value = OldMachineTerm::Variable(Variable(72_001));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_than(OldMachineTerm::constant(1), value.clone()),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_subtract_overflows(
-            value,
-            OldMachineTerm::constant(1),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+                .producer_view()
+        ),
         Some(false)
     );
 }
@@ -3302,16 +3358,16 @@ fn strict_positive_bound_rules_out_decrement_overflow() {
 #[test]
 fn nonnegative_bound_rules_out_decrement_overflow() {
     let value = OldMachineTerm::Variable(Variable(72_002));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(value.clone(), OldMachineTerm::constant(0)),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_subtract_overflows(
-            value,
-            OldMachineTerm::constant(1),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+                .producer_view()
+        ),
         Some(false)
     );
 }
@@ -3328,7 +3384,7 @@ fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
     );
     // A lower bound alone is not enough: `i + 1` wraps at INT_MAX, so
     // `i >= 1` does not entail `i + 1 >= 1` (false at i = INT_MAX).
-    let lower_only = PureFactContext::new().assume_condition(
+    let lower_only = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(i_bits.clone(), OldMachineTerm::constant(1)),
         true,
     );
@@ -3345,7 +3401,7 @@ fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
 
     // Knowing `i < INT_MAX` rules out signed overflow of `i + 1`, so the
     // lower bound carries to the incremented value.
-    let assumptions = lower_only.assume_condition(
+    let assumptions = lower_only.assume_condition_field(
         OldConditionTerm::signed_less_than(i_bits, OldMachineTerm::constant(i32::MAX as u32)),
         true,
     );
@@ -3372,16 +3428,16 @@ fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
 fn nonnegative_successor_requires_no_overflow_evidence() {
     let x = OldMachineTerm::Variable(Variable(74_001));
     let successor = OldMachineTerm::add(x.clone(), OldMachineTerm::constant(1));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0)),
         true,
     );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_greater_equal(
-            successor.clone(),
-            OldMachineTerm::constant(0),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_greater_equal(successor.clone(), OldMachineTerm::constant(0),)
+                .producer_view()
+        ),
         None,
     );
     assert!(
@@ -3404,20 +3460,20 @@ fn additive_upper_bound_covers_incremented_pointer_access() {
     let base = Address::new("p".into(), AddressOffset::constant(0));
     let pointer = base.offset_by_int32_elements(incremented.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(j_bits.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(j_bits, OldMachineTerm::constant(2)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_less_than(
-            incremented,
-            OldMachineTerm::constant(3),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_less_than(incremented, OldMachineTerm::constant(3),)
+                .producer_view()
+        ),
         Some(true)
     );
     assert!(assumptions.pointer_access_in_range(
@@ -3452,15 +3508,15 @@ fn relative_dependent_range_is_covered_by_owned_range() {
         OldMachineTerm::add(indexed_start, OldMachineTerm::constant(1)),
     ));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(index.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(index, length.clone()),
             true,
         )
-        .assume_condition(OldConditionTerm::signed_less_equal(length, capacity), true);
+        .assume_condition_field(OldConditionTerm::signed_less_equal(length, capacity), true);
     // Publish the symbolic supplier at construction, before containment queries.
     let resources =
         ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(available);
@@ -3484,13 +3540,15 @@ fn addition_cancels_a_negated_pointer_base() {
 #[test]
 fn negative_equality_fact_decides_equality_false() {
     let x = OldMachineTerm::Variable(Variable(79));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(x.clone(), OldMachineTerm::constant(0)),
         false,
     );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::equal(OldMachineTerm::constant(0), x,)),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::equal(OldMachineTerm::constant(0), x,).producer_view()
+        ),
         Some(false)
     );
 }
@@ -3500,14 +3558,16 @@ fn equality_facts_are_transitive() {
     let i = OldMachineTerm::Variable(Variable(84));
     let k = OldMachineTerm::Variable(Variable(85));
     let assumptions = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(k.clone(), i.clone()), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::equal(k.clone(), i.clone()), true)
+        .assume_condition_field(
             OldConditionTerm::equal(i, OldMachineTerm::constant(1)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::equal(k, OldMachineTerm::constant(1))),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::equal(k, OldMachineTerm::constant(1)).producer_view()
+        ),
         Some(true)
     );
 }
@@ -3517,28 +3577,27 @@ fn equality_transports_signed_order_facts_in_both_directions() {
     let selected = OldMachineTerm::Variable(Variable(86));
     let key = OldMachineTerm::Variable(Variable(87));
     let assumptions = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(selected.clone(), key.clone()), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::equal(selected.clone(), key.clone()), true)
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(key.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(10), selected.clone()),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_greater_equal(
-            selected,
-            OldMachineTerm::constant(0),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_greater_equal(selected, OldMachineTerm::constant(0),)
+                .producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(10),
-            key,
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(10), key,).producer_view()
+        ),
         Some(true)
     );
 }
@@ -3548,16 +3607,19 @@ fn solve_combines_equality_with_discrete_integer_bounds() {
     let length = OldMachineTerm::Variable(Variable(87_100));
     let owner_length = OldMachineTerm::Variable(Variable(87_101));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(2), length.clone()),
             true,
         )
-        .assume_condition(OldConditionTerm::equal(owner_length.clone(), length), true);
+        .assume_condition_field(OldConditionTerm::equal(owner_length.clone(), length), true);
 
     assert_eq!(
-        assumptions.selected_for_test().decide_selected_condition(
-            &OldConditionTerm::signed_less_than(OldMachineTerm::constant(1), owner_length,)
-        ),
+        assumptions
+            .selected_for_test()
+            .decide_selected_field(&OldConditionTerm::signed_less_than(
+                OldMachineTerm::constant(1),
+                owner_length,
+            )),
         Some(true)
     );
 }
@@ -3567,11 +3629,11 @@ fn solve_evaluates_equality_arithmetic_chains() {
     let old_split = OldMachineTerm::Variable(Variable(87_102));
     let split = OldMachineTerm::Variable(Variable(87_103));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(old_split.clone(), OldMachineTerm::constant(1)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(
                 split.clone(),
                 OldMachineTerm::add(old_split, OldMachineTerm::constant(1)),
@@ -3580,9 +3642,12 @@ fn solve_evaluates_equality_arithmetic_chains() {
         );
 
     assert_eq!(
-        assumptions.selected_for_test().decide_selected_condition(
-            &OldConditionTerm::signed_less_than(OldMachineTerm::constant(1), split,)
-        ),
+        assumptions
+            .selected_for_test()
+            .decide_selected_field(&OldConditionTerm::signed_less_than(
+                OldMachineTerm::constant(1),
+                split,
+            )),
         Some(true)
     );
 }
@@ -3593,9 +3658,9 @@ fn equality_transport_reaches_chains_and_arithmetic_terms() {
     let y = OldMachineTerm::Variable(Variable(89));
     let z = OldMachineTerm::Variable(Variable(90));
     let assumptions = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(x.clone(), y), true)
-        .assume_condition(OldConditionTerm::equal(z.clone(), x), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::equal(x.clone(), y), true)
+        .assume_condition_field(OldConditionTerm::equal(z.clone(), x), true)
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(
                 OldMachineTerm::add(z, OldMachineTerm::constant(1)),
                 OldMachineTerm::constant(8),
@@ -3604,13 +3669,16 @@ fn equality_transport_reaches_chains_and_arithmetic_terms() {
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_less_than(
-            OldMachineTerm::add(
-                OldMachineTerm::Variable(Variable(89)),
-                OldMachineTerm::constant(1),
-            ),
-            OldMachineTerm::constant(8),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_less_than(
+                OldMachineTerm::add(
+                    OldMachineTerm::Variable(Variable(89)),
+                    OldMachineTerm::constant(1),
+                ),
+                OldMachineTerm::constant(8),
+            )
+            .producer_view()
+        ),
         Some(true)
     );
 }
@@ -3619,23 +3687,23 @@ fn equality_transport_reaches_chains_and_arithmetic_terms() {
 fn excluded_small_integer_range_is_inconsistent() {
     let k = OldMachineTerm::Variable(Variable(80));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(3)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(0)),
             false,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(1)),
             false,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(k, OldMachineTerm::constant(2)),
             false,
         );
@@ -3652,27 +3720,36 @@ fn excluded_range_endpoints_force_the_remaining_value() {
     // without the exclusion at either end the value stays undecided.
     let k = OldMachineTerm::Variable(Variable(87));
     let bounded = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(4)),
             true,
         );
     let exclude = |assumptions: PureFactContext, value: u32| {
-        assumptions.assume_condition(
+        assumptions.assume_condition_field(
             OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(value)),
             false,
         )
     };
     let is_two = OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(2));
     let all = exclude(exclude(exclude(bounded.clone(), 0), 1), 3);
-    assert_eq!(all.decide(&is_two), Some(true));
+    assert_eq!(
+        all.decide_boolean_operand(is_two.producer_view()),
+        Some(true)
+    );
     let low_only = exclude(exclude(bounded.clone(), 0), 1);
-    assert_eq!(low_only.decide(&is_two), None);
+    assert_eq!(
+        low_only.decide_boolean_operand(is_two.producer_view()),
+        None
+    );
     let high_only = exclude(exclude(bounded, 1), 3);
-    assert_eq!(high_only.decide(&is_two), None);
+    assert_eq!(
+        high_only.decide_boolean_operand(is_two.producer_view()),
+        None
+    );
 }
 
 #[test]
@@ -3680,16 +3757,16 @@ fn a_signed_interval_moves_past_excluded_endpoints() {
     let k = OldMachineTerm::Variable(Variable(88));
     let assumptions = [1, 2, 3, 5].into_iter().fold(
         PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(4)),
                 true,
             ),
         |assumptions, value| {
-            assumptions.assume_condition(
+            assumptions.assume_condition_field(
                 OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(value)),
                 false,
             )
@@ -3707,17 +3784,19 @@ fn a_signed_interval_moves_past_excluded_endpoints() {
 fn singleton_integer_range_forces_equality() {
     let k = OldMachineTerm::Variable(Variable(86));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), k.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(k.clone(), OldMachineTerm::constant(1)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::equal(k, OldMachineTerm::constant(0))),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::equal(k, OldMachineTerm::constant(0)).producer_view()
+        ),
         Some(true)
     );
 }
@@ -3806,7 +3885,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         let mut assumptions = PureFactContext::new();
         for (index, bound) in bounds.iter().enumerate() {
             if mask & (1 << index) != 0 {
-                assumptions = assumptions.assume_condition(bound.clone(), true);
+                assumptions = assumptions.assume_condition_field(bound.clone(), true);
             }
         }
         let mut obligations = Vec::new();
@@ -3833,7 +3912,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
             crate::kernel::eval::checked_narrowing_identity(&int32(value.clone()), &checked),
             vec![
                 Proposition::condition_is(
-                    OldConditionTerm::integer_equal(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(
                         IntegerTerm::from_machine(
                             crate::kernel::MachineIntegerType::Int8,
                             checked_term(&checked),
@@ -3918,21 +3997,21 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
         Box::new(pointer.clone()),
         crate::kernel::LoadKind::Int32,
     );
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(load.clone(), OldMachineTerm::constant(2)),
         true,
     );
     assert_eq!(
-        assumptions.selected_for_test().decide_selected_condition(
+        assumptions.selected_for_test().decide_selected_field(
             &OldConditionTerm::signed_greater_than(load.clone(), OldMachineTerm::constant(1))
         ),
         Some(true)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_greater_than(
-            load,
-            OldMachineTerm::constant(1)
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_greater_than(load, OldMachineTerm::constant(1))
+                .producer_view()
+        ),
         Some(true)
     );
     let changed = memory.clone().store(
@@ -3951,7 +4030,7 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
     );
     for unrelated in [changed_load, other_load] {
         assert_ne!(
-            assumptions.selected_for_test().decide_selected_condition(
+            assumptions.selected_for_test().decide_selected_field(
                 &OldConditionTerm::signed_greater_than(unrelated, OldMachineTerm::constant(1))
             ),
             Some(true)
@@ -3976,13 +4055,11 @@ fn exact_signed_constant_bounds_check_signed_endpoints() {
             )
         };
         assert_eq!(
-            empty
-                .selected_for_test()
-                .decide_selected_condition(&condition),
+            empty.selected_for_test().decide_selected_field(&condition),
             Some(expected)
         );
     }
-    let at_max = PureFactContext::new().assume_condition(
+    let at_max = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_greater_equal(
             value.clone(),
             OldMachineTerm::constant(i32::MAX as u32),
@@ -3990,15 +4067,15 @@ fn exact_signed_constant_bounds_check_signed_endpoints() {
         true,
     );
     assert_eq!(
-        at_max.selected_for_test().decide_selected_condition(
-            &OldConditionTerm::signed_greater_than(
+        at_max
+            .selected_for_test()
+            .decide_selected_field(&OldConditionTerm::signed_greater_than(
                 value.clone(),
                 OldMachineTerm::constant((i32::MAX - 1) as u32)
-            )
-        ),
+            )),
         Some(true)
     );
-    let at_min = PureFactContext::new().assume_condition(
+    let at_min = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_equal(
             value.clone(),
             OldMachineTerm::constant(i32::MIN as u32),
@@ -4008,7 +4085,7 @@ fn exact_signed_constant_bounds_check_signed_endpoints() {
     assert_eq!(
         at_min
             .selected_for_test()
-            .decide_selected_condition(&OldConditionTerm::signed_less_than(
+            .decide_selected_field(&OldConditionTerm::signed_less_than(
                 value,
                 OldMachineTerm::constant((i32::MIN + 1) as u32)
             )),
@@ -4648,7 +4725,7 @@ fn array_index_conversion_is_independent_of_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let i = OldMachineTerm::Variable(Variable(989_970));
     let empty = PureFactContext::new();
-    let bounded = empty.clone().assume_condition(
+    let bounded = empty.clone().assume_condition_field(
         OldConditionTerm::unsigned_less_than(i.clone(), OldMachineTerm::uint32_constant(4)),
         true,
     );
@@ -4693,14 +4770,14 @@ fn array_index_conversion_is_independent_of_bounds() {
 fn widened_index_bounds_use_the_full_unsigned_value() {
     let x = OldMachineTerm::Variable(Variable(989_973));
     let wide = OldMachineTerm::uint64_from_32(x.clone());
-    let bounded = PureFactContext::new().assume_condition(
+    let bounded = PureFactContext::new().assume_condition_field(
         OldConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::uint32_constant(4)),
         true,
     );
     assert!(bounded.uint64_index_fits_int32(&wide));
     // A bound on a low word is not a bound on an unrelated native wide value.
     assert!(!bounded.uint64_index_fits_int32(&x));
-    let high = PureFactContext::new().assume_condition(
+    let high = PureFactContext::new().assume_condition_field(
         OldConditionTerm::unsigned_less_than(
             OldMachineTerm::uint32_constant(i32::MAX as u32),
             x.clone(),
@@ -4709,10 +4786,13 @@ fn widened_index_bounds_use_the_full_unsigned_value() {
     );
     assert!(!high.uint64_index_fits_int32(&wide));
     assert_eq!(
-        high.decide(&OldConditionTerm::uint64_greater_than(
-            wide,
-            OldMachineTerm::uint64_constant(i32::MAX as u64)
-        )),
+        high.decide_boolean_operand(
+            OldConditionTerm::uint64_greater_than(
+                wide,
+                OldMachineTerm::uint64_constant(i32::MAX as u64)
+            )
+            .producer_view()
+        ),
         Some(true)
     );
 }
@@ -4774,15 +4854,15 @@ fn tag_clearing_lowering_keeps_the_written_word_under_bounds() {
     let tag = OldMachineTerm::Variable(Variable(989_991));
     let mask = OldMachineTerm::uint64_constant(!3);
     let bounded = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(
                     word.clone(),
@@ -4890,7 +4970,7 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
     );
     for known in [None, Some(false), Some(true)] {
         let assumptions = known.map_or_else(PureFactContext::new, |value| {
-            PureFactContext::new().assume_condition(zero.clone(), value)
+            PureFactContext::new().assume_condition_field(zero.clone(), value)
         });
         for remainder in [false, true] {
             let apply = if remainder {

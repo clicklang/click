@@ -133,7 +133,9 @@ impl Contradictions {
     fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         crate::instrumentation::record_deterministic_work(1);
         // Logical calls and connectives contribute only their exact polarity.
-        if condition.operand_view().is_bool_value_form() {
+        if condition.operand_view().is_bool_value_form()
+            || condition.producer_view().constant().is_some()
+        {
             self.adjust_polarity(condition.clone(), value);
             return;
         }
@@ -141,9 +143,7 @@ impl Contradictions {
         // Sorted comparison operands are local index keys. Importing that
         // synthesized spelling could populate another producer's output cache.
         self.adjust_polarity(
-            normalized_contradiction_condition(written)
-                .map(StoredConditionTerm::from_native_input)
-                .unwrap_or_else(|| condition.clone()),
+            normalized_contradiction_condition(written).unwrap_or_else(|| condition.clone()),
             value,
         );
         let condition = written;
@@ -153,9 +153,10 @@ impl Contradictions {
             let address =
                 OldConditionTerm::address_equal(left.address().clone(), right.address().clone());
             self.adjust_polarity(
-                StoredConditionTerm::from_native_input(
-                    normalized_contradiction_condition(&address).unwrap_or(address),
-                ),
+                address
+                    .try_old_form()
+                    .and_then(normalized_contradiction_condition)
+                    .unwrap_or(address),
                 true,
             );
         }
@@ -569,19 +570,17 @@ mod tests {
         let _session = VerificationSession::enter();
         let call = KernelTerm::checked_call(KernelType::Bool, "conflict_call".into(), vec![]);
         let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
-        let native = StoredConditionTerm::from_native_input(OldConditionTerm::bool_application(
-            "conflict_call",
-            vec![],
-        ));
+        let written = crate::kernel::SharedPureApplication::intern("conflict_call".into(), vec![]);
+        let second = StoredConditionTerm::from_written_call(&written);
         let mut index = Contradictions::default();
         index.adjust(&stored, true);
         assert!(!index.is_contradictory());
-        index.adjust(&native, false);
+        index.adjust(&second, false);
         assert!(index.is_contradictory());
         let rebuilt = ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()));
         assert!(
             rebuilt
-                .index(|| vec![(&native, false), (&stored, true)])
+                .index(|| vec![(&second, false), (&stored, true)])
                 .is_contradictory()
         );
         assert!(call.cached_condition_output().is_none());

@@ -82,7 +82,7 @@ impl MutexContext {
         else {
             return Ok(None);
         };
-        let held = crate::kernel::loops::condition_is_decided(assumptions, held.old_form()).ok_or(
+        let held = crate::kernel::loops::stored_condition_is_decided(assumptions, &held).ok_or(
             MutexTransitionError::Refusal(
                 "Requires the loop resource to determine whether the mutex is held",
             ),
@@ -166,8 +166,12 @@ mod tests {
     }
     fn abstracted(context: &MutexContext, address: &Address, held: bool) -> MutexContext {
         MutexContext::new(
-            abstract_loop_mutex(context.state(), address, OldConditionTerm::Constant(held))
-                .unwrap(),
+            abstract_loop_mutex(
+                context.state(),
+                address,
+                crate::kernel::StoredConditionTerm::constant(held),
+            )
+            .unwrap(),
         )
     }
     fn reveal_guard(context: &MutexContext, address: &Address) -> MutexContext {
@@ -326,7 +330,7 @@ mod tests {
             abstract_loop_mutex(
                 with_active_borrow.state(),
                 &address,
-                OldConditionTerm::Constant(false)
+                crate::kernel::StoredConditionTerm::constant(false)
             )
             .is_err()
         );
@@ -334,7 +338,12 @@ mod tests {
             .acquire_using(&address, usage.usage, &PureFactContext::new())
             .unwrap();
         assert!(
-            abstract_loop_mutex(held.state(), &address, OldConditionTerm::Constant(true)).is_err()
+            abstract_loop_mutex(
+                held.state(),
+                &address,
+                crate::kernel::StoredConditionTerm::constant(true)
+            )
+            .is_err()
         );
     }
 
@@ -440,8 +449,12 @@ mod loop_rule_tests {
             false,
         )
         .unwrap();
-        let top =
-            abstract_loop_mutex(&folded, &address(), OldConditionTerm::Constant(false)).unwrap();
+        let top = abstract_loop_mutex(
+            &folded,
+            &address(),
+            crate::kernel::StoredConditionTerm::constant(false),
+        )
+        .unwrap();
         let (opened, _) =
             rewrite_resource_instance(&top, &instance(0), &definition, &assumptions, true).unwrap();
         let acquired = MutexContext::new(opened)

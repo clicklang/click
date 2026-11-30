@@ -174,7 +174,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             KernelTermNode::IntegerCompare { .. } => {
                 return normalize_integer_comparison(BooleanOperandView::Shared(root));
             }
-            KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolEqual { .. } => {
+            KernelTermNode::BoolCompare { .. } => {
                 if let Some(value) =
                     crate::kernel::machine_integer::comparison::closed_condition_value(
                         BooleanOperandView::Shared(root),
@@ -182,6 +182,10 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                 {
                     return Some(value);
                 }
+            }
+            KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. } => {
+                return crate::kernel::SelectedFacts::from_propositions(&[])
+                    .decide_selected_field(condition);
             }
             // Surface leaves these predicates undecided, even for reflexive addresses.
             KernelTermNode::Variable(_)
@@ -233,10 +237,9 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
         crate::kernel::integer_comparison_condition!(_, _) => {
             normalize_integer_comparison(BooleanOperandView::Native(condition))
         }
-        OldConditionTerm::Constant(value) => Some(*value),
         // A closed comparison, native at any width or of two `bool`
         // literals, which lowering retains.
-        condition @ (OldConditionTerm::Compare { .. } | OldConditionTerm::BoolEqual(..))
+        condition @ OldConditionTerm::Compare { .. }
             if let Some(value) =
                 crate::kernel::machine_integer::comparison::closed_condition_value(
                     crate::kernel::BooleanOperandView::Native(condition),
@@ -451,10 +454,6 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
                 .or_else(|| right.uint64_as_const())?;
             Some(left == right)
         }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            crate::kernel::SelectedFacts::from_propositions(&[])
-                .decide_selected_condition(condition)
-        }
         // A bare function call has no truth assignment without facts.
         // Other unsupported scalar predicates and formats remain undecided.
         _ => None,
@@ -567,7 +566,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
             condition,
             then_term,
             else_term,
-        } => match normalize_native_condition(condition)? {
+        } => match normalize_condition_without_assumptions(condition)? {
             true => evaluate_bitvector_constant(then_term),
             false => evaluate_bitvector_constant(else_term),
         },
@@ -634,11 +633,11 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             condition,
             then_term,
             else_term,
-        } => match normalize_native_condition(condition) {
+        } => match normalize_condition_without_assumptions(condition) {
             Some(true) => normalize_bitvector(then_term),
             Some(false) => normalize_bitvector(else_term),
-            None => OldMachineTerm::if_then_else(
-                condition.as_ref().clone(),
+            None => OldMachineTerm::if_then_else_stored(
+                condition.clone(),
                 normalize_bitvector(then_term),
                 normalize_bitvector(else_term),
             ),
@@ -700,8 +699,7 @@ mod tests {
             OverflowOperation,
         };
         let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
-        for condition in [
-            OldConditionTerm::Variable(Variable(982814)),
+        for root in [
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
                 op: OverflowOperation::Add,
@@ -717,8 +715,11 @@ mod tests {
                 classification: FloatClassification::Nan,
                 value: word(),
             }),
-        ] {
-            let root = KernelTermImport::default().condition(&condition);
+        ]
+        .iter()
+        .map(|condition| KernelTermImport::default().condition(condition))
+        .chain([crate::kernel::StoredConditionTerm::variable(Variable(982814)).kernel_operand()])
+        {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());
@@ -732,6 +733,25 @@ mod tests {
         let root = KernelTerm::checked_call(KernelType::Bool, "undecided".into(), vec![]);
         let field = StoredConditionTerm::from_root(root.clone()).unwrap();
         assert_eq!(normalize_condition_without_assumptions(&field), None);
+        let choice = KernelTerm::boolean_if_raw([
+            KernelTerm::boolean_literal(true),
+            KernelTerm::boolean_literal(false),
+            root.clone(),
+        ]);
+        assert_eq!(
+            normalize_condition_without_assumptions(
+                &StoredConditionTerm::from_root(choice).unwrap()
+            ),
+            Some(false)
+        );
+        let comparison =
+            KernelTerm::boolean_equal_raw([root.clone(), KernelTerm::boolean_literal(false)]);
+        assert_eq!(
+            normalize_condition_without_assumptions(
+                &StoredConditionTerm::from_root(comparison).unwrap()
+            ),
+            None
+        );
         let word = OldMachineTerm::BoolCast {
             to: MachineIntegerType::Int32,
             value: field,
@@ -1197,7 +1217,8 @@ mod tests {
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, load.clone())
             .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(0).into(), observed.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(0).into(), observed.into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1239,10 +1260,8 @@ mod tests {
             body.clone(),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
-                fold.clone().into(),
-                IntegerTerm::constant_i64(0).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(fold.clone().into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1273,10 +1292,8 @@ mod tests {
         assert_eq!(
             rewritten,
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
-                    expected.into(),
-                    IntegerTerm::constant_i64(0).into()
-                ),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(expected.into(), IntegerTerm::constant_i64(0).into()),
                 true,
             )
         );
@@ -1300,7 +1317,8 @@ mod tests {
             ),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(fold.into(), IntegerTerm::constant_i64(0).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(fold.into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1356,7 +1374,8 @@ mod tests {
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, second_load)
             .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(0).into(), observed.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(0).into(), observed.into()),
             true,
         );
         let equality = Proposition::condition_is(

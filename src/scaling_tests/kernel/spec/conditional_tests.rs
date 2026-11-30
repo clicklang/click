@@ -10,7 +10,7 @@ fn growing_conditional_joins_and_observations_keep_shared_prefixes() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 value = join(
-                    &OldConditionTerm::Variable(Variable(998150 + index as u64)),
+                    &crate::kernel::StoredConditionTerm::variable(Variable(998150 + index as u64)),
                     &value,
                     &zero,
                 );
@@ -32,20 +32,23 @@ fn selected_conditional_checks_retain_arms_at_every_machine_format() {
     ] {
         let samples = [16usize, 64, 256].map(|size| {
             let _session = VerificationSession::enter();
-            let guard = OldConditionTerm::Variable(Variable(998190));
-            let facts = PureFactContext::new().assume_condition(guard.clone(), true);
+            let guard = crate::kernel::StoredConditionTerm::variable(Variable(998190));
+            let facts = PureFactContext::new().assume_proposition(
+                crate::kernel::Proposition::condition_is(guard.clone(), true),
+            );
             let mut value = word(format, 1);
             let zero = word(format, 0);
             for _ in 0..size {
                 value = join(&guard, &value, &zero);
             }
-            let condition = OldConditionTerm::integer_equal(
-                value.observe().unwrap(),
-                IntegerTerm::constant(1.into()),
-            );
+            let condition = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(value.observe().unwrap(), IntegerTerm::constant(1.into()));
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(facts.decide(&condition), Some(true));
+                assert_eq!(
+                    facts.decide_boolean_operand(condition.producer_view()),
+                    Some(true)
+                );
             });
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             (size, work)
@@ -64,7 +67,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
     let samples = [16usize, 64, 256].map(|size| {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let guard = OldConditionTerm::Variable(Variable(998202));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(998202));
         let base =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(998203));
         let mut value = SpecValue::Shared(base.clone());
@@ -83,13 +86,16 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
             "size={size}, work={lowering_work}"
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let condition = OldConditionTerm::integer_equal(
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.condition(
             value.observe().unwrap(),
             SpecValue::Shared(base).observe().unwrap(),
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(PureFactContext::new().decide(&condition), Some(true));
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
@@ -116,8 +122,10 @@ fn closed_comparison_conditionals_ignore_unrelated_facts() {
             let _session = VerificationSession::enter();
             let mut facts = PureFactContext::new();
             for index in 0..size {
-                facts = facts
-                    .assume_condition(OldConditionTerm::Variable(Variable(999720 + index)), true);
+                facts = facts.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(999720 + index)),
+                    true,
+                ));
             }
             let expression = closed_comparison_if(
                 SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
@@ -234,13 +242,16 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
             let state = ExecutionState::new();
             let mut facts = PureFactContext::new();
             for index in 0..size {
-                facts = facts
-                    .assume_condition(OldConditionTerm::Variable(Variable(999760 + index)), true);
+                facts = facts.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(999760 + index)),
+                    true,
+                ));
             }
             for truth in [None, Some(true), Some(false)] {
                 let mut branch_facts = facts.clone();
                 if let Some(truth) = truth {
-                    branch_facts = branch_facts.assume_condition(guard.clone(), truth);
+                    branch_facts = branch_facts
+                        .assume_proposition(Proposition::condition_is(guard.clone(), truth));
                 }
                 let exports = KernelTermExport::machine_export_count();
                 let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -276,17 +287,15 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
     let mut expected = None;
     for size in [0, 16, 64, 256] {
         let _session = VerificationSession::enter();
-        let guard = OldConditionTerm::Variable(Variable(999800));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(999800));
         let value =
             |n| SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
         let proposition = SpecProposition::Comparison {
             left: SpecExpression::If {
                 condition: Box::new(SpecProposition::Comparison {
-                    left: SpecExpression::Value(ProgramValue::of_bool(guard.clone())),
+                    left: SpecExpression::Value(ProgramValue::of_stored_bool(guard.clone())),
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(ProgramValue::of_bool(
-                        OldConditionTerm::Constant(true),
-                    )),
+                    right: SpecExpression::Value(ProgramValue::bool_constant(true)),
                 }),
                 then_branch: Box::new(value(9)),
                 else_branch: Box::new(value(3)),
@@ -297,13 +306,16 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
         let state = ExecutionState::new();
         let mut facts = PureFactContext::new();
         for index in 0..size {
-            facts =
-                facts.assume_condition(OldConditionTerm::Variable(Variable(999810 + index)), true);
+            facts = facts.assume_proposition(crate::kernel::Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(999810 + index)),
+                true,
+            ));
         }
         for truth in [None, Some(true), Some(false)] {
             let mut branch_facts = facts.clone();
             if let Some(truth) = truth {
-                branch_facts = branch_facts.assume_condition(guard.clone(), truth);
+                branch_facts = branch_facts
+                    .assume_proposition(Proposition::condition_is(guard.clone(), truth));
             }
             let exports = KernelTermExport::machine_export_count();
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -319,7 +331,7 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
             assert_eq!(paths.len(), 1);
             let actual = &paths[0].proposition;
             assert!(
-                matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { condition, .. } if condition.as_ref() == &guard))))
+                matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(), OldMachineTerm::If { condition, .. } if condition == &guard))))
             );
             assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -360,8 +372,10 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
             };
             let mut facts = PureFactContext::new();
             for index in 0..size {
-                facts = facts
-                    .assume_condition(OldConditionTerm::Variable(Variable(999910 + index)), true);
+                facts = facts.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(999910 + index)),
+                    true,
+                ));
             }
             for alias in [false, true] {
                 let mut branch_facts = facts.clone();
@@ -475,13 +489,11 @@ fn bitwise_arm_comparison(
     SpecProposition::Comparison {
         left: SpecExpression::If {
             condition: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(ProgramValue::of_bool(OldConditionTerm::Variable(
-                    Variable(1_020_000 + index),
-                ))),
+                left: SpecExpression::Value(ProgramValue::of_stored_bool(
+                    crate::kernel::StoredConditionTerm::variable(Variable(1_020_000 + index)),
+                )),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(ProgramValue::of_bool(OldConditionTerm::Constant(
-                    true,
-                ))),
+                right: SpecExpression::Value(ProgramValue::bool_constant(true)),
             }),
             then_branch: Box::new(arm),
             else_branch: Box::new(word(3)),
@@ -512,19 +524,19 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                 let proposition = bitwise_arm_comparison(format, operator, 0);
                 let mut facts = PureFactContext::new();
                 for index in 0..size {
-                    facts = facts.assume_condition(
-                        OldConditionTerm::Variable(Variable(1_030_000 + index)),
+                    facts = facts.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(1_030_000 + index)),
                         true,
-                    );
+                    ));
                 }
                 for truth in [None, Some(true), Some(false)] {
                     for alias in [false, true] {
                         let mut selected = facts.clone();
                         if let Some(truth) = truth {
-                            selected = selected.assume_condition(
-                                OldConditionTerm::Variable(Variable(1_020_000)),
+                            selected = selected.assume_proposition(Proposition::condition_is(
+                                crate::kernel::StoredConditionTerm::variable(Variable(1_020_000)),
                                 truth,
-                            );
+                            ));
                         }
                         if alias {
                             selected = selected.assume_condition(
@@ -689,11 +701,11 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                 let OldMachineTerm::If { condition, .. } = left.as_ref() else {
                     panic!("retained conditional");
                 };
-                let guard = condition.as_ref().clone();
+                let guard = condition.clone();
                 let mut facts = PureFactContext::new();
                 for index in 0..size {
-                    facts = facts.assume_condition(
-                        OldConditionTerm::Variable(Variable(1_050_000 + index)),
+                    facts = facts.assume_condition_field(
+                        crate::kernel::StoredConditionTerm::variable(Variable(1_050_000 + index)),
                         true,
                     );
                 }
@@ -701,7 +713,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                     for alias in [false, true] {
                         let mut selected = facts.clone();
                         if let Some(truth) = truth {
-                            selected = selected.assume_condition(guard.clone(), truth);
+                            selected = selected.assume_condition_field(guard.clone(), truth);
                         }
                         if alias {
                             selected = selected.assume_condition(
@@ -739,7 +751,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(),OldMachineTerm::If { condition, .. } if matches!(condition.as_ref(), OldConditionTerm::Compare { .. })))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(),OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -822,10 +834,10 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
                     ),
                     true,
                 )
-                .assume_condition(
-                    OldConditionTerm::Variable(Variable(999800 + index as u64)),
+                .assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(999800 + index as u64)),
                     true,
-                );
+                ));
         }
         let state = ExecutionState::new();
         let mut execution = ExecutionBudget::new();

@@ -568,7 +568,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Bitvector(*then_term));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Condition(*condition));
+                        tasks.push(match condition.producer_view() {
+                            BooleanOperandView::Native(written) => {
+                                HavocIdentityTask::Condition(written.clone())
+                            }
+                            BooleanOperandView::Shared(root) => {
+                                HavocIdentityTask::SharedCondition(root.clone())
+                            }
+                        });
                     }
                     OldMachineTerm::RangeFold {
                         start,
@@ -649,8 +656,12 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
             }
             HavocIdentityTask::SharedCondition(root) => {
                 let view = BooleanOperandView::Shared(&root);
-                if let Some(call) = view.call_identity() {
+                if let Some(value) = view.constant() {
+                    let _ = write!(identity, "cc{value};");
+                } else if let Some(call) = view.call_identity() {
                     write_havoc_call(&mut identity, &call);
+                } else if let Some(variable) = view.variable() {
+                    let _ = write!(identity, "cv{};", variable.0);
                 } else if let KernelTermNode::BoolIf { arguments } = root.node() {
                     push_havoc_connective(
                         &mut identity,
@@ -680,12 +691,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
 
                     OldConditionTerm::AlgebraicEqual(left, right) => {
                         let _ = write!(identity, "aeq({left:?},{right:?});");
-                    }
-                    OldConditionTerm::Constant(value) => {
-                        let _ = write!(identity, "cc{value};");
-                    }
-                    OldConditionTerm::Variable(variable) => {
-                        let _ = write!(identity, "cv{};", variable.0);
                     }
                     OldConditionTerm::Compare {
                         format,
@@ -740,33 +745,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Pointer(*left));
                     }
-                    OldConditionTerm::BoolIf {
-                        condition,
-                        then_condition,
-                        else_condition,
-                    } => {
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            "bif(",
-                            [condition, then_condition, else_condition]
-                                .map(|v| HavocIdentityTask::Condition(*v)),
-                        );
-                    }
-                    OldConditionTerm::BoolEqual(left, right) => {
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            "beq(",
-                            [left, right].map(|v| HavocIdentityTask::Condition(*v)),
-                        );
-                    }
-                    call => {
-                        let id = BooleanOperandView::Native(&call)
-                            .call_identity()
-                            .expect("Boolean call");
-                        write_havoc_call(&mut identity, &id);
-                    }
                 }
             }
         }
@@ -795,17 +773,23 @@ mod call_havoc_local_retention_tests {
             KernelTerm::boolean_equal_raw([call.clone(), KernelTerm::boolean_literal(false)]),
             KernelTerm::boolean_literal(true),
         ]);
-        let native = OldConditionTerm::BoolIf {
-            condition: Box::new(OldConditionTerm::Variable(Variable(91))),
-            then_condition: Box::new(OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::bool_application("havoc_guard", vec![])),
-                Box::new(OldConditionTerm::Constant(false)),
-            )),
-            else_condition: Box::new(OldConditionTerm::Constant(true)),
-        };
-        for field in [
-            StoredConditionTerm::from_native_input(native),
-            StoredConditionTerm::from_root(guard.clone()).unwrap(),
+        let variable_guard = KernelTerm::boolean_if_raw([
+            KernelTerm::variable(KernelType::Bool, Variable(91)),
+            KernelTerm::boolean_equal_raw([
+                KernelTerm::variable(KernelType::Bool, Variable(92)),
+                KernelTerm::boolean_literal(false),
+            ]),
+            KernelTerm::boolean_literal(true),
+        ]);
+        for (field, expected) in [
+            (
+                StoredConditionTerm::from_root(variable_guard).unwrap(),
+                "tbcastUInt8(bif(cv91;,beq(cv92;,ccfalse;),cctrue;))",
+            ),
+            (
+                StoredConditionTerm::from_root(guard.clone()).unwrap(),
+                expected.as_str(),
+            ),
         ] {
             let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field);
             assert_eq!(
@@ -960,7 +944,7 @@ mod call_havoc_local_retention_tests {
                 pointer.clone(),
                 ProgramValue::Int32(OldMachineTerm::constant(7)),
             );
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(alias.clone(), pointer.offset_by_bytes(1)),
             true,
         );
@@ -2356,9 +2340,10 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 destination,
                 ..
             } => OldMachineTerm::cast_node(*encoding, *source, *destination, *zero()),
-            N::BoolCast { destination, .. } => {
-                OldMachineTerm::bool_cast_raw(*destination, OldConditionTerm::Constant(false))
-            }
+            N::BoolCast { destination, .. } => OldMachineTerm::BoolCast {
+                to: *destination,
+                value: crate::kernel::StoredConditionTerm::constant(false),
+            },
             N::IntegerToMachine { destination, .. } => OldMachineTerm::IntegerToMachine {
                 destination: *destination,
                 value: IntegerTerm::constant_i64(0).into(),
@@ -2368,7 +2353,7 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 arguments: Vec::new(),
             },
             N::MachineIf { .. } => OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(false)),
+                condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: zero(),
                 else_term: zero(),
             },
@@ -12267,7 +12252,7 @@ mod join_allocation_spelling_tests {
         let q = heap_base(924_025);
         assert_eq!(
             OldConditionTerm::address_equal(p.clone(), q.clone()),
-            OldConditionTerm::Constant(false)
+            crate::kernel::StoredConditionTerm::constant(false)
         );
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
             OldConditionTerm::address_equal(p, q),
@@ -12606,11 +12591,11 @@ mod initialization_record_tests {
         );
         let bounded = |high: u32| {
             PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         index.clone(),
                         OldMachineTerm::constant(high),
@@ -12625,11 +12610,11 @@ mod initialization_record_tests {
 
     fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
         PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(index.clone(), OldMachineTerm::constant(high)),
                 true,
             )

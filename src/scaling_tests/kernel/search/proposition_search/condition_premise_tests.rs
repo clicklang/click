@@ -11,15 +11,16 @@ fn refused_integer_equality_does_not_rebuild_connected_order_facts() {
     let left = IntegerTerm::var(Variable(791_001));
     let right = IntegerTerm::var(Variable(791_002));
     let goal = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(left.clone().into(), right.into()),
+        crate::kernel::IntegerComparisonOperator::Equal.written(left.clone().into(), right.into()),
         true,
     );
     for size in [4u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..size {
             let sum = IntegerTerm::add(left.clone(), IntegerTerm::var(Variable(792_000 + index)));
-            context = context.assume_condition(
-                OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), sum),
+            context = context.assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(IntegerTerm::constant_i64(0), sum),
                 true,
             );
         }

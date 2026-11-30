@@ -30,6 +30,9 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             continue;
         }
         let leaf = B::Shared(term);
+        if leaf.variable().is_some() || leaf.constant().is_some() {
+            continue;
+        }
         if let Some((_, operands)) = leaf.machine_arguments() {
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
@@ -106,12 +109,19 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             })?;
             return Ok(KernelTerm::address_offset_equal_raw(offsets));
         }
+        if let KernelTermNode::Variable(variable) = leaf.node() {
+            return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
+        }
+        if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
+            let result = rewrite.rewrite_boolean_literal(&B::Shared(leaf).stored_field());
+            if rewrite.refusal().is_some() { return Err(()); }
+            return Ok(result.kernel_operand());
+        }
         let native = B::Shared(leaf).native();
         let result = rewrite.condition(&native);
         if rewrite.refusal().is_some() { return Err(()); }
-        Ok(KernelTermImport::default().condition(&result))
+        Ok(KernelTermImport::default().stored_condition(&result))
     }, |original, children| {
-        let boolean = |value| KernelTermImport::default().condition(&OldConditionTerm::Constant(value));
         match original.node() {
             KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
                 KernelType::Bool,
@@ -120,7 +130,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             )),
             KernelTermNode::BoolEqual { .. } => Ok(
                 if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
-                    boolean(true)
+                    KernelTerm::boolean_literal(true)
                 } else { KernelTerm::boolean_equal_raw([children[0].clone(), children[1].clone()]) }
             ),
             KernelTermNode::BoolIf { .. } => {
@@ -148,7 +158,7 @@ fn folded_boolean_call_operand(operand: KernelTerm) -> KernelTerm {
             matches!(argument.node(), KernelTermNode::Constructor(value) if value.fields.is_empty()))
     {
         let condition = B::Shared(&operand).native().into_owned();
-        return KernelTermImport::default().condition(&folded_machine_condition(condition));
+        return folded_machine_condition(condition).kernel_operand();
     }
     folded_shared_machine_condition(operand)
 }
@@ -375,7 +385,7 @@ pub(super) fn folded_shared_machine_condition(guard: KernelTerm) -> KernelTerm {
     {
         guard = KernelTerm::boolean_comparison(*format, *relation, arguments.clone());
     } else if let Some(native) = B::Shared(&guard).native_leaf() {
-        guard = KernelTermImport::default().condition(&folded_machine_condition(native.clone()));
+        guard = folded_machine_condition(native.clone()).kernel_operand();
     }
     guard
 }

@@ -8,7 +8,7 @@ fn check_returned_resource_construction(outputs: u32) {
         let entry = state(outputs);
         let pointer = Address::new("produced-cells".into(), AddressOffset::constant(0));
         let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
-            facts.assume_condition(
+            facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     pointer.clone(),
                     Address::symbolic(Variable(9_700_000 + index)),

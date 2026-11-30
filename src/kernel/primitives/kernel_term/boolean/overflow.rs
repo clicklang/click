@@ -97,7 +97,7 @@ impl KernelTerm {
             _ => false,
         };
         if no_overflow {
-            Self::intern(KernelType::Bool, KernelTermNode::BoolLiteral(false))
+            Self::boolean_literal(false)
         } else {
             Self::boolean_overflow_raw(format, operation, arguments)
         }
@@ -176,7 +176,7 @@ mod tests {
                             b.clone(),
                         );
                         assert_eq!(
-                            format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
+                            format!("{:?}", KernelTermExport::stored_condition(&actual).unwrap()),
                             format!("{expected:?}"),
                             "{format:?} {operation:?} {a:?} {b:?}"
                         );
@@ -216,14 +216,14 @@ mod tests {
                     OldConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
                 assert_eq!(
                     KernelTerm::boolean_overflow(format, op, args.clone()),
-                    KernelTermImport::default().condition(&expected),
+                    expected.kernel_operand(),
                     "{format:?} {op:?}"
                 );
             }
             let expected = OldConditionTerm::machine_compare(format, CompareRelation::Equal, a, b);
             assert_eq!(
                 KernelTerm::boolean_comparison(format, CompareRelation::Equal, args),
-                KernelTermImport::default().condition(&expected),
+                expected.kernel_operand(),
                 "{format:?}"
             );
         }
@@ -242,14 +242,18 @@ mod tests {
                         MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
                     )),
                 };
-                for source in [
-                    source.clone(),
-                    OldConditionTerm::BoolEqual(
-                        Box::new(source),
-                        Box::new(OldConditionTerm::Constant(false)),
-                    ),
-                ] {
-                    let root = KernelTermImport::default().condition(&source);
+                for nested in [false, true] {
+                    let wrap = |atom: KernelTerm| {
+                        if nested {
+                            KernelTerm::boolean_equal_raw([
+                                atom,
+                                KernelTerm::boolean_literal(false),
+                            ])
+                        } else {
+                            atom
+                        }
+                    };
+                    let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
                     let bits = OldMachineTerm::machine_constant(
                         MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
                     );
@@ -261,8 +265,10 @@ mod tests {
                         );
                     let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999201),&bits).unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}")
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(
+                            KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
+                        ))
                     );
                     let target = Address::null();
                     let expected =
@@ -282,8 +288,8 @@ mod tests {
                         )
                         .unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}")
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(expected.kernel_operand()))
                     );
                 }
             }
@@ -362,14 +368,15 @@ mod tests {
             )),
             right: Box::new(OldMachineTerm::uint64_constant(0)),
         };
-        for source in [
-            source.clone(),
-            OldConditionTerm::BoolEqual(
-                Box::new(source),
-                Box::new(OldConditionTerm::Constant(false)),
-            ),
-        ] {
-            let root = KernelTermImport::default().condition(&source);
+        for nested in [false, true] {
+            let wrap = |atom: KernelTerm| {
+                if nested {
+                    KernelTerm::boolean_equal_raw([atom, KernelTerm::boolean_literal(false)])
+                } else {
+                    atom
+                }
+            };
+            let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
             let expected = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
                 &Proposition::condition_is(source.clone(), true),
                 Variable(999210),
@@ -378,6 +385,17 @@ mod tests {
             let Proposition::ConditionIs(expected, true) = expected else {
                 panic!("condition");
             };
+            let expected = if nested {
+                let zero = OldMachineTerm::uint64_constant(0);
+                KernelTermImport::for_exact_field_inputs().condition(&OldConditionTerm::Overflows {
+                    format: MachineIntegerType::Int64,
+                    op: OverflowOperation::Add,
+                    left: Box::new(zero.clone()),
+                    right: Box::new(zero),
+                })
+            } else {
+                expected.kernel_operand()
+            };
             let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
                 &root,
                 Variable(999210),
@@ -385,8 +403,8 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                format!("{expected:?}")
+                super::super::written_substitution_result(&actual),
+                super::super::written_substitution_result(&wrap(expected))
             );
         }
     }

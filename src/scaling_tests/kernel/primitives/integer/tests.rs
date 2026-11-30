@@ -60,8 +60,10 @@ fn truncating_integer_congruence_visits_shared_nodes_once() {
                 IntegerTerm::TruncatingRemainder(term.clone(), term).into()
             };
         }
-        let goal =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(term.clone(), term), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(term.clone(), term),
+            true,
+        );
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::substitute_integer_term_in_proposition(&goal, &from, &to).unwrap()
         });
@@ -201,8 +203,10 @@ fn widened_observations_are_one_affine_atom_with_their_operands() {
     let mut costs = Vec::new();
     for n in [16u32, 64, 256, 1024] {
         let (widened, read) = widened_and_read_sums(n);
-        let equality =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(widened, read), true);
+        let equality = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(widened, read),
+            true,
+        );
         let (claim, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::proof::integer_arithmetic::integer_affine_claim(&equality)
         });

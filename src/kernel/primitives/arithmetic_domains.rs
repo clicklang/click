@@ -9,7 +9,7 @@ impl OldConditionTerm {
         format: MachineIntegerType,
         left: &OldMachineTerm,
         right: &OldMachineTerm,
-    ) -> [Self; 2] {
+    ) -> [crate::kernel::StoredConditionTerm; 2] {
         let (minimum, minus_one) = match format {
             MachineIntegerType::Int8 | MachineIntegerType::Int16 => {
                 let bits = format.format().bits();
@@ -211,12 +211,12 @@ impl OldConditionTerm {
         left: MachineOperandView<'_>,
         count: MachineOperandView<'_>,
         unsigned_count: bool,
-    ) -> Self {
+    ) -> StoredConditionTerm {
         if matches!(
             left.literal(),
             Some(OldMachineTerm::Constant { bits: 0, .. })
         ) {
-            return Self::Constant(true);
+            return StoredConditionTerm::constant(true);
         }
         let comparison_format = match (format, unsigned_count) {
             (MachineIntegerType::Int32, true) => MachineIntegerType::UInt32,
@@ -273,7 +273,7 @@ impl OldConditionTerm {
             let bound = MachineOperandView::Shared(&bound)
                 .observe(comparison_format)
                 .expect("unsigned shift bound");
-            return Self::integer_less_equal(left, bound);
+            return crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, bound);
         }
         crate::kernel::machine_integer::comparison::condition_for_operand_views(
             format,
@@ -287,9 +287,9 @@ impl OldConditionTerm {
         left: OldMachineTerm,
         count: OldMachineTerm,
         unsigned_count: bool,
-    ) -> Self {
+    ) -> StoredConditionTerm {
         if matches!(left, OldMachineTerm::Constant { bits: 0, .. }) {
-            return Self::Constant(true);
+            return StoredConditionTerm::constant(true);
         }
         if unsigned_count {
             return Self::signed_shift_result_fits_views(
@@ -339,14 +339,13 @@ mod construction_tests {
         // builder's root-type rule below does not fold ordinary comparisons.
         let domain = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::integer_less_equal(
-                    value.clone(),
-                    IntegerTerm::constant_i64(i64::MAX),
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(value.clone(), IntegerTerm::constant_i64(i64::MAX)),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::integer_greater_equal(value, IntegerTerm::constant_i64(i64::MIN)),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .condition(value, IntegerTerm::constant_i64(i64::MIN)),
                 true,
             )),
         );
@@ -361,12 +360,16 @@ mod construction_tests {
         );
         assert_eq!(
             Proposition::arithmetic_domain([
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
-                Proposition::condition_is(OldConditionTerm::Constant(false), false),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(false),
+                    false
+                ),
             ]),
             None
         );
-        let falsehood = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let falsehood =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert_eq!(
             Proposition::arithmetic_domain([falsehood.clone()]),
             Some(falsehood)

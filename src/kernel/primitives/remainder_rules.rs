@@ -13,7 +13,9 @@ impl C {
     /// In the nonnegative signed-word range, both signed and unsigned
     /// quotient/remainder results stay nonnegative and below the dividend.
     /// The divisor must be strictly positive; no zero/negative case is used.
-    pub(crate) fn nonnegative_division_bound_guards(&self) -> Option<Vec<Self>> {
+    pub(crate) fn nonnegative_division_bound_guards(
+        &self,
+    ) -> Option<Vec<super::StoredConditionTerm>> {
         use crate::kernel::MachineOperandView as V;
         use crate::kernel::machine_integer::{
             Relation,
@@ -137,7 +139,9 @@ fn signed_division_guard_operand(
 }
 
 impl B {
-    pub(crate) fn guarded_remainder_rewrite(&self) -> Option<(Vec<C>, Self)> {
+    pub(crate) fn guarded_remainder_rewrite(
+        &self,
+    ) -> Option<(Vec<super::StoredConditionTerm>, Self)> {
         match self {
             B::Binary {
                 format: MachineIntegerType::UInt64,
@@ -320,7 +324,9 @@ mod tests {
                                     left.clone(),
                                     right.clone(),
                                 );
-                                let expected = native.nonnegative_division_bound_guards();
+                                let expected = native
+                                    .try_old_form()
+                                    .and_then(C::nonnegative_division_bound_guards);
                                 let [a, b] = [&left, &right].map(|term| {
                                     KernelTermImport::default()
                                         .machine_arithmetic(MachineIntegerType::Int32, term)
@@ -332,15 +338,15 @@ mod tests {
                                     [V::Shared(&a), V::Shared(&b)],
                                 );
                                 let exports = KernelTermExport::machine_export_count();
-                                let actual = shared.nonnegative_division_bound_guards();
+                                let actual = shared
+                                    .try_old_form()
+                                    .and_then(C::nonnegative_division_bound_guards);
                                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                                 let actual = actual.map(|guards| {
                                     guards
                                         .into_iter()
                                         .map(|condition| {
-                                            structural_native_comparison_of_integer_observation(
-                                                &condition, true,
-                                            )
+                                            condition.try_old_form().and_then(|written| structural_native_comparison_of_integer_observation(written, true))
                                             .map(|(native, truth)| {
                                                 assert!(truth);
                                                 native
@@ -372,24 +378,33 @@ mod tests {
                 C::signed_less_equal(B::constant(0), result.clone()),
                 C::signed_less_equal(result, B::constant(65535)),
             ] {
-                let guards = goal.nonnegative_division_bound_guards().unwrap();
+                let guards = goal.old_form().nonnegative_division_bound_guards().unwrap();
                 let facts: HashMap<_, _> =
                     guards.iter().cloned().map(|guard| (guard, true)).collect();
                 assert_eq!(
-                    TermRewrite::for_conditions(&facts).condition(&goal),
-                    C::Constant(true)
+                    TermRewrite::for_decided_guards(&HashMap::new(), &facts)
+                        .condition(goal.old_form())
+                        .operand_view()
+                        .constant(),
+                    Some(true)
                 );
                 for omitted in &guards {
                     let mut missing = facts.clone();
                     missing.remove(omitted);
                     assert_ne!(
-                        TermRewrite::for_conditions(&missing).condition(&goal),
-                        C::Constant(true)
+                        TermRewrite::for_decided_guards(&HashMap::new(), &missing)
+                            .condition(goal.old_form())
+                            .operand_view()
+                            .constant(),
+                        Some(true)
                     );
                     missing.insert(omitted.clone(), false);
                     assert_ne!(
-                        TermRewrite::for_conditions(&missing).condition(&goal),
-                        C::Constant(true)
+                        TermRewrite::for_decided_guards(&HashMap::new(), &missing)
+                            .condition(goal.old_form())
+                            .operand_view()
+                            .constant(),
+                        Some(true)
                     );
                 }
             }
@@ -403,15 +418,20 @@ mod tests {
         let input = B::remainder(B::subtract(n.clone(), d.clone()), d.clone());
         let guard = C::signed_less_equal(d.clone(), n.clone());
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::new()).bits(&input),
+            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
             input
         );
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::from([(guard.clone(), false)])).bits(&input),
+            TermRewrite::for_decided_guards(
+                &HashMap::new(),
+                &HashMap::from([(guard.clone(), false)])
+            )
+            .bits(&input),
             input
         );
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::from([(guard, true)])).bits(&input),
+            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
+                .bits(&input),
             B::remainder(n.clone(), d)
         );
 
@@ -423,11 +443,12 @@ mod tests {
         let input = B::remainder(complete, B::constant(4));
         let guard = C::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::new()).bits(&input),
+            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
             input
         );
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::from([(guard, true)])).bits(&input),
+            TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::from([(guard, true)]))
+                .bits(&input),
             B::constant(0)
         );
 
@@ -437,7 +458,7 @@ mod tests {
                 B::constant(divisor),
             );
             assert_eq!(
-                TermRewrite::for_conditions(&HashMap::new()).bits(&input),
+                TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
                 input
             );
         }
@@ -454,11 +475,17 @@ mod tests {
             HashMap::from([(lower.clone(), true)]),
             HashMap::from([(upper.clone(), true)]),
         ] {
-            assert_eq!(TermRewrite::for_conditions(&facts).bits(&input), input);
+            assert_eq!(
+                TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
+                input
+            );
         }
         assert_eq!(
-            TermRewrite::for_conditions(&HashMap::from([(lower, true), (upper, true)]))
-                .bits(&input),
+            TermRewrite::for_decided_guards(
+                &HashMap::new(),
+                &HashMap::from([(lower, true), (upper, true)])
+            )
+            .bits(&input),
             n
         );
     }

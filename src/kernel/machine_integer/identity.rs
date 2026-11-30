@@ -13,11 +13,9 @@
 //! The latter accepts only a written operation, without memory resolution.
 
 use super::{Operation, definedness, range, representation};
+use crate::kernel::{IntegerTerm, MachineIntegerType, Proposition, SharedMachineIntegerTerm};
 #[cfg(test)]
-use crate::kernel::OldMachineTerm;
-use crate::kernel::{
-    IntegerTerm, MachineIntegerType, OldConditionTerm, Proposition, SharedMachineIntegerTerm,
-};
+use crate::kernel::{OldConditionTerm, OldMachineTerm};
 use num_bigint::BigInt;
 
 /// The format of the machine `+`, `-` or `*` that `observed` reads, and
@@ -116,13 +114,17 @@ impl IntegerOperationRangeBound {
         let bound = IntegerTerm::constant(self.bound.clone());
         let forms = if self.lower {
             [
-                OldConditionTerm::integer_greater_equal(self.exact.clone(), bound.clone()),
-                OldConditionTerm::integer_less_equal(bound, self.exact.clone()),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .condition(self.exact.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(bound, self.exact.clone()),
             ]
         } else {
             [
-                OldConditionTerm::integer_less_equal(self.exact.clone(), bound.clone()),
-                OldConditionTerm::integer_greater_equal(bound, self.exact.clone()),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(self.exact.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .condition(bound, self.exact.clone()),
             ]
         };
         let mut facts = forms

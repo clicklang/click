@@ -94,6 +94,12 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
     if view.equality().is_some() {
         return "BoolEqual".into();
     }
+    if view.constant().is_some() {
+        return "Constant".into();
+    }
+    if view.variable().is_some() {
+        return "Variable".into();
+    }
     let condition = field.old_form();
     // A machine comparison or overflow test names its format and relation.
     if let Some((op, _, _)) = condition.as_bitvector_comparison() {

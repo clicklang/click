@@ -481,11 +481,20 @@ mod tests {
                         .collect::<crate::kernel::ConditionFacts>();
                     assert_eq!(facts.stored_value(&query), Some(false));
                     assert!(root.cached_condition_output().is_none());
-                    let nested = OldConditionTerm::BoolEqual(
-                        Box::new(native.clone()),
-                        Box::new(OldConditionTerm::Constant(false)),
+                    let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                        native.clone(),
+                        crate::kernel::StoredConditionTerm::constant(false),
                     );
-                    let nested_stored = StoredConditionTerm::from(nested.clone());
+                    let nested_root = nested.root().expect("shared float predicate equality");
+                    assert!(!nested_root.has_cached_native_argument());
+                    assert_eq!(
+                        KernelTermExport::condition(&nested_root.children()[0]).unwrap(),
+                        native
+                    );
+                    assert_eq!(
+                        nested_root.children()[1],
+                        KernelTerm::boolean_literal(false)
+                    );
                     if matches!(
                         value,
                         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
@@ -493,14 +502,6 @@ mod tests {
                         let stored = StoredConditionTerm::from(native.clone());
                         assert_eq!(stored.root(), Some(&root));
                         assert_eq!(stored.old_form(), &native);
-                        let nested_root = nested_stored
-                            .root()
-                            .expect("shared float predicate in equality");
-                        assert!(!nested_root.has_cached_native_argument());
-                        assert_eq!(KernelTermExport::condition(nested_root).unwrap(), nested);
-                    } else {
-                        assert!(nested_stored.root().is_none());
-                        assert_eq!(nested_stored.old_form(), &nested);
                     }
                     let before = KernelTermExport::machine_export_count();
                     assert!(

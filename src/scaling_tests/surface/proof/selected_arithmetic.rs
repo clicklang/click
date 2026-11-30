@@ -58,7 +58,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
         let lowering = Proof::for_pure_goal(
             "unprovable bridge",
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
             definitions,
             &theorems,
@@ -196,7 +196,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
         let lowering = Proof::for_pure_goal(
             "disequality",
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
             definitions,
             &theorems,
@@ -256,7 +256,7 @@ fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
                     .into()
             };
             let proposition = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(side(root), side(leaf)),
+                crate::kernel::IntegerComparisonOperator::Equal.written(side(root), side(leaf)),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();

@@ -364,7 +364,7 @@ mod tests {
         let before = PureFactContext::new();
         let after = before
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a, b), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a, b), true);
         for (facts, expected) in [(&before, false), (&after, true)] {
             let selected =
                 Selected::new(facts, &[(&left, &sl), (&right, &sr), (&wrong_width, &sw)]);
@@ -400,15 +400,15 @@ mod tests {
             OldMachineTerm::constant(4),
         )));
         let held = MemoryRange::new(base.clone(), 0u32.into(), 8u32.into());
-        let before = PureFactContext::new().assume_condition(
+        let before = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(read.address().clone(), base),
             true,
         );
-        let after = before.clone().assume_condition(
+        let after = before.clone().assume_condition_field(
             OldConditionTerm::pointer_equal(read.clone(), stored.clone()),
             true,
         );
-        let bounded_facts = before.clone().assume_condition(
+        let bounded_facts = before.clone().assume_condition_field(
             OldConditionTerm::pointer_equal(read.clone(), bounded.clone()),
             true,
         );
@@ -494,7 +494,10 @@ mod value_equality_tests {
         let view = parameter.clone().with_root_bounds();
         let condition = OldConditionTerm::pointer_equal(parameter.clone(), view.clone());
         let context = PureFactContext::new();
-        assert_ne!(context.decide(&condition), Some(true));
+        assert_ne!(
+            context.decide_boolean_operand(condition.producer_view()),
+            Some(true)
+        );
         assert!(!context.contains_known(&equal(&parameter, &view)));
     }
 
@@ -511,13 +514,19 @@ mod value_equality_tests {
             OldConditionTerm::pointer_equal(parameter.clone(), view.clone()),
             false,
         ));
-        let unrelated = OldConditionTerm::Variable(Variable(4_211_022));
-        assert_eq!(context.decide(&unrelated), None);
+        let unrelated = crate::kernel::StoredConditionTerm::variable(Variable(4_211_022));
         assert_eq!(
-            context.decide(&OldConditionTerm::address_equal(
-                parameter.address().clone(),
-                view.address().clone()
-            )),
+            context.decide_boolean_operand(unrelated.operand_view()),
+            None
+        );
+        assert_eq!(
+            context.decide_boolean_operand(
+                OldConditionTerm::address_equal(
+                    parameter.address().clone(),
+                    view.address().clone()
+                )
+                .producer_view()
+            ),
             Some(true)
         );
     }

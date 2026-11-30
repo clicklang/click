@@ -6,7 +6,10 @@ use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
 fn specialized_normalization_uses_only_selected_inputs_as_related_and_unrelated_facts_grow() {
     let v = |n| IntegerTerm::var(crate::kernel::Variable(n));
     let le = |a: IntegerTerm, b: IntegerTerm| {
-        Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+            true,
+        )
     };
     let (a, b, f) = (v(877001), v(877002), v(877003));
     let selected = vec![
@@ -293,15 +296,15 @@ fn negative_product_guard_checks_only_cited_signs_and_quotient() {
     let y = observe(y);
     let zero = IntegerTerm::constant_i64(0);
     let fact = |condition| Proposition::condition_is(condition, true);
-    let goal = fact(OldConditionTerm::integer_less_equal(
-        IntegerTerm::multiply(x.clone(), y.clone()),
-        observe(max),
-    ));
+    let goal = fact(
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::multiply(x.clone(), y.clone()), observe(max)),
+    );
     let selected = [
-        fact(OldConditionTerm::integer_less_than(x.clone(), zero.clone())),
-        fact(OldConditionTerm::integer_less_than(y, zero)),
+        fact(crate::kernel::IntegerComparisonOperator::LessThan.condition(x.clone(), zero.clone())),
+        fact(crate::kernel::IntegerComparisonOperator::LessThan.condition(y, zero)),
         Proposition::condition_is(
-            OldConditionTerm::integer_less_than(x.clone(), quotient),
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(x.clone(), quotient),
             false,
         ),
     ];
@@ -314,10 +317,10 @@ fn negative_product_guard_checks_only_cited_signs_and_quotient() {
                 } else {
                     observe(OldMachineTerm::var(crate::kernel::Variable(880610 + index)))
                 };
-                ambient.push(fact(OldConditionTerm::integer_greater_equal(
-                    value,
-                    IntegerTerm::constant_i64(-100 - index as i64),
-                )));
+                ambient.push(fact(
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .condition(value, IntegerTerm::constant_i64(-100 - index as i64)),
+                ));
             }
             let facts = PureFactStore::from_ordered(&ambient);
             let (hit, hit_work) = crate::instrumentation::measure_deterministic_work(|| {

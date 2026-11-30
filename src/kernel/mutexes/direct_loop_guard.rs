@@ -220,16 +220,15 @@ pub(in crate::kernel) fn prepare_direct_loop_guard(
         return Err("conditional loop mutex must not change at the loop head".into());
     }
     let entry_condition = source_condition(entry, spec, assumptions)?;
-    let active =
-        crate::kernel::loops::condition_is_decided(assumptions, entry_condition.old_form())
-            .ok_or("Requires the conditional loop resource condition at entry")?;
+    let active = crate::kernel::loops::stored_condition_is_decided(assumptions, &entry_condition)
+        .ok_or("Requires the conditional loop resource condition at entry")?;
     let ledger = entry
         .mutex_ledger
         .as_ref()
         .ok_or("Requires an initialized loop mutex")?;
-    if crate::kernel::loops::condition_is_decided(
+    if crate::kernel::loops::stored_condition_is_decided(
         assumptions,
-        ledger.held_condition(&mutex).old_form(),
+        &ledger.held_condition(&mutex),
     ) != Some(active)
     {
         return Err(LoopResourceFailure::Tactic(missing_guard(spec)));
@@ -324,9 +323,11 @@ impl MutexContext {
         if !owns_carrier(&self.state, carrier) {
             return Ok(None);
         }
-        let active =
-            crate::kernel::loops::condition_is_decided(assumptions, carrier.head.condition())
-                .ok_or_else(|| MutexTransitionError::MissingGuard(mutex.clone()))?;
+        let active = crate::kernel::loops::stored_condition_is_decided(
+            assumptions,
+            carrier.head.condition(),
+        )
+        .ok_or_else(|| MutexTransitionError::MissingGuard(mutex.clone()))?;
         let ledger = self.state.mutex_ledger.as_ref().unwrap();
         if ledger
             .guard_resource(mutex)
@@ -402,15 +403,15 @@ pub(in crate::kernel) fn normalize_direct_loop_guards(
         {
             continue;
         }
-        let active = crate::kernel::loops::condition_is_decided(assumptions, held.old_form())
+        let active = crate::kernel::loops::stored_condition_is_decided(assumptions, &held)
             .ok_or("Requires the conditional loop resource condition at the backedge")?;
         let next_ledger = state
             .mutex_ledger
             .as_ref()
             .ok_or("Requires an initialized loop mutex")?;
-        if crate::kernel::loops::condition_is_decided(
+        if crate::kernel::loops::stored_condition_is_decided(
             assumptions,
-            next_ledger.held_condition(mutex).old_form(),
+            &next_ledger.held_condition(mutex),
         ) != Some(active)
         {
             return Err(missing_guard(&carrier.source));

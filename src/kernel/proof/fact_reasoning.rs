@@ -61,7 +61,7 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
     if vacuously_guarded(goal) {
         return true;
     }
-    if let Proposition::ConditionIs(condition, value) = goal {
+    let integer = if let Proposition::ConditionIs(condition, value) = goal {
         if let Some(root) = condition.root()
             && let KernelTermNode::IntegerCompare {
                 operator:
@@ -74,57 +74,50 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
         {
             return *value == (*operator == IntegerComparisonOperator::Equal);
         }
-        match condition.old_form() {
-            OldConditionTerm::IntegerEqual(left, right) if left == right => return *value,
-            OldConditionTerm::IntegerNotEqual(left, right) if left == right => return !*value,
-            OldConditionTerm::IntegerEqual(left, right)
-                if super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true) =>
-            {
-                return *value;
-            }
-            OldConditionTerm::IntegerNotEqual(left, right)
-                if super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true) =>
-            {
-                return !*value;
-            }
-            _ => {}
+        let comparison = crate::kernel::machine_integer::comparison::written_integer_comparison(
+            condition.operand_view(),
+        );
+        if let Some((
+            op @ (IntegerComparisonOperator::Equal | IntegerComparisonOperator::NotEqual),
+            [left, right],
+        )) = &comparison
+            && (left == right
+                || super::fact_keys::integer_terms_alpha_equivalent(left, right) == Some(true))
+        {
+            return *value == (*op == IntegerComparisonOperator::Equal);
         }
-    }
+        comparison.map(|(operator, operands)| (operator, operands, *value))
+    } else {
+        None
+    };
     if crate::kernel::reasoning::path_facts::solve_builtin_prop(goal) {
         return true;
     }
-    if let Proposition::ConditionIs(condition, expected) = goal
-        && let Some(actual) = computation::known_int32_match_comparison_value(condition.old_form())
+    if let Some((operator, operands, expected)) = integer {
+        let operands = operands.each_ref();
+        if let Some(value) = computation::integer_affine_comparison(operator, operands) {
+            return value == expected;
+        }
+        if expected
+            && operator == IntegerComparisonOperator::Equal
+            && computation::integer_distribution_step(operands)
+        {
+            return true;
+        }
+        if let Some(value) = computation::integer_linear_comparison(operator, operands)
+            .or_else(|| computation::integer_operation_bound_comparison(operator, operands))
+        {
+            return value == expected;
+        }
+    } else if let Proposition::ConditionIs(condition, expected) = goal
+        && condition.producer_view().comparison().is_some()
+        && let Some(condition) = condition.try_old_form()
+        && let Some(value) =
+            computation::known_int32_match_comparison_value(condition).or_else(|| {
+                computation::machine_affine_equality(condition, crate::kernel::eval::canonical_term)
+            })
     {
-        return actual == *expected;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(equal) = computation::machine_affine_equality(
-            condition.old_form(),
-            crate::kernel::eval::canonical_term,
-        )
-    {
-        return equal == *value;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_affine_comparison(condition.old_form())
-    {
-        return holds == *value;
-    }
-    if let Proposition::ConditionIs(condition, true) = goal
-        && computation::integer_distribution_step(condition.old_form())
-    {
-        return true;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_linear_comparison(condition.old_form())
-    {
-        return holds == *value;
-    }
-    if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(holds) = computation::integer_operation_bound_comparison(condition.old_form())
-    {
-        return holds == *value;
+        return value == *expected;
     }
     // Constructor congruence is definitional reduction over the goal's own
     // structure: two applications of one constructor are equal when their
@@ -349,8 +342,9 @@ fn normalize_condition_selection(
             vec![premise]
         };
         for premise in leaves {
-            let (condition, value) = crate::kernel::spec::proposition_as_single_condition(premise)
-                .ok_or(ConditionalNormalizationError::UnsupportedPremise(index))?;
+            let (condition, value) =
+                crate::kernel::spec::proposition_as_stored_single_condition(premise)
+                    .ok_or(ConditionalNormalizationError::UnsupportedPremise(index))?;
             let previous = conditions.insert(condition.clone(), value);
             if previous.is_some_and(|previous| previous != value) {
                 return Err(ConditionalNormalizationError::UnsupportedPremise(index));
@@ -364,7 +358,7 @@ fn normalize_condition_selection(
             // machine types, `Integer`, pointers). A fixed set per premise.
             for form in order_claim_forms(premise) {
                 let Some((spelled, spelled_value)) =
-                    crate::kernel::spec::proposition_as_single_condition(&form)
+                    crate::kernel::spec::proposition_as_stored_single_condition(&form)
                 else {
                     continue;
                 };
@@ -382,7 +376,10 @@ fn normalize_condition_selection(
             // the same two orientations.  The fingerprint is charged before it
             // becomes a map key; collision candidates are checked with the
             // bounded key comparator below.
-            if value && let OldConditionTerm::IntegerEqual(left, right) = &condition {
+            if value
+                && let Some(OldConditionTerm::IntegerEqual(left, right)) =
+                    condition.written_numeric_comparison()
+            {
                 for condition in [
                     OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
                     OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
@@ -408,10 +405,17 @@ fn normalize_condition_selection(
     // bucket instead of scanning all cited conditions.  Only a top-level
     // atomic goal is admitted here; compound goals still follow the ordinary
     // explicit structural normalizer below.
-    let goal_condition = crate::kernel::spec::proposition_as_single_condition(goal);
-    if let Some((condition, goal_value)) = goal_condition.as_ref()
-        && *goal_value
-        && let OldConditionTerm::IntegerEqual(_, _) = condition
+    let stored_goal = crate::kernel::spec::proposition_as_stored_single_condition(goal);
+    let goal_condition = stored_goal.as_ref().and_then(|(field, truth)| {
+        let view = field.producer_view();
+        (view.comparison().is_some() || view.overflow().is_some())
+            .then(|| (field.old_form(), *truth))
+    });
+    if let Some((condition, true)) = &stored_goal
+        && matches!(
+            condition.written_numeric_comparison(),
+            Some(OldConditionTerm::IntegerEqual(..))
+        )
         && !conditions.contains_key(condition)
     {
         let proposition = Proposition::condition_is(condition.clone(), true);
@@ -456,7 +460,8 @@ fn normalize_condition_selection(
                             condition_source_0.old_condition() =>
                     {
                         Proposition::condition_is(
-                            OldConditionTerm::IntegerLessEqual(b.clone(), a.clone()),
+                            crate::kernel::IntegerComparisonOperator::LessEqual
+                                .written(b.clone(), a.clone()),
                             true,
                         )
                     }
@@ -481,21 +486,19 @@ fn normalize_condition_selection(
     // pass over the cited premises; nothing ambient is read.
     let cited_equations = admission_order
         .iter()
-        .filter_map(|(condition, value)| match condition {
-            OldConditionTerm::BoolEqual(left, right) => {
-                Some((left.as_ref().clone(), right.as_ref().clone(), *value))
-            }
-            _ => None,
+        .filter_map(|(condition, value)| {
+            let [left, right] = condition.producer_view().equality()?;
+            Some((left.stored_field(), right.stored_field(), *value))
         })
         .collect::<Vec<_>>();
     for (left, right, equal) in cited_equations {
         let truth =
-            |operand: &OldConditionTerm,
-             conditions: &std::collections::HashMap<OldConditionTerm, bool>| {
-                match operand {
-                    OldConditionTerm::Constant(value) => Some(*value),
-                    operand => conditions.get(operand).copied(),
-                }
+            |operand: &StoredConditionTerm,
+             conditions: &std::collections::HashMap<StoredConditionTerm, bool>| {
+                operand
+                    .producer_view()
+                    .constant()
+                    .or_else(|| conditions.get(operand).copied())
             };
         for (known, other) in [(&left, &right), (&right, &left)] {
             if let Some(known) = truth(known, &conditions)
@@ -510,7 +513,7 @@ fn normalize_condition_selection(
     // recorded above, is decided by it. This is the only route for an
     // algebraic equality goal, which is an equality of terms rather than a
     // condition the reduction below visits.
-    if let Some((condition, value)) = goal_condition.as_ref()
+    if let Some((condition, value)) = stored_goal.as_ref()
         && let Some(cited) = conditions.get(condition)
     {
         return if cited == value {
@@ -522,13 +525,13 @@ fn normalize_condition_selection(
     // Legacy callers can still ask the private overflow question. Its
     // ordinary bounds must both be among the cited conditions; never rebuild
     // an overflow predicate from shared arithmetic in a premise.
-    if let Some((condition @ OldConditionTerm::Overflows { .. }, false)) = goal_condition.as_ref() {
+    if let Some((condition @ OldConditionTerm::Overflows { .. }, false)) = goal_condition {
         let bounds = crate::kernel::machine_integer::definedness::integer_bounds_of_definedness(
             &Proposition::condition_is(condition.clone(), false),
         );
         if !bounds.is_empty()
             && bounds.iter().all(|bound| {
-                crate::kernel::spec::proposition_as_single_condition(bound)
+                crate::kernel::spec::proposition_as_stored_single_condition(bound)
                     .is_some_and(|(condition, truth)| conditions.get(&condition) == Some(&truth))
             })
         {
@@ -541,10 +544,10 @@ fn normalize_condition_selection(
     let mut selected = PureFactContext::new();
     for (condition, value) in admission_order {
         crate::instrumentation::record_deterministic_work(1);
-        selected = selected.assume_condition(condition, value);
+        selected = selected.assume_proposition(Proposition::condition_is(condition, value));
     }
     if crate::kernel::spec::checks_retained_sequence_comparison(goal, true, |condition, truth| {
-        selected.decide(condition) == Some(truth)
+        selected.decide_boolean_operand(condition.producer_view()) == Some(truth)
     }) == Some(true)
     {
         return Ok(());
@@ -557,7 +560,7 @@ fn normalize_condition_selection(
             right,
         },
         true,
-    )) = goal_condition.as_ref()
+    )) = goal_condition
         && crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
@@ -576,7 +579,7 @@ fn normalize_condition_selection(
             right,
         },
         true,
-    )) = goal_condition.as_ref()
+    )) = goal_condition
         && crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
@@ -596,17 +599,18 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
-    if let Some((OldConditionTerm::AddressEqual(left, right), true)) = goal_condition.as_ref()
+    if let Some((field, true)) = stored_goal.as_ref()
+        && let Some([left, right]) = field.producer_view().pointer_addresses()
+        && let (Ok(left), Ok(right)) = (left.written(), right.written())
         && crate::kernel::memory_history::pointer_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
     }
     // An offset match only proves numeric equality. A complete pointer goal
     // also needs its provenance and bounds, including any opaque bounds owner.
-    if let Some((
-        condition @ (OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)),
-        true,
-    )) = goal_condition.as_ref()
+    if let Some((condition, true)) = stored_goal.as_ref()
+        && (condition.producer_view().pointer_addresses().is_some()
+            || condition.producer_view().pointer_offsets().is_some())
         && let Some((left, right)) = condition.pointer_offset_sides()
         && (crate::kernel::reasoning::memory_resolution::pointer_offsets_proven_equal_for_memory_resolution(
             left, right, &selected,
@@ -614,8 +618,12 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
+    let native_conditions = conditions
+        .iter()
+        .filter_map(|(condition, truth)| Some((condition.try_old_form()?.clone(), *truth)))
+        .collect();
     let reduced = super::term_rewrite::TermRewrite::for_cited_conditions_with_context(
-        &conditions,
+        &native_conditions,
         &selected,
         facts.assumptions(),
     )
@@ -626,7 +634,7 @@ fn normalize_condition_selection(
     // consults nothing else.
     if let Some((condition, value)) = crate::kernel::spec::proposition_as_single_condition(&reduced)
         && let Some(subject) = constant_comparison_subject(&condition)
-        && conditions
+        && native_conditions
             .keys()
             .any(|cited| constant_comparison_subject(cited).as_ref() == Some(&subject))
         && selected.decide(&condition) == Some(value)
@@ -1146,7 +1154,9 @@ fn polarity_forms_by(
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition) {
-        if source.producer_view().is_bool_value_form() {
+        if source.producer_view().is_bool_value_form()
+            || source.producer_view().constant().is_some()
+        {
             return Vec::from(explicit_polarity_forms(source.clone(), value));
         }
         if let Some(forms) = shared_integer_equality_forms(source, value) {
@@ -1291,7 +1301,11 @@ pub(crate) fn listed_comparison_fact_is_available(
         }
         let flatten = crate::kernel::spec::single_condition;
         if let (Some((a, av)), Some((b, bv))) = (flatten(fact), flatten(required))
-            && retained_comparison_equivalent(&a.written(), av, &b.written(), bv, true)
+            && let (
+                crate::kernel::spec::SingleCondition::Stored(a),
+                crate::kernel::spec::SingleCondition::Stored(b),
+            ) = (a, b)
+            && retained_comparison_equivalent(a.producer_view(), av, b.producer_view(), bv, true)
         {
             return true;
         }
@@ -1307,7 +1321,10 @@ pub(crate) fn listed_equality_fact_is_available(
     let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition.written())
+    let Some(written) = condition.try_written() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::structural_comparison_view(&written)
         .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
@@ -1570,7 +1587,19 @@ fn polarity_equivalent_by(
     else {
         return false;
     };
-    let (left_condition, right_condition) = (left_condition.written(), right_condition.written());
+    match (
+        left_condition.logical_operand(),
+        right_condition.logical_operand(),
+    ) {
+        (Some(left), Some(right)) => return left_value == right_value && left.syntax_equal(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    let (Some(left_condition), Some(right_condition)) =
+        (left_condition.try_written(), right_condition.try_written())
+    else {
+        return false;
+    };
     if left_condition == right_condition && left_value == right_value {
         return true;
     }
@@ -1620,9 +1649,9 @@ fn polarity_equivalent_by(
     // claim. Read their syntax identities; never export a shared operand or
     // consult proof facts to recover the native spelling.
     if retained_comparison_equivalent(
-        &left_condition,
+        BooleanOperandView::Native(&left_condition),
         left_value,
-        &right_condition,
+        BooleanOperandView::Native(&right_condition),
         right_value,
         false,
     ) {
@@ -1641,25 +1670,23 @@ fn polarity_equivalent_by(
 /// Native arithmetic imports reuse their syntax memo; shared keys retain IDs.
 /// Thus repeated growing shared queries do not revisit the expression DAG.
 fn retained_comparison_equivalent(
-    left: &OldConditionTerm,
+    left: BooleanOperandView<'_>,
     left_value: bool,
-    right: &OldConditionTerm,
+    right: BooleanOperandView<'_>,
     right_value: bool,
     include_equality: bool,
 ) -> bool {
     use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
-    use crate::kernel::machine_integer::comparison::structural_comparison_view;
+    use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     // This bridge is only for different representations. Existing same-form
     // matching must not import every unsuccessful native comparison into the
     // shared arena during proof search.
-    if matches!(left, OldConditionTerm::Compare { .. })
-        == matches!(right, OldConditionTerm::Compare { .. })
-    {
+    if left.comparison().is_some() == right.comparison().is_some() {
         return false;
     }
     let (Some(left), Some(right)) = (
-        structural_comparison_view(left),
-        structural_comparison_view(right),
+        structural_boolean_comparison_view(left),
+        structural_boolean_comparison_view(right),
     ) else {
         return false;
     };
@@ -1903,7 +1930,13 @@ fn substituted_body_retained_order_equivalent(left: &Proposition, right: &Propos
             (Proposition::Not(a), Proposition::Not(b)) => pending.push((a, b)),
             (Proposition::ConditionIs(a, av), Proposition::ConditionIs(b, bv)) => {
                 if (av != bv || a != b)
-                    && !retained_comparison_equivalent(a.old_form(), *av, b.old_form(), *bv, false)
+                    && !retained_comparison_equivalent(
+                        a.producer_view(),
+                        *av,
+                        b.producer_view(),
+                        *bv,
+                        false,
+                    )
                 {
                     return false;
                 }
@@ -2437,16 +2470,24 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(1005250));
         let y = OldMachineTerm::Variable(Variable(1005251));
         let observed = |word| IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
-        let retained =
-            OldConditionTerm::integer_less_than(observed(x.clone()), observed(y.clone()));
+        let retained = crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(observed(x.clone()), observed(y.clone()));
         let native = OldConditionTerm::signed_less_than(x, y);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
                 assert!(retained_comparison_equivalent(
-                    &native, true, &retained, true, false
+                    native.producer_view(),
+                    true,
+                    retained.producer_view(),
+                    true,
+                    false
                 ));
                 assert!(!retained_comparison_equivalent(
-                    &native, false, &retained, true, false
+                    native.producer_view(),
+                    false,
+                    retained.producer_view(),
+                    true,
+                    false
                 ));
             }
         });
@@ -2467,7 +2508,7 @@ mod tests {
             OldMachineTerm::constant(2),
         );
         let native = OldConditionTerm::equal(remainder, OldMachineTerm::constant(0));
-        let shared = retained_arithmetic_comparison(&native).unwrap();
+        let shared = retained_arithmetic_comparison(native.old_form()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
         assert!(!exact_fact_is_available(
@@ -2735,7 +2776,7 @@ mod tests {
         assert!(!quantified_binder_equivalent(&reflexive, &wrong_sort));
         let tautology = forall(
             2,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         assert!(
             quantified_equivalent_available_fact(&tautology, &[reflexive]).is_none(),
@@ -3877,7 +3918,8 @@ mod integer_reflexivity_tests {
             )));
             let successor = IntegerTerm::add(term.clone(), IntegerTerm::constant_i64(1));
             assert!(!normalizes_context_free(&Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(term.into(), successor.into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(term.into(), successor.into()),
                 true,
             )));
         }
@@ -3931,7 +3973,8 @@ mod integer_reflexivity_tests {
             ),
         );
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.clone().into(), right.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(left.clone().into(), right.clone().into()),
             true,
         );
         assert_eq!(
@@ -3972,7 +4015,8 @@ mod integer_reflexivity_tests {
             ),
         );
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.clone().into(), right.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(left.clone().into(), right.clone().into()),
             true,
         );
         assert_eq!(
@@ -4009,7 +4053,7 @@ mod integer_reflexivity_tests {
             )
         };
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 fold(seed).into(),
                 IntegerTerm::add(fold(seed + 2), IntegerTerm::var(Variable(free))).into(),
             ),
@@ -4148,7 +4192,10 @@ mod integer_reflexivity_tests {
             normalize_using_conditions(&goal, &[], &parent),
             Err(ConditionalNormalizationError::DoesNotNormalize)
         ));
-        let missing = Proposition::condition_is(OldConditionTerm::Variable(Variable(96_103)), true);
+        let missing = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(96_103)),
+            true,
+        );
         assert!(matches!(
             normalize_using_conditions(&goal, &[missing], &branch),
             Err(ConditionalNormalizationError::UnavailablePremise(0))
@@ -4238,11 +4285,13 @@ mod integer_reflexivity_tests {
             Some(true)
         );
         let premise = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(source.clone(), IntegerTerm::constant_i64(0).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(source.clone(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(0).into(), renamed),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(0).into(), renamed),
             true,
         );
         let facts =
@@ -4281,11 +4330,12 @@ mod integer_reflexivity_tests {
         let source = load_fold(&before, Variable(94_200), Variable(94_201));
         let changed_memory_state = load_fold(&after, Variable(95_200), Variable(95_201));
         let premise = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(source.into(), IntegerTerm::constant_i64(0).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(source.into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::constant_i64(0).into(),
                 changed_memory_state.into(),
             ),
@@ -4307,7 +4357,7 @@ mod integer_reflexivity_tests {
         // A premise that holds without facts (`0 == 0`) needs none, as in
         // every other `using` list.
         let reflexive = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::constant_i64(0).into(),
                 IntegerTerm::constant_i64(0).into(),
             ),
@@ -4389,7 +4439,8 @@ mod integer_reflexivity_tests {
             IntegerTerm::var(Variable(97_000)),
         );
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(bound.clone().into(), free.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(bound.clone().into(), free.clone().into()),
             true,
         );
         assert_eq!(
@@ -4415,10 +4466,8 @@ mod integer_reflexivity_tests {
         let machine_bound =
             integer_fold(int32_index(), Variable(99_001), integer_item, machine_item);
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
-                integer_bound.clone().into(),
-                machine_bound.clone().into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(integer_bound.clone().into(), machine_bound.clone().into()),
             true,
         );
         assert_eq!(
@@ -4491,7 +4540,10 @@ mod uint64_loop_tests {
                 .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                     context.assume_proposition(fact)
                 });
-            assert_ne!(context.decide(&condition), Some(true));
+            assert_ne!(
+                context.decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         }
         let context = premises
             .iter()
@@ -4499,17 +4551,20 @@ mod uint64_loop_tests {
             .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                 context.assume_proposition(fact)
             });
-        assert_eq!(context.decide(&condition), Some(true));
+        assert_eq!(
+            context.decide_boolean_operand(condition.producer_view()),
+            Some(true)
+        );
         // A full-width subtrahend must not be truncated into an apparent zero.
         let wrapped = OldMachineTerm::uint64_subtract(
             OldMachineTerm::uint64_constant(1),
             OldMachineTerm::uint64_constant(1u64 << 32),
         );
         assert_eq!(
-            context.decide(&OldConditionTerm::uint64_less_equal(
-                wrapped,
-                OldMachineTerm::uint64_constant(1),
-            )),
+            context.decide_boolean_operand(
+                OldConditionTerm::uint64_less_equal(wrapped, OldMachineTerm::uint64_constant(1),)
+                    .producer_view()
+            ),
             Some(false)
         );
     }
@@ -4556,7 +4611,10 @@ mod uint64_loop_tests {
                     .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                         context.assume_proposition(fact)
                     });
-                assert_ne!(context.decide(&condition), Some(true));
+                assert_ne!(
+                    context.decide_boolean_operand(condition.producer_view()),
+                    Some(true)
+                );
             }
             let context = premises
                 .iter()
@@ -4564,7 +4622,10 @@ mod uint64_loop_tests {
                 .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                     context.assume_proposition(fact)
                 });
-            assert_eq!(context.decide(&condition), Some(true));
+            assert_eq!(
+                context.decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         }
     }
 
@@ -4643,7 +4704,7 @@ mod range_width_state_tests {
 mod annotated_address_condition_tests {
     use super::*;
 
-    fn comparison(annotated: bool) -> OldConditionTerm {
+    fn comparison(annotated: bool) -> crate::kernel::StoredConditionTerm {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let address = |id| {
             OldMachineTerm::object_pointer_address(
@@ -4654,11 +4715,11 @@ mod annotated_address_condition_tests {
         OldConditionTerm::uint64_equal(address(981_020), address(981_021))
     }
 
-    fn choice(condition: OldConditionTerm, value: bool) -> Proposition {
+    fn choice(condition: crate::kernel::StoredConditionTerm, value: bool) -> Proposition {
         Proposition::condition_is(
             OldConditionTerm::equal(
                 OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },
@@ -4677,19 +4738,25 @@ mod annotated_address_condition_tests {
                 let parent = PureFactContext::new();
                 let branch = parent.clone().assume_proposition(source.clone());
                 let queried = comparison(!annotated);
-                assert_eq!(branch.decide(&queried), Some(value));
+                assert_eq!(
+                    branch.decide_boolean_operand(queried.producer_view()),
+                    Some(value)
+                );
                 assert_eq!(
                     branch
                         .selected_for_test()
-                        .decide_selected_condition(&queried),
+                        .decide_selected_condition(queried.old_form()),
                     Some(value)
                 );
                 for context in [parent, branch.restricted_to_facts(&[], &[])] {
-                    assert_eq!(context.decide(&queried), None);
+                    assert_eq!(
+                        context.decide_boolean_operand(queried.producer_view()),
+                        None
+                    );
                     assert_eq!(
                         context
                             .selected_for_test()
-                            .decide_selected_condition(&queried),
+                            .decide_selected_condition(queried.old_form()),
                         None
                     );
                 }
@@ -4703,7 +4770,7 @@ mod annotated_address_condition_tests {
         let wrapped = |annotated, value| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(Proposition::condition_is(comparison(annotated), value)),
@@ -4769,7 +4836,7 @@ mod annotated_address_condition_tests {
             );
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(Proposition::condition_is(
@@ -4872,10 +4939,8 @@ mod index_sum_offset_tests {
 
     pub(super) fn exact_sum() -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::integer_equal(
-                observed(3),
-                IntegerTerm::add(observed(1), observed(2)),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed(3), IntegerTerm::add(observed(1), observed(2))),
             true,
         )
     }
@@ -4934,12 +4999,12 @@ pub(crate) fn holds_by_lookup_or_decision(
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            context.decide(condition.old_form()) == Some(*value)
+            context.decide_boolean_operand(condition.producer_view()) == Some(*value)
         }
         Proposition::Not(body) => matches!(
             body.as_ref(),
             Proposition::ConditionIs(condition, value)
-                if context.decide(condition.old_form()) == Some(!*value)
+                if context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
         ),
         _ => false,
     }

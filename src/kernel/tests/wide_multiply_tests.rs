@@ -14,15 +14,17 @@ fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
 fn product_and_bounds(
     left: MachineIntegerType,
     right: MachineIntegerType,
-) -> (IntegerTerm, [OldConditionTerm; 2]) {
+) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
         IntegerTerm::from_machine(left, OldMachineTerm::Variable(Variable(150_001))).unwrap(),
         IntegerTerm::from_machine(right, OldMachineTerm::Variable(Variable(150_002))).unwrap(),
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
-        OldConditionTerm::integer_greater_equal(product.clone(), IntegerTerm::constant(min)),
-        OldConditionTerm::integer_less_equal(product.clone(), IntegerTerm::constant(max)),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .condition(product.clone(), IntegerTerm::constant(min)),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(product.clone(), IntegerTerm::constant(max)),
     ];
     (product, bounds)
 }
@@ -145,7 +147,7 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
     for provided in 0..=2 {
         let mut assumptions = PureFactContext::new();
         for bound in &bounds[..provided] {
-            assumptions = assumptions.assume_condition(bound.clone(), true);
+            assumptions = assumptions.assume_condition_field(bound.clone(), true);
         }
         let paths = crate::kernel::eval::apply_program_multiply(
             ProgramValue::Int128(OldMachineTerm::Variable(Variable(150_001))),
@@ -174,8 +176,10 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         .unwrap();
         let (product, _) =
             product_and_bounds(MachineIntegerType::Int128, MachineIntegerType::Int128);
-        let definition =
-            Proposition::condition_is(OldConditionTerm::integer_equal(observed, product), true);
+        let definition = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product),
+            true,
+        );
         assert!(
             normal
                 .facts

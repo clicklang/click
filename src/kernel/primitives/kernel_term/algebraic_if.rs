@@ -36,16 +36,29 @@ mod tests {
         let left = KernelMatch::test_scrutinee(vec![]);
         let mut right = left.clone();
         right.node = AlgebraicTermNode::Variable(Variable(999721));
-        let guard = OldConditionTerm::integer_equal(
+        let guard = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::var(Variable(999722)),
             IntegerTerm::constant_i64(0),
         );
-        let call = OldConditionTerm::BoolApplication(SharedPureApplication::intern(
+        let application = SharedPureApplication::intern(
             "algebraic_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
                 OldMachineTerm::Variable(Variable(999723)),
             ))],
-        ));
+        );
+        let call = StoredConditionTerm::from_written_call(&application).kernel_operand();
+        let a = KernelTermImport::default().algebraic(&left);
+        let b = KernelTermImport::default().algebraic(&right);
+        let branches = [call.clone(), a.clone(), b];
+        assert_eq!(
+            KernelTerm::algebraic_if(branches.clone()),
+            KernelTerm::algebraic_if_raw(left.algebraic_type.clone(), branches)
+        );
+        assert_eq!(
+            KernelTerm::algebraic_if([call.clone(), a.clone(), a.clone()]),
+            a
+        );
+        assert_eq!(call.boolean_call_application().unwrap(), application);
         let word = OldMachineTerm::Variable(Variable(999724));
         let limit = OldMachineTerm::uint32_constant(0x8000_0000);
         let shifted = OldMachineTerm::Binary {
@@ -61,7 +74,7 @@ mod tests {
         };
         for (condition, right) in [
             (
-                OldConditionTerm::Compare {
+                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                     format: MachineIntegerType::Int64,
                     relation: CompareRelation::LessThan,
                     left: Box::new(OldMachineTerm::cast_node(
@@ -76,54 +89,56 @@ mod tests {
                         MachineIntegerType::Int64,
                         shifted.clone(),
                     )),
-                },
+                }),
                 right.clone(),
             ),
             (
-                OldConditionTerm::Compare {
+                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::LessThan,
                     left: Box::new(shifted.clone()),
                     right: Box::new(inverted.clone()),
-                },
+                }),
                 right.clone(),
             ),
             (
-                OldConditionTerm::Overflows {
+                StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
                     format: MachineIntegerType::Int32,
                     op: OverflowOperation::Subtract,
                     left: Box::new(inverted),
                     right: Box::new(shifted),
-                },
+                }),
                 right.clone(),
             ),
-            (call, right.clone()),
             (
-                OldConditionTerm::Compare {
+                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::LessThan,
                     left: Box::new(word.clone()),
                     right: Box::new(limit.clone()),
-                },
+                }),
                 right.clone(),
             ),
             (
-                OldConditionTerm::Overflows {
+                StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
                     format: MachineIntegerType::Int32,
                     op: OverflowOperation::Subtract,
                     left: Box::new(limit),
                     right: Box::new(word),
-                },
+                }),
                 right.clone(),
             ),
             (guard.clone(), right),
             (guard, left.clone()),
-            (OldConditionTerm::Constant(true), left.clone()),
+            (
+                crate::kernel::StoredConditionTerm::constant(true),
+                left.clone(),
+            ),
         ] {
             let raw = AlgebraicTerm {
                 algebraic_type: left.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(condition.clone()),
+                    condition: condition.clone(),
                     then_term: Box::new(left.clone()),
                     else_term: Box::new(right.clone()),
                 },
@@ -131,27 +146,34 @@ mod tests {
             let root = KernelTermImport::default().algebraic(&raw);
             assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
-            let nested = OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::AlgebraicEqual(
-                    Box::new(raw.clone()),
-                    Box::new(left.clone()),
-                )),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                OldConditionTerm::AlgebraicEqual(Box::new(raw.clone()), Box::new(left.clone())),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let stored = StoredConditionTerm::from(nested.clone());
             let stored_root = stored
                 .root()
                 .expect("shared equality over an algebraic conditional");
-            let exact_guard = KernelTermImport::for_exact_field_inputs().condition(&condition);
+            let exact_guard = condition
+                .try_old_form()
+                .map(|v| KernelTermImport::for_exact_field_inputs().condition(v))
+                .unwrap_or_else(|| condition.kernel_operand());
             let conditional = &stored_root.children()[0].children()[0];
             let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {
                 panic!("expected written conditional");
             };
             assert_eq!(arguments[0], exact_guard);
             assert!(!stored_root.has_cached_native_argument());
-            assert_eq!(KernelTermExport::condition(stored_root).unwrap(), nested);
+            assert_eq!(
+                stored_root.children()[1],
+                KernelTerm::boolean_literal(false)
+            );
+            assert_eq!(
+                KernelTermExport::default().algebraic(conditional).unwrap(),
+                raw
+            );
             let arguments = [
-                KernelTermImport::default().condition(&condition),
+                condition.kernel_operand(),
                 KernelTermImport::default().algebraic(&left),
                 KernelTermImport::default().algebraic(&right),
             ];
@@ -160,7 +182,7 @@ mod tests {
             assert_eq!(KernelTermExport::algebraic_export_count(), exports);
             assert_eq!(
                 KernelTermExport::default().algebraic(&produced).unwrap(),
-                AlgebraicTerm::if_then_else(condition, left.clone(), right)
+                AlgebraicTerm::if_then_else_stored(condition, left.clone(), right)
             );
         }
     }
@@ -183,7 +205,7 @@ mod tests {
         let native = AlgebraicTerm {
             algebraic_type: source.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::Variable(Variable(999729))),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(999729)),
                 then_term: Box::new(source),
                 else_term: Box::new(variable.clone()),
             },
@@ -219,7 +241,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: Box::new(native_condition),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native_condition),
                 then_term: Box::new(a),
                 else_term: Box::new(b),
             },
@@ -295,15 +317,19 @@ mod tests {
                     *source
                 );
             }
-            let condition = OldConditionTerm::Variable(Variable(999731));
+            let condition = crate::kernel::StoredConditionTerm::variable(Variable(999731));
             let reduced = KernelTerm::algebraic_if([
-                KernelTermImport::default().condition(&condition),
+                condition.kernel_operand(),
                 roots[0].clone(),
                 roots[1].clone(),
             ]);
             assert_eq!(
                 KernelTermExport::default().algebraic(&reduced).unwrap(),
-                AlgebraicTerm::if_then_else(condition, sources[0].clone(), sources[1].clone())
+                AlgebraicTerm::if_then_else_stored(
+                    condition,
+                    sources[0].clone(),
+                    sources[1].clone()
+                )
             );
         }
     }

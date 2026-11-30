@@ -20,7 +20,7 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
     );
     let goal = Proposition::Or(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )),
         Box::new(bound.clone()),

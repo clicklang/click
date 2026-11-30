@@ -6393,9 +6393,23 @@ pub enum ComparisonOperator {
     GreaterEqual,
 }
 
-impl fmt::Display for ComparisonOperator {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let form = match self {
+impl From<crate::kernel::IntegerComparisonOperator> for ComparisonOperator {
+    fn from(operator: crate::kernel::IntegerComparisonOperator) -> Self {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        match operator {
+            Op::Equal => ComparisonOperator::Equal,
+            Op::NotEqual => ComparisonOperator::NotEqual,
+            Op::LessThan => ComparisonOperator::LessThan,
+            Op::LessEqual => ComparisonOperator::LessEqual,
+            Op::GreaterThan => ComparisonOperator::GreaterThan,
+            Op::GreaterEqual => ComparisonOperator::GreaterEqual,
+        }
+    }
+}
+
+impl ComparisonOperator {
+    fn symbol(self) -> &'static str {
+        match self {
             Self::Equal => "==",
             Self::NotEqual => "!=",
             Self::In => "in",
@@ -6403,8 +6417,13 @@ impl fmt::Display for ComparisonOperator {
             Self::LessEqual => "<=",
             Self::GreaterThan => ">",
             Self::GreaterEqual => ">=",
-        };
-        formatter.write_str(form)
+        }
+    }
+}
+
+impl fmt::Display for ComparisonOperator {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.symbol())
     }
 }
 

@@ -731,17 +731,17 @@ fn store_cell_effect(
     {
         let condition = pointer_offsets_with_common_base_distinctness_condition(write, pointer)
             .expect("a successful common-base check has a cancellation condition");
-        let unequal_constants = condition == OldConditionTerm::Constant(false);
+        let unequal_constants = condition.producer_view().constant() == Some(false);
         if unequal_constants {
             hop(MemoryDagHopJustification::StoreCommonBaseUnequalConstants { condition })
-        } else if assumptions.exact_condition_value(&condition) == Some(false) {
+        } else if assumptions.exact_written_condition_value(&condition) == Some(false) {
             hop(MemoryDagHopJustification::StoreCommonBaseExactInequality { condition })
-        } else if let OldConditionTerm::Compare {
+        } else if let Some(OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,
             left,
             right,
-        } = &condition
+        }) = condition.try_old_form()
             && let Some(path) = assumptions.exact_signed_order_source_path(
                 MachineOperandView::Old(left),
                 MachineOperandView::Old(right),
@@ -753,12 +753,12 @@ fn store_cell_effect(
                 path,
                 reversed: false,
             })
-        } else if let OldConditionTerm::Compare {
+        } else if let Some(OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,
             left,
             right,
-        } = &condition
+        }) = condition.try_old_form()
             && let Some(path) = assumptions.exact_signed_order_source_path(
                 MachineOperandView::Old(right),
                 MachineOperandView::Old(left),

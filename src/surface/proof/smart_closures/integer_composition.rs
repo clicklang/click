@@ -224,7 +224,8 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
         return None;
     };
     let truth = *truth != negative;
-    if matches!(condition.old_form(), OldConditionTerm::Compare { .. }) {
+    let written = condition.written_numeric_comparison()?;
+    if matches!(written, OldConditionTerm::Compare { .. }) {
         let observed =
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
                 &Proposition::condition_is(condition.clone(), truth),
@@ -233,7 +234,7 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
             .next()?;
         return reading(&observed);
     }
-    let (a, b, equal, strict, reverse) = match (condition.old_form(), truth) {
+    let (a, b, equal, strict, reverse) = match (written, truth) {
         (OldConditionTerm::IntegerEqual(a, b), true)
         | (OldConditionTerm::IntegerNotEqual(a, b), false) => (a, b, true, false, false),
         (OldConditionTerm::IntegerLessEqual(a, b), true)
@@ -454,7 +455,10 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
     let Proposition::ConditionIs(c, v) = p else {
         return Vec::new();
     };
-    if matches!(c.old_form(), OldConditionTerm::Compare { .. }) {
+    let Some(written) = c.written_numeric_comparison() else {
+        return Vec::new();
+    };
+    if matches!(written, OldConditionTerm::Compare { .. }) {
         return crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
             &Proposition::condition_is(c.clone(), *v != negative),
         )
@@ -462,7 +466,7 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
         .flat_map(disequality_operands)
         .collect();
     }
-    match (c.old_form(), *v != negative) {
+    match (written, *v != negative) {
         (OldConditionTerm::IntegerNotEqual(a, b), true)
         | (OldConditionTerm::IntegerEqual(a, b), false) => vec![(a.clone(), b.clone())],
         _ => Vec::new(),
@@ -483,7 +487,8 @@ fn strict_node(
             for reverse in [false, true] {
                 let (left, right) = if reverse { (&b, &a) } else { (&a, &b) };
                 let forward = Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(left.clone(), right.clone()),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(left.clone(), right.clone()),
                     true,
                 );
                 if integer_affine_claim(&forward).as_ref() == Some(&bound.semantic) {
@@ -860,17 +865,23 @@ fn range_bound_available(proof: &Proof<'_>, bound: &Proposition) -> bool {
         return true;
     }
     let reversed = match bound {
-        Proposition::ConditionIs(condition, value) => match condition.old_form() {
-            OldConditionTerm::IntegerGreaterEqual(left, right) => Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(right.clone(), left.clone()),
-                *value,
-            ),
-            OldConditionTerm::IntegerLessEqual(left, right) => Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(right.clone(), left.clone()),
-                *value,
-            ),
-            _ => return false,
-        },
+        Proposition::ConditionIs(condition, value)
+            if let Some(written) = condition.written_numeric_comparison() =>
+        {
+            match written {
+                OldConditionTerm::IntegerGreaterEqual(left, right) => Proposition::condition_is(
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(right.clone(), left.clone()),
+                    *value,
+                ),
+                OldConditionTerm::IntegerLessEqual(left, right) => Proposition::condition_is(
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .written(right.clone(), left.clone()),
+                    *value,
+                ),
+                _ => return false,
+            }
+        }
         _ => return false,
     };
     facts.listed_premise_available(&reversed, &[], false)
@@ -1217,7 +1228,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             let min = min_plus_one - BigInt::one();
                             (
                                 Proposition::condition_is(
-                                    OldConditionTerm::IntegerLessEqual(
+                                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                                         IntegerTerm::constant(min.clone()).into(),
                                         relation.right,
                                     ),
@@ -1230,7 +1241,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 relation.right.as_const().expect("upper endpoint") + BigInt::one();
                             (
                                 Proposition::condition_is(
-                                    OldConditionTerm::IntegerLessEqual(
+                                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                                         relation.left,
                                         IntegerTerm::constant(max.clone()).into(),
                                     ),
@@ -1706,7 +1717,7 @@ mod tests {
         let y: SharedIntegerTerm = IntegerTerm::Variable(Variable(871_002)).into();
         let z: SharedIntegerTerm = IntegerTerm::Variable(Variable(871_003)).into();
         let premise = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(x.clone(), y.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(x.clone(), y.clone()),
             true,
         );
         let surface = compare(
@@ -1731,7 +1742,7 @@ mod tests {
         }
         for index in 1..=ambient {
             context.requires.push(Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     if related { x.clone() } else { z.clone() },
                     if related {
                         IntegerTerm::add(
@@ -1764,7 +1775,7 @@ mod tests {
         }
         let factor = BigInt::one() << depth;
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(
                 IntegerTerm::multiply(IntegerTerm::Constant(factor.clone()), x.as_ref().clone())
                     .into(),
                 IntegerTerm::multiply(IntegerTerm::Constant(factor.clone()), y.as_ref().clone())

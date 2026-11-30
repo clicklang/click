@@ -379,16 +379,95 @@ batch with both exporters disabled, including the pointer-binder fixture.
 The proof readers and guard identity code now consume stored Boolean terms.
 The last production caller of the old Boolean call constructor moved to a
 typed call. The deletion probe reports eight direct production references,
-down from fifteen. With both exporters disabled, 18 of the 22 fixtures
-declaring Boolean functions pass. Three stop at the pointer alignment reader,
-and the generic-class separation fixture also fails with the exporters enabled.
+down from fifteen, and 16 test-only references, down from 21. With both
+exporters disabled, 18 of the 22 fixtures declaring Boolean functions pass.
+Three stop at the pointer alignment reader, and the generic-class separation
+fixture also fails with the exporters enabled.
 
-For subsequent variants, use the same repeatable batch:
+The alignment batch clears the first failure in all three proofs. The next
+strict run stops in signed-order premise selection in the same three proofs.
+Tracing each proof through completion with exports enabled also identifies
+numeric comparison readers later in the same search, including bounds,
+disequality and pinned-equality queries. These readers can share a single
+change to recognize the comparison before requesting its written operands.
+With the alignment and numeric readers migrated together, all three focused
+acceptance cases pass without either exporter. The same three corpus proofs
+now reach a later optional condition lookup in the surface closure search.
+On the deletion branch, where optional lookups can return no native form,
+all three proofs reach the conditional-guard rewriter. The standard-library
+theorem check reaches the same proposition rewriter during binder renaming. The first full kernel and surface run with
+the variant removed passes 7,643 of 7,658 tests.
+
+On the deletion branch, moving guard collection and decision onto the stored
+operand clears the variadic-contract and untyped-pointer fixtures. The
+contract-refusal fixture also passes once the signed arithmetic classifier
+checks for a comparison before requesting one. These changes take the
+Boolean-function corpus from 18 to 21 passes out of 22. The generic-class
+separation fixture has the same failure on the control build.
+
+Include conditionals returning a machine value, an Integer, or an algebraic
+value in the round-trip check. Each used to export its guard to construct the
+compatibility value. The cutover tests borrow or export the conditional and
+check that its guard is still the original call, then verify the rebuilt
+operands. Each route reaches a distinct output constructor.
+
+Step 4a merged at `7ca59a122e`. The old condition enum now has 18
+variants and the old machine enum has 20. The generic-list conditional and
+modeled binary tree both exercised the same listed-premise check during
+integration. The standard-library list also exercised numeric normalization
+on a logical goal. Both integration shards passed after the proof rules
+started asking for the operands they use.
+
+For step 4b, removing the four forms together produced 375 production
+compiler errors in the initial probe. The scalar-to-Boolean and logical
+operator paths now keep an input call through an integer cast, a cell read,
+a path split and both truth values of a comparison. The specification
+conditional shares one compound-guard traversal between result formats.
+Boolean equality now uses the shared term throughout. Its fact key compares
+the original operands, and substitution preserves written comparisons inside
+the equality. [PR 4751](https://github.com/clicklang/click/pull/4751) removed
+the old equality variant. After that merge the old condition enum had 17
+variants.
+
+Boolean conditionals now use the shared guard and branch operands throughout
+construction, substitution, decision and rendering. Nested decisions reuse
+the equality graph nodes registered for their inner branches. Local Boolean
+word lookup retains the written comparison of its guard. The conditional
+deletion landed with 16 condition variants remaining. [PR 4752](https://github.com/clicklang/click/pull/4752)
+
+Boolean binders now use a variable of kernel sort `Bool`. Registering a
+binder before or after an equality carries its truth to the other operand.
+Width checks, proof rewrites, and memory queries read the binder directly.
+Removing the old variable leaves 15 condition variants. The constant is the
+last form in step 4b.
+
+Step 4b's constant migration starts at the producers. Propositions, stored
+guards and explicit Boolean casts can now receive a kernel Boolean literal
+directly. A literal cast that folds still produces the integer zero or one at
+the requested width. A written cast retains its cast node. Surface signed
+32-bit comparisons fold literal operands while preserving the written words
+in symbolic comparisons. The old constant still exists for the remaining
+predicate constructors and proof readers.
+
+Storage keys, dependency collection, surface synthesis and diagnostic rendering
+now read Boolean literals directly. The storage key uses the existing constant
+identity so a literal and its old spelling still compare and hash alike.
+
+The final 4b change deletes `OldConditionTerm::Constant`. A stored literal
+retains the written Boolean value. A premise separately records the polarity
+the proof assumes, including a premise that asserts a false literal. Checking
+whether a cited premise is available uses that recorded polarity. Computing
+the value of a closed comparison uses the literal itself. Symbolic Integer
+comparisons keep their typed root and written operands for affine proof rules.
+
+For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record
    the production and test-only errors separately.
-2. Disable its compatibility exporters on the comparison branch. Group
-   fixture failures by their first caller that requests the old form.
+2. Disable its compatibility exporters on the comparison branch to locate
+   the first failing caller. Rerun those fixtures to completion with both
+   exporters enabled and trace every request, including cache hits. Group
+   the callers by the operation or owning field they need.
 3. Move one shared operation and its callers together. Check the affected
    fixtures, including any case with distinct producers that have equal keys.
 4. Repeat the deletion build and fixture run on the batch. Close the numbered
@@ -396,7 +475,13 @@ For subsequent variants, use the same repeatable batch:
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
-diff before merging. Report the last passing end-to-end case, the outstanding
+diff before merging. Build the test executable once per batch and reuse it for
+the failure list. Group panics by the first caller above the compatibility
+export. For a changed proof result or work budget, run the same named test on
+the pre-cutover executable. After a repair, rerun the previous failures for
+fast feedback and the whole gate to catch failures outside that list.
+
+Report the last passing end-to-end case, the outstanding
 export boundary and the remaining direct-use counts. Site counts alone do
 not measure work remaining.
 
@@ -407,8 +492,8 @@ not measure work remaining.
 | 3 | Separate fact-key ordering from access to the written condition. | Remove the map's dependency on whole-condition export for comparison and lookup. Check old ordering, fingerprints, and original premises on equal keys. |
 | 3a | Compare Boolean connective keys in written field order during fact insertion and lookup. | Retained `BoolIf` and `BoolEqual` roots can be inserted and found in either operand representation without materializing their whole condition. A nested atom uses the spelling the enclosing connective would export. Merged in [PR 4696](https://github.com/clicklang/click/pull/4696). |
 | 3b | Remove the remaining standalone atomic export from fact-key comparison. | Inspect `written_order_view` and the atomic identity fallbacks, preserve producer-specific standalone spelling, and verify ordering, fingerprints and equal-key premise retention against the written reference. Merged in [PR 4701](https://github.com/clicklang/click/pull/4701). |
-| 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. |
-| 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. |
+| 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. Completed on master in [PR 4748](https://github.com/clicklang/click/pull/4748). |
+| 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. Completed on master at `8741cca467` in [PR 4756](https://github.com/clicklang/click/pull/4756). |
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. Delete the six-way old comparison dispatch there. Test complement, reversal and reflexivity. |
 | 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
 | 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. |

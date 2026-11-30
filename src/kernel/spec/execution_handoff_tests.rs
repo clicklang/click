@@ -227,7 +227,7 @@ fn specification_machine_expression_handoff_keeps_the_execution_root() {
 #[test]
 fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
     let _session = crate::kernel::VerificationSession::enter();
-    let condition = OldConditionTerm::Variable(Variable(999991));
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
     let cases = [
         (
             OldMachineTerm::Constant {
@@ -244,7 +244,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
             true,
         ),
         (
-            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
+            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
             true,
         ),
         (
@@ -263,16 +263,16 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         ),
         (OldMachineTerm::Variable(Variable(999992)), false),
         (
-            OldMachineTerm::bool_cast_raw(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::Constant(true),
-            ),
+            OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: crate::kernel::StoredConditionTerm::constant(true),
+            },
             false,
         ),
         (
-            OldMachineTerm::bool_cast_raw(
+            OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt32,
-                OldConditionTerm::Variable(Variable(999993)),
+                crate::kernel::StoredConditionTerm::variable(Variable(999993)),
             ),
             false,
         ),

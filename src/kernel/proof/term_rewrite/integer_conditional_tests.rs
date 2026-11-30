@@ -56,7 +56,7 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
         ];
         for guard in guards {
             let native = IntegerTerm::If {
-                condition: Box::new(guard),
+                condition: guard.into(),
                 then_term: IntegerTerm::Variable(source).into(),
                 else_term: IntegerTerm::constant_i64(7).into(),
             };
@@ -85,11 +85,19 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
 #[test]
 fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
     assert_eq!(
-        IntegerTerm::if_then_else(OldConditionTerm::Constant(true), integer(1), integer(2)),
+        IntegerTerm::if_then_else_stored(
+            crate::kernel::StoredConditionTerm::constant(true),
+            integer(1),
+            integer(2)
+        ),
         integer(1)
     );
     assert_eq!(
-        IntegerTerm::if_then_else(OldConditionTerm::Constant(false), integer(1), integer(2)),
+        IntegerTerm::if_then_else_stored(
+            crate::kernel::StoredConditionTerm::constant(false),
+            integer(1),
+            integer(2)
+        ),
         integer(2)
     );
     assert_eq!(

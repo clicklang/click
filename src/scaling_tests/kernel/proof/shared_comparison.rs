@@ -15,7 +15,7 @@ fn shared_comparison_growing_prefixes_scale_linearly() {
                     [root, variable(993001 + index)],
                 );
                 let condition = Proposition::condition_is(
-                    OldConditionTerm::integer_less_equal(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(
                             SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
                         ),
@@ -65,7 +65,7 @@ fn comparison_read_prefixes_retain_conversions_without_exports() {
                 );
                 let proposition = |value| {
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_than(
+                        crate::kernel::IntegerComparisonOperator::LessThan.condition(
                             IntegerTerm::Machine(
                                 SharedMachineIntegerTerm::from_shared(format, value).unwrap(),
                             ),
@@ -240,8 +240,8 @@ fn conditional_remainder_queries_skip_unchanged_shared_prefixes() {
                     CompareRelation::LessThan,
                     [V::Shared(&root), V::Shared(&five)],
                 );
-                selected = selected.assume_condition(guard.clone(), true);
-                let conditions = HashMap::from([(guard, true)]);
+                selected = selected.assume_condition_field(guard.clone(), true);
+                let conditions = HashMap::from([(guard.old_form().clone(), true)]);
                 let input = KernelTerm::machine_binary_shared(
                     ty,
                     MachineBinaryOp::Remainder,
@@ -342,11 +342,7 @@ fn substituted_conditional_guards_match_evaluation_with_linear_work() {
             );
             let original = KernelTerm::machine_if_shared(
                 format,
-                [
-                    KernelTermImport::default().condition(&guard),
-                    one.clone(),
-                    zero.clone(),
-                ],
+                [guard.kernel_operand(), one.clone(), zero.clone()],
             );
             let guard = condition_for_operand_views(
                 format,
@@ -358,11 +354,7 @@ fn substituted_conditional_guards_match_evaluation_with_linear_work() {
             );
             let rewritten = KernelTerm::machine_if_shared(
                 format,
-                [
-                    KernelTermImport::default().condition(&guard),
-                    one.clone(),
-                    zero.clone(),
-                ],
+                [guard.kernel_operand(), one.clone(), zero.clone()],
             );
             root =
                 KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [root, original]);

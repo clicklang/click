@@ -1,9 +1,34 @@
 use super::*;
 
 #[test]
+fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let calls = ["guard", "first", "second"]
+        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+    let [guard, first, second] = calls
+        .each_ref()
+        .map(|call| StoredConditionTerm::from_root(call.clone()).unwrap());
+    let condition = Proposition::condition_is(guard, false);
+    let ProgramValue::Bool(word) = conditional_spec_value(
+        &condition,
+        ProgramValue::of_stored_bool(first),
+        ProgramValue::of_stored_bool(second),
+    )
+    .unwrap() else {
+        panic!("Boolean result")
+    };
+    let result = word.bool_cast_operand().unwrap().root().unwrap();
+    assert_eq!(
+        result.children(),
+        &[calls[0].clone(), calls[2].clone(), calls[1].clone()]
+    );
+    assert!(calls.iter().all(|call| !call.has_cached_native_argument()));
+}
+
+#[test]
 fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
-    let a = OldConditionTerm::Variable(Variable(701));
-    let b = OldConditionTerm::Variable(Variable(702));
+    let a = crate::kernel::StoredConditionTerm::variable(Variable(701));
+    let b = crate::kernel::StoredConditionTerm::variable(Variable(702));
     for conjunction in [false, true] {
         let left = Box::new(Proposition::condition_is(a.clone(), true));
         let right = Box::new(Proposition::condition_is(b.clone(), false));
@@ -21,7 +46,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
             panic!("int32 conditional");
         };
         let is_seven = OldConditionTerm::equal(bits, OldMachineTerm::constant(7));
-        assert_eq!(PureFactContext::new().decide(&is_seven), None);
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(is_seven.producer_view()),
+            None
+        );
         for left in [false, true] {
             for right in [false, true] {
                 let facts = PureFactContext::new()
@@ -32,7 +60,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
                 } else {
                     left || !right
                 };
-                assert_eq!(facts.decide(&is_seven), Some(expected));
+                assert_eq!(
+                    facts.decide_boolean_operand(is_seven.producer_view()),
+                    Some(expected)
+                );
             }
         }
     }

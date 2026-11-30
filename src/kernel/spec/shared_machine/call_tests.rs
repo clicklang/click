@@ -82,32 +82,38 @@ fn native_domain(value: &Proposition) -> Proposition {
         Proposition::Or(a, b) => {
             Proposition::Or(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(c, t) => Proposition::condition_is(
-            match c.old_form() {
-                OldConditionTerm::IntegerEqual(a, b) => {
-                    OldConditionTerm::integer_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::IntegerLessEqual(a, b) => {
-                    OldConditionTerm::integer_less_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                    OldConditionTerm::integer_greater_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left,
-                    right,
-                } => OldConditionTerm::Compare {
-                    format: *format,
-                    relation: *relation,
-                    left: Box::new(native_term(left)),
-                    right: Box::new(native_term(right)),
+        Proposition::ConditionIs(c, t) if let Some(native) = c.try_old_form() => {
+            Proposition::condition_is(
+                match native {
+                    OldConditionTerm::IntegerEqual(a, b) => {
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .condition(native_integer(a), native_integer(b))
+                    }
+                    OldConditionTerm::IntegerLessEqual(a, b) => {
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(native_integer(a), native_integer(b))
+                    }
+                    OldConditionTerm::IntegerGreaterEqual(a, b) => {
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(native_integer(a), native_integer(b))
+                    }
+                    OldConditionTerm::Compare {
+                        format,
+                        relation,
+                        left,
+                        right,
+                    } => OldConditionTerm::Compare {
+                        format: *format,
+                        relation: *relation,
+                        left: Box::new(native_term(left)),
+                        right: Box::new(native_term(right)),
+                    }
+                    .into(),
+                    c => c.clone().into(),
                 },
-                c => c.clone(),
-            },
-            *t,
-        ),
+                *t,
+            )
+        }
         p => p.clone(),
     }
 }
@@ -342,7 +348,9 @@ fn produced_paths(expression: &SpecExpression, legacy: bool) -> Vec<SpecExpressi
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(995830))));
+    let input = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        995830,
+    ))));
     for format in FORMATS
         .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
@@ -703,17 +711,83 @@ fn boolean_call_handoffs_retain_nested_boolean_arguments() {
 }
 
 #[test]
+fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::checked_call(KernelType::Bool, "byte_guard".into(), vec![]);
+    let carrier = OldMachineTerm::bool_cast_stored(
+        MachineIntegerType::UInt8,
+        StoredConditionTerm::from_root(call.clone()).unwrap(),
+    );
+    let value = crate::kernel::bool_value(carrier);
+    let compare = |right| {
+        let Proposition::ConditionIs(condition, true) =
+            bool_comparison_proposition(&value, ComparisonOperator::Equal, &right)
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("Boolean comparison")
+        };
+        condition
+    };
+    assert_eq!(
+        compare(ProgramValue::bool_constant(true)).root(),
+        Some(&call)
+    );
+    let right = KernelTerm::checked_call(KernelType::Bool, "other_guard".into(), vec![]);
+    let other = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+        MachineIntegerType::UInt8,
+        StoredConditionTerm::from_root(right.clone()).unwrap(),
+    ));
+    assert_eq!(
+        compare(other).root().unwrap().children(),
+        &[call.clone(), right]
+    );
+    let context = PureFactContext::new();
+    let split = |facts| {
+        crate::kernel::eval::program_truthiness_paths(value.clone(), facts, vec![], &context)
+    };
+    let paths = split(ExecutionFacts::new());
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        let repeated = split(path.facts);
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].is_true, path.is_true);
+    }
+    let wide = ProgramValue::Int32(OldMachineTerm::bool_word_as(
+        MachineIntegerType::Int32,
+        match &value {
+            ProgramValue::Bool(word) => word,
+            _ => unreachable!(),
+        },
+    ));
+    let truth = StoredConditionTerm::nonzero_test(&wide).unwrap();
+    assert_eq!(truth.root(), Some(&call));
+    assert_eq!(truth.negated().negated().root(), Some(&call));
+    let Proposition::ConditionIs(claim, true) = SpecValue::Shared(call.clone())
+        .program_truth_claim()
+        .unwrap()
+    else {
+        panic!("Boolean truth claim")
+    };
+    assert_eq!(claim.root(), Some(&call));
+    assert!(!call.has_cached_native_argument());
+}
+
+#[test]
 fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let _session = VerificationSession::enter();
-    let condition = OldConditionTerm::Variable(Variable(999440));
-    let native = ProgramValue::Bool(OldMachineTerm::bool_cast(
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999440));
+    let native = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
         MachineIntegerType::UInt8,
         condition.clone(),
     ));
-    let left = SpecValue::Shared(KernelTermImport::default().condition(&condition));
-    let right_condition = OldConditionTerm::Variable(Variable(999441));
-    let right = SpecValue::Shared(KernelTermImport::default().condition(&right_condition));
-    let guard = Proposition::condition_is(OldConditionTerm::Variable(Variable(999442)), false);
+    let left = SpecValue::Shared(condition.kernel_operand());
+    let right_condition = crate::kernel::StoredConditionTerm::variable(Variable(999441));
+    let right = SpecValue::Shared(right_condition.kernel_operand());
+    let guard = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(999442)),
+        false,
+    );
     let combined = SpecValue::conditional(&guard, &left, &right, true)
         .unwrap()
         .unwrap();
@@ -747,12 +821,14 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     }
     for right in [
         right,
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::Variable(Variable(999443)))),
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_cast(
+        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
+            999443,
+        )))),
+        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_literal_word(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Constant(true),
+            true,
         ))),
-        SpecValue::Shared(KernelTermImport::default().condition(&OldConditionTerm::Constant(false))),
+        SpecValue::Shared(KernelTerm::boolean_literal(false)),
         SpecValue::Native(ProgramValue::Int32(OldMachineTerm::constant(1))),
     ] {
         for op in [
@@ -833,7 +909,10 @@ fn external_array_entry_crosses_checked_local_calls_with_bounded_cold_work() {
     let _session = VerificationSession::enter();
     let array = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let local = Address::new("local:callee-write".into(), AddressOffset::constant(0));
-    let other = Address::new("local:other-callee-write".into(), AddressOffset::constant(0));
+    let other = Address::new(
+        "local:other-callee-write".into(),
+        AddressOffset::constant(0),
+    );
     let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer);
     let entry = ExecutionState::new().begin_function_entry_memory();
     let expected = array_ref_argument_point(&entry.program_point(), &argument);

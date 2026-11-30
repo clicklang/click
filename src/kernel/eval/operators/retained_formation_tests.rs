@@ -36,7 +36,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             raw(variable.clone(), constant(0)),
             raw(
                 OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Constant(true)),
+                    condition: crate::kernel::StoredConditionTerm::constant(true),
                     then_term: Box::new(constant(2)),
                     else_term: Box::new(constant(3)),
                 },
@@ -44,7 +44,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             ),
             raw(
                 OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Variable(Variable(993102))),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(993102)),
                     then_term: Box::new(constant(2)),
                     else_term: Box::new(constant(3)),
                 },
@@ -83,10 +83,9 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
                     "{ty:?} {value:?} * {stride}"
                 );
                 assert!(
-                    guards.iter().all(|guard| !matches!(
-                        guard.condition,
-                        OldConditionTerm::Overflows { .. }
-                    ))
+                    guards
+                        .iter()
+                        .all(|guard| guard.condition.producer_view().overflow().is_none())
                 );
             }
         }
@@ -121,12 +120,16 @@ fn exact_coordinate_guards_keep_full_width_and_overflow_refusals() {
         assert_eq!(
             guards
                 .iter()
-                .all(|g| root.decide(&g.condition) == Some(g.value)),
+                .all(|g| root.decide_boolean_operand(g.condition.producer_view()) == Some(g.value)),
             accepted,
             "guards: {:?}",
             guards
                 .iter()
-                .map(|g| (&g.condition, g.value, root.decide(&g.condition)))
+                .map(|g| (
+                    &g.condition,
+                    g.value,
+                    root.decide_boolean_operand(g.condition.producer_view())
+                ))
                 .collect::<Vec<_>>()
         );
     }
@@ -140,12 +143,16 @@ fn exact_coordinate_guards_keep_full_width_and_overflow_refusals() {
         assert_eq!(
             guards
                 .iter()
-                .all(|g| root.decide(&g.condition) == Some(g.value)),
+                .all(|g| root.decide_boolean_operand(g.condition.producer_view()) == Some(g.value)),
             accepted,
             "guards: {:?}",
             guards
                 .iter()
-                .map(|g| (&g.condition, g.value, root.decide(&g.condition)))
+                .map(|g| (
+                    &g.condition,
+                    g.value,
+                    root.decide_boolean_operand(g.condition.producer_view())
+                ))
                 .collect::<Vec<_>>()
         );
     }
@@ -172,14 +179,17 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
         let exports = KernelTermExport::machine_export_count();
         let guards = address_base_bounds(&state, &pointer, 4, &root).unwrap();
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(guards.iter().any(|g| root.decide(&g.condition).is_none()));
+        assert!(guards.iter().any(|g| {
+            root.decide_boolean_operand(g.condition.producer_view())
+                .is_none()
+        }));
         for n in [-1, 0, 16, 17, 1 << 32] {
             let literal = if ty == T::UInt64 {
                 OldMachineTerm::uint64_constant(n as u64)
             } else {
                 OldMachineTerm::int64_constant(n)
             };
-            let context = root.clone().assume_condition(
+            let context = root.clone().assume_condition_field(
                 OldConditionTerm::machine_compare(
                     ty,
                     CompareRelation::Equal,
@@ -189,9 +199,10 @@ fn retained_block_bounds_require_the_full_index_and_preserve_missing_bounds() {
                 true,
             );
             assert_eq!(
-                guards
-                    .iter()
-                    .all(|g| context.decide(&g.condition) == Some(g.value)),
+                guards.iter().all(
+                    |g| context.decide_boolean_operand(g.condition.producer_view())
+                        == Some(g.value)
+                ),
                 (0..=16).contains(&n)
             );
         }
@@ -254,14 +265,14 @@ fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
     let guards = wide_block_bounds_of_32_bit_offset(&offset.clone(), &size).unwrap();
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     for n in [-1, 0, 16, 17] {
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(n as u32)),
             true,
         );
         assert_eq!(
-            guards
-                .iter()
-                .all(|g| context.decide(&g.condition) == Some(g.value)),
+            guards.iter().all(
+                |g| context.decide_boolean_operand(g.condition.producer_view()) == Some(g.value)
+            ),
             (0..=16).contains(&n)
         );
     }
@@ -330,8 +341,11 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         wide_i.operand_view(),
         MachineOperandView::Old(&n),
     );
-    assert_eq!(comparison_view(&query, true).unwrap().format, T::Int64);
-    let native = OldConditionTerm::int64_signed_less_equal(
+    assert_eq!(
+        comparison_view(query.old_form(), true).unwrap().format,
+        T::Int64
+    );
+    let native = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         OldMachineTerm::int64_from_32(i.clone()),
         n.clone(),
     );
@@ -353,11 +367,20 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     ];
     let mut context = PureFactContext::new();
     for bound in bounds {
-        context = context.assume_condition(bound, true);
+        context = context.assume_condition_field(bound, true);
     }
     let exports = KernelTermExport::machine_export_count();
-    assert_eq!(context.decide(&native), Some(true));
-    assert_eq!(context.decide(&query), Some(true));
+    assert_eq!(
+        context.decide_boolean_operand(native.producer_view()),
+        Some(true)
+    );
+    assert_eq!(
+        context.decide_boolean_operand(query.producer_view()),
+        Some(true)
+    );
     assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert_eq!(PureFactContext::new().decide(&query), None);
+    assert_eq!(
+        PureFactContext::new().decide_boolean_operand(query.producer_view()),
+        None
+    );
 }

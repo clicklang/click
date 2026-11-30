@@ -9,7 +9,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
         let n = OldMachineTerm::Variable(Variable(699_001));
         let mut base = PureFactContext::new();
         for index in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(700_000 + index)),
                     1000u32.into(),
@@ -19,9 +19,9 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
         }
         let bound =
             OldConditionTerm::unsigned_less_than(n.clone(), OldMachineTerm::uint32_constant(8));
-        let defined = base.clone().assume_condition(bound.clone(), true);
-        let undefined = base.clone().assume_condition(bound.clone(), false);
-        let impossible = defined.clone().assume_condition(bound, false);
+        let defined = base.clone().assume_condition_field(bound.clone(), true);
+        let undefined = base.clone().assume_condition_field(bound.clone(), false);
+        let impossible = defined.clone().assume_condition_field(bound, false);
         let written = SpecProposition::Comparison {
             left: SpecExpression::RustShiftLeft(
                 Box::new(SpecExpression::Value(ProgramValue::Int8(x))),

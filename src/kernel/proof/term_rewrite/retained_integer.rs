@@ -393,21 +393,14 @@ impl TermRewrite<'_> {
                         let (guard, preserve) = if fold_child {
                             // Keep the native guard check and its collection
                             // rules while the Integer arms stay in the DAG.
-                            let guard = KernelTermExport::condition(&arguments[0]).ok()?;
-                            if let Some(conditions) = &mut self.collected_conditions {
-                                conditions.push(guard.clone());
-                            }
-                            let preserve = self.preserves_closed_value_conditional(&guard);
-                            let guard = self.condition(&guard);
-                            let guard = if preserve {
-                                guard
-                            } else {
-                                folded_machine_condition(guard)
-                            };
+                            let original = arguments[0].written_boolean_atom()?;
+                            let preserve =
+                                self.preserves_closed_value_conditional(original.producer_view());
+                            let guard = self.rewrite_conditional_guard(&original, preserve);
                             if self.checked_work_exhausted() {
                                 return None;
                             }
-                            (import.condition(&guard), preserve)
+                            (import.stored_condition(&guard), preserve)
                         } else {
                             let preserve = self.integer_variables.is_some()
                                 && crate::kernel::proof::fact_reasoning::is_literal_value_if_guard_root(
@@ -808,29 +801,29 @@ mod conditional_tests {
         let other = Variable(995101);
         let guard = Variable(995102);
         for condition in [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(guard),
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Variable(guard)),
-                Box::new(OldConditionTerm::Variable(guard)),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::variable(guard),
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                crate::kernel::StoredConditionTerm::variable(guard),
+                crate::kernel::StoredConditionTerm::variable(guard),
             ),
         ] {
             for no in [IntegerTerm::Variable(other), IntegerTerm::constant_i64(3)] {
                 let input = IntegerTerm::If {
-                    condition: Box::new(condition.clone()),
+                    condition: condition.clone().into(),
                     then_term: IntegerTerm::Variable(from).into(),
                     else_term: no.into(),
                 };
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 for truth in [
-                    OldConditionTerm::Constant(false),
-                    OldConditionTerm::Constant(true),
-                    OldConditionTerm::Variable(Variable(995103)),
+                    StoredConditionTerm::constant(false),
+                    StoredConditionTerm::constant(true),
+                    crate::kernel::StoredConditionTerm::variable(Variable(995103)),
                 ] {
                     let program = BTreeMap::from([(
                         guard,
-                        TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                        TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
                             MachineIntegerType::UInt8,
                             truth,
                         )),
@@ -930,7 +923,7 @@ mod conditional_tests {
         let from = Variable(995121);
         let to = Variable(995122);
         let input = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(995123))),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(995123)),
             then_term: IntegerTerm::Variable(from).into(),
             else_term: IntegerTerm::Variable(to).into(),
         };
@@ -971,16 +964,16 @@ mod conditional_tests {
                     [IntegerTerm::constant_i64(3), large.clone()]
                 };
                 let input = IntegerTerm::If {
-                    condition: Box::new(OldConditionTerm::Variable(guard)),
+                    condition: crate::kernel::StoredConditionTerm::variable(guard),
                     then_term: arms[0].clone().into(),
                     else_term: arms[1].clone().into(),
                 };
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 let program = BTreeMap::from([(
                     guard,
-                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
                         MachineIntegerType::UInt8,
-                        OldConditionTerm::Constant(truth),
+                        truth,
                     )),
                 )]);
                 let integer = BTreeMap::new();

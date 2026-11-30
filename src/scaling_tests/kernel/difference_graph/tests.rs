@@ -16,14 +16,14 @@ fn work_is_independent_of_unrelated_bounded_values() {
         let mut graph = DifferenceGraph::new();
         for index in 0..size {
             let other = variable(10 + index);
-            graph.assume_condition(&le(&constant(0), &other), true);
-            graph.assume_condition(&lt(&other, &constant(4)), true);
+            graph.assume_stored_condition(&le(&constant(0), &other), true);
+            graph.assume_stored_condition(&lt(&other, &constant(4)), true);
         }
-        graph.assume_condition(&le(&constant(0), &i), true);
-        let (_, insert) = graph_work(|| graph.assume_condition(&lt(&i, &n), true));
-        let (answer, query) = graph_work(|| graph.decide(&lt(&i, &constant(4))));
+        graph.assume_stored_condition(&le(&constant(0), &i), true);
+        let (_, insert) = graph_work(|| graph.assume_stored_condition(&lt(&i, &n), true));
+        let (answer, query) = graph_work(|| graph.decide_stored(&lt(&i, &constant(4))));
         assert_eq!(answer, None);
-        let (answer, path) = graph_work(|| graph.decide(&le(&i, &n)));
+        let (answer, path) = graph_work(|| graph.decide_stored(&le(&i, &n)));
         assert_eq!(answer, Some(true));
         samples.push((insert, query, path));
     }
@@ -54,34 +54,35 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         let mut graph = DifferenceGraph::new();
         for index in 0..size {
             let other = variable(10 + index);
-            graph.assume_condition(&unsigned_lt(&other, &constant(4)), true);
-            graph.assume_condition(&lt(&other, &n), true);
-            graph.assume_condition(&unsigned_lt(&other, &unbounded_divisor), true);
+            graph.assume_stored_condition(&unsigned_lt(&other, &constant(4)), true);
+            graph.assume_stored_condition(&lt(&other, &n), true);
+            graph.assume_stored_condition(&unsigned_lt(&other, &unbounded_divisor), true);
         }
-        graph.assume_condition(&unsigned_lt(&n, &constant(1000)), true);
-        let (_, insert) = graph_work(|| graph.assume_condition(&unsigned_lt(&i, &n), true));
-        let (answer, unsigned) = graph_work(|| graph.decide(&unsigned_lt(&i, &constant(1000))));
+        graph.assume_stored_condition(&unsigned_lt(&n, &constant(1000)), true);
+        let (_, insert) = graph_work(|| graph.assume_stored_condition(&unsigned_lt(&i, &n), true));
+        let (answer, unsigned) =
+            graph_work(|| graph.decide_stored(&unsigned_lt(&i, &constant(1000))));
         assert_eq!(answer, Some(true));
-        let (answer, signed) = graph_work(|| graph.decide(&le(&constant(0), &i)));
+        let (answer, signed) = graph_work(|| graph.decide_stored(&le(&constant(0), &i)));
         assert_eq!(answer, Some(true));
         // Every extra value also supplies a strict unsigned predecessor of
         // this divisor. Equality uses its maintained bound, not those edges.
         let (answer, nonzero) = graph_work(|| {
-            graph.decide(&OldConditionTerm::uint32_equal(
+            graph.decide_stored(&OldConditionTerm::uint32_equal(
                 unbounded_divisor.clone(),
                 constant(0),
             ))
         });
         assert_eq!(answer, Some(false));
         let (answer, widened) = graph_work(|| {
-            graph.decide(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&OldConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(i.clone()),
                 OldMachineTerm::uint64_constant(1000),
             ))
         });
         assert_eq!(answer, Some(true));
         let (answer, masked) = graph_work(|| {
-            graph.decide(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&OldConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
                     format: crate::kernel::MachineIntegerType::UInt32,
                     op: crate::kernel::MachineBinaryOp::BitwiseAnd,
@@ -104,11 +105,11 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
                 8,
                 true,
             );
-            selected.assume_condition(
+            selected.assume_stored_condition(
                 &OldConditionTerm::address_offset_equal(offset.clone(), AddressOffset::constant(0)),
                 false,
             );
-            selected.decide(&OldConditionTerm::address_offset_equal(
+            selected.decide_stored(&OldConditionTerm::address_offset_equal(
                 offset,
                 AddressOffset::constant(8),
             ))
@@ -146,10 +147,13 @@ fn many_names_for_one_value_stay_one_node() {
         for index in 0..size {
             let alias = variable(1 + index);
             let ((), work) = graph_work(|| {
-                graph.assume_condition(&OldConditionTerm::equal(root.clone(), alias.clone()), true);
+                graph.assume_stored_condition(
+                    &OldConditionTerm::equal(root.clone(), alias.clone()),
+                    true,
+                );
             });
             last = work;
-            assert_eq!(graph.decide(&lt(&alias, &constant(101))), Some(true));
+            assert_eq!(graph.decide_stored(&lt(&alias, &constant(101))), Some(true));
         }
         samples.push(last);
     }
@@ -173,13 +177,13 @@ fn offsets_of_a_bounded_value_share_its_node() {
             (le(&root, &constant(1000)), true),
         ]);
         for index in 0..size {
-            graph.assume_condition(&le(&constant(index), &plus(&root, index)), true);
+            graph.assume_stored_condition(&le(&constant(index), &plus(&root, index)), true);
         }
         let ((), work) = graph_work(|| {
-            graph.assume_condition(&lt(&constant(0), &root), true);
+            graph.assume_stored_condition(&lt(&constant(0), &root), true);
         });
         assert_eq!(
-            graph.decide(&lt(&constant(size), &plus(&root, size))),
+            graph.decide_stored(&lt(&constant(size), &plus(&root, size))),
             Some(true)
         );
         samples.push(work);
@@ -202,15 +206,16 @@ fn a_bound_on_a_shared_value_costs_the_same_beside_any_number_of_dependents() {
     for size in [64, 256, 1024, 4096] {
         let mut graph = DifferenceGraph::new();
         for index in 0..size {
-            graph.assume_condition(&le(&variable(10 + index), &n), true);
+            graph.assume_stored_condition(&le(&variable(10 + index), &n), true);
         }
-        let (_, insert) = graph_work(|| graph.assume_condition(&le(&n, &constant(10)), true));
+        let (_, insert) =
+            graph_work(|| graph.assume_stored_condition(&le(&n, &constant(10)), true));
         let first = variable(10);
-        let (answer, dependent) = graph_work(|| graph.decide(&le(&first, &constant(10))));
+        let (answer, dependent) = graph_work(|| graph.decide_stored(&le(&first, &constant(10))));
         assert_eq!(answer, Some(true));
-        let (answer, hub) = graph_work(|| graph.decide(&le(&n, &constant(10))));
+        let (answer, hub) = graph_work(|| graph.decide_stored(&le(&n, &constant(10))));
         assert_eq!(answer, Some(true));
-        let (_, joined) = graph_work(|| graph.assume_condition(&lt(&variable(5), &n), true));
+        let (_, joined) = graph_work(|| graph.assume_stored_condition(&lt(&variable(5), &n), true));
         samples.push((insert, dependent, hub, joined));
     }
     assert!(
@@ -304,11 +309,11 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
         let mut graph = DifferenceGraph::new();
         for index in 0..size {
             let other = variable(10 + index);
-            graph.assume_condition(&le(&constant(0), &other), true);
-            graph.assume_condition(&lt(&other, &constant(4)), true);
+            graph.assume_stored_condition(&le(&constant(0), &other), true);
+            graph.assume_stored_condition(&lt(&other, &constant(4)), true);
         }
-        graph.assume_condition(&le(&constant(0), &i), true);
-        graph.assume_condition(&lt(&i, &n), true);
+        graph.assume_stored_condition(&le(&constant(0), &i), true);
+        graph.assume_stored_condition(&lt(&i, &n), true);
         let mut work = Vec::new();
         for (format, source, destination) in [
             (
@@ -355,11 +360,11 @@ fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
         let mut graph = DifferenceGraph::new();
         for index in 0..size {
             let other = variable(10 + index);
-            graph.assume_condition(&le(&constant(0), &other), true);
-            graph.assume_condition(&lt(&other, &constant(4)), true);
+            graph.assume_stored_condition(&le(&constant(0), &other), true);
+            graph.assume_stored_condition(&lt(&other, &constant(4)), true);
         }
-        graph.assume_condition(&le(&constant(0), &i), true);
-        graph.assume_condition(&lt(&i, &constant(4)), true);
+        graph.assume_stored_condition(&le(&constant(0), &i), true);
+        graph.assume_stored_condition(&lt(&i, &constant(4)), true);
         let mut work = Vec::new();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for bits in [8u32, 4_000_000_000] {
@@ -417,7 +422,7 @@ fn retained_rounding_bounds_follow_the_dividend_chain_linearly() {
         );
         let exports = KernelTermExport::machine_export_count();
         let (answer, work) =
-            crate::instrumentation::measure_deterministic_work(|| facts.decide(&condition));
+            crate::instrumentation::measure_deterministic_work(|| facts.decide_stored(&condition));
         assert_eq!(answer, Some(true));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
@@ -438,7 +443,7 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
             variable(1_019_001),
             OldMachineTerm::uint64_constant(10),
         );
-        let choice = OldMachineTerm::if_then_else(
+        let choice = OldMachineTerm::if_then_else_stored(
             guard.clone(),
             OldMachineTerm::uint64_constant(0),
             OldMachineTerm::uint64_constant(1),
@@ -451,21 +456,21 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
             OldConditionTerm::uint64_less_equal(sum.clone(), OldMachineTerm::uint64_constant(limit))
         };
         let native = bound(size);
-        let retained = retained_arithmetic_comparison(&native).unwrap();
-        let too_tight = retained_arithmetic_comparison(&bound(size - 1)).unwrap();
-        let zero = retained_arithmetic_comparison(&bound(0)).unwrap();
+        let retained = retained_arithmetic_comparison(native.old_form()).unwrap();
+        let too_tight = retained_arithmetic_comparison(bound(size - 1).old_form()).unwrap();
+        let zero = retained_arithmetic_comparison(bound(0).old_form()).unwrap();
         let parent = DifferenceGraph::new();
-        assert_eq!(parent.decide(&native), Some(true));
+        assert_eq!(parent.decide_stored(&native), Some(true));
         let exports = KernelTermExport::machine_export_count();
         let (answer, cost) =
-            crate::instrumentation::measure_deterministic_work(|| parent.decide(&retained));
+            crate::instrumentation::measure_deterministic_work(|| parent.decide_stored(&retained));
         assert_eq!(answer, Some(true));
-        assert_eq!(parent.decide(&too_tight), None);
-        assert_eq!(parent.decide(&zero), None);
+        assert_eq!(parent.decide_stored(&too_tight), None);
+        assert_eq!(parent.decide_stored(&zero), None);
         let mut child = parent.clone();
-        child.assume_condition(&guard, true);
-        assert_eq!(child.decide(&zero), Some(true));
-        assert_eq!(parent.decide(&zero), None);
+        child.assume_stored_condition(&guard, true);
+        assert_eq!(child.decide_stored(&zero), Some(true));
+        assert_eq!(parent.decide_stored(&zero), None);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         costs.push(cost);
     }

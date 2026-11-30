@@ -79,11 +79,12 @@ fn range_values_and_constants_resolve_long_wide_equality_chains() {
         let mut facts = PureFactContext::new();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
-                facts = facts
-                    .clone()
-                    .assume_condition(OldConditionTerm::uint64_equal(var(i), var(i + 1)), true);
+                facts = facts.clone().assume_condition_field(
+                    OldConditionTerm::uint64_equal(var(i), var(i + 1)),
+                    true,
+                );
             }
-            facts = facts.clone().assume_condition(
+            facts = facts.clone().assume_condition_field(
                 OldConditionTerm::uint64_equal(var(size), OldMachineTerm::uint64_constant(37)),
                 true,
             );
@@ -293,8 +294,9 @@ fn shared_wide_endpoint_queries_reuse_growing_prefixes() {
                     MachineBinaryOp::Multiply,
                     [root, one.clone()],
                 );
-                context = context.assume_condition(
-                    OldConditionTerm::integer_equal(observe(root.clone()), observe(base.clone())),
+                context = context.assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(observe(root.clone()), observe(base.clone())),
                     true,
                 );
                 let endpoints = context

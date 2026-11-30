@@ -535,6 +535,7 @@ pub(super) struct TermClasses {
     // after union; callers use root(), and persistent clones isolate branches.
     shared_machine_classes:
         PersistentMap<(u64, crate::kernel::CarrierWidth), (crate::kernel::KernelTerm, u64)>,
+    shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     scalar_witnesses: constants::ScalarWitnesses,
     scalar_conflicts: PersistentSet<u64>,
     /// Source propositions follow address and condition classes. Only the moved class is
@@ -3285,7 +3286,7 @@ mod tests {
     fn var(id: u64) -> AddressOffset {
         AddressOffset::variable(Variable(id))
     }
-    fn equality(left: &AddressOffset, right: &AddressOffset) -> OldConditionTerm {
+    fn equality(left: &AddressOffset, right: &AddressOffset) -> crate::kernel::StoredConditionTerm {
         OldConditionTerm::address_offset_equal(left.clone(), right.clone())
     }
 
@@ -3592,9 +3593,9 @@ mod tests {
         let q = Address::symbolic(Variable(24));
         let pq = OldConditionTerm::address_equal(p.clone(), q.clone());
         let context = PureFactContext::new()
-            .assume_condition(ab.clone(), true)
-            .assume_condition(bc.clone(), true)
-            .assume_condition(pq.clone(), true);
+            .assume_condition_field(ab.clone(), true)
+            .assume_condition_field(bc.clone(), true)
+            .assume_condition_field(pq.clone(), true);
         assert!(context.equality_graph.are_offsets_equal(&a, &c));
         let translated_a = add(a.clone(), var(25));
         let translated_c = add(c.clone(), var(25));
@@ -3603,10 +3604,10 @@ mod tests {
                 .equality_graph
                 .are_offsets_equal(&translated_a, &translated_c)
         );
-        let restricted = context.restricted_to_facts(&[(ab, true)], &[]);
+        let restricted = context.restricted_to_stored_facts(&[(ab, true)], &[]);
         assert!(!restricted.equality_graph.are_offsets_equal(&a, &c));
         assert!(restricted.equality_graph.are_offsets_equal(&a, &b));
-        let reversed = context.clone().assume_condition(bc, false);
+        let reversed = context.clone().assume_condition_field(bc, false);
         assert!(reversed.is_inconsistent());
         assert!(reversed.equality_graph.are_offsets_equal(&a, &c));
         assert!(context.equality_graph.are_offsets_equal(&a, &c));

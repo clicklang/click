@@ -16,7 +16,10 @@ fn count(model: &AlgebraicTerm) -> I {
     I::add(I::constant_i64(1), cached(model))
 }
 fn eq(a: I, b: I) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::integer_equal(a, b), true)
+    Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(a, b),
+        true,
+    )
 }
 fn alias(a: &AlgebraicTerm, b: &AlgebraicTerm) -> Proposition {
     Proposition::Equal(
@@ -170,7 +173,8 @@ fn literal_integer_identities_join_classes_without_rewriting_terms() {
         I::Multiply(one, x.clone().into()),
     ] {
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(operation.clone().into(), y.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(operation.clone().into(), y.clone().into()),
             true,
         );
         assert!(context.contains_known(&goal));
@@ -182,7 +186,7 @@ fn literal_integer_identities_join_classes_without_rewriting_terms() {
         I::Multiply(zero.clone(), x.into()),
     ] {
         assert!(context.contains_known(&Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(operation.into(), zero.clone()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(operation.into(), zero.clone()),
             true
         )));
     }
@@ -337,7 +341,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         let endpoint = |shared| {
             if conditional {
                 OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Variable(Variable(982798))),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(982798)),
                     then_term: Box::new(difference(shared)),
                     else_term: Box::new(OldMachineTerm::uint64_constant(2)),
                 }
@@ -411,16 +415,17 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let query = bound(retained);
     let selected =
         PureFactContext::new().assume_proposition(Proposition::condition_is(premise.clone(), true));
-    let widened = crate::kernel::machine_integer::comparison::narrow_fact_widening(&query)
-        .expect("narrow comparison");
+    let widened =
+        crate::kernel::machine_integer::comparison::narrow_fact_widening(query.old_form())
+            .expect("narrow comparison");
     assert_eq!(
-        selected.decide(&query),
+        selected.decide_boolean_operand(query.producer_view()),
         Some(true),
         "native narrow authority"
     );
     assert_eq!(selected.decide(&widened), Some(true), "widened authority");
     let mut graph = EqualityGraph::default();
-    graph.add_condition(&premise, true);
+    graph.add_condition(premise.old_form(), true);
     assert!(
         graph.knows_condition(&widened, true),
         "widened graph authority"
@@ -436,11 +441,13 @@ fn negated_integer_literals_keep_their_terms_and_share_known_facts() {
         let literal = I::constant_i64(-number);
         assert_ne!(raw, literal);
         let premise = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(raw.clone().into(), x.clone().into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(raw.clone().into(), x.clone().into()),
             true,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(literal.clone().into(), x.clone().into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(literal.clone().into(), x.clone().into()),
             true,
         );
         for (premise, goal) in [(premise.clone(), goal.clone()), (goal, premise)] {

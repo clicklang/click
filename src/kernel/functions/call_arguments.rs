@@ -338,10 +338,10 @@ pub(super) fn incompatible_pointer_argument(
             if pointee.may_designate(&object) || pointer.is_null() {
                 return None;
             }
-            if assumptions.decide(&OldConditionTerm::address_equal(
-                pointer.address().clone(),
-                Address::null(),
-            )) == Some(true)
+            if assumptions.decide_boolean_operand(
+                OldConditionTerm::address_equal(pointer.address().clone(), Address::null())
+                    .producer_view(),
+            ) == Some(true)
             {
                 return None;
             }
@@ -380,10 +380,9 @@ pub(super) fn incompatible_pointer_return(
     if pointee.may_designate(&object) || pointer.is_null() {
         return None;
     }
-    if assumptions.decide(&OldConditionTerm::address_equal(
-        pointer.address().clone(),
-        Address::null(),
-    )) == Some(true)
+    if assumptions.decide_boolean_operand(
+        OldConditionTerm::address_equal(pointer.address().clone(), Address::null()).producer_view(),
+    ) == Some(true)
     {
         return None;
     }
@@ -522,9 +521,7 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::Void => ProgramValue::Void,
         // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
         // as its cast (rule C1), so the binder is the parameter's own name.
-        ProgramType::Bool => {
-            ProgramValue::of_bool(crate::kernel::OldConditionTerm::Variable(variable))
-        }
+        ProgramType::Bool => ProgramValue::bool_variable(variable),
         ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
@@ -1632,9 +1629,9 @@ mod pointer_argument_tests {
         .unwrap();
         assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
         // Changed-type coercion uses the existing native conversion result.
-        let converted = ProgramValue::Int32(OldMachineTerm::bool_cast(
+        let converted = ProgramValue::Int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
-            OldConditionTerm::Constant(true),
+            true,
         ));
         assert_eq!(
             source

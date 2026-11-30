@@ -184,7 +184,7 @@ fn direct_loop_guard_is_typed_and_affine_even_when_empty() {
             .is_err()
     );
     let mut different = (*carrier(&top)).clone();
-    different.held = OldConditionTerm::Constant(true).into();
+    different.held = crate::kernel::StoredConditionTerm::constant(true);
     assert!(
         top.resources
             .clone()
@@ -344,10 +344,13 @@ fn direct_loop_guard_keeps_negated_conditions_as_boolean_terms() {
         &PureFactContext::new(),
     )
     .unwrap();
-    assert!(matches!(
-        carrier(&head).condition(),
-        OldConditionTerm::BoolEqual(..)
-    ));
+    assert!(
+        carrier(&head)
+            .condition()
+            .operand_view()
+            .equality()
+            .is_some()
+    );
     let opened = MutexContext::new(head)
         .release_current(&address(0), &PureFactContext::new())
         .unwrap();
@@ -386,7 +389,7 @@ fn direct_loop_guard_transfer_rejects_an_existing_guard_atom() {
 fn direct_loop_guard_transfer_rejects_an_existing_conditional_identity() {
     let top = head(&entry(), 717);
     let mut changed = (*carrier(&top)).clone();
-    changed.held = OldConditionTerm::Constant(true).into();
+    changed.held = crate::kernel::StoredConditionTerm::constant(true);
     assert!(
         top.resources
             .clone()

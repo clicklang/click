@@ -96,13 +96,15 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
             right: surface,
         };
         let lowered = relower_written_proposition(&equality, &state).unwrap();
-        let Some((condition @ OldConditionTerm::BoolEqual(left, right), true)) =
-            lowered.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, true) = &lowered else {
             panic!("expected the retained Boolean equality: {lowered:?}");
         };
-        assert_eq!(left, right);
-        assert_eq!(PureFactContext::new().decide(condition), Some(true));
+        let [left, right] = condition.operand_view().equality().unwrap();
+        assert!(left.syntax_equal(right));
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()),
+            Some(true)
+        );
     }
 }
 
@@ -352,6 +354,7 @@ fn allocation_result_names_use_one_index_as_recorded_history_grows() {
 
 #[test]
 fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm};
     let mut costs = Vec::new();
     for size in [4usize, 16, 64, 256] {
         let mut names = BTreeMap::<Variable, SurfaceBinder>::new();
@@ -359,16 +362,9 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
             names.insert(Variable(9100 + i as u64), format!("unused_{i}").into());
         }
         names.insert(Variable(9000), "flag".into());
-        let flag = OldConditionTerm::Variable(Variable(9000));
-        let fact = Proposition::condition_is(
-            OldConditionTerm::bool_application(
-                "choose",
-                vec![crate::kernel::PureFunctionArgument::Value(
-                    ProgramValue::of_bool(flag),
-                )],
-            ),
-            true,
-        );
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(9000));
+        let call = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag]);
+        let fact = Proposition::condition_is(StoredConditionTerm::from_root(call).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition_with_bound_variable_names(
                 &fact,
@@ -385,15 +381,16 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
         "{costs:?}"
     );
     for size in [4usize, 8, 16, 32] {
-        let mut condition = OldConditionTerm::Constant(false);
+        let mut condition = KernelTerm::boolean_literal(false);
         for i in 0..size {
-            condition = OldConditionTerm::bool_if(
-                OldConditionTerm::bool_application(&format!("p{i}"), vec![]),
-                OldConditionTerm::Constant(true),
+            condition = KernelTerm::boolean_if([
+                KernelTerm::checked_call(KernelType::Bool, format!("p{i}"), vec![]),
+                KernelTerm::boolean_literal(true),
                 condition,
-            );
+            ]);
         }
-        let fact = Proposition::condition_is(condition, true);
+        let fact =
+            Proposition::condition_is(StoredConditionTerm::from_root(condition).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition(
                 &fact,
@@ -436,17 +433,15 @@ fn leading_domain_recognition_retains_shared_arithmetic() {
                 IntegerTerm::Add(left, right)
             };
             let upper = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     exact.clone().into(),
                     IntegerTerm::constant(i32::MAX.into()).into(),
                 ),
                 true,
             );
             let lower = Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(
-                    exact.into(),
-                    IntegerTerm::constant(i32::MIN.into()).into(),
-                ),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .written(exact.into(), IntegerTerm::constant(i32::MIN.into()).into()),
                 true,
             );
             assert!(!is_leading_add_definedness_guard(&upper));

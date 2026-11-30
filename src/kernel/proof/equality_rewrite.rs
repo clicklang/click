@@ -57,7 +57,7 @@ fn rebuild_goal_machine_comparison(
     operator: BitvectorComparisonOp,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     let rebuilt = rebuild_machine_comparison(operator, left, right);
     if let OldConditionTerm::Compare {
         format,
@@ -74,9 +74,20 @@ fn rebuild_goal_machine_comparison(
             ],
         )
     {
-        return OldConditionTerm::Constant(value);
+        return StoredConditionTerm::constant(value);
     }
-    rebuilt
+    // Rewriting can expose an address mask that the comparison constructor canonicalizes.
+    if rebuilt.as_pointer_alignment().is_some()
+        && let OldConditionTerm::Compare {
+            format: MachineIntegerType::Int64,
+            relation: CompareRelation::Equal,
+            left,
+            right,
+        } = rebuilt
+    {
+        return OldConditionTerm::int64_equal(*left, *right);
+    }
+    rebuilt.into()
 }
 
 pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
@@ -254,12 +265,6 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
                     let reversed = KernelTerm::boolean_equal_raw([b.clone(), a.clone()]);
                     Some(Proposition::condition_is(
                         StoredConditionTerm::from_root(reversed)?,
-                        true,
-                    ))
-                }
-                crate::kernel::BooleanOperandView::Native(OldConditionTerm::BoolEqual(a, b)) => {
-                    Some(Proposition::condition_is(
-                        OldConditionTerm::BoolEqual(b.clone(), a.clone()),
                         true,
                     ))
                 }
@@ -617,10 +622,8 @@ fn rewrite_with_admitted_equality_reading(
                             );
                             // Lowering spells a comparison with exactly one Boolean
                             // literal as a truth claim on the other operand.
-                            let rewritten = boolean_equality_literal_claim(
-                                crate::kernel::BooleanOperandView::Native(&condition),
-                                value,
-                            );
+                            let rewritten =
+                                boolean_equality_literal_claim(condition.producer_view(), value);
                             results.push((
                                 rewritten
                                     .unwrap_or_else(|| Proposition::condition_is(condition, value)),
@@ -1453,17 +1456,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
     // its right wherever a `Bool` is read. A `Bool` value's equality with a
     // literal, `b == true` or `b == false`, lowers to the claim on `b`, and
     // replaces `b` by that literal.
+    let literal;
     let bool_equation = if let Proposition::ConditionIs(condition, truth) = equality {
         let operand = condition.producer_view();
         if *truth && let Some([left, right]) = operand.equality() {
             Some((left, right))
         } else if operand.is_bool_value_form() {
-            let literal = if *truth {
-                &OldConditionTerm::Constant(true)
-            } else {
-                &OldConditionTerm::Constant(false)
-            };
-            Some((operand, crate::kernel::BooleanOperandView::Native(literal)))
+            literal = StoredConditionTerm::constant(*truth);
+            Some((operand, literal.producer_view()))
         } else {
             None
         }
@@ -1691,7 +1691,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 then_term,
                 else_term,
             } => {
-                return AlgebraicTerm::if_then_else(
+                return AlgebraicTerm::if_then_else_stored(
                     crate::kernel::rewrite_condition_through_bits(condition, rewrite_term),
                     rewrite_algebraic(then_term, rewrite_term, rewrite_pointer, rewrite_shared),
                     rewrite_algebraic(else_term, rewrite_term, rewrite_pointer, rewrite_shared),
@@ -1733,7 +1733,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             Proposition::Equal(a, b) => Proposition::Equal(rewrite.term(a), rewrite.term(b)),
             Proposition::ConditionIs(c, expected) => {
                 let condition = rewrite
-                    .rewrite_stored_boolean_call(c)
+                    .rewrite_boolean_field(c)
                     .unwrap_or_else(|| rewrite.condition(c.old_form()).into());
                 Proposition::condition_is(condition, *expected)
             }
@@ -1948,9 +1948,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     address.with_offset(rewrite_offset(&address.offset, left, right))
                 })?
             }
-            Proposition::ConditionIs(condition, expected) => {
+            Proposition::ConditionIs(condition, expected)
+                if let Some(native) = condition.try_old_form() =>
+            {
                 let rewrite_term = |term: &OldMachineTerm| rewrite_term_offset(term, left, right);
-                let rewritten = match condition.old_form() {
+                let rewritten = match native {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::LessThan,
@@ -2319,10 +2321,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 }
                 goal.clone()
             }
-            Proposition::ConditionIs(condition, expected) => {
+            Proposition::ConditionIs(condition, expected)
+                if let Some(native) = condition.try_old_form() =>
+            {
                 let rewrite_term =
                     |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
-                let rewritten = match condition.old_form() {
+                let rewritten = match native {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::LessThan,
@@ -2711,9 +2715,17 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 address.with_offset(rewrite_offset_term(&address.offset, left, right))
             })?
         }
+        Proposition::ConditionIs(condition, _)
+            if condition.producer_view().constant().is_some() =>
+        {
+            goal.clone()
+        }
         Proposition::ConditionIs(condition, expected) => {
+            let native = condition.try_old_form().ok_or(
+                "`rewrite` cannot substitute this native equality in the selected condition",
+            )?;
             let rewritten_condition = if let Some((operator, goal_left, goal_right)) =
-                condition.old_form().as_bitvector_comparison()
+                native.as_bitvector_comparison()
             {
                 rebuild_goal_machine_comparison(
                     operator,
@@ -2721,10 +2733,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     rewrite_term(goal_right, left, right),
                 )
             } else {
-                match condition.old_form() {
-                    // A literal guard contains no machine occurrence. Keep it
-                    // while the compound rewriter visits the other leaves.
-                    OldConditionTerm::Constant(_) => condition.old_form().clone(),
+                match native {
                     // `to_integer(machine)` is represented as an Integer machine
                     // observation.  Rewrite its selected machine payload through
                     // the already checked C equality, then let the normal
@@ -2768,22 +2777,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     _ => {
                         return Err("`rewrite` cannot substitute this native equality in the selected condition".into());
                     }
-                }
-            };
-            // Rewriting can expose an address mask that the normal
-            // comparison constructor canonicalizes. Present that same form.
-            let rewritten_condition = if rewritten_condition.as_pointer_alignment().is_some() {
-                match rewritten_condition {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    } => OldConditionTerm::int64_equal(*left, *right),
-                    other => other,
-                }
-            } else {
-                rewritten_condition
+                }.into()
             };
             Proposition::condition_is(rewritten_condition, *expected)
         }
@@ -3117,7 +3111,7 @@ mod tests {
         operation: usize,
         left: OldMachineTerm,
         right: OldMachineTerm,
-    ) -> OldConditionTerm {
+    ) -> crate::kernel::StoredConditionTerm {
         use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
         match (ty, operation) {
             (Int32 | UInt32, 0) => OldConditionTerm::Compare {
@@ -3125,51 +3119,59 @@ mod tests {
                 relation: CompareRelation::Equal,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (Int64 | UInt64, 0) => OldConditionTerm::Compare {
                 format: MachineIntegerType::Int64,
                 relation: CompareRelation::Equal,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (Int32, 1) => OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessEqual,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (Int64, 1) => OldConditionTerm::Compare {
                 format: MachineIntegerType::Int64,
                 relation: CompareRelation::LessEqual,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (UInt32, 1) => OldConditionTerm::unsigned_less_equal(left, right),
             (UInt64, 1) => OldConditionTerm::Compare {
                 format: MachineIntegerType::UInt64,
                 relation: CompareRelation::LessEqual,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (Int32, 2) => OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (Int64, 2) => OldConditionTerm::Compare {
                 format: MachineIntegerType::Int64,
                 relation: CompareRelation::LessThan,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             (UInt32, 2) => OldConditionTerm::unsigned_less_than(left, right),
             (UInt64, 2) => OldConditionTerm::Compare {
                 format: MachineIntegerType::UInt64,
                 relation: CompareRelation::LessThan,
                 left: Box::new(left),
                 right: Box::new(right),
-            },
+            }
+            .into(),
             _ => unreachable!(),
         }
     }
@@ -3184,15 +3186,18 @@ mod tests {
             let source: SharedIntegerTerm =
                 IntegerTerm::from_machine(ty, word.clone()).unwrap().into();
             let cited = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), target.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), target.clone()),
                 true,
             );
             let integer_leaf = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), bound.clone()),
                 true,
             );
             let expected_integer_leaf = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(target.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(target.clone(), bound.clone()),
                 true,
             );
             for operation in 0..3 {
@@ -3283,7 +3288,8 @@ mod tests {
                 .unwrap()
                 .into();
             let cited = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), target.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), target.clone()),
                 true,
             );
             for goal_ty in [Int32, UInt32, Int64, UInt64] {
@@ -3301,14 +3307,16 @@ mod tests {
                 );
                 let goal = Proposition::And(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(source.clone(), bound.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(source.clone(), bound.clone()),
                         true,
                     )),
                     Box::new(native.clone()),
                 );
                 let expected = Proposition::And(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(target.clone(), bound.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(target.clone(), bound.clone()),
                         true,
                     )),
                     Box::new(native),
@@ -3393,7 +3401,7 @@ mod tests {
         };
         let cited = integer_equality(observed(ty), IntegerTerm::constant_i64(-1));
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 observed(MachineIntegerType::UInt32),
                 IntegerTerm::constant_i64(4294967295),
             ),
@@ -3419,7 +3427,10 @@ mod tests {
     }
 
     fn integer_equality(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
 
     #[test]
@@ -3762,7 +3773,8 @@ mod tests {
             IntegerTerm::multiply(IntegerTerm::constant_i64(255), observed),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(value.clone().into(), rhs.into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), rhs.into()),
             true,
         );
         let cited = equality(index, OldMachineTerm::constant(16));
@@ -3770,10 +3782,8 @@ mod tests {
         let mut rewrite = facts.check_equality_rewrite(&goal, &cited).unwrap();
         let raw = rewrite.proposition().clone();
         let folded = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                value.clone().into(),
-                IntegerTerm::constant_i64(4081).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         assert_ne!(
@@ -3781,21 +3791,18 @@ mod tests {
             "substitution retains constant-expression structure"
         );
         let wrong_bound = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                value.clone().into(),
-                IntegerTerm::constant_i64(4082).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), IntegerTerm::constant_i64(4082).into()),
             true,
         );
         let wrong_atom = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                other.into(),
-                IntegerTerm::constant_i64(4081).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(other.into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         let wrong_relation = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(value.into(), IntegerTerm::constant_i64(4081).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(value.into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         for forged in [wrong_bound, wrong_atom, wrong_relation] {
@@ -3884,12 +3891,12 @@ mod tests {
             let facts = PureFactStore::default().with_fact(cited.clone());
             for make in [
                 OldConditionTerm::unsigned_less_than
-                    as fn(OldMachineTerm, OldMachineTerm) -> OldConditionTerm,
+                    as fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm,
                 OldConditionTerm::unsigned_less_equal,
             ] {
                 for truth in [false, true] {
                     let condition = make(value.clone(), source.clone());
-                    if matches!(condition, OldConditionTerm::Constant(_)) {
+                    if condition.producer_view().constant().is_some() {
                         continue; // A fully folded bound contains no operand to rewrite.
                     }
                     let goal = Proposition::condition_is(condition, truth);
@@ -3932,11 +3939,11 @@ mod tests {
             let goal = |value| {
                 Proposition::Implies(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Constant(truth),
+                        crate::kernel::StoredConditionTerm::constant(truth),
                         true,
                     )),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(
+                        crate::kernel::IntegerComparisonOperator::Equal.written(
                             IntegerTerm::from_machine(MachineIntegerType::Int32, value)
                                 .unwrap()
                                 .into(),
@@ -3957,7 +3964,10 @@ mod tests {
         assert!(
             facts
                 .check_equality_rewrite(
-                    &Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                    &Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
+                        true
+                    ),
                     &cited,
                 )
                 .is_err()
@@ -4315,7 +4325,7 @@ mod tests {
                 )),
             ),
             OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(true)),
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: Box::new(OldMachineTerm::int64_constant(1)),
                 else_term: Box::new(OldMachineTerm::int64_constant(2)),
             },
@@ -4467,6 +4477,7 @@ mod tests {
                             left: Box::new(a),
                             right: Box::new(b),
                         }
+                        .into()
                     } else {
                         OldConditionTerm::equal(a, b)
                     },
@@ -4735,7 +4746,7 @@ mod tests {
             checked_rewrite(&capturing_goal, &safe, std::slice::from_ref(&safe),)
                 .expect("an unrelated equality may still rewrite under the binder"),
             quantified(Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true
             )),
         );

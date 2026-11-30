@@ -862,7 +862,7 @@ value, in a specification and in C, C++ and Rust alike, travels in a
 byte a `bool` cell holds, and its truth is `value`
 (`OldConditionTerm::truth_of_bool_word`; a constant word is its own truth). A
 C, C++ or Rust `bool` parameter, call result or enum field is a named
-`Bool` binder, `OldConditionTerm::Variable`; two locals a branch joins apart
+`Bool` binder, `StoredConditionTerm::variable`; two locals a branch joins apart
 become a fresh binder. `if (b)` splits on `b`'s condition, read through its
 negations (`OldConditionTerm::truth_claim`), and C's `a == b` over two `bool`s
 is their logical equality (C1a). A `Bool` binder instantiated with a word

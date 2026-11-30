@@ -161,10 +161,10 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
                     let source = IntegerTerm::Machine(observation.clone());
                     assert!(graph.are_integer_equal(&source, &source));
                     assert!(!graph.are_integer_equal(&source, &other));
-                    let comparison =
-                        OldConditionTerm::integer_less_equal(source.clone(), other.clone());
+                    let comparison = crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(source.clone(), other.clone());
                     let view = crate::kernel::machine_integer::comparison::native_comparison_view(
-                        &comparison,
+                        comparison.old_form(),
                         true,
                     )
                     .unwrap();

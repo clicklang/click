@@ -286,7 +286,7 @@ impl DifferenceGraph {
             crate::kernel::CompareRelation::LessEqual,
             [dividend, upper],
         );
-        (self.decide(&premise) == Some(true)).then_some(true)
+        (self.decide_stored(&premise) == Some(true)).then_some(true)
     }
 
     pub(crate) fn decide_shared_order(
@@ -638,11 +638,18 @@ impl<'a> Query<'a> {
     fn structural(&mut self, domain: Domain, term: V<'_>) -> (i128, i128) {
         use MachineBinaryOp as Op;
         use MachineIntegerType as M;
-        if let Some((condition, [left, right])) = term.conditional() {
-            // Guard decisions depend on this graph's facts. The native
-            // decision API does not expose its individual dependencies.
+        if let Some((condition, [left, right])) = term.conditional_view() {
             self.uncacheable();
-            return match self.graph.decide(&condition) {
+            // The difference graph decides atomic predicates. A Boolean connective
+            // leaves both arms possible, just as it did in the written graph query.
+            let decision = condition.constant().or_else(|| {
+                if condition.is_bool_value_form() {
+                    None
+                } else {
+                    self.graph.decide(&condition.native())
+                }
+            });
+            return match decision {
                 Some(true) => self.interval(domain, left),
                 Some(false) => self.interval(domain, right),
                 None => {
@@ -906,18 +913,18 @@ mod tests {
         ] {
             let mut graph = DifferenceGraph::new();
             for fact in facts {
-                graph.assume_condition(&fact, true);
+                graph.assume_stored_condition(&fact, true);
             }
             for index in [named.clone(), read.clone()] {
                 assert_eq!(
-                    graph.decide(&OldConditionTerm::signed_less_equal(
+                    graph.decide_stored(&OldConditionTerm::signed_less_equal(
                         lower.clone(),
                         index.clone()
                     )),
                     Some(true)
                 );
                 assert_eq!(
-                    graph.decide(&OldConditionTerm::signed_less_than(index, upper.clone())),
+                    graph.decide_stored(&OldConditionTerm::signed_less_than(index, upper.clone())),
                     Some(true)
                 );
             }
@@ -938,11 +945,11 @@ mod tests {
                 LoadKind::Int32,
             );
             assert_eq!(
-                graph.decide(&OldConditionTerm::signed_less_than(other, upper.clone())),
+                graph.decide_stored(&OldConditionTerm::signed_less_than(other, upper.clone())),
                 None
             );
             assert_eq!(
-                graph.decide(&OldConditionTerm::signed_less_than(
+                graph.decide_stored(&OldConditionTerm::signed_less_than(
                     read.clone(),
                     lower.clone()
                 )),
@@ -992,7 +999,7 @@ mod tests {
                 ),
                 OldConditionTerm::machine_compare(ty, CompareRelation::LessEqual, n, word(limit)),
             ] {
-                bounded.assume_condition(&condition, true);
+                bounded.assume_stored_condition(&condition, true);
             }
             for graph in [DifferenceGraph::new(), bounded] {
                 for (operation, left, right) in [
@@ -1040,11 +1047,11 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(997811));
         let mut graph = DifferenceGraph::new();
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(2.into(), x.clone()),
             true,
         );
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(x.clone(), 4.into()),
             true,
         );
@@ -1112,7 +1119,7 @@ mod tests {
         let source = OldConditionTerm::signed_add_overflows(product.clone(), y.clone());
         let parent = DifferenceGraph::new();
         let mut child = parent.clone();
-        child.assume_condition(&source, false);
+        child.assume_stored_condition(&source, false);
         let shared = |term: &OldMachineTerm| {
             SharedMachineIntegerTerm::from_shared(
                 ty,
@@ -1158,7 +1165,7 @@ mod tests {
             };
             let right = OldMachineTerm::Variable(Variable(997852));
             let mut graph = DifferenceGraph::new();
-            graph.assume_condition(
+            graph.assume_stored_condition(
                 &OldConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessThan,
@@ -1186,11 +1193,11 @@ mod tests {
                     relation,
                     [V::Shared(&left_root), V::Shared(&right_root)],
                 );
-                let view = comparison_view(&observed, true).unwrap();
+                let view = comparison_view(observed.old_form(), true).unwrap();
                 let before = KernelTermExport::machine_export_count();
                 assert_eq!(
                     graph.decide_shared_order(&view),
-                    graph.decide(&native),
+                    graph.decide_stored(&native),
                     "{ty:?} {relation:?}"
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), before);
@@ -1234,14 +1241,14 @@ mod tests {
                     CompareRelation::LessThan,
                     [V::Shared(&left), V::Shared(&right)],
                 );
-                let query = comparison_view(&source, true).unwrap();
+                let query = comparison_view(source.old_form(), true).unwrap();
                 let parent = DifferenceGraph::new();
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(parent.decide_shared_order(&query), None);
                 let mut child = parent.clone();
-                child.assume_condition(&source, truth);
+                child.assume_stored_condition(&source, truth);
                 let mut native = DifferenceGraph::new();
-                native.assume_condition(
+                native.assume_stored_condition(
                     &OldConditionTerm::machine_compare(
                         ty,
                         CompareRelation::LessThan,

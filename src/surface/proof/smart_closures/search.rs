@@ -1579,11 +1579,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                  right: &crate::kernel::SharedIntegerTerm| {
                     left == right
                         || search_input.facts().contains(&Proposition::condition_is(
-                            OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                            crate::kernel::IntegerComparisonOperator::Equal
+                                .written(left.clone(), right.clone()),
                             true,
                         ))
                         || search_input.facts().contains(&Proposition::condition_is(
-                            OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                            crate::kernel::IntegerComparisonOperator::Equal
+                                .written(right.clone(), left.clone()),
                             true,
                         ))
                 };
@@ -1614,12 +1616,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 else {
                     return true;
                 };
-                assumptions.decide(&OldConditionTerm::machine_compare(
-                    machine.ty(),
-                    CompareRelation::Equal,
-                    machine.value().clone(),
-                    constant,
-                )) == Some(false)
+                assumptions.decide_boolean_operand(
+                    OldConditionTerm::machine_compare(
+                        machine.ty(),
+                        CompareRelation::Equal,
+                        machine.value().clone(),
+                        constant,
+                    )
+                    .producer_view(),
+                ) == Some(false)
             });
             let refuted = affine_refuted
                 || incompatible_machine_offsets(left, right)
@@ -3283,7 +3288,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         condition_source_0.old_condition() =>
                 {
                     Some(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(left.clone(), right.clone()),
                         true,
                     ))
                 }
@@ -5984,11 +5990,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 vec![
                     (
                         (
-                            OldConditionTerm::int64_signed_less_equal(left.clone(), right.clone()),
+                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                                left.clone(),
+                                right.clone(),
+                            ),
                             false,
                         ),
                         (
-                            OldConditionTerm::int64_signed_less_equal(right.clone(), left.clone()),
+                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                                right.clone(),
+                                left.clone(),
+                            ),
                             false,
                         ),
                     ),
@@ -6006,7 +6018,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => return None,
         };
-        let available = |condition: OldConditionTerm| {
+        let available = |condition: crate::kernel::StoredConditionTerm| {
             let fact = Proposition::condition_is(condition, true);
             std::iter::once(fact.clone())
                 .chain(crate::surface::proof::order_claim_forms(&fact))
@@ -7676,11 +7688,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if facts.pure_known_available(goal)
             || search_input.premise_fixed_state_view().is_none()
             || !matches!(goal, Proposition::ConditionIs(condition, true)
-            if condition.old_form().pointer_offset_sides().is_some()
-                || matches!(condition.old_form(), OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal, ..
-                }))
+            if condition.pointer_offset_sides().is_some()
+                || matches!(condition.producer_view().comparison(), Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _
+                ))))
         {
             return Ok(None);
         }
@@ -8859,7 +8870,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 right,
             },
             true,
-        )) = search_input.goal().and_then(Proposition::old_condition)
+        )) = search_input
+            .goal()
+            .and_then(Proposition::written_numeric_condition)
         else {
             return Ok(None);
         };
@@ -11677,7 +11690,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Proposition::ConditionIs(term, polarity) = premise else {
                 continue;
             };
-            let bound = match (term.old_form(), polarity, lower_bound) {
+            let Some(comparison) = term.written_numeric_comparison() else {
+                continue;
+            };
+            let bound = match (comparison, polarity, lower_bound) {
                 (
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
@@ -11863,7 +11879,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // The goal from one comparison read the other way round, by
         // Integer arithmetic: the premise's operands, compared the goal's
         // way. `arithmetic() using` reads such a premise itself.
-        let reversed_fact = |condition: OldConditionTerm, operator: ComparisonOperator| {
+        let reversed_fact = |condition: crate::kernel::StoredConditionTerm,
+                             operator: ComparisonOperator| {
             if !reversals {
                 return None;
             }

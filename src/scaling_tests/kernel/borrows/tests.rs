@@ -997,7 +997,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
     for size in sizes {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(1000 + index)),
                     OldMachineTerm::constant(0),
@@ -1015,7 +1015,9 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
                 q.offset.clone(),
                 AddressOffset::constant(offset),
             );
-            let context = assumptions.clone().assume_condition(equality.clone(), true);
+            let context = assumptions
+                .clone()
+                .assume_condition_field(equality.clone(), true);
             let query = MemoryRange::new_with_element_width(
                 q.clone(),
                 OldMachineTerm::constant(0),
@@ -1058,7 +1060,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn joint_fragment_reservation_does_not_scan_ambient_memory_with_scalar_equalities() {
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(
             OldMachineTerm::Variable(Variable(944_023)),
             OldMachineTerm::constant(7),
@@ -1437,7 +1439,7 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                 let base = Address::symbolic(Variable(980_000));
                 let mut facts = PureFactContext::new();
                 for index in 0..count {
-                    facts = facts.assume_condition(
+                    facts = facts.assume_condition_field(
                         OldConditionTerm::address_equal(
                             base.clone(),
                             Address::symbolic(Variable(980_001 + index as u64)),
@@ -1548,7 +1550,7 @@ fn returned_view_recovery_retains_the_constructed_frame_as_aliases_and_owners_gr
             let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
             for index in 0..count {
                 if aliases {
-                    assumptions = assumptions.assume_condition(
+                    assumptions = assumptions.assume_condition_field(
                         OldConditionTerm::address_equal(
                             base.clone(),
                             Address::symbolic(Variable(8_799_000 + u64::from(index))),

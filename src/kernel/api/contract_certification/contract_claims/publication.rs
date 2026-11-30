@@ -213,7 +213,7 @@ mod tests {
             false,
         ));
         let truth =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let root = Root::root(
             (),
             ProofBranch::new(
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn publication_keeps_return_and_exception_operands_and_storage_identity() {
-        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermImport, KernelType};
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
         let (execution, _) = fixture();
         let seed = execution.published_outcome(0);
@@ -284,7 +284,7 @@ mod tests {
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996906)),
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996902)),
             KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(996903)),
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(996904))),
+            crate::kernel::StoredConditionTerm::variable(Variable(996904)).kernel_operand(),
             KernelTerm::shared_pointer_value(pointer.shared().clone()),
             KernelTerm::variable(
                 KernelType::Algebraic(crate::kernel::AlgebraicType::parameter("T".into())),
@@ -318,7 +318,7 @@ mod tests {
         let claim = ContractClaimGoal {
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ),
             facts: vec![],
@@ -409,7 +409,7 @@ mod tests {
         let claim = ContractClaimGoal {
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ),
             facts: vec![],

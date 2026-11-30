@@ -16,13 +16,15 @@ fn native_observation_guard_work_is_flat_beside_unrelated_ambient_conditions() {
             let (native, observed) = equalities(ty);
             let mut context = PureFactContext::new().defer_non_exact_condition_reasoning();
             for index in 0..size {
-                context = context
-                    .assume_condition(OldConditionTerm::Variable(Variable(913_000 + index)), true);
+                context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(913_000 + index)),
+                    true,
+                ));
             }
-            context = context.assume_condition(native, false);
+            context = context.assume_condition_field(native, false);
             let no_path_facts = ExecutionFacts::new();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                decide_with_facts(&context, &no_path_facts, &observed)
+                decide_stored_with_facts(&context, &no_path_facts, &observed)
             });
             assert_eq!(result, Some(false));
             assert!(work < 512, "{ty:?}, {size}: {work}");
@@ -60,17 +62,19 @@ fn growing_arithmetic_guards(truth: Option<bool>) {
                     MachineBinaryOp::Add,
                     [root, zero.clone()],
                 );
-                context = context
-                    .assume_condition(OldConditionTerm::Variable(Variable(985010 + n)), true);
-                let goal =
-                    OldConditionTerm::integer_equal(observe(root.clone()), observe(other.clone()));
+                context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(985010 + n)),
+                    true,
+                ));
+                let goal = crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observe(root.clone()), observe(other.clone()));
                 let path = truth.map_or_else(ExecutionFacts::new, |truth| {
                     ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
                         goal.clone(),
                         truth,
                     ))])
                 });
-                assert_eq!(decide_with_facts(&context, &path, &goal), truth);
+                assert_eq!(decide_stored_with_facts(&context, &path, &goal), truth);
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -103,10 +107,12 @@ fn selected_obligation_lookup_ignores_unrelated_facts() {
         let (native, observed) = equalities(MachineIntegerType::Int32);
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context
-                .assume_condition(OldConditionTerm::Variable(Variable(914_000 + index)), true);
+            context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(914_000 + index)),
+                true,
+            ));
         }
-        let context = context.assume_condition(native, false);
+        let context = context.assume_condition_field(native, false);
         let query = Proposition::condition_is(observed, false);
         let exports = KernelTermExport::machine_export_count();
         let (obligations, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -376,8 +376,8 @@ impl RetainedIntegerKey {
             },
             _ => {
                 let condition = KernelTermExport::condition(condition).ok()?;
-                return alpha_condition_key_with_bindings::<false>(
-                    &condition,
+                return alpha_condition_view_key::<false>(
+                    crate::kernel::BooleanOperandView::Native(&condition),
                     bindings,
                     next_binder,
                 );

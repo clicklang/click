@@ -709,7 +709,7 @@ fn certification_proves_signed_le_views(
         [left, right],
     );
     assumptions.proves_exact(&Proposition::condition_is(condition.clone(), true))
-        || assumptions.proves_order_condition_for_memory_resolution(&condition, true)
+        || assumptions.proves_stored_order_condition_for_memory_resolution(&condition, true)
 }
 
 fn collect_shallow_term_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
@@ -1878,7 +1878,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };
@@ -1955,7 +1955,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };
@@ -1988,7 +1988,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };
@@ -3131,15 +3131,19 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             Proposition::ConditionIs(left_condition, left_value),
             Proposition::ConditionIs(right_condition, right_value),
         ) => {
-            left_value == right_value
-                && (retained_syntax::conditions_equal(
-                    left_condition.old_form(),
-                    right_condition.old_form(),
-                ) || condition_with_canonicalized_loads(left_condition.old_form())
-                    .zip(condition_with_canonicalized_loads(
-                        right_condition.old_form(),
-                    ))
-                    .is_some_and(|(left, right)| left == right))
+            if left_value != right_value {
+                return false;
+            }
+            if let Some(equal) =
+                left_condition.logical_syntax_match(right_condition.producer_view())
+            {
+                return equal;
+            }
+            let (left, right) = (left_condition.old_form(), right_condition.old_form());
+            retained_syntax::conditions_equal(left, right)
+                || condition_with_canonicalized_loads(left)
+                    .zip(condition_with_canonicalized_loads(right))
+                    .is_some_and(|(left, right)| left == right)
         }
         (
             Proposition::Equal(Term::Algebraic(al), Term::Algebraic(ar)),
@@ -3337,13 +3341,13 @@ pub(crate) fn condition_holds_by_memory_resolution(
                 || int32_values_proven_equal_for_memory_resolution(left, right, assumptions)
                 || assumptions
                     .has_anchored_bitvector_equality_fact_for_memory_resolution(left, right)
-                || assumptions.proves_order_condition_for_memory_resolution(
+                || assumptions.proves_stored_order_condition_for_memory_resolution(
                     &OldConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
                         right.as_ref().clone(),
                     ),
                     true,
-                ) && assumptions.proves_order_condition_for_memory_resolution(
+                ) && assumptions.proves_stored_order_condition_for_memory_resolution(
                     &OldConditionTerm::signed_less_equal(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
@@ -3588,7 +3592,7 @@ mod shared_contract_operand_tests {
             OldMachineTerm::Variable(Variable(1017153)),
         );
         let empty = PureFactContext::new();
-        let related = empty.clone().assume_condition(equation.clone(), true);
+        let related = empty.clone().assume_condition_field(equation.clone(), true);
         let exports = KernelTermExport::machine_export_count();
         assert!(pointer_offsets_equal_with_resolved_atoms(
             &left.clone(),
@@ -3622,8 +3626,8 @@ mod shared_contract_operand_tests {
             x.clone(),
             OldMachineTerm::constant(i32::MAX as u32 / 4),
         );
-        let lower_only = empty.clone().assume_condition(lower.clone(), true);
-        let bounded = lower_only.clone().assume_condition(upper, true);
+        let lower_only = empty.clone().assume_condition_field(lower.clone(), true);
+        let bounded = lower_only.clone().assume_condition_field(upper, true);
         let exports = KernelTermExport::machine_export_count();
         assert!(pointer_offset_bytes(&empty, &offset.clone()).is_none());
         let bytes = pointer_offset_bytes(&bounded, &offset.clone()).expect("selected bounds");

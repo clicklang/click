@@ -284,17 +284,15 @@ pub(crate) fn prove_separation_rebase(
             .into(),
     );
     let ordered = OldConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
-    Theorem::new(
-        [nonnegative, ordered]
-            .into_iter()
-            .rev()
-            .fold(conclusion, |body, condition| {
-                Proposition::Implies(
-                    Box::new(Proposition::condition_is(condition, true)),
-                    Box::new(body),
-                )
-            }),
-    )
+    Theorem::new([nonnegative.into(), ordered].into_iter().rev().fold(
+        conclusion,
+        |body, condition| {
+            Proposition::Implies(
+                Box::new(Proposition::condition_is(condition, true)),
+                Box::new(body),
+            )
+        },
+    ))
 }
 
 /// An explicitly bounded index denotes one complete element of its interval.

@@ -1225,7 +1225,7 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
     count: &OldMachineTerm,
     strict: bool,
     assumptions: &PureFactContext,
-) -> Vec<OldConditionTerm> {
+) -> Vec<StoredConditionTerm> {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views as compare;
     use crate::kernel::{MachineIntegerType as Ty, MachineOperandView as View};
     let relation = if strict {
@@ -1238,7 +1238,7 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
         relation,
         [index.operand_view(), View::Old(count)],
     );
-    if !signed || assumptions.decide(&unsigned) == Some(true) {
+    if !signed || assumptions.decide_boolean_operand(unsigned.producer_view()) == Some(true) {
         return vec![unsigned];
     }
     let count = OldMachineTerm::int64_from_uint64_bits(count.clone());
@@ -1288,14 +1288,28 @@ fn add_path_fact_with_visibility_after_effect(
     certified_after_effect: bool,
 ) -> Option<()> {
     if let Proposition::ConditionIs(condition, value) = proposition {
-        return add_condition_path_fact_with_visibility(
-            facts,
-            assumptions,
-            condition.old_form().clone(),
-            value,
-            public,
-            certified_after_effect,
-        );
+        if let Some(native) = condition.try_old_form() {
+            return add_condition_path_fact_with_visibility(
+                facts,
+                assumptions,
+                native.clone(),
+                value,
+                public,
+                certified_after_effect,
+            );
+        }
+        if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.operand_view()) {
+            return (known == value).then_some(());
+        }
+        let opposite = Proposition::condition_is(condition.clone(), !value);
+        if !certified_after_effect && assumptions.proves_exact(&opposite) {
+            return None;
+        }
+        let proposition = Proposition::condition_is(condition, value);
+        if !certified_after_effect && assumptions.proves_exact(&proposition) {
+            return Some(());
+        }
+        return insert_condition_path_fact(facts, proposition, opposite, public);
     }
 
     // Redundant-fact suppression is an exact test only. A general proof that
@@ -1319,7 +1333,7 @@ fn add_path_fact_with_visibility_after_effect(
 pub(in crate::kernel) fn add_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, true, false)
@@ -1328,7 +1342,7 @@ pub(in crate::kernel) fn add_condition_path_fact(
 pub(in crate::kernel) fn add_internal_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, false, false)
@@ -1342,10 +1356,11 @@ pub(in crate::kernel) fn add_internal_condition_path_fact(
 pub(in crate::kernel) fn add_decided_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
-    if assumptions.exact_condition_value(&condition) == Some(value) {
+    let condition = condition.into();
+    if assumptions.exact_written_condition_value(&condition) == Some(value) {
         return Some(());
     }
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, true, true)
@@ -1354,7 +1369,7 @@ pub(in crate::kernel) fn add_decided_condition_path_fact(
 fn add_condition_path_fact_with_visibility(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
     public: bool,
     certified_after_effect: bool,
@@ -1363,7 +1378,8 @@ fn add_condition_path_fact_with_visibility(
     // public post-state, even when the pre-effect assumptions can derive the
     // same truth value. Dropping it here loses the exact state fact that a
     // later statement (and its surface certificate) may require.
-    if let Some(known) = assumptions.exact_condition_value(&condition) {
+    let condition = condition.into();
+    if let Some(known) = assumptions.exact_written_condition_value(&condition) {
         if known == value && !certified_after_effect {
             return Some(());
         }
@@ -1371,12 +1387,14 @@ fn add_condition_path_fact_with_visibility(
             return None;
         }
     }
-    if let Some(known) = PureFactContext::decide_intrinsically(&condition) {
+    if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.producer_view()) {
         return (known == value).then_some(());
     }
     // Only the fast decisions settle a path fact; one they leave open is
     // added (`docs/internals/verification-efficiency.md`).
-    let known = assumptions.difference_decision(&condition, &[]);
+    let known = condition
+        .try_old_form()
+        .and_then(|written| assumptions.difference_decision(written, &[]));
     if let Some(known) = known {
         if known == value && !certified_after_effect {
             return Some(());
@@ -1388,6 +1406,15 @@ fn add_condition_path_fact_with_visibility(
 
     let opposite = Proposition::condition_is(condition.clone(), !value);
     let proposition = Proposition::condition_is(condition, value);
+    insert_condition_path_fact(facts, proposition, opposite, public)
+}
+
+fn insert_condition_path_fact(
+    facts: &mut ExecutionFacts,
+    proposition: Proposition,
+    opposite: Proposition,
+    public: bool,
+) -> Option<()> {
     if facts.contains_proposition(&proposition) {
         return Some(());
     }
@@ -1558,13 +1585,7 @@ pub(in crate::kernel) fn add_proof_obligation_with_context(
     context: Option<&str>,
 ) -> Option<()> {
     if let Proposition::ConditionIs(condition, value) = proposition {
-        return add_condition_obligation(
-            obligations,
-            assumptions,
-            condition.old_form().clone(),
-            value,
-            context,
-        );
+        return add_condition_obligation(obligations, assumptions, condition, value, context);
     }
 
     // Obligation suppression keeps two routes: the exact fact index, and the
@@ -1601,23 +1622,23 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
     let Proposition::ConditionIs(condition, value) = proposition else {
         return false;
     };
-    if let OldConditionTerm::Compare {
+    if let Some(OldConditionTerm::Compare {
         format: MachineIntegerType::Int64,
         relation: CompareRelation::Equal,
         left,
         right,
-    } = condition.old_form()
+    }) = condition.try_old_form()
         && *value
         && assumptions.uint64_values_known_equal(left, right)
     {
         crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, proposition);
         return true;
     }
-    if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value) {
+    if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value) {
         return true;
     }
     !assumptions.should_defer_non_exact_condition_reasoning()
-        && assumptions.decide(condition.old_form()) == Some(*value)
+        && assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
 }
 
 /// Retain logical input evidence from the incoming checked context only.
@@ -1633,13 +1654,13 @@ pub(in crate::kernel) fn call_input_fact_is_already_known(
             || assumptions.proves_exact(side)
             || assumptions.contains_known(side)
             || matches!(side, Proposition::ConditionIs(condition, value)
-                if PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value)
-                    || !matches!(condition.old_form(),
+                if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
+                    || !matches!(condition.try_old_form(), Some(
                         OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, .. }
                         | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
                         | OldConditionTerm::PointerEqual(..)
                     | OldConditionTerm::AddressEqual(..)
-                        | OldConditionTerm::AddressOffsetEqual(..))
+                        | OldConditionTerm::AddressOffsetEqual(..)))
                         && bare_condition_is_decided(assumptions, side))
     };
     crate::kernel::primitives::first_unavailable_connective_side(proposition, &available).is_none()
@@ -1791,7 +1812,9 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
     }
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(source) = assumptions.selected_comparison_source(condition.old_form(), *truth)
+            let Some(source) = condition
+                .written_numeric_comparison()
+                .and_then(|native| assumptions.selected_comparison_source(native, *truth))
             else {
                 return false;
             };
@@ -1936,7 +1959,7 @@ pub(in crate::kernel) fn append_required_proof_obligations_under_path_context(
 pub(in crate::kernel) fn add_condition_obligation(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: crate::kernel::StoredConditionTerm,
     value: bool,
     context: Option<&str>,
 ) -> Option<()> {
@@ -1946,11 +1969,11 @@ pub(in crate::kernel) fn add_condition_obligation(
     if assumptions.proves_exact(&Proposition::condition_is(condition.clone(), !value)) {
         return None;
     }
-    if let Some(known) = PureFactContext::decide_intrinsically(&condition) {
+    if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.producer_view()) {
         return (known == value).then_some(());
     }
     if !assumptions.should_defer_non_exact_condition_reasoning()
-        && let Some(known) = assumptions.decide(&condition)
+        && let Some(known) = assumptions.decide_boolean_operand(condition.producer_view())
     {
         return (known == value).then_some(());
     }
@@ -1959,7 +1982,7 @@ pub(in crate::kernel) fn add_condition_obligation(
         .iter()
         .filter_map(|obligation| match obligation.proposition() {
             Proposition::ConditionIs(existing_condition, existing_value)
-                if existing_condition.old_form() == &condition =>
+                if existing_condition == &condition =>
             {
                 Some(*existing_value)
             }
@@ -1970,7 +1993,7 @@ pub(in crate::kernel) fn add_condition_obligation(
         return (existing == value).then_some(());
     }
 
-    let obligation = ProofObligation::condition(condition, value);
+    let obligation = ProofObligation::new(Proposition::condition_is(condition, value));
     obligations.push(match context {
         Some(context) => obligation.with_context(context),
         None => obligation,
@@ -2032,7 +2055,7 @@ fn merge_obligations_with_changes(
             if let Proposition::ConditionIs(condition, value) = obligation.proposition()
                 && (assumptions
                     .proves_exact(&Proposition::condition_is(condition.clone(), !*value))
-                    || PureFactContext::decide_intrinsically(condition.old_form())
+                    || PureFactContext::decide_intrinsic_operand(condition.producer_view())
                         .is_some_and(|known| known != *value)
                     || obligations.iter().any(|existing| {
                         matches!(
@@ -2244,6 +2267,28 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     })
 }
 
+pub(in crate::kernel) fn decide_stored_with_facts(
+    assumptions: &PureFactContext,
+    facts: &(impl ExecutionFactSource + ?Sized),
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    if let Some(written) = condition.try_old_form() {
+        return decide_with_facts(assumptions, facts, written);
+    }
+    [true, false]
+        .into_iter()
+        .find(|value| {
+            assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
+        })
+        .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
+        .or_else(|| {
+            facts.fact_iter().find_map(|fact| match fact.proposition() {
+                Proposition::ConditionIs(existing, truth) if existing == condition => Some(*truth),
+                _ => None,
+            })
+        })
+}
+
 pub(in crate::kernel) fn decide_with_facts(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
@@ -2262,8 +2307,8 @@ pub(in crate::kernel) fn decide_with_facts(
                 condition, true,
             )?;
             let (reading, truth) = view.retained_condition();
-            if &reading == condition { return None; }
-            decide_with_facts(assumptions, facts, &reading).map(|value| value == truth)
+            if reading.try_old_form() == Some(condition) { return None; }
+            decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
         })
         .or_else(|| assumptions.decide_signed_byte_equality_from_exact_fact(condition))
         .or_else(|| PureFactContext::decide_intrinsically(condition))
@@ -2273,7 +2318,7 @@ pub(in crate::kernel) fn decide_with_facts(
             // the context's exact index. Select an existing source before
             // constructing a difference graph; no operand is materialized.
             facts.fact_iter().find_map(|fact| match fact.proposition() {
-                Proposition::ConditionIs(existing, value) if existing.old_form() == condition => Some(*value),
+                Proposition::ConditionIs(existing, value) if existing.try_old_form() == Some(condition) => Some(*value),
                 source => [true, false].into_iter().find(|truth| {
                     crate::kernel::assumptions::observation_comparisons::same_comparison(
                         condition, *truth, source,
@@ -2285,7 +2330,7 @@ pub(in crate::kernel) fn decide_with_facts(
             let extra = facts
                 .fact_iter()
                 .filter_map(|fact| match fact.proposition() {
-                    Proposition::ConditionIs(condition, value) => Some((condition.old_form().clone(), *value)),
+                    Proposition::ConditionIs(condition, value) => condition.try_old_form().map(|native| (native.clone(), *value)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -2582,7 +2627,7 @@ mod mandatory_integer_obligation_tests {
         let left_facts = ExecutionFacts::from(vec![old_fact]);
         let right_facts = ExecutionFacts::from(vec![upgraded.clone(), new_fact.clone()]);
         let mandatory = ProofObligation::verification_condition(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ))
         .with_context("still owed");
@@ -2720,7 +2765,8 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn integer_conversion_obligation_merge_preserves_kind_and_context() {
-        let proposition = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         let required = ProofObligation::verification_condition(proposition.clone())
             .with_context("Integer argument definedness");
         let base = PureFactContext::new();
@@ -2858,7 +2904,7 @@ mod native_observation_guard_tests {
         }
     }
 
-    fn equalities(ty: MachineIntegerType) -> (OldConditionTerm, OldConditionTerm) {
+    fn equalities(ty: MachineIntegerType) -> (StoredConditionTerm, StoredConditionTerm) {
         let value = OldMachineTerm::Variable(Variable(912_801));
         let native = match ty {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
@@ -2872,7 +2918,7 @@ mod native_observation_guard_tests {
             }
             _ => unreachable!(),
         };
-        let observed = OldConditionTerm::integer_equal(
+        let observed = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::from_machine(ty, value).unwrap(),
             IntegerTerm::constant_i64(0),
         );
@@ -2891,32 +2937,44 @@ mod native_observation_guard_tests {
             let (native, observed) = equalities(ty);
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
             let no_path_facts = ExecutionFacts::new();
-            assert_eq!(decide_with_facts(&empty, &no_path_facts, &observed), None);
-            let OldConditionTerm::IntegerEqual(left, right) = &observed else {
+            assert_eq!(
+                decide_stored_with_facts(&empty, &no_path_facts, &observed),
+                None
+            );
+            let OldConditionTerm::IntegerEqual(left, right) = observed.old_form() else {
                 unreachable!()
             };
-            let not_equal =
-                OldConditionTerm::integer_not_equal(left.as_ref().clone(), right.as_ref().clone());
-            let other = OldConditionTerm::integer_equal(
+            let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(left.as_ref().clone(), right.as_ref().clone());
+            let other = crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(912_802))).unwrap(),
                 IntegerTerm::constant_i64(0),
             );
             for truth in [false, true] {
-                let context = empty.clone().assume_condition(native.clone(), truth);
+                let context = empty.clone().assume_condition_field(native.clone(), truth);
                 assert_eq!(
-                    decide_with_facts(&context, &no_path_facts, &observed),
+                    decide_stored_with_facts(&context, &no_path_facts, &observed),
                     Some(truth)
                 );
                 assert_eq!(
-                    decide_with_facts(&context, &no_path_facts, &not_equal),
+                    decide_stored_with_facts(&context, &no_path_facts, &not_equal),
                     Some(!truth)
                 );
-                assert_eq!(decide_with_facts(&context, &no_path_facts, &other), None);
+                assert_eq!(
+                    decide_stored_with_facts(&context, &no_path_facts, &other),
+                    None
+                );
                 let path = ExecutionFacts::from(vec![ExecutionPureFact::new(
                     Proposition::condition_is(native.clone(), truth),
                 )]);
-                assert_eq!(decide_with_facts(&empty, &path, &observed), Some(truth));
-                assert_eq!(decide_with_facts(&empty, &path, &not_equal), Some(!truth));
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &observed),
+                    Some(truth)
+                );
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &not_equal),
+                    Some(!truth)
+                );
             }
         }
     }
@@ -2939,8 +2997,9 @@ mod native_observation_guard_tests {
             };
             let a = observed(product);
             let b = observed(variable(984003));
-            let goal = OldConditionTerm::integer_equal(a.clone(), b.clone());
-            let opposite = OldConditionTerm::integer_not_equal(a, b);
+            let goal =
+                crate::kernel::IntegerComparisonOperator::Equal.condition(a.clone(), b.clone());
+            let opposite = crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b);
             let source = OldConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,
@@ -2956,24 +3015,27 @@ mod native_observation_guard_tests {
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
             let context = truth.map_or_else(
                 || empty.clone(),
-                |truth| empty.clone().assume_condition(source.clone(), truth),
+                |truth| empty.clone().assume_condition_field(source.clone(), truth),
             );
             let no_path = ExecutionFacts::new();
             assert_eq!(
-                decide_with_facts(&context, &no_path, &goal),
+                decide_stored_with_facts(&context, &no_path, &goal),
                 truth,
                 "{ty:?}"
             );
             assert_eq!(
-                decide_with_facts(&context, &no_path, &opposite),
+                decide_stored_with_facts(&context, &no_path, &opposite),
                 truth.map(|x| !x)
             );
             if let Some(truth) = truth {
                 let path = ExecutionFacts::from(vec![ExecutionPureFact::new(
                     Proposition::condition_is(source, truth),
                 )]);
-                assert_eq!(decide_with_facts(&empty, &path, &goal), Some(truth));
-                assert_eq!(decide_with_facts(&empty, &path, &opposite), Some(!truth));
+                assert_eq!(decide_stored_with_facts(&empty, &path, &goal), Some(truth));
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &opposite),
+                    Some(!truth)
+                );
             }
             if require_unexported {
                 assert_eq!(KernelTermExport::machine_export_count(), exports, "{ty:?}");
@@ -3120,7 +3182,7 @@ mod shared_reconstruction_tests {
             [V::Shared(&root), V::Old(&limit)],
         );
         let empty = PureFactContext::new();
-        let bounded = empty.clone().assume_condition(bound.clone(), true);
+        let bounded = empty.clone().assume_condition_field(bound.clone(), true);
         let low = root.checking_legacy_machine_conversion(T::UInt64, T::UInt32);
         let low_bound = crate::kernel::machine_integer::comparison::condition_for_operand_views(
             T::UInt32,
@@ -3130,7 +3192,7 @@ mod shared_reconstruction_tests {
                 V::Old(&OldMachineTerm::constant(i32::MAX as u32)),
             ],
         );
-        let low_only = empty.clone().assume_condition(low_bound, true);
+        let low_only = empty.clone().assume_condition_field(low_bound, true);
         let exports = KernelTermExport::machine_export_count();
         assert!(shared_element_index_from_offset_with_facts(&offset, 8, &bounded).is_some());
         for facts in [&empty, &low_only] {
@@ -3153,11 +3215,11 @@ mod shared_reconstruction_tests {
         let mut bounded = empty.clone();
         for v in [x, y] {
             bounded = bounded
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_equal(v.clone(), OldMachineTerm::constant(0)),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
                     true,
                 );
@@ -3185,8 +3247,12 @@ mod certified_merge_tests {
 
     #[test]
     fn certified_outputs_do_not_become_path_guards() {
-        let condition =
-            |id| Proposition::condition_is(OldConditionTerm::Variable(Variable(id)), true);
+        let condition = |id| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(id)),
+                true,
+            )
+        };
         let branch = condition(991_010);
         let produced = condition(991_011);
         let required = condition(991_012);
@@ -3227,7 +3293,7 @@ mod certified_merge_tests {
             OldMachineTerm::constant(7),
         );
         let proposition = Proposition::condition_is(condition.clone(), true);
-        let context = PureFactContext::new().assume_condition(condition, true);
+        let context = PureFactContext::new().assume_condition_field(condition, true);
         let prefix: ExecutionFacts = vec![ExecutionPureFact::new(proposition.clone())].into();
         let produced: ExecutionFacts = vec![ExecutionPureFact::certified(proposition)].into();
         let (merged, changed) = merge_facts_with_changes(&prefix, &produced, &context).unwrap();

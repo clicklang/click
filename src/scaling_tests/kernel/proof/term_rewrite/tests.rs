@@ -1004,9 +1004,15 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
         index.clone(),
         OldMachineTerm::uint64_constant(1_073_741_823),
     );
-    let projection = |condition, truth| {
-        let conditions = HashMap::from([(condition, truth)]);
-        let mut rewrite = TermRewrite::for_conditions(&conditions);
+    let projection = |condition: StoredConditionTerm, truth| {
+        let mut conditions = HashMap::new();
+        let mut logical = HashMap::new();
+        if let Some(written) = condition.try_old_form() {
+            conditions.insert(written.clone(), truth);
+        } else {
+            logical.insert(condition, truth);
+        }
+        let mut rewrite = TermRewrite::for_decided_guards(&conditions, &logical);
         let result = rewrite.offset(&native.clone());
         assert!(rewrite.refusal().is_none());
         result
@@ -1054,7 +1060,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
             true,
         ),
         (
-            OldConditionTerm::int64_signed_less_equal(
+            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 index.clone(),
                 OldMachineTerm::int64_constant(1_073_741_823),
             ),
@@ -1081,7 +1087,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
     ] {
         assert_eq!(projection(condition, truth), native);
     }
-    let conditions = HashMap::from([(bound.clone(), true)]);
+    let conditions = HashMap::from([(bound.old_form().clone(), true)]);
     let signed = AddressOffset::scaled_int64_node(index.clone(), 4, false);
     let mut rewrite = TermRewrite::for_conditions(&conditions);
     assert_eq!(rewrite.offset(&signed.clone()), signed);
@@ -1127,7 +1133,9 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
                 OldConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(990_000 + offset)),
                     OldMachineTerm::uint64_constant(123),
-                ),
+                )
+                .old_form()
+                .clone(),
                 true,
             );
         }
@@ -2082,7 +2090,7 @@ fn shared_carrier_collection_reuses_growing_prefixes_without_exporting() {
                 );
                 let machine = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                 let proposition = Proposition::condition_is(
-                    OldConditionTerm::IntegerEqual(
+                    crate::kernel::IntegerComparisonOperator::Equal.written(
                         IntegerTerm::Machine(machine.clone()).into(),
                         IntegerTerm::constant_i64(0).into(),
                     ),
@@ -2469,7 +2477,7 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
 
 #[test]
 fn conditional_reduction_work_scales_with_selected_expression() {
-    let condition = OldConditionTerm::Variable(Variable(51));
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(51));
     let conditions = HashMap::from([(condition.clone(), true)]);
     for size in [16, 64, 256] {
         let input = Term::Bitvector32(
@@ -2478,7 +2486,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                 arguments: vec![
                     PureFunctionArgument::Value(ProgramValue::Int32(
                         OldMachineTerm::If {
-                            condition: Box::new(condition.clone()),
+                            condition: condition.clone(),
                             then_term: Box::new(OldMachineTerm::constant(7)),
                             else_term: Box::new(OldMachineTerm::constant(0)),
                         },
@@ -2500,7 +2508,8 @@ fn conditional_reduction_work_scales_with_selected_expression() {
             }
             .into(),
         );
-        let mut rewrite = TermRewrite::for_conditions(&conditions);
+        let native = HashMap::new();
+        let mut rewrite = TermRewrite::for_decided_guards(&native, &conditions);
         assert_eq!(rewrite.term(&input), expected);
         assert_eq!(rewrite.visits, 2 + 3 * size);
     }

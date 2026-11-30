@@ -1037,6 +1037,7 @@ fn definedness_parts_from_proposition(
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
+    condition.producer_view().overflow()?;
     Some(match condition.old_form() {
         OldConditionTerm::Overflows {
             format: MachineIntegerType::Int32,
@@ -2731,6 +2732,9 @@ fn exact_definedness(proposition: &Proposition, term: &OldMachineTerm) -> bool {
     else {
         return false;
     };
+    if condition.producer_view().overflow().is_none() {
+        return false;
+    }
     match (condition.old_form(), term) {
         (
             OldConditionTerm::Overflows {
@@ -2942,11 +2946,8 @@ fn term_interval_proves(
 fn comparison_terms(
     proposition: &Proposition,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
-    let (condition, value) = match proposition {
-        Proposition::ConditionIs(condition, value) => (condition, *value),
-        _ => return None,
-    };
-    match (condition.old_form(), value) {
+    let (condition, value) = proposition.written_numeric_condition()?;
+    match (condition, *value) {
         (
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
@@ -3200,7 +3201,10 @@ mod tests {
         OldMachineTerm::constant(value as u32)
     }
 
-    fn proposition(condition: OldConditionTerm, value: bool) -> Proposition {
+    fn proposition(
+        condition: impl Into<crate::kernel::StoredConditionTerm>,
+        value: bool,
+    ) -> Proposition {
         Proposition::condition_is(condition, value)
     }
 

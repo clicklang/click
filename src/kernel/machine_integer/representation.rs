@@ -233,7 +233,7 @@ pub(crate) fn comparison(
     relation: Relation,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> Option<(OldConditionTerm, bool)> {
+) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
     let compare = match relation {
         Relation::Less => CompareRelation::LessThan,
         Relation::LessEqual => CompareRelation::LessEqual,
@@ -611,7 +611,8 @@ mod mixed_observation_tests {
             assert!(super::super::identity::same_exact_value(&reading, &exact));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(exact, IntegerTerm::constant_i64(0)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(exact, IntegerTerm::constant_i64(0)),
                 true,
             );
             let premises: Vec<_> = bounds

@@ -42,7 +42,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                         } else {
                             base.with_offset(AddressOffset::variable(Variable(9_980_000 + index)))
                         };
-                        facts = facts.assume_condition(
+                        facts = facts.assume_condition_field(
                             OldConditionTerm::address_equal(base.clone(), alias),
                             true,
                         );
@@ -129,8 +129,8 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                     let upper = OldConditionTerm::signed_less_than(index.clone(), 4u32.into());
                     let hypotheses = facts
                         .clone()
-                        .assume_condition(lower.clone(), true)
-                        .assume_condition(upper.clone(), true);
+                        .assume_condition_field(lower.clone(), true)
+                        .assume_condition_field(upper.clone(), true);
                     let value = guard_cell_value(&state, &template, &index, &hypotheses).unwrap();
                     facts = facts.assume_proposition(crate::kernel::quantifiers::test_forall(
                         Default::default(),

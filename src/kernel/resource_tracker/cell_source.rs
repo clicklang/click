@@ -107,13 +107,13 @@ pub(in crate::kernel) enum MemoryDagHopJustification {
         write: Address,
     },
     StoreCommonBaseUnequalConstants {
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
     },
     StoreCommonBaseExactInequality {
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
     },
     StoreCommonBaseSignedOrder {
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
         path: Vec<OrderDerivationStep>,
         reversed: bool,
     },
@@ -248,7 +248,7 @@ pub(in crate::kernel) enum PointerInRangeEvidence {
     /// index below the range's constant end ([`unsigned_index_in_range`]).
     UnsignedIndexed {
         index: SharedMachineIntegerTerm,
-        upper: OldConditionTerm,
+        upper: StoredConditionTerm,
     },
 }
 
@@ -265,7 +265,7 @@ pub(in crate::kernel) enum PointerInRangeEvidence {
 pub(in crate::kernel) fn unsigned_index_in_range(
     pointer: &Address,
     range: &MemoryRange,
-) -> Option<(SharedMachineIntegerTerm, Vec<OldConditionTerm>)> {
+) -> Option<(SharedMachineIntegerTerm, Vec<StoredConditionTerm>)> {
     crate::instrumentation::record_deterministic_work(1);
     let (start, end) = range.int32_bounds()?;
     let start = i64::from(start.as_const()? as i32);
@@ -306,12 +306,12 @@ pub(in crate::kernel) fn unsigned_index_in_range(
             } else {
                 (atom, bound.clone())
             };
-            return OldConditionTerm::Compare {
+            return StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                 format: MachineIntegerType::UInt64,
                 relation,
                 left: Box::new(left),
                 right: Box::new(right),
-            };
+            });
         }
         let mut operands = [
             index.operand_view(),
@@ -543,8 +543,8 @@ impl BorrowPartitionRangeEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum PositiveTermEvidence {
     Constant,
-    ExactCondition(OldConditionTerm),
-    OneLowerBound(OldConditionTerm),
+    ExactCondition(StoredConditionTerm),
+    OneLowerBound(StoredConditionTerm),
 }
 
 impl MemoryDagHopJustification {
@@ -625,7 +625,7 @@ impl MemoryDagHopJustification {
                 };
                 pointer_offsets_with_common_base_distinctness_condition(write, pointer)
                     == Some(condition.clone())
-                    && condition == &OldConditionTerm::Constant(false)
+                    && condition.producer_view().constant() == Some(false)
             }
             Self::StoreCommonBaseExactInequality { condition } => {
                 let Some((write, _)) = derivation.single_write() else {
@@ -633,7 +633,7 @@ impl MemoryDagHopJustification {
                 };
                 pointer_offsets_with_common_base_distinctness_condition(write, pointer)
                     == Some(condition.clone())
-                    && assumptions.exact_condition_value(condition) == Some(false)
+                    && assumptions.exact_written_condition_value(condition) == Some(false)
             }
             Self::StoreCommonBaseSignedOrder {
                 condition,
@@ -643,17 +643,22 @@ impl MemoryDagHopJustification {
                 let Some((write, _)) = derivation.single_write() else {
                     return false;
                 };
+                let Some(rebuilt) =
+                    pointer_offsets_with_common_base_distinctness_condition(write, pointer)
+                else {
+                    return false;
+                };
                 let Some(OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     relation: CompareRelation::Equal,
                     left,
                     right,
-                }) = pointer_offsets_with_common_base_distinctness_condition(write, pointer)
+                }) = rebuilt.try_old_form()
                 else {
                     return false;
                 };
-                if *condition
-                    != (OldConditionTerm::Compare {
+                if condition.try_old_form()
+                    != Some(&OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::Equal,
                         left: left.clone(),
@@ -936,7 +941,7 @@ impl PositiveTermEvidence {
             MachineOperandView::Old(&OldMachineTerm::constant(0)),
             term,
         );
-        if assumptions.selected_comparison_value(&exact) == Some(true) {
+        if assumptions.selected_stored_comparison_value(&exact) == Some(true) {
             return Some(Self::ExactCondition(exact));
         }
         let lower_bound = crate::kernel::assumptions::index_comparison(
@@ -944,7 +949,7 @@ impl PositiveTermEvidence {
             MachineOperandView::Old(&OldMachineTerm::constant(1)),
             term,
         );
-        (assumptions.selected_comparison_value(&lower_bound) == Some(true))
+        (assumptions.selected_stored_comparison_value(&lower_bound) == Some(true))
             .then_some(Self::OneLowerBound(lower_bound))
     }
 
@@ -959,7 +964,7 @@ impl PositiveTermEvidence {
                         MachineOperandView::Old(&OldMachineTerm::constant(0)),
                         term,
                     )
-                    && assumptions.selected_comparison_value(condition) == Some(true)
+                    && assumptions.selected_stored_comparison_value(condition) == Some(true)
             }
             Self::OneLowerBound(condition) => {
                 condition
@@ -968,7 +973,7 @@ impl PositiveTermEvidence {
                         MachineOperandView::Old(&OldMachineTerm::constant(1)),
                         term,
                     )
-                    && assumptions.selected_comparison_value(condition) == Some(true)
+                    && assumptions.selected_stored_comparison_value(condition) == Some(true)
             }
         }
     }
@@ -1173,17 +1178,18 @@ pub(in crate::kernel) fn memory_dag_cell_lookups_fingerprint() -> u64 {
 
 impl RangeBoundEvidence {
     fn for_true_condition(
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         assumptions: &PureFactContext,
     ) -> Option<Self> {
         use crate::kernel::assumptions::{
             checked_scalar_facts::ScalarOperandKey as Key, order_view_at_format,
         };
         use crate::kernel::machine_integer::Relation;
-        if condition == &OldConditionTerm::Constant(true) {
+        if condition.producer_view().constant() == Some(true) {
             return Some(Self::Intrinsic);
         }
-        let view = order_view_at_format(condition, true, MachineIntegerType::Int32)?;
+        let view =
+            order_view_at_format(condition.try_old_form()?, true, MachineIntegerType::Int32)?;
         let [left, right] = view
             .operands
             .each_ref()
@@ -1222,15 +1228,18 @@ impl RangeBoundEvidence {
             .map(Self::SignedOrderPath)
     }
 
-    fn checks(&self, condition: &OldConditionTerm, assumptions: &PureFactContext) -> bool {
+    fn checks(&self, condition: &StoredConditionTerm, assumptions: &PureFactContext) -> bool {
         use crate::kernel::assumptions::{
             checked_scalar_facts::ScalarOperandKey as Key, order_view_at_format,
         };
         use crate::kernel::machine_integer::Relation;
         if matches!(self, Self::Intrinsic) {
-            return condition == &OldConditionTerm::Constant(true);
+            return condition.producer_view().constant() == Some(true);
         }
-        let Some(goal) = order_view_at_format(condition, true, MachineIntegerType::Int32) else {
+        let Some(goal) = condition
+            .try_old_form()
+            .and_then(|written| order_view_at_format(written, true, MachineIntegerType::Int32))
+        else {
             return false;
         };
         let [left, right] = goal
@@ -1250,9 +1259,9 @@ impl RangeBoundEvidence {
                 let Proposition::ConditionIs(condition, truth) = &to_successor.premise else {
                     return false;
                 };
-                let Some(edge) =
-                    order_view_at_format(condition.old_form(), *truth, MachineIntegerType::Int32)
-                else {
+                let Some(edge) = condition.try_old_form().and_then(|written| {
+                    order_view_at_format(written, *truth, MachineIntegerType::Int32)
+                }) else {
                     return false;
                 };
                 let [lower, upper] = edge
@@ -1424,7 +1433,7 @@ impl PointerInRangeEvidence {
         if let Some((index, guards)) = unsigned_index_in_range(pointer, range) {
             return guards
                 .into_iter()
-                .find(|guard| assumptions.exact_condition_value(guard) == Some(true))
+                .find(|guard| assumptions.exact_written_condition_value(guard) == Some(true))
                 .map(|upper| Self::UnsignedIndexed { index, upper });
         }
         let index = pointer
@@ -1503,7 +1512,7 @@ impl PointerInRangeEvidence {
                             &Proposition::condition_is(upper.clone(), true),
                         )
                     })
-            }) && assumptions.exact_condition_value(upper) == Some(true);
+            }) && assumptions.exact_written_condition_value(upper) == Some(true);
         }
         let Self::Indexed {
             index: retained_index,
@@ -2290,7 +2299,7 @@ mod unsigned_index_membership_tests {
                 MachineIntegerType::UInt64,
                 OldMachineTerm::Variable(k),
             ),
-            upper: below(k, 5),
+            upper: below(k, 5).into(),
         };
         assert!(!retained.checks(&read, &range, &context));
     }
@@ -2469,7 +2478,7 @@ mod shared_range_bound_evidence_tests {
         );
         let observed = SharedMachineIntegerTerm::from_shared(format, product.clone()).unwrap();
         let compare = |a, b| {
-            OldConditionTerm::integer_less_than(
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(format, a).unwrap()),
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(format, b).unwrap()),
             )

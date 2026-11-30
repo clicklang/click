@@ -343,7 +343,7 @@ fn shared_carrier_cache_preserves_current_registered_load_dependencies() {
     );
     let machine = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
     let proposition = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::Machine(machine.clone()).into(),
             IntegerTerm::constant_i64(0).into(),
         ),
@@ -488,7 +488,7 @@ fn fold_index_substitution_keeps_call_havoc_source() {
         ProgramValue::Int32(OldMachineTerm::constant(5)),
     );
     let count = OldMachineTerm::Variable(Variable(3_229_001));
-    let facts = crate::kernel::PureFactContext::new().assume_condition(
+    let facts = crate::kernel::PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), count.clone()),
         true,
     );

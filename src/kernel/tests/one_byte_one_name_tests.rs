@@ -25,7 +25,7 @@ fn equal(
     format: MachineIntegerType,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::narrow_compare(format, CompareRelation::Equal, left, right)
 }
 
@@ -105,33 +105,36 @@ fn a_byte_constant_decides_the_other_read_of_its_byte() {
     let unsigned = read(0, LoadKind::UInt8);
     let signed = read(0, LoadKind::Int8);
     for (signed_value, unsigned_value) in BYTE_PAIRS {
-        let from_signed = PureFactContext::new().assume_condition(
+        let from_signed = PureFactContext::new().assume_condition_field(
             equal(Int8, signed.clone(), constant(Int8, signed_value)),
             true,
         );
         assert_eq!(
-            from_signed.decide(&equal(
-                UInt8,
-                unsigned.clone(),
-                constant(UInt8, unsigned_value)
-            )),
+            from_signed.decide_boolean_operand(
+                equal(UInt8, unsigned.clone(), constant(UInt8, unsigned_value)).producer_view()
+            ),
             Some(true),
             "int8 read == {signed_value}"
         );
         assert_eq!(
-            from_signed.decide(&equal(
-                UInt8,
-                unsigned.clone(),
-                constant(UInt8, (unsigned_value + 1) % 256)
-            )),
+            from_signed.decide_boolean_operand(
+                equal(
+                    UInt8,
+                    unsigned.clone(),
+                    constant(UInt8, (unsigned_value + 1) % 256)
+                )
+                .producer_view()
+            ),
             Some(false)
         );
-        let from_unsigned = PureFactContext::new().assume_condition(
+        let from_unsigned = PureFactContext::new().assume_condition_field(
             equal(UInt8, unsigned.clone(), constant(UInt8, unsigned_value)),
             true,
         );
         assert_eq!(
-            from_unsigned.decide(&equal(Int8, signed.clone(), constant(Int8, signed_value))),
+            from_unsigned.decide_boolean_operand(
+                equal(Int8, signed.clone(), constant(Int8, signed_value)).producer_view()
+            ),
             Some(true),
             "uint8 read == {unsigned_value}"
         );
@@ -144,12 +147,14 @@ fn a_byte_constant_decides_the_other_read_of_its_byte() {
 fn reads_of_different_bytes_are_not_related() {
     use MachineIntegerType::{Int8, UInt8};
     let _session = crate::kernel::VerificationSession::enter();
-    let context = PureFactContext::new().assume_condition(
+    let context = PureFactContext::new().assume_condition_field(
         equal(UInt8, read(0, LoadKind::UInt8), constant(UInt8, 200)),
         true,
     );
     assert_eq!(
-        context.decide(&equal(Int8, read(1, LoadKind::Int8), constant(Int8, -56))),
+        context.decide_boolean_operand(
+            equal(Int8, read(1, LoadKind::Int8), constant(Int8, -56)).producer_view()
+        ),
         None
     );
 }
@@ -164,16 +169,14 @@ fn a_native_sign_cast_constant_decides_its_operand() {
     let operand = OldMachineTerm::Variable(Variable(612_201));
     let signed = OldMachineTerm::signed_byte(operand.clone());
     for (signed_value, unsigned_value) in BYTE_PAIRS {
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             equal(Int8, signed.clone(), constant(Int8, signed_value)),
             true,
         );
         assert_eq!(
-            context.decide(&equal(
-                UInt8,
-                operand.clone(),
-                constant(UInt8, unsigned_value)
-            )),
+            context.decide_boolean_operand(
+                equal(UInt8, operand.clone(), constant(UInt8, unsigned_value)).producer_view()
+            ),
             Some(true),
             "int8(u) == {signed_value}"
         );

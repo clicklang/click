@@ -51,7 +51,7 @@ fn a_function_pointer_read_through_an_alias_requires_explicit_store_equation() {
     let memory = intern_memory(SymbolicMemory::new().store(slot.clone(), stored.clone()));
     let query = Address::symbolic(Variable(992001));
     let read = function_read(&memory, &query);
-    let empty = PureFactContext::new().assume_condition(
+    let empty = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(slot.clone(), query.clone()),
         true,
     );
@@ -66,7 +66,7 @@ fn a_function_pointer_read_through_an_alias_requires_explicit_store_equation() {
     assert!(facts.pointers_known_equal(&read, &target));
     let before_alias = PureFactContext::new().assume_proposition(equation);
     assert!(!before_alias.pointers_known_equal(&read, &target));
-    let after_alias = before_alias.assume_condition(
+    let after_alias = before_alias.assume_condition_field(
         OldConditionTerm::address_equal(slot.clone(), query.clone()),
         true,
     );

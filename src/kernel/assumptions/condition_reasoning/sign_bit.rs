@@ -178,7 +178,7 @@ fn constant_on_the_right<'a>(view: &'a NativeComparisonView<'_>) -> Option<(R, V
     Some((mirrored, right, value))
 }
 
-fn bound(format: Ty, relation: R, operand: View<'_>, value: i64) -> OldConditionTerm {
+fn bound(format: Ty, relation: R, operand: View<'_>, value: i64) -> StoredConditionTerm {
     let value = match format {
         Ty::Int64 => OldMachineTerm::int64_constant(value),
         Ty::UInt64 => OldMachineTerm::uint64_constant(value as u64),
@@ -187,7 +187,7 @@ fn bound(format: Ty, relation: R, operand: View<'_>, value: i64) -> OldCondition
     condition_for_operand_views(format, relation, [operand, View::Old(&value)])
 }
 
-fn sign_condition(format: Ty, operand: View<'_>, negative: bool) -> OldConditionTerm {
+fn sign_condition(format: Ty, operand: View<'_>, negative: bool) -> StoredConditionTerm {
     if negative {
         return bound(format, R::LessThan, operand, 0);
     }
@@ -238,7 +238,7 @@ impl PureFactContext {
         let _deciding = Deciding::enter();
         self.sign_bit_equivalents(condition)?
             .into_iter()
-            .find_map(|equivalent| self.decide(&equivalent))
+            .find_map(|equivalent| self.decide_boolean_operand(equivalent.producer_view()))
     }
 
     /// The comparisons with the truth of `condition`, a signedness
@@ -249,7 +249,7 @@ impl PureFactContext {
     pub(in crate::kernel::assumptions) fn sign_bit_equivalent_conditions(
         &self,
         condition: &OldConditionTerm,
-    ) -> Vec<OldConditionTerm> {
+    ) -> Vec<StoredConditionTerm> {
         if DECIDING_SIGN_BIT.with(std::cell::Cell::get) {
             return Vec::new();
         }
@@ -266,7 +266,10 @@ impl PureFactContext {
         assume()
     }
 
-    fn sign_bit_equivalents(&self, condition: &OldConditionTerm) -> Option<Vec<OldConditionTerm>> {
+    fn sign_bit_equivalents(
+        &self,
+        condition: &OldConditionTerm,
+    ) -> Option<Vec<StoredConditionTerm>> {
         let view = comparison(condition)?;
         let widened = view.widened();
         let view = widened.as_ref().unwrap_or(&view);
@@ -274,12 +277,13 @@ impl PureFactContext {
         let format = view.format;
         let in_range = |term: View<'_>, lower: i64, upper: i64| {
             let lower = OldMachineTerm::constant(lower as u32);
-            self.decide(&condition_for_operand_views(
-                Ty::Int32,
-                R::LessEqual,
-                [View::Old(&lower), term],
-            )) == Some(true)
-                && self.decide(&bound(Ty::Int32, R::LessEqual, term, upper)) == Some(true)
+            self.decide_boolean_operand(
+                condition_for_operand_views(Ty::Int32, R::LessEqual, [View::Old(&lower), term])
+                    .producer_view(),
+            ) == Some(true)
+                && self.decide_boolean_operand(
+                    bound(Ty::Int32, R::LessEqual, term, upper).producer_view(),
+                ) == Some(true)
         };
         // A narrow signedness conversion read through its int32 widening.
         if format == Ty::Int32
@@ -323,9 +327,9 @@ impl PureFactContext {
             let maximum = signed_maximum(source.format().bits());
             return Some(match test(relation, value, maximum)? {
                 Test::Sign { negative } if destination.format().is_signed() => {
-                    let unsigned_bound =
-                        self.decide(&bound(Ty::UInt32, R::LessEqual, inner, 2 * maximum + 1))
-                            == Some(true);
+                    let unsigned_bound = self.decide_boolean_operand(
+                        bound(Ty::UInt32, R::LessEqual, inner, 2 * maximum + 1).producer_view(),
+                    ) == Some(true);
                     if !unsigned_bound && !in_range(inner, 0, 2 * maximum + 1) {
                         return None;
                     }
@@ -450,8 +454,8 @@ mod tests {
             right: Box::new(variable(189202)),
         }
     }
-    fn shape(condition: OldConditionTerm) -> (Ty, Relation, [OldMachineTerm; 2]) {
-        let view = comparison(&condition).unwrap();
+    fn shape(condition: StoredConditionTerm) -> (Ty, Relation, [OldMachineTerm; 2]) {
+        let view = comparison(condition.old_form()).unwrap();
         (
             view.format,
             view.relation,
@@ -468,7 +472,7 @@ mod tests {
     fn shared_equivalents(
         context: &PureFactContext,
         native: &OldConditionTerm,
-    ) -> Option<Vec<OldConditionTerm>> {
+    ) -> Option<Vec<StoredConditionTerm>> {
         let OldConditionTerm::Compare {
             format,
             relation,
@@ -488,13 +492,16 @@ mod tests {
         });
         let shared =
             condition_for_operand_views(*format, *relation, roots.each_ref().map(View::Shared));
-        assert_eq!(shared.names_sign_cast32(), native.names_sign_cast32());
         assert_eq!(
-            shared.names_narrow_signedness_cast(),
+            shared.old_form().names_sign_cast32(),
+            native.names_sign_cast32()
+        );
+        assert_eq!(
+            shared.old_form().names_narrow_signedness_cast(),
             native.names_narrow_signedness_cast()
         );
         let exports = KernelTermExport::machine_export_count();
-        let actual = context.sign_bit_equivalents(&shared);
+        let actual = context.sign_bit_equivalents(shared.old_form());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(
             actual
@@ -541,9 +548,9 @@ mod tests {
             for operand in operands {
                 for relation in relations {
                     let native = bound(format, relation, View::Old(&operand), threshold);
-                    let result = shared_equivalents(&context, &native).unwrap();
+                    let result = shared_equivalents(&context, native.old_form()).unwrap();
                     assert_eq!(result.len(), if format == Ty::Int64 { 2 } else { 1 });
-                    let OldConditionTerm::Compare { left, right, .. } = native else {
+                    let OldConditionTerm::Compare { left, right, .. } = native.old_form() else {
                         unreachable!()
                     };
                     let mirrored = match relation {
@@ -555,7 +562,13 @@ mod tests {
                     };
                     shared_equivalents(
                         &context,
-                        &OldConditionTerm::machine_compare(format, mirrored, *right, *left),
+                        OldConditionTerm::machine_compare(
+                            format,
+                            mirrored,
+                            right.as_ref().clone(),
+                            left.as_ref().clone(),
+                        )
+                        .old_form(),
                     )
                     .unwrap();
                 }
@@ -588,13 +601,20 @@ mod tests {
                 [View::Shared(&cast), View::Old(&zero)],
             );
             let exports = KernelTermExport::machine_export_count();
-            assert_eq!(context.decide_by_sign_bit(&query), Some(expected));
-            assert_eq!(context.decide(&query), Some(expected));
+            assert_eq!(context.decide_by_sign_bit(query.old_form()), Some(expected));
+            assert_eq!(
+                context.decide_boolean_operand(query.producer_view()),
+                Some(expected)
+            );
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let unsupported = bound(Ty::Int32, R::LessEqual, View::Shared(&cast), 42);
         let exports = KernelTermExport::machine_export_count();
-        assert!(context.sign_bit_equivalents(&unsupported).is_none());
+        assert!(
+            context
+                .sign_bit_equivalents(unsupported.old_form())
+                .is_none()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -629,13 +649,13 @@ mod tests {
             {
                 let mut context = PureFactContext::new();
                 if has_lower {
-                    context = context.assume_condition(lower.clone(), true);
+                    context = context.assume_condition_field(lower.clone(), true);
                 }
                 if has_upper {
-                    context = context.assume_condition(upper.clone(), true);
+                    context = context.assume_condition_field(upper.clone(), true);
                 }
                 assert_eq!(
-                    shared_equivalents(&context, &query).is_some(),
+                    shared_equivalents(&context, query.old_form()).is_some(),
                     has_lower && has_upper
                 );
             }
@@ -656,22 +676,22 @@ mod tests {
                 value: Box::new(operand.clone()),
             };
             let query = OldConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
-            assert!(shared_equivalents(&PureFactContext::new(), &query).is_none());
+            assert!(shared_equivalents(&PureFactContext::new(), query.old_form()).is_none());
             let source = Proposition::condition_is(
                 OldConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
                 true,
             );
             let facts = PureFactContext::new().assume_proposition(source.clone());
-            assert!(shared_equivalents(&facts, &query).is_some());
+            assert!(shared_equivalents(&facts, query.old_form()).is_some());
             // Use an independently weaker context for the missing-bound control.
-            let weak = PureFactContext::new().assume_condition(
+            let weak = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::unsigned_less_equal(
                     sum(Ty::Int32),
                     OldMachineTerm::constant(max + 1),
                 ),
                 true,
             );
-            assert!(shared_equivalents(&weak, &query).is_none());
+            assert!(shared_equivalents(&weak, query.old_form()).is_none());
         }
     }
 }

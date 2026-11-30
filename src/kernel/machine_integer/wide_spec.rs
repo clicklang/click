@@ -1,8 +1,7 @@
 //! Definedness and mathematical results for 128-bit specification arithmetic.
 use crate::kernel::eval::SpecDivision;
 use crate::kernel::{
-    IntegerTerm, MachineBinaryOp, MachineIntegerType, OldConditionTerm, ProofObligation,
-    Proposition,
+    IntegerTerm, MachineBinaryOp, MachineIntegerType, ProofObligation, Proposition,
 };
 
 pub(in crate::kernel) fn result_type(
@@ -46,32 +45,33 @@ pub(in crate::kernel) fn result_and_domain(
         let product = IntegerTerm::multiply(left, right);
         let (min, max) = destination.format().bounds();
         require(Proposition::condition_is(
-            OldConditionTerm::integer_greater_equal(product.clone(), IntegerTerm::constant(min)),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(product.clone(), IntegerTerm::constant(min)),
             true,
         ));
         require(Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(product.clone(), IntegerTerm::constant(max)),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(product.clone(), IntegerTerm::constant(max)),
             true,
         ));
         product
     } else {
         if division == SpecDivision::CDefined {
             require(Proposition::condition_is(
-                OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(0)),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(right.clone(), IntegerTerm::constant_i64(0)),
                 false,
             ));
         }
         if destination == MachineIntegerType::Int128 {
-            let min = OldConditionTerm::integer_equal(
-                left.clone(),
-                IntegerTerm::constant(i128::MIN.into()),
-            );
-            let minus_one =
-                OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(-1));
+            let min = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(left.clone(), IntegerTerm::constant(i128::MIN.into()));
+            let minus_one = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(right.clone(), IntegerTerm::constant_i64(-1));
             // Either operand excludes MIN / -1. Keep this disjunction scoped
             // with the other domain debts, never as an assumed path fact.
-            if !matches!(min, OldConditionTerm::Constant(false))
-                && !matches!(minus_one, OldConditionTerm::Constant(false))
+            if min.producer_view().constant() != Some(false)
+                && minus_one.producer_view().constant() != Some(false)
             {
                 require(Proposition::Or(
                     Box::new(Proposition::condition_is(min, false)),

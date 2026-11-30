@@ -5,16 +5,82 @@ use super::*;
 use std::cell::RefCell;
 
 impl TermRewrite<'_> {
-    pub(super) fn rewrite_boolean_field(
+    pub(super) fn rewrite_boolean_variable(&mut self, variable: Variable) -> StoredConditionTerm {
+        let field = StoredConditionTerm::variable(variable);
+        if !self.begin_stored_condition_visit(&field) {
+            return StoredConditionTerm::constant(false);
+        }
+        let replacement = self
+            .typed_variables
+            .as_ref()
+            .and_then(|replacements| replacements.program_values.get(&variable));
+        if !self.scope.program_values.contains_key(&variable)
+            && let Some(TypedProgramValueReplacement::Bitvector(word)) = replacement
+            && let Some(condition) = word.bool_cast_operand()
+        {
+            self.changed = true;
+            return condition.clone();
+        }
+        if let Some(value) = self.cited_logical_value(&field) {
+            return StoredConditionTerm::constant(value);
+        }
+        if let Some((from, to)) = self.condition_exact
+            && field.producer_view().syntax_equal(from)
+        {
+            self.changed = true;
+            return to.stored_field();
+        }
+        if let Some(collected) = &mut self.collected_conditions {
+            collected.push(field.clone());
+        }
+        if let Some(mapped) = self.scope.program_values.get(&variable) {
+            return StoredConditionTerm::variable(*mapped);
+        }
+        if let Some(TypedProgramValueReplacement::Bitvector(word)) = replacement {
+            self.changed = true;
+            return StoredConditionTerm::truth_of_bool_word(word);
+        }
+        field
+    }
+
+    pub(super) fn rewrite_boolean_literal(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> StoredConditionTerm {
+        if !self.begin_stored_condition_visit(field) {
+            return StoredConditionTerm::constant(false);
+        }
+        if let Some(value) = self.cited_logical_value(field) {
+            return StoredConditionTerm::constant(value);
+        }
+        if let Some((from, to)) = self.condition_exact
+            && field.producer_view().syntax_equal(from)
+        {
+            self.changed = true;
+            return to.stored_field();
+        }
+        field.clone()
+    }
+
+    pub(in crate::kernel::proof) fn rewrite_boolean_field(
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
         let exact = self.condition_exact;
-        if exact.is_none() && self.algebraic.is_none() {
+        let view = field.producer_view();
+        if view.constant().is_some() {
+            return Some(self.rewrite_boolean_literal(field));
+        }
+        if let Some(variable) = view.variable() {
+            return Some(self.rewrite_boolean_variable(*variable));
+        }
+        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        if !traverse && exact.is_none() && self.algebraic.is_none() {
             return None;
         }
-        let view = field.producer_view();
-        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        if view.call_name().is_some() {
+            return self.rewrite_stored_boolean_call(field);
+        }
         // Pointer substitution has its own ordered, written operand comparison.
         // An exact replacement at any other leaf can retain the producer of
         // the replacement even when the subject itself has native spelling.
@@ -43,60 +109,102 @@ impl TermRewrite<'_> {
         }
         let root = field.root()?;
         let rewrite = RefCell::new(self);
-        let result = root
-            .map_boolean_with_connectives_cached(
-                |term| {
-                    let (from, to) = exact?;
-                    if term == root || !BooleanOperandView::Shared(term).syntax_equal(from) {
-                        return None;
-                    }
-                    let mut rewrite = rewrite.borrow_mut();
+        let result = root.map_boolean_with_connectives_cached(
+            |term| {
+                let mut rewrite = rewrite.borrow_mut();
+                let view = BooleanOperandView::Shared(term);
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+                ) && (rewrite.logical_conditions.is_some() || rewrite.cited_conditions.is_some())
+                    && let Some(value) = rewrite.cited_logical_value(&view.stored_field())
+                {
                     if !rewrite.begin_condition_visit() {
                         return Some(KernelTerm::boolean_literal(false));
                     }
-                    rewrite.changed = true;
-                    Some(match to {
-                        BooleanOperandView::Shared(root) => root.clone(),
-                        BooleanOperandView::Native(written) => {
-                            KernelTermImport::for_exact_field_inputs().condition(written)
-                        }
-                    })
-                },
-                |leaf| {
-                    let mut rewrite = rewrite.borrow_mut();
-                    if let KernelTermNode::Call { .. } = leaf.node() {
-                        if !rewrite.begin_condition_visit() {
-                            return Err(());
-                        }
-                        let call = KernelTermExport::written_boolean_call(leaf).map_err(|_| ())?;
-                        let result = call.map_arguments(|argument| rewrite.argument(argument));
-                        return Ok(KernelTermImport::for_exact_field_inputs().boolean_call(&result));
+                    return Some(KernelTerm::boolean_literal(value));
+                }
+                let (from, to) = exact?;
+                if term == root || !view.syntax_equal(from) {
+                    return None;
+                }
+                if !rewrite.begin_condition_visit() {
+                    return Some(KernelTerm::boolean_literal(false));
+                }
+                rewrite.changed = true;
+                Some(to.stored_field().kernel_operand())
+            },
+            |leaf| {
+                let mut rewrite = rewrite.borrow_mut();
+                if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
+                    let field = BooleanOperandView::Shared(leaf).stored_field();
+                    return Ok(rewrite.rewrite_boolean_literal(&field).kernel_operand());
+                }
+                if let KernelTermNode::Variable(variable) = leaf.node() {
+                    return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
+                }
+                if let KernelTermNode::Call { .. } = leaf.node() {
+                    let field = BooleanOperandView::Shared(leaf).stored_field();
+                    return rewrite
+                        .rewrite_stored_boolean_call(&field)
+                        .map(|result| result.kernel_operand())
+                        .ok_or(());
+                }
+                let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
+                let rewritten = rewrite.condition(&written);
+                Ok(KernelTermImport::for_exact_field_inputs().stored_condition(&rewritten))
+            },
+            |term, children| {
+                let mut rewrite = rewrite.borrow_mut();
+                if !rewrite.begin_condition_visit() {
+                    return Err(());
+                }
+                if let Some(collected) = &mut rewrite.collected_conditions {
+                    collected.extend(
+                        term.children()
+                            .iter()
+                            .map(BooleanOperandView::Shared)
+                            .filter(|view| view.constant().is_none() && !view.is_bool_value_form())
+                            .map(BooleanOperandView::stored_field),
+                    );
+                }
+                let raw = rewrite.integer_exact.is_some();
+                let result = match (term.node(), children) {
+                    (KernelTermNode::BoolIf { .. }, [guard, yes, no]) if raw => {
+                        KernelTerm::boolean_if_raw([guard.clone(), yes.clone(), no.clone()])
                     }
-                    let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
-                    let rewritten = rewrite.condition(&written);
-                    Ok(KernelTermImport::for_exact_field_inputs().condition(&rewritten))
-                },
-                |term, children| {
-                    if !rewrite.borrow_mut().begin_condition_visit() {
-                        return Err(());
+                    (KernelTermNode::BoolEqual { .. }, [left, right]) if raw => {
+                        KernelTerm::boolean_equal_raw([left.clone(), right.clone()])
                     }
-                    match (term.node(), children) {
-                        (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => {
-                            Ok(KernelTerm::boolean_if([
-                                common_boolean::folded_shared_machine_condition(guard.clone()),
-                                yes.clone(),
-                                no.clone(),
-                            ]))
-                        }
-                        (KernelTermNode::BoolEqual { .. }, [left, right]) => {
-                            Ok(KernelTerm::boolean_equal([left.clone(), right.clone()]))
-                        }
-                        _ => Err(()),
+                    (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => KernelTerm::boolean_if([
+                        common_boolean::folded_shared_machine_condition(guard.clone()),
+                        yes.clone(),
+                        no.clone(),
+                    ]),
+                    (KernelTermNode::BoolEqual { .. }, [left, right]) => {
+                        KernelTerm::boolean_equal([left.clone(), right.clone()])
                     }
-                },
-            )
-            .ok()?;
-        StoredConditionTerm::from_root(result)
+                    _ => return Err(()),
+                };
+                if (rewrite.logical_conditions.is_some()
+                    || rewrite.cited_conditions.is_some()
+                    || rewrite.conditions.is_some_and(|facts| !facts.is_empty()))
+                    && result != *term
+                    && let Some(value) = rewrite
+                        .cited_logical_value(&BooleanOperandView::Shared(&result).stored_field())
+                {
+                    return Ok(KernelTerm::boolean_literal(value));
+                }
+                Ok(result)
+            },
+        );
+        match result {
+            Ok(result) => StoredConditionTerm::from_root(result),
+            Err(()) if rewrite.borrow().checked_work_exhausted() => {
+                Some(StoredConditionTerm::constant(false))
+            }
+            Err(()) => None,
+        }
     }
 
     #[allow(dead_code)] // Activated after the remaining Term node families.
@@ -199,37 +307,55 @@ impl TermRewrite<'_> {
 mod tests {
     use super::*;
 
-    fn cases() -> Vec<OldConditionTerm> {
-        let a = OldConditionTerm::Variable(Variable(992100));
-        let b = OldConditionTerm::Variable(Variable(992101));
+    fn cases() -> Vec<StoredConditionTerm> {
+        let a = crate::kernel::StoredConditionTerm::variable(Variable(992100));
+        let b = crate::kernel::StoredConditionTerm::variable(Variable(992101));
         let leaves = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
+            StoredConditionTerm::constant(false),
+            StoredConditionTerm::constant(true),
             a,
             b,
         ];
         let mut cases = leaves.to_vec();
         for left in &leaves {
             for right in &leaves {
-                cases.push(OldConditionTerm::BoolEqual(
-                    Box::new(left.clone()),
-                    Box::new(right.clone()),
-                ));
                 for guard in &leaves {
-                    cases.push(OldConditionTerm::BoolIf {
-                        condition: Box::new(guard.clone()),
-                        then_condition: Box::new(left.clone()),
-                        else_condition: Box::new(right.clone()),
-                    });
+                    cases.push(crate::kernel::StoredConditionTerm::boolean_if_raw(
+                        guard.clone(),
+                        left.clone(),
+                        right.clone(),
+                    ));
                 }
             }
         }
-        cases.push(OldConditionTerm::BoolIf {
-            condition: Box::new(cases[12].clone()),
-            then_condition: Box::new(cases[29].clone()),
-            else_condition: Box::new(cases[41].clone()),
-        });
+        cases.push(crate::kernel::StoredConditionTerm::boolean_if_raw(
+            cases[12].clone(),
+            cases[29].clone(),
+            cases[41].clone(),
+        ));
         cases
+    }
+
+    // The fixture grammar is limited to literals, variables and conditionals.
+    // Apply substitution to each atom independently to check the DAG visitor.
+    fn expected_substitution(
+        rewrite: &mut TermRewrite<'_>,
+        operand: BooleanOperandView<'_>,
+    ) -> KernelTerm {
+        if let Some(children) = operand.conditional() {
+            return KernelTerm::boolean_if(
+                children.map(|child| expected_substitution(rewrite, child)),
+            );
+        }
+        if let Some(value) = operand.constant() {
+            rewrite
+                .rewrite_boolean_literal(&StoredConditionTerm::constant(value))
+                .kernel_operand()
+        } else {
+            rewrite
+                .rewrite_boolean_variable(*operand.variable().expect("fixture variable"))
+                .kernel_operand()
+        }
     }
 
     #[test]
@@ -237,20 +363,53 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(992100);
         for replacement in [
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(false)),
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(true)),
-            OldMachineTerm::bool_cast(
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
+            OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
-                OldConditionTerm::Variable(Variable(992102)),
+                crate::kernel::StoredConditionTerm::variable(Variable(992102)),
             ),
         ] {
             let program =
                 BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();
+            for a in [
+                crate::kernel::StoredConditionTerm::variable(from),
+                StoredConditionTerm::constant(false),
+            ] {
+                for b in [
+                    crate::kernel::StoredConditionTerm::variable(Variable(992101)),
+                    StoredConditionTerm::constant(true),
+                ] {
+                    let root = StoredConditionTerm::boolean_equal_raw(a.clone(), b.clone())
+                        .kernel_operand();
+                    for scoped in [false, true] {
+                        let mut baseline =
+                            TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+                        let mut rewrite =
+                            TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+                        if scoped {
+                            baseline.push_program_substitution_scope(from, Variable(992103));
+                            rewrite.push_program_substitution_scope(from, Variable(992103));
+                        }
+                        let expected =
+                            KernelTerm::boolean_equal([&a, &b].map(|atom| {
+                                expected_substitution(&mut baseline, atom.operand_view())
+                            }));
+                        assert_eq!(rewrite.shared_boolean_operand(&root), Some(expected));
+                    }
+                    let from = IntegerTerm::Variable(Variable(992110)).into();
+                    let to = IntegerTerm::constant_i64(9).into();
+                    assert_eq!(
+                        TermRewrite::for_integer_exact(&from, &to).shared_boolean_operand(&root),
+                        Some(root.clone())
+                    );
+                }
+            }
             for input in cases() {
                 for scoped in [false, true] {
-                    let root = KernelTermImport::for_exact_field_inputs().condition(&input);
+                    let root = input.kernel_operand();
                     let mut baseline =
                         TermRewrite::for_typed_variables(&program, &integer, &algebraic);
                     let mut rewrite =
@@ -259,7 +418,7 @@ mod tests {
                         .then(|| baseline.push_program_substitution_scope(from, Variable(992103)));
                     let root_scope = scoped
                         .then(|| rewrite.push_program_substitution_scope(from, Variable(992103)));
-                    let expected = baseline.condition(&input);
+                    let expected = expected_substitution(&mut baseline, input.operand_view());
                     let exports = KernelTermExport::machine_export_count();
                     let actual = rewrite
                         .shared_boolean_operand(&root)
@@ -269,10 +428,7 @@ mod tests {
                     assert!(!actual.has_cached_native_argument());
                     assert_eq!(rewrite.refusal_status(), baseline.refusal_status());
                     assert_eq!(rewrite.changed, baseline.changed);
-                    // Compatibility reads deliberately follow the retention assertions.
-                    let actual = KernelTermExport::condition(&actual).unwrap();
                     assert_eq!(actual, expected, "input={input:?}, scoped={scoped}");
-                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                     if let Some(scope) = root_scope {
                         rewrite.pop_program_substitution_scope(scope);
                     }
@@ -290,38 +446,32 @@ mod tests {
         let from = IntegerTerm::Variable(Variable(992110)).into();
         let to = IntegerTerm::constant_i64(9).into();
         for input in cases() {
-            let root = KernelTermImport::for_exact_field_inputs().condition(&input);
-            let mut baseline = TermRewrite::for_integer_exact(&from, &to);
-            let expected = baseline.condition(&input);
+            let root = input.kernel_operand();
             let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
             let exports = KernelTermExport::machine_export_count();
             let actual = rewrite.shared_boolean_operand(&root).unwrap();
             assert_eq!(actual.id(), root.id());
             assert!(!actual.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(rewrite.refusal_status(), baseline.refusal_status());
-            assert_eq!(KernelTermExport::condition(&actual).unwrap(), expected);
+            assert!(rewrite.refusal_status().is_none());
         }
     }
 
     #[test]
     fn retained_boolean_checked_collection_preserves_work_refusal() {
         let _session = VerificationSession::enter();
-        let mut input = OldConditionTerm::Variable(Variable(992130));
+        let mut input = StoredConditionTerm::from(crate::kernel::StoredConditionTerm::variable(
+            Variable(992130),
+        ));
         for index in 0..32 {
-            input = OldConditionTerm::BoolEqual(
-                Box::new(input),
-                Box::new(OldConditionTerm::Variable(Variable(992131 + index))),
+            input = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                input,
+                crate::kernel::StoredConditionTerm::variable(Variable(992131 + index)),
             );
         }
-        let root = KernelTermImport::for_exact_field_inputs().condition(&input);
+        let root = input.kernel_operand();
         let from = IntegerTerm::Variable(Variable(992170)).into();
         let to = IntegerTerm::constant_i64(9).into();
-        let native_refusal = crate::instrumentation::with_run_work_limit(4, || {
-            let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
-            rewrite.condition(&input);
-            rewrite.refusal()
-        });
         let (result, refusal, visits) = crate::instrumentation::with_run_work_limit(4, || {
             let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
             let result = rewrite.shared_boolean_operand(&root);
@@ -329,25 +479,30 @@ mod tests {
         });
         assert!(result.is_none());
         assert_eq!(refusal, Some(RewriteRefusal::WorkExhausted));
-        assert_eq!(refusal, native_refusal);
         assert_eq!(
             visits, 0,
             "exhausted source collection must stop before rewriting"
         );
+        let goal = Proposition::condition_is(input, true);
+        crate::instrumentation::with_run_work_limit(4, || {
+            let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
+            let _ = rewrite.proposition(&goal);
+            assert_eq!(rewrite.refusal(), Some(RewriteRefusal::WorkExhausted));
+        });
         assert!(!root.has_cached_native_argument());
     }
 
     #[test]
     fn retained_boolean_atom_collection_is_replayed_on_cached_reads() {
         let _session = VerificationSession::enter();
-        let input = OldConditionTerm::Variable(Variable(992180));
-        let root = KernelTermImport::default().condition(&input);
+        let input = crate::kernel::StoredConditionTerm::variable(Variable(992180));
+        let root = input.kernel_operand();
         let mut baseline = TermRewrite::empty();
         baseline.collected_conditions = Some(Vec::new());
         let mut rewrite = TermRewrite::empty();
         rewrite.collected_conditions = Some(Vec::new());
         for _ in 0..2 {
-            baseline.condition(&input);
+            baseline.rewrite_boolean_field(&input).unwrap();
             rewrite.shared_boolean_operand(&root).unwrap();
         }
         assert_eq!(rewrite.collected_conditions, baseline.collected_conditions);
@@ -358,20 +513,24 @@ mod tests {
     #[test]
     fn retained_boolean_nonadmission_preserves_lookup_and_leaf_boundaries() {
         let _session = VerificationSession::enter();
-        let from = OldConditionTerm::Variable(Variable(992120));
-        let to = OldConditionTerm::Constant(true);
-        let input = OldConditionTerm::BoolEqual(Box::new(from.clone()), Box::new(from.clone()));
-        let root = KernelTermImport::for_exact_field_inputs().condition(&input);
-        let mut exact = TermRewrite::for_condition_exact(&input, &to);
+        let from = crate::kernel::StoredConditionTerm::variable(Variable(992120));
+        let to = crate::kernel::StoredConditionTerm::constant(true);
+        let input =
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(from.clone(), from.clone());
+        let root = input.kernel_operand();
+        let mut exact =
+            TermRewrite::for_condition_operands(from.producer_view(), to.producer_view());
         assert!(exact.shared_boolean_operand(&root).is_none());
         assert!(exact.refusal_status().is_none());
-        let cited = HashMap::from([(input.clone(), true)]);
-        let mut facts = TermRewrite::for_conditions(&cited);
+        let cited = HashMap::from([(from.clone(), true)]);
+        let native = HashMap::new();
+        let mut facts = TermRewrite::for_decided_guards(&native, &cited);
         assert!(facts.shared_boolean_operand(&root).is_none());
         assert!(facts.refusal_status().is_none());
         // Atomic exact lookup still goes through the native selected leaf.
-        let atom = KernelTermImport::default().condition(&from);
-        let mut exact = TermRewrite::for_condition_exact(&from, &to);
+        let atom = from.kernel_operand();
+        let mut exact =
+            TermRewrite::for_condition_operands(from.producer_view(), to.producer_view());
         let output = exact.shared_boolean_operand(&atom).unwrap();
         assert!(matches!(output.node(), KernelTermNode::BoolLiteral(true)));
         assert!(exact.refusal_status().is_none());
@@ -389,12 +548,10 @@ mod tests {
                 TypedProgramValueReplacement::Bitvector(replacement),
             )]);
             let mut baseline = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
-            let expected = baseline.condition(&from);
+            let expected = baseline.rewrite_boolean_field(&from).unwrap();
             assert!(
-                !matches!(
-                    expected,
-                    OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_)
-                ),
+                expected.operand_view().constant().is_none()
+                    && expected.operand_view().variable().is_none(),
                 "the non-UInt8 truth-word path requires scalar/compound leaf support"
             );
             let mut rewrite = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
@@ -403,17 +560,18 @@ mod tests {
             assert_eq!(rewrite.refusal_status(), baseline.refusal_status());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!atom.has_cached_native_argument());
-            assert_eq!(KernelTermExport::condition(&actual).unwrap(), expected);
-            let expected_root = KernelTermImport::for_exact_field_inputs().condition(&expected);
+            let expected_root = expected.kernel_operand();
+            assert_eq!(actual, expected_root);
             assert_eq!(
                 actual.condition_storage_key(),
                 expected_root.condition_storage_key()
             );
         }
-        let read = KernelTermImport::default().condition(&OldConditionTerm::boolean_cell_read(
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
             ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
             Address::symbolic(Variable(992122)),
-        ));
+        )
+        .kernel_operand();
         let mut rewrite = TermRewrite::empty();
         assert_eq!(rewrite.shared_boolean_operand(&read), Some(read.clone()));
         assert!(rewrite.refusal_status().is_none());

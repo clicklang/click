@@ -284,7 +284,7 @@ mod tests {
             let store = pointer(958_001);
             let other = pointer(958_002);
             let field = store.offset_by_bytes(8);
-            let connected = PureFactContext::new().assume_condition(
+            let connected = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(other.clone()),
@@ -311,7 +311,7 @@ mod tests {
                     .has_known_cell_at(&field)
             );
             let aliased_field = other.offset_by_bytes(8);
-            let overlaps = PureFactContext::new().assume_condition(
+            let overlaps = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(aliased_field.clone()),
@@ -348,20 +348,20 @@ mod tests {
         let index = variable(903);
         vec![
             PureFactContext::new(),
-            PureFactContext::new().assume_condition(
+            PureFactContext::new().assume_condition_field(
                 OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(2)),
                 true,
             ),
             PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
                     true,
                 ),
-            PureFactContext::new().assume_condition(
+            PureFactContext::new().assume_condition_field(
                 OldConditionTerm::equal(variable(900), OldMachineTerm::constant(1)),
                 true,
             ),

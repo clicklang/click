@@ -220,8 +220,10 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
             literal(crate::kernel::program_expression::uint8_literal(3)),
         );
         assert!(
-            assumptions
-                .conditions_equal_modulo_proven_states(&condition(&before), &condition(&after)),
+            assumptions.conditions_equal_modulo_proven_states(
+                condition(&before).old_form(),
+                condition(&after).old_form()
+            ),
             "disjoint {offset}"
         );
     }
@@ -231,8 +233,10 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
             literal(crate::kernel::program_expression::uint8_literal(3)),
         );
         assert!(
-            !assumptions
-                .conditions_equal_modulo_proven_states(&condition(&before), &condition(&after)),
+            !assumptions.conditions_equal_modulo_proven_states(
+                condition(&before).old_form(),
+                condition(&after).old_form()
+            ),
             "overlap {offset}"
         );
     }
@@ -258,8 +262,10 @@ fn wide_order_frame_transport_matches_across_a_disjoint_store() {
         )
     };
     assert!(
-        PureFactContext::new()
-            .conditions_equal_modulo_proven_states(&condition(&before), &condition(&after))
+        PureFactContext::new().conditions_equal_modulo_proven_states(
+            condition(&before).old_form(),
+            condition(&after).old_form()
+        )
     );
 }
 

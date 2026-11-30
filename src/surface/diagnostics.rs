@@ -790,6 +790,12 @@ pub(in crate::surface) fn value_naming_tables(
 /// The kind of comparison or check a kernel condition makes, for a
 /// diagnostic that has no source spelling of its operands.
 pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'static str {
+    if view.constant().is_some() {
+        return "constant condition";
+    }
+    if view.variable().is_some() {
+        return "condition variable";
+    }
     if view.call_name().is_some() {
         return "Bool function application";
     }
@@ -799,16 +805,26 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
     if view.equality().is_some() {
         return "Bool equality";
     }
+    if let Some((operator, _)) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+    {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        return match operator {
+            Op::LessThan => "Integer less-than",
+            Op::LessEqual => "Integer less-or-equal",
+            Op::GreaterThan => "Integer greater-than",
+            Op::GreaterEqual => "Integer greater-or-equal",
+            Op::Equal => "Integer equality",
+            Op::NotEqual => "Integer disequality",
+        };
+    }
     match view.native().as_ref() {
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
-        OldConditionTerm::IntegerLessThan(_, _) => "Integer less-than",
-        OldConditionTerm::IntegerLessEqual(_, _) => "Integer less-or-equal",
-        OldConditionTerm::IntegerGreaterThan(_, _) => "Integer greater-than",
-        OldConditionTerm::IntegerGreaterEqual(_, _) => "Integer greater-or-equal",
-        OldConditionTerm::IntegerEqual(_, _) => "Integer equality",
-        OldConditionTerm::IntegerNotEqual(_, _) => "Integer disequality",
+        crate::kernel::integer_comparison_condition!(_, _) => {
+            unreachable!("handled by the Integer comparison view")
+        }
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessThan,
@@ -989,9 +1005,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         }
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
-        OldConditionTerm::Constant(_) => "constant condition",
-        OldConditionTerm::Variable(_) => "condition variable",
-        _ => unreachable!("logical condition kinds were classified from their operands"),
     }
 }
 
@@ -8737,7 +8750,9 @@ pub(super) fn describe_bitvector_with_context(
             else_term,
         } => format!(
             "(if {} {{ {} }} else {{ {} }})",
-            describe_condition_with_context(condition, parameter_binding),
+            describe_logical_condition(condition.producer_view()).unwrap_or_else(|| {
+                describe_condition_with_context(condition.old_form(), parameter_binding)
+            }),
             describe_bitvector_with_context(then_term, parameter_binding),
             describe_bitvector_with_context(else_term, parameter_binding)
         ),
@@ -9037,12 +9052,16 @@ pub(super) fn describe_pointer_offset(offset: &AddressOffset) -> String {
 /// An `IntegerTerm` can carry a pure-function application or an algebraic
 /// elimination, so its `Debug` reaches the whole instantiated datatype schema
 /// graph the way a proposition's does.
-fn describe_integer_comparison(
-    left: &crate::kernel::SharedIntegerTerm,
-    operator: &str,
-    right: &crate::kernel::SharedIntegerTerm,
-) -> String {
-    crate::surface::proof_diagnostics::render::render_integer_comparison(left, operator, right)
+fn describe_integer_comparison(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    let (operator, [left, right]) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(view)?;
+    Some(
+        crate::surface::proof_diagnostics::render::render_integer_comparison(
+            &left,
+            ComparisonOperator::from(operator).symbol(),
+            &right,
+        ),
+    )
 }
 
 fn describe_integer_term(term: &crate::kernel::IntegerTerm) -> String {
@@ -9087,26 +9106,10 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         ),
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality".to_string(),
-        OldConditionTerm::IntegerLessThan(left, right) => {
-            describe_integer_comparison(left, "<", right)
+        crate::kernel::integer_comparison_condition!(_, _) => {
+            describe_integer_comparison(crate::kernel::BooleanOperandView::Native(condition))
+                .expect("written Integer comparison")
         }
-        OldConditionTerm::IntegerLessEqual(left, right) => {
-            describe_integer_comparison(left, "<=", right)
-        }
-        OldConditionTerm::IntegerGreaterThan(left, right) => {
-            describe_integer_comparison(left, ">", right)
-        }
-        OldConditionTerm::IntegerGreaterEqual(left, right) => {
-            describe_integer_comparison(left, ">=", right)
-        }
-        OldConditionTerm::IntegerEqual(left, right) => {
-            describe_integer_comparison(left, "==", right)
-        }
-        OldConditionTerm::IntegerNotEqual(left, right) => {
-            describe_integer_comparison(left, "!=", right)
-        }
-        OldConditionTerm::Constant(value) => value.to_string(),
-        OldConditionTerm::Variable(variable) => lowering_only_variable("cond", variable.0),
         OldConditionTerm::Float32(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::Float64(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::AddressOffsetEqual(left, right) => format!(
@@ -9125,14 +9128,21 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         | crate::kernel::OldConditionTerm::Overflows { .. } => {
             unreachable!("bitvector comparisons are described above")
         }
-        _ => describe_logical_condition(crate::kernel::BooleanOperandView::Native(condition))
-            .expect("remaining condition is a Boolean call or connective"),
     }
 }
 
 fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    if let Some(literal) = view.constant() {
+        return Some(literal.to_string());
+    }
+    if let Some(variable) = view.variable() {
+        return Some(lowering_only_variable("cond", variable.0));
+    }
     if let Some(name) = view.call_name() {
         return Some(format!("{name}(<typed Click arguments>)"));
+    }
+    if let Some(comparison) = describe_integer_comparison(view) {
+        return Some(comparison);
     }
     let child = |operand: crate::kernel::BooleanOperandView<'_>| {
         describe_logical_condition(operand)
@@ -9403,7 +9413,7 @@ mod assembly_fact_tests {
                 vec![pointer.clone()],
             )),
             fact: Box::new(Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             )),
             source: Some(Box::new(crate::kernel::ResourceBodyFactSource {

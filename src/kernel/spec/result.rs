@@ -7,6 +7,11 @@ pub(in crate::kernel) use crate::kernel::execution_value::ExecutionValue as Spec
 
 impl SpecValue {
     pub(super) fn program_truth_claim(&self) -> ExecutionResult<Proposition> {
+        if let Self::Shared(root) = self
+            && root.ty() == &KernelType::Bool
+        {
+            return Ok(crate::kernel::BooleanOperandView::Shared(root).truth_claim(true));
+        }
         let float = match self {
             Self::Native(value) => FloatOperandView::from_value(value.numeric_value()),
             Self::Shared(root) => FloatOperandView::from_shared(root),
@@ -17,8 +22,9 @@ impl SpecValue {
             return Ok(Proposition::condition_is(zero, false));
         }
         Ok(
-            OldConditionTerm::nonzero_test(self.native().numeric_value())
+            StoredConditionTerm::nonzero_test(self.native().numeric_value())
                 .ok_or(ExecutionLimit::Paths)?
+                .producer_view()
                 .truth_claim(true),
         )
     }
@@ -288,26 +294,14 @@ impl SpecValue {
                     })
                     .cloned()
             };
-            if let Some((mut root, literal)) = logical_root(self)
+            if let Some((root, literal)) = logical_root(self)
                 .zip(literal(right))
                 .or_else(|| logical_root(right).zip(literal(self)))
             {
-                let mut truth = literal == (op == ComparisonOperator::Equal);
-                // The existing truth-claim rule removes outer logical
-                // negations only; it does not evaluate a compound guard.
-                while let KernelTermNode::BoolIf { arguments } = root.node() {
-                    if !matches!(arguments[1].node(), KernelTermNode::BoolLiteral(false))
-                        || !matches!(arguments[2].node(), KernelTermNode::BoolLiteral(true))
-                    {
-                        break;
-                    }
-                    root = arguments[0].clone();
-                    truth = !truth;
-                }
-                return Ok(Some(Proposition::condition_is(
-                    StoredConditionTerm::from_root(root).expect("logical truth claim"),
-                    truth,
-                )));
+                return Ok(Some(
+                    crate::kernel::BooleanOperandView::Shared(&root)
+                        .truth_claim(literal == (op == ComparisonOperator::Equal)),
+                ));
             }
         }
         // Logical Bool equality builds its common operands before the explicit
@@ -735,15 +729,12 @@ mod condition_output_tests {
                         unreachable!()
                     };
                     assert!(condition.root().is_some());
-                    assert_eq!(condition.old_form(), &expected);
-                    assert_eq!(
-                        condition.root(),
-                        Some(&KernelTermImport::for_exact_field_inputs().condition(&expected))
-                    );
+                    assert_eq!(condition, expected);
+                    assert_eq!(condition.root(), Some(&expected.kernel_operand()));
                     assert_eq!(truth, operator != ComparisonOperator::NotEqual);
                     let exports = KernelTermExport::machine_export_count();
                     for _ in 0..4 {
-                        assert_eq!(condition.old_form(), &expected);
+                        assert_eq!(condition, expected);
                     }
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
@@ -780,7 +771,7 @@ mod condition_output_tests {
                         panic!("expected a retained comparison")
                     };
                     assert!(!stored.root().unwrap().has_cached_native_argument());
-                    assert_eq!(stored.old_form(), &expected);
+                    assert_eq!(stored, expected);
                     assert_eq!(truth, operator != ComparisonOperator::NotEqual);
                 }
             }
@@ -915,8 +906,8 @@ mod condition_output_tests {
                         }
                     };
                     let expected = match crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(&native, true) {
-                        Some((OldConditionTerm::Constant(_), _)) | None => (native, true),
-                        Some(result) => result,
+                        Some((field, value)) if field.producer_view().constant().is_none() => (field.old_form().clone(), value),
+                        _ => (native, true),
                     };
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(
@@ -1047,17 +1038,14 @@ mod condition_output_tests {
             for _ in 0..depth {
                 root = KernelTerm::boolean_if_raw([
                     root,
-                    KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
-                    KernelTermImport::default().condition(&OldConditionTerm::Constant(true)),
+                    KernelTerm::boolean_literal(false),
+                    KernelTerm::boolean_literal(true),
                 ]);
             }
             for literal in [false, true] {
                 for shared_literal in [false, true] {
                     let value = if shared_literal {
-                        SpecValue::Shared(
-                            KernelTermImport::default()
-                                .condition(&OldConditionTerm::Constant(literal)),
-                        )
+                        SpecValue::Shared(KernelTerm::boolean_literal(literal))
                     } else {
                         SpecValue::Native(ProgramValue::bool_constant(literal))
                     };

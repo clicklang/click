@@ -23,15 +23,17 @@ fn is_word32_equality(goal: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, true) = goal else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(condition.old_form())
-        .is_some_and(|view| {
-            !view.negated
-                && view.relation == CompareRelation::Equal
-                && matches!(
-                    view.format,
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                )
-        })
+    crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
+    )
+    .is_some_and(|view| {
+        !view.negated
+            && view.relation == CompareRelation::Equal
+            && matches!(
+                view.format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            )
+    })
 }
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
@@ -210,10 +212,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let kernel = match search_input.goal()? {
             condition_source_0 @ Proposition::ConditionIs(_, true)
                 if let Some((OldConditionTerm::IntegerNotEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
+                    condition_source_0.written_numeric_condition() =>
             {
                 Proposition::condition_is(
-                    OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .written(left.clone(), right.clone()),
                     true,
                 )
             }
@@ -235,7 +238,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     format: MachineIntegerType::Int64,
                     relation: CompareRelation::Equal,
                     ..
-                }), _)) = condition_source_0.old_condition() =>
+                }), _)) = condition_source_0.written_numeric_condition() =>
             {
                 Proposition::condition_is(condition.clone(), true)
             }
@@ -565,7 +568,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             )),
             Some(SyntaxProposition::Comparison { left, right, .. }),
         ) = (
-            search_input.goal().and_then(Proposition::old_condition),
+            search_input
+                .goal()
+                .and_then(Proposition::written_numeric_condition),
             search_input.surface_goal(),
         ) && !writes_sum_or_difference(left, right)
         {
@@ -2251,7 +2256,7 @@ mod retained_match_policy_tests {
             )));
         }
         assert!(!is_word32_equality(&Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Variable(crate::kernel::Variable(991989)).into(),
                 crate::kernel::IntegerTerm::constant_i64(1).into()
             ),

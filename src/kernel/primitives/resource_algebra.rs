@@ -7876,7 +7876,9 @@ impl ResourceContext {
                 continue;
             };
             match respelled.no_wrap.into_iter().find(|(count, factor)| {
-                assumptions.decide(&wide_respelling_no_wrap_condition(count, *factor)) != Some(true)
+                assumptions.decide_boolean_operand(
+                    wide_respelling_no_wrap_condition(count, *factor).producer_view(),
+                ) != Some(true)
             }) {
                 None => return None,
                 Some((count, factor)) => {
@@ -10684,8 +10686,9 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
 ) -> bool {
     if let Some((start, end)) = range.wide_bounds() {
         return start == end
-            || assumptions.decide(&OldConditionTerm::uint64_equal(start.clone(), end.clone()))
-                == Some(true);
+            || assumptions.decide_boolean_operand(
+                OldConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
+            ) == Some(true);
     }
     assumptions.int32_values_known_equal(range.start(), range.end())
 }
@@ -10723,7 +10726,7 @@ pub(in crate::kernel) fn quantity_condition_holds(
     condition: StoredConditionTerm,
 ) -> bool {
     assumptions.proves_exact(&Proposition::condition_is(condition.clone(), true))
-        || assumptions.decide(condition.old_form()) == Some(true)
+        || assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 fn resource_quantity_at_least(
@@ -10994,10 +10997,10 @@ mod zero_quantity_graph_tests {
         let parent = PureFactContext::new();
         let address_only = parent
             .clone()
-            .assume_condition(address_premise.clone(), true);
+            .assume_condition_field(address_premise.clone(), true);
         let branch = address_only
             .clone()
-            .assume_condition(zero_premise.clone(), true);
+            .assume_condition_field(zero_premise.clone(), true);
         let empty = ResourceContext::new();
         let _scope = branch.enter_id_scope();
 
@@ -11006,7 +11009,7 @@ mod zero_quantity_graph_tests {
         assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
         assert!(!empty.satisfies_fact(&later, &branch));
         assert!(!empty.satisfies_fact(&source, &address_only));
-        let zero_only = parent.assume_condition(zero_premise, true);
+        let zero_only = parent.assume_condition_field(zero_premise, true);
         assert!(!empty.satisfies_fact(&source, &zero_only));
     }
 
@@ -11866,12 +11869,12 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
         MemoryRange::new_with_element_width(a.clone(), 0u32.into(), 1u32.into(), 4),
     ));
     let facts = PureFactContext::new()
-        .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
-        .assume_condition(OldConditionTerm::address_equal(c.clone(), d.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
+        .assume_condition_field(OldConditionTerm::address_equal(c.clone(), d.clone()), true);
     assert!(!owner.permits_memory_read(&d, 4, &facts));
     let connected = facts
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(b, c), true);
+        .assume_condition_field(OldConditionTerm::address_equal(b, c), true);
     assert!(connected.pointers_known_equal(&a, &d));
     assert!(owner.permits_memory_read(&d, 4, &connected));
     assert!(owner.memory_write_range(&d, 4, &connected).is_some());
@@ -12129,7 +12132,7 @@ pub(in crate::kernel) fn wide_memory_range_respelled(
 pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
     count: &OldMachineTerm,
     factor: u64,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::uint64_less_equal(
         count.clone(),
         OldMachineTerm::uint64_constant(u64::MAX / factor),
@@ -12150,7 +12153,9 @@ fn wide_memory_range_in_element_width(
         .no_wrap
         .iter()
         .all(|(count, factor)| {
-            assumptions.decide(&wide_respelling_no_wrap_condition(count, *factor)) == Some(true)
+            assumptions.decide_boolean_operand(
+                wide_respelling_no_wrap_condition(count, *factor).producer_view(),
+            ) == Some(true)
         })
         .then_some(respelled.range)
 }
@@ -12205,13 +12210,16 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     };
     let wide_window = |base: &Address, start: u64, end: u64| {
         wide.as_ref().is_some_and(|(first, limit)| {
-            if assumptions.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                limit.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                    i64::MAX as u64 / u64::from(width),
-                )),
-            )) != Some(true)
+            if assumptions.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    limit.operand_view(),
+                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                        i64::MAX as u64 / u64::from(width),
+                    )),
+                )
+                .producer_view(),
+            ) != Some(true)
             {
                 return false;
             }
@@ -12264,7 +12272,7 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     // An empty range can justify only the same contained position.
     contains(pointer)
         && (contains(operand)
-            || assumptions.decide(&nonempty) == Some(true)
+            || assumptions.decide_boolean_operand(nonempty.producer_view()) == Some(true)
             || narrow_contains(pointer, 1)
             || narrow_contains(pointer, width)
             || wide_window(pointer, 0, 1))
@@ -12541,7 +12549,7 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
         .map(|index| index as i32)
         && index >= 0
         && let Some(next) = index.checked_add(1)
-        && assumptions.exact_condition_value(&OldConditionTerm::signed_less_equal(
+        && assumptions.exact_written_condition_value(&OldConditionTerm::signed_less_equal(
             OldMachineTerm::constant(next as u32),
             available.end().clone(),
         )) == Some(true)
@@ -12692,13 +12700,16 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
         } else {
             return None;
         };
-        if assumptions.decide(&wide_index_comparison(
-            CompareRelation::LessEqual,
-            value,
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                i32::MAX as u64 - u64::from(constant),
-            )),
-        )) != Some(true)
+        if assumptions.decide_boolean_operand(
+            wide_index_comparison(
+                CompareRelation::LessEqual,
+                value,
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                    i32::MAX as u64 - u64::from(constant),
+                )),
+            )
+            .producer_view(),
+        ) != Some(true)
         {
             return None;
         }
@@ -12710,11 +12721,14 @@ pub(in crate::kernel) fn checked_shared_native_range_endpoint(
     } else {
         return None;
     };
-    (assumptions.decide(&wide_index_comparison(
-        CompareRelation::LessEqual,
-        wide.operand_view(),
-        literal(i32::MAX as u64).operand_view(),
-    )) == Some(true))
+    (assumptions.decide_boolean_operand(
+        wide_index_comparison(
+            CompareRelation::LessEqual,
+            wide.operand_view(),
+            literal(i32::MAX as u64).operand_view(),
+        )
+        .producer_view(),
+    ) == Some(true))
     .then_some(wide)
 }
 
@@ -12775,11 +12789,9 @@ fn wide_bounds_cover(
 ) -> bool {
     let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
         lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
-            || assumptions.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                lower,
-                upper,
-            )) == Some(true)
+            || assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+            ) == Some(true)
     };
     holds(available[0], required[0]) && holds(required[1], available[1])
 }
@@ -12816,11 +12828,9 @@ fn wide_memory_range_covers_window(
     };
     let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
         lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
-            || assumptions.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                lower,
-                upper,
-            )) == Some(true)
+            || assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+            ) == Some(true)
     };
     let [start_view, end_view] = available_bounds;
     let first_view = MachineOperandView::Old(&first);
@@ -12856,11 +12866,9 @@ fn wide_memory_range_covers_window(
         let index = index.operand_view();
         if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [whole, taken])) =
             index.binary()
-            && (assumptions.decide(&wide_index_comparison(
-                CompareRelation::Equal,
-                last_view,
-                taken,
-            )) == Some(true)
+            && (assumptions.decide_boolean_operand(
+                wide_index_comparison(CompareRelation::Equal, last_view, taken).producer_view(),
+            ) == Some(true)
                 || holds(last_view, taken))
             && assumptions.uint64_values_equal_for_range_resolution_views(end_view, whole)
             && holds(taken, end_view)
@@ -12961,10 +12969,9 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
         return false;
     };
     let below = |lower: &OldMachineTerm, upper: &OldMachineTerm| {
-        assumptions.decide(&OldConditionTerm::uint64_less_than(
-            lower.clone(),
-            upper.clone(),
-        )) == Some(true)
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
+        ) == Some(true)
     };
     below(&left_start, &left_end)
         && below(&right_start, &right_end)
@@ -13272,11 +13279,10 @@ fn consumed_range_is_well_formed(
     {
         return true;
     }
-    assumptions.decide(&crate::kernel::assumptions::index_comparison(
-        CompareRelation::LessEqual,
-        start,
-        end,
-    )) == Some(true)
+    assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(CompareRelation::LessEqual, start, end)
+            .producer_view(),
+    ) == Some(true)
 }
 
 /// `delta + endpoint`, when that add is the sum rather than its residue.
@@ -13544,11 +13550,14 @@ pub(in crate::kernel) fn split_memory_range(
         };
         let holds = |lower: &SharedMachineIntegerTerm, upper: &SharedMachineIntegerTerm| {
             lower == upper
-                || assumptions.decide(&wide_index_comparison(
-                    CompareRelation::LessEqual,
-                    lower.operand_view(),
-                    upper.operand_view(),
-                )) == Some(true)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::LessEqual,
+                        lower.operand_view(),
+                        upper.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         // Coverage of a rebased window already placed it inside the available
         // range; its sums need not be decided again.
@@ -13557,11 +13566,14 @@ pub(in crate::kernel) fn split_memory_range(
         }
         let equal = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
             left == right
-                || assumptions.decide(&wide_index_comparison(
-                    CompareRelation::Equal,
-                    left.operand_view(),
-                    right.operand_view(),
-                )) == Some(true)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::Equal,
+                        left.operand_view(),
+                        right.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         let mut residues = Vec::new();
         if !equal(&start, &first) {
@@ -13643,21 +13655,27 @@ pub(in crate::kernel) fn split_memory_range(
         base_delta.operand_view(),
         MachineOperandView::Old(required.end()),
     );
-    let keeps_prefix = assumptions.decide(&crate::kernel::assumptions::index_comparison(
-        CompareRelation::Equal,
-        MachineOperandView::Old(available.start()),
-        required_start.operand_view(),
-    )) != Some(true)
+    let keeps_prefix = assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
+            CompareRelation::Equal,
+            MachineOperandView::Old(available.start()),
+            required_start.operand_view(),
+        )
+        .producer_view(),
+    ) != Some(true)
         && !range_endpoint_views_equal(
             MachineOperandView::Old(available.start()),
             required_start.operand_view(),
             assumptions,
         );
-    let keeps_suffix = assumptions.decide(&crate::kernel::assumptions::index_comparison(
-        CompareRelation::Equal,
-        required_end.operand_view(),
-        MachineOperandView::Old(available.end()),
-    )) != Some(true)
+    let keeps_suffix = assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
+            CompareRelation::Equal,
+            required_end.operand_view(),
+            MachineOperandView::Old(available.end()),
+        )
+        .producer_view(),
+    ) != Some(true)
         && !range_endpoint_views_equal(
             required_end.operand_view(),
             MachineOperandView::Old(available.end()),
@@ -13907,16 +13925,22 @@ fn memory_ranges_proven_overlapping_without_aliases(
     // An explicit separation only vetoes an overlap the endpoints prove, and
     // a valid composition proves none: ask it last, so the ordinary answer
     // (no proven overlap) never pays for the separation search.
-    assumptions.decide(&crate::kernel::assumptions::index_comparison(
-        CompareRelation::LessThan,
-        MachineOperandView::Old(left.start()),
-        right_end.operand_view(),
-    )) == Some(true)
-        && assumptions.decide(&crate::kernel::assumptions::index_comparison(
+    assumptions.decide_boolean_operand(
+        crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
-            right_start.operand_view(),
-            MachineOperandView::Old(left.end()),
-        )) == Some(true)
+            MachineOperandView::Old(left.start()),
+            right_end.operand_view(),
+        )
+        .producer_view(),
+    ) == Some(true)
+        && assumptions.decide_boolean_operand(
+            crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessThan,
+                right_start.operand_view(),
+                MachineOperandView::Old(left.end()),
+            )
+            .producer_view(),
+        ) == Some(true)
         && (!use_separation
             || !assumptions
                 .memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
@@ -14506,11 +14530,14 @@ fn merge_abutting_memory_ranges(
         };
         let equal = |a: &SharedMachineIntegerTerm, b: &SharedMachineIntegerTerm| {
             a == b
-                || assumptions.decide(&wide_index_comparison(
-                    CompareRelation::Equal,
-                    a.operand_view(),
-                    b.operand_view(),
-                )) == Some(true)
+                || assumptions.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::Equal,
+                        a.operand_view(),
+                        b.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
         };
         let output = |start, end| {
             MemoryRange::new_wide(
@@ -14624,7 +14651,9 @@ fn bitvector_terms_proven_equal(
     assumptions: &PureFactContext,
 ) -> bool {
     left == right
-        || assumptions.decide(&OldConditionTerm::equal(left.clone(), right.clone())) == Some(true)
+        || assumptions.decide_boolean_operand(
+            OldConditionTerm::equal(left.clone(), right.clone()).producer_view(),
+        ) == Some(true)
 }
 
 #[cfg(test)]
@@ -14746,7 +14775,7 @@ mod support_removal_tests {
         let premise =
             OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::Variable(b));
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         assert_eq!(
@@ -14975,11 +15004,11 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
     let required = |pointer: Address, bytes| {
         MemoryRange::new_with_element_width(pointer, 0u32.into(), bytes, 1)
     };
-    let lower = PureFactContext::new().assume_condition(
+    let lower = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
         true,
     );
-    let inside = lower.clone().assume_condition(
+    let inside = lower.clone().assume_condition_field(
         OldConditionTerm::signed_less_than(i.clone(), n.clone()),
         true,
     );
@@ -14999,7 +15028,7 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &required(at_i.offset_by_bytes(12), 8u32.into()),
         &inside
     ));
-    let inclusive = lower.assume_condition(
+    let inclusive = lower.assume_condition_field(
         OldConditionTerm::signed_less_equal(i.clone(), n.clone()),
         true,
     );
@@ -15009,14 +15038,14 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &inclusive
     ));
     let upper_only = PureFactContext::new()
-        .assume_condition(OldConditionTerm::signed_less_than(i, n.clone()), true);
+        .assume_condition_field(OldConditionTerm::signed_less_than(i, n.clone()), true);
     assert!(!memory_range_covers(
         &owned,
         &required(at_i.offset_by_bytes(8), 8u32.into()),
         &upper_only
     ));
     let first = PureFactContext::new()
-        .assume_condition(OldConditionTerm::signed_less_equal(1u32.into(), n), true);
+        .assume_condition_field(OldConditionTerm::signed_less_equal(1u32.into(), n), true);
     assert!(memory_range_covers(
         &owned,
         &required(base.offset_by_bytes(8), 8u32.into()),
@@ -15136,7 +15165,7 @@ mod related_pointer_root_tests {
     fn aliases_of_base(count: u64) -> (Address, PureFactContext) {
         let base = external(0);
         let assumptions = (1..=count).fold(PureFactContext::new(), |assumptions, index| {
-            assumptions.assume_condition(
+            assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(external(index), base.clone()),
                 true,
             )
@@ -15241,14 +15270,14 @@ mod shared_wide_bound_tests {
             1,
         );
         let empty = PureFactContext::new();
-        let complete = empty.clone().assume_condition(
+        let complete = empty.clone().assume_condition_field(
             OldConditionTerm::uint64_less_equal(
                 length.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
             ),
             true,
         );
-        let truncated = empty.clone().assume_condition(
+        let truncated = empty.clone().assume_condition_field(
             OldConditionTerm::unsigned_less_equal(
                 low,
                 OldMachineTerm::constant(i32::MAX as u32 - 1),
@@ -15314,7 +15343,7 @@ mod constructed_normalization_tests {
     fn written_normalization_keeps_both_facts_when_a_merge_needs_an_alias() {
         let pointer = Address::symbolic(Variable(8_853_001));
         let alias = Address::symbolic(Variable(8_853_002));
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(pointer.clone(), alias.clone()),
             true,
         );

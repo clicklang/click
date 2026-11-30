@@ -107,7 +107,7 @@ pub(in crate::kernel) fn order_condition(
     lower: OldMachineTerm,
     upper: OldMachineTerm,
     strict: bool,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     if strict {
         OldConditionTerm::signed_less_than(lower, upper)
     } else {
@@ -322,7 +322,10 @@ fn visit_antecedent_order(
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(view) = comparison_view(condition.old_form(), *truth) else {
+            let Some(view) = condition
+                .written_numeric_comparison()
+                .and_then(|native| comparison_view(native, *truth))
+            else {
                 return;
             };
             if view.format != format {
@@ -526,10 +529,9 @@ pub(in crate::kernel) fn collect_order_facts_from_assumed_proposition(
 ) {
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            let Some(view) = crate::kernel::machine_integer::comparison::comparison_view(
-                condition.old_form(),
-                *value,
-            ) else {
+            let Some(view) = condition.written_numeric_comparison().and_then(|native| {
+                crate::kernel::machine_integer::comparison::comparison_view(native, *value)
+            }) else {
                 return;
             };
             if view.format != MachineIntegerType::Int32 {
@@ -949,14 +951,14 @@ pub(in crate::kernel) fn count_fold_split_parts_match(
         // [lo, hi] makes one side empty and the other over-count, so without
         // these bound checks the rule proves false equalities (e.g.
         // lo=0, mid=5, hi=2 gives 2 == 3).
-        && assumptions.decide(&OldConditionTerm::signed_less_equal(
+        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
             first.start.clone(),
             first.end.clone(),
-        )) == Some(true)
-        && assumptions.decide(&OldConditionTerm::signed_less_equal(
+        ).producer_view()) == Some(true)
+        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
             second.start.clone(),
             second.end.clone(),
-        )) == Some(true)
+        ).producer_view()) == Some(true)
 }
 
 /// Congruence for two int32-carrier range folds.
@@ -1567,7 +1569,7 @@ mod shared_antecedent_tests {
         truth: bool,
     ) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                 observed(format, root),
                 IntegerTerm::constant(endpoint.into()),
             ),
@@ -1645,15 +1647,25 @@ mod retained_cycle_tests {
 
     fn cycle(left: IntegerTerm, right: IntegerTerm, strict: bool, mirrored: bool) -> Proposition {
         let first = Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(left.clone(), right.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(left.clone(), right.clone()),
             true,
         );
         let second = if strict && mirrored {
-            Proposition::condition_is(OldConditionTerm::integer_less_equal(left, right), false)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+                false,
+            )
         } else if strict {
-            Proposition::condition_is(OldConditionTerm::integer_less_than(right, left), true)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(right, left),
+                true,
+            )
         } else {
-            Proposition::condition_is(OldConditionTerm::integer_less_equal(right, left), true)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.condition(right, left),
+                true,
+            )
         };
         Proposition::And(Box::new(first), Box::new(second))
     }
@@ -1809,8 +1821,8 @@ mod retained_fold_endpoint_tests {
             ));
             assert_eq!(KernelTermExport::machine_export_count(), cold_exports);
             let original = Proposition::condition_is(source.clone(), true);
-            let known = empty.clone().assume_condition(source.clone(), true);
-            let refuted = empty.clone().assume_condition(source, false);
+            let known = empty.clone().assume_condition_field(source.clone(), true);
+            let refuted = empty.clone().assume_condition_field(source, false);
             let exports = KernelTermExport::machine_export_count();
             let equal = |context: &PureFactContext| {
                 exact_fold_endpoint_equality(

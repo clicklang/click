@@ -98,10 +98,10 @@ fn opaque_integer_atoms_scale_with_affine_wrappers_and_distinct_atoms() {
             );
             expression = IntegerTerm::add(expression, atom);
         }
-        let goal = proposition(OldConditionTerm::integer_less_equal(
-            expression,
-            IntegerTerm::constant_i64(0),
-        ));
+        let goal = proposition(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(expression, IntegerTerm::constant_i64(0)),
+        );
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| claim(&goal));
         assert_eq!(result.terms.len(), size);
         samples.push(work);
@@ -129,10 +129,10 @@ fn integer_affine_dag_scaling_includes_distinct_variables_and_shared_paths() {
             (distinct, &mut distinct_work, false),
             (shared, &mut shared_work, true),
         ] {
-            let goal = proposition(OldConditionTerm::integer_less_equal(
-                expression,
-                IntegerTerm::constant_i64(0),
-            ));
+            let goal = proposition(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(expression, IntegerTerm::constant_i64(0)),
+            );
             let (result, work) =
                 crate::instrumentation::measure_deterministic_work(|| claim(&goal));
             if is_shared {

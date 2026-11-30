@@ -3,17 +3,18 @@ use super::*;
 
 impl TermRewrite<'_> {
     pub(super) fn shared_boolean_scalar_leaf(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
-        if let KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) = root.node() {
-            let native = match root.node() {
-                KernelTermNode::BoolLiteral(value) => OldConditionTerm::Constant(*value),
-                KernelTermNode::Variable(variable) => OldConditionTerm::Variable(*variable),
-                _ => unreachable!(),
-            };
-            let result = self.condition(&native);
+        if let KernelTermNode::Variable(variable) = root.node() {
+            let result = self.rewrite_boolean_variable(*variable);
+            return (!self.checked_work_exhausted() && scalar_boolean_profile(&result))
+                .then(|| result.kernel_operand());
+        }
+        if let KernelTermNode::BoolLiteral(_) = root.node() {
+            let input = BooleanOperandView::Shared(root);
+            let result = self.rewrite_boolean_literal(&input.stored_field());
             if self.checked_work_exhausted() {
                 return None;
             }
-            if result == native {
+            if result.producer_view().syntax_equal(input) {
                 return Some(root.clone());
             }
             // Native variable replacement is simultaneous: import this already
@@ -21,7 +22,7 @@ impl TermRewrite<'_> {
             if !scalar_boolean_profile(&result) {
                 return None;
             }
-            return Some(KernelTermImport::for_exact_field_inputs().condition(&result));
+            return Some(KernelTermImport::for_exact_field_inputs().stored_condition(&result));
         }
         if self.condition_exact.is_some()
             || self.conditions.is_some()
@@ -114,33 +115,24 @@ impl TermRewrite<'_> {
     }
 }
 
-fn scalar_boolean_profile(root: &OldConditionTerm) -> bool {
-    let mut pending = vec![root];
-    while let Some(value) = pending.pop() {
-        match value {
-            OldConditionTerm::Constant(_)
-            | OldConditionTerm::Variable(_)
-            | OldConditionTerm::Compare { .. }
-            | OldConditionTerm::Overflows { .. }
-            | OldConditionTerm::IntegerLessThan(..)
-            | OldConditionTerm::IntegerLessEqual(..)
-            | OldConditionTerm::IntegerGreaterThan(..)
-            | OldConditionTerm::IntegerGreaterEqual(..)
-            | OldConditionTerm::IntegerEqual(..)
-            | OldConditionTerm::IntegerNotEqual(..) => {}
-            OldConditionTerm::BoolEqual(left, right) => {
-                pending.extend([left.as_ref(), right.as_ref()])
-            }
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => pending.extend([
-                condition.as_ref(),
-                then_condition.as_ref(),
-                else_condition.as_ref(),
-            ]),
-            _ => return false,
+fn scalar_boolean_profile(root: &StoredConditionTerm) -> bool {
+    let mut pending = vec![root.producer_view()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(view) = pending.pop() {
+        if let BooleanOperandView::Shared(root) = view
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
+        if let Some(children) = view.conditional() {
+            pending.extend(children);
+        } else if view.constant().is_none()
+            && view.variable().is_none()
+            && view.comparison().is_none()
+            && view.overflow().is_none()
+            && !view.is_integer_comparison()
+        {
+            return false;
         }
     }
     true
@@ -153,13 +145,14 @@ mod tests {
     fn assert_output(
         root: &KernelTerm,
         result: &KernelTerm,
-        expected: &OldConditionTerm,
+        expected: &StoredConditionTerm,
         exports: usize,
     ) {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
         assert!(!result.has_cached_native_argument());
         let actual = KernelTermExport::condition(result).unwrap();
+        let expected = expected.old_form();
         assert_eq!(&actual, expected);
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         let expected_root = KernelTermImport::for_exact_field_inputs().condition(expected);
@@ -328,7 +321,7 @@ mod tests {
                 right: Box::new(zero.clone()),
             };
             let conditional = IntegerTerm::If {
-                condition: Box::new(predicate.clone()),
+                condition: StoredConditionTerm::from_native_input(predicate.clone()),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: IntegerTerm::constant_i64(4).into(),
             };
@@ -414,7 +407,7 @@ mod tests {
         ];
         for (predicate, folds) in predicates {
             let input = IntegerTerm::If {
-                condition: Box::new(predicate.clone()),
+                condition: StoredConditionTerm::from_native_input(predicate.clone()),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: large.clone().into(),
             };
@@ -479,14 +472,17 @@ mod tests {
         let mut rewrite = TermRewrite::for_conditions(&facts);
         assert!(rewrite.shared_boolean_operand(&root).is_none());
         assert!(rewrite.refusal().is_none());
-        for unsupported in [
-            OldConditionTerm::bool_application("unsupported_scalar_application", Vec::new()),
-            OldConditionTerm::AddressEqual(
+        for root in [
+            KernelTerm::checked_call(
+                KernelType::Bool,
+                "unsupported_scalar_application".into(),
+                Vec::new(),
+            ),
+            KernelTermImport::for_exact_field_inputs().condition(&OldConditionTerm::AddressEqual(
                 Box::new(Address::symbolic(Variable(998182))),
                 Box::new(Address::null()),
-            ),
+            )),
         ] {
-            let root = KernelTermImport::for_exact_field_inputs().condition(&unsupported);
             let mut rewrite = TermRewrite::empty();
             assert!(rewrite.shared_boolean_operand(&root).is_none());
             assert!(rewrite.refusal().is_none());
@@ -494,9 +490,9 @@ mod tests {
             let atom = KernelTerm::variable(KernelType::Bool, Variable(998183));
             let program = BTreeMap::from([(
                 Variable(998183),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
-                    unsupported,
+                    StoredConditionTerm::from_root(root.clone()).unwrap(),
                 )),
             )]);
             let integer = BTreeMap::new();

@@ -315,7 +315,7 @@ pub(crate) fn machine_operand_syntax_cmp(
         let zero = || Box::new(OldMachineTerm::constant(0));
         if view.conditional_view().is_some() {
             OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(false)),
+                condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: zero(),
                 else_term: zero(),
             }
@@ -402,8 +402,10 @@ pub(crate) fn machine_operand_syntax_cmp(
         {
             continue;
         }
-        if let (Some((ag, [at, ae])), Some((bg, [bt, be]))) = (a.conditional(), b.conditional()) {
-            let order = ag.cmp(&bg);
+        if let (Some((ag, [at, ae])), Some((bg, [bt, be]))) =
+            (a.conditional_view(), b.conditional_view())
+        {
+            let order = ag.stored_field().cmp(&bg.stored_field());
             if !order.is_eq() {
                 return order;
             }

@@ -311,7 +311,8 @@ mod cached_read_completion_tests {
         memory: SymbolicMemory,
         published: SymbolicMemory,
     ) -> Result<CheckedFunctionProposition, String> {
-        let proposition = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let state = ExecutionState::new().with_memory(published);
         let function = program_function(
             ProgramType::Int32,
@@ -393,7 +394,7 @@ mod cached_read_completion_tests {
             specification.state().clone(),
             specification.arguments().to_vec(),
             vec![Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             )],
             specification.outcome().clone(),
@@ -908,7 +909,7 @@ mod range_list_equality_graph_tests {
         let later = range(sum(load(&after, b.clone())));
         let premise = OldConditionTerm::equal(a, b);
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let matches = |context: &PureFactContext, right: &MemoryRange| {
             memory_range_lists_definitionally_equal(
                 std::slice::from_ref(&left),
@@ -1770,7 +1771,11 @@ fn obligation_has_known_condition_consequent(
     }
     match obligation {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.difference_decision(condition.old_form(), &[]) == Some(*value)
+            condition
+                .producer_view()
+                .constant()
+                .or_else(|| assumptions.difference_decision(condition.try_old_form()?, &[]))
+                == Some(*value)
         }
         _ => false,
     }
@@ -2733,7 +2738,7 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
 /// one form by exact structural rules: no fact is consulted.
 pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
     fn truth(value: bool) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::Constant(value), true)
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
@@ -3036,7 +3041,10 @@ mod checked_proposition_index_tests {
 
     fn lowering_candidate(marker: bool, facts: Vec<Proposition>) -> SpecPropositionPath {
         SpecPropositionPath {
-            proposition: Proposition::condition_is(OldConditionTerm::Constant(marker), true),
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(marker),
+                true,
+            ),
             facts: facts.into_iter().map(ExecutionPureFact::new).collect(),
             obligations: Vec::new(),
             introductions: LoweringIntroductions::new(),
@@ -3136,7 +3144,8 @@ mod checked_proposition_index_tests {
 
     #[test]
     fn completions_are_indexed_by_the_claim_they_closed() {
-        let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let checked = |claim: Option<FunctionContractClaimTarget>| {
             let function = ProgramFunction::new(
                 ProgramType::Void,
@@ -3463,7 +3472,8 @@ mod claim_requirement_tests {
             ),
             true,
         );
-        let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let empty = PureFactStore::from_ordered(std::slice::from_ref(&truth));
         let established = empty.with_kernel_checked_fact(domain.clone());
         for (target, is_exceptional) in [
@@ -3579,8 +3589,8 @@ mod contract_closing_tests {
 mod retained_contract_input_tests {
     use super::*;
     use crate::kernel::{
-        AlgebraicType, ExecutionValue, KernelTermExport, KernelTermImport, KernelType,
-        LocalBinding, StoredExecutionValue,
+        AlgebraicType, ExecutionValue, KernelTermExport, KernelType, LocalBinding,
+        StoredExecutionValue,
     };
 
     fn prepared_input(value: StoredExecutionValue) -> StoredExecutionValue {
@@ -3629,7 +3639,7 @@ mod retained_contract_input_tests {
         let roots = vec![
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996802)),
             KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(996803)),
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(996804))),
+            crate::kernel::StoredConditionTerm::variable(Variable(996804)).kernel_operand(),
             KernelTerm::variable(
                 KernelType::Algebraic(AlgebraicType::parameter("T".into())),
                 Variable(996805),
@@ -3682,7 +3692,7 @@ mod retained_contract_input_tests {
 #[cfg(test)]
 mod completion_operand_tests {
     use super::*;
-    use crate::kernel::{Address, KernelTerm, KernelTermImport, StoredConditionTerm, Variable};
+    use crate::kernel::{Address, KernelTerm, StoredConditionTerm, Variable};
 
     #[test]
     fn completion_uses_retained_condition_identity() {
@@ -3697,20 +3707,41 @@ mod completion_operand_tests {
             right: Box::new(right),
         };
         let cases = [
-            (OldConditionTerm::Constant(false), Some(false)),
             (
-                compare(MachineIntegerType::Int32, variable.clone()),
+                crate::kernel::StoredConditionTerm::constant(false),
+                Some(false),
+            ),
+            (
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::Int32,
+                    variable.clone(),
+                )),
                 Some(true),
             ),
-            (compare(MachineIntegerType::UInt32, other_variable), None),
-            (compare(MachineIntegerType::Int64, variable.clone()), None),
             (
-                OldConditionTerm::AddressEqual(Box::new(address.clone()), Box::new(address)),
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::UInt32,
+                    other_variable,
+                )),
+                None,
+            ),
+            (
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::Int64,
+                    variable.clone(),
+                )),
+                None,
+            ),
+            (
+                StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
+                    Box::new(address.clone()),
+                    Box::new(address),
+                )),
                 Some(true),
             ),
         ];
         for (condition, expected) in cases {
-            let root = KernelTermImport::default().condition(&condition);
+            let root = condition.kernel_operand();
             for polarity in [false, true] {
                 let retained = Proposition::ConditionIs(
                     StoredConditionTerm::from_root(root.clone()).unwrap(),

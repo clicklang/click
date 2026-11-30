@@ -168,12 +168,13 @@ fn narrow_equal(
     right: &OldMachineTerm,
 ) -> bool {
     graph.knows_condition(
-        &OldConditionTerm::machine_compare(
+        OldConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             left.clone(),
             right.clone(),
-        ),
+        )
+        .old_form(),
         true,
     )
 }
@@ -218,7 +219,7 @@ fn check_narrow_store_equation(format: Ty) {
         let shared = KernelTermImport::default()
             .machine_arithmetic(format, &read)
             .unwrap();
-        let empty = PureFactContext::new().assume_condition(
+        let empty = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(pointer.clone(), query.clone()),
             true,
         );
@@ -259,7 +260,7 @@ fn check_narrow_store_equation(format: Ty) {
                 &read,
                 &stored
             ));
-            let after_alias = before_alias.assume_condition(
+            let after_alias = before_alias.assume_condition_field(
                 OldConditionTerm::address_equal(pointer.clone(), query.clone()),
                 true,
             );

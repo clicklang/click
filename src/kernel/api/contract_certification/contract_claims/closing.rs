@@ -1007,15 +1007,15 @@ mod tests {
         let mut previous = alias.clone();
         for i in 0..size {
             let next = Address::symbolic(Variable(988_001 + u64::from(i)));
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(previous, next.clone()),
                 true,
             );
             previous = next;
             memory = memory.with_block(format!("unrelated-write-{i}"), 4);
         }
-        assumptions =
-            assumptions.assume_condition(OldConditionTerm::address_equal(previous, anchor), true);
+        assumptions = assumptions
+            .assume_condition_field(OldConditionTerm::address_equal(previous, anchor), true);
         let writes = crate::kernel::RecordedWrites {
             ranges: vec![(
                 MemoryRange::new_with_element_width(alias, 0u32.into(), 4u32.into(), 1),

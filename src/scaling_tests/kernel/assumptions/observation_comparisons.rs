@@ -16,12 +16,12 @@ fn native_order_sources_do_not_add_native_query_work() {
             right: Box::new(OldMachineTerm::constant(1)),
         };
         for id in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
             index.adjust(
-                &OldConditionTerm::signed_less_than(operand_at(id), bound.clone()),
+                OldConditionTerm::signed_less_than(operand_at(id), bound.clone()).old_form(),
                 true,
             );
         }
@@ -32,9 +32,9 @@ fn native_order_sources_do_not_add_native_query_work() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             // Native premises already have their own lookup. This bucket
             // must not add comparison-reading work to those queries.
-            assert!(index.source(&native, true).is_none());
-            assert!(index.source(&native, false).is_none());
-            index.adjust(&equality, true);
+            assert!(index.source(native.old_form(), true).is_none());
+            assert!(index.source(native.old_form(), false).is_none());
+            index.adjust(equality.old_form(), true);
         });
         assert_eq!(work, 0, "{size} native order sources");
         let root = KernelTermImport::default()
@@ -46,41 +46,46 @@ fn native_order_sources_do_not_add_native_query_work() {
             [V::Shared(&root), V::Old(&bound)],
         );
         assert_eq!(
-            context.selected_comparison_source(&shared, true),
+            context.selected_comparison_source(shared.old_form(), true),
             Some(&Proposition::condition_is(native, true))
         );
-        assert!(context.selected_comparison_source(&shared, false).is_none());
+        assert!(
+            context
+                .selected_comparison_source(shared.old_form(), false)
+                .is_none()
+        );
 
         let shared_equality = condition_for_operand_views(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             [V::Shared(&root), V::Old(&bound)],
         );
-        let without_orders = PureFactContext::new().assume_condition(shared_equality.clone(), true);
-        context = context.assume_condition(shared_equality.clone(), true);
+        let without_orders =
+            PureFactContext::new().assume_condition_field(shared_equality.clone(), true);
+        context = context.assume_condition_field(shared_equality.clone(), true);
         // Warm the syntax identities equally; the only difference is the
         // unrelated native order bucket, which cannot answer equalities.
         assert!(
             without_orders
-                .selected_comparison_source(&shared_equality, true)
+                .selected_comparison_source(shared_equality.old_form(), true)
                 .is_some()
         );
         assert!(
             context
-                .selected_comparison_source(&shared_equality, true)
+                .selected_comparison_source(shared_equality.old_form(), true)
                 .is_some()
         );
         let (_, baseline) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(
                 without_orders
-                    .selected_comparison_source(&shared_equality, true)
+                    .selected_comparison_source(shared_equality.old_form(), true)
                     .is_some()
             );
         });
         let (_, alongside_orders) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(
                 context
-                    .selected_comparison_source(&shared_equality, true)
+                    .selected_comparison_source(shared_equality.old_form(), true)
                     .is_some()
             );
         });
@@ -99,14 +104,18 @@ fn observed_call_condition(
     relation: CompareRelation,
     root: &crate::kernel::KernelTerm,
     bound: &OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     let left = IntegerTerm::Machine(
         crate::kernel::SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap(),
     );
     let right = IntegerTerm::from_machine(format, bound.clone()).unwrap();
     match relation {
-        CompareRelation::Equal => OldConditionTerm::integer_equal(left, right),
-        CompareRelation::LessThan => OldConditionTerm::integer_less_than(left, right),
+        CompareRelation::Equal => {
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
+        }
+        CompareRelation::LessThan => {
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
+        }
         _ => unreachable!(),
     }
 }
@@ -136,14 +145,22 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
             for (source, query) in [(&written, &shared), (&shared, &written)] {
                 for truth in [false, true] {
                     let parent = PureFactContext::new();
-                    let child = parent.clone().assume_condition(source.clone(), truth);
+                    let child = parent.clone().assume_condition_field(source.clone(), truth);
                     let exports = KernelTermExport::machine_export_count();
                     assert_eq!(
-                        child.selected_comparison_source(query, truth),
+                        child.selected_comparison_source(query.old_form(), truth),
                         Some(&Proposition::condition_is(source.clone(), truth))
                     );
-                    assert!(child.selected_comparison_source(query, !truth).is_none());
-                    assert!(parent.selected_comparison_source(query, truth).is_none());
+                    assert!(
+                        child
+                            .selected_comparison_source(query.old_form(), !truth)
+                            .is_none()
+                    );
+                    assert!(
+                        parent
+                            .selected_comparison_source(query.old_form(), truth)
+                            .is_none()
+                    );
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
             }
@@ -166,11 +183,11 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
         };
         let mut context = PureFactContext::new();
         for n in 1..=size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(native.clone(), OldMachineTerm::constant(n)),
                 true,
             );
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(995840 + n as u64)),
                     OldMachineTerm::constant(n),
@@ -180,11 +197,23 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
         }
         let bound = OldMachineTerm::constant(1);
         let query = observed_call_condition(format, CompareRelation::LessThan, &root, &bound);
-        assert!(context.selected_comparison_source(&query, true).is_some());
+        assert!(
+            context
+                .selected_comparison_source(query.old_form(), true)
+                .is_some()
+        );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(context.selected_comparison_source(&query, true).is_some());
-            assert!(context.selected_comparison_source(&query, false).is_none());
+            assert!(
+                context
+                    .selected_comparison_source(query.old_form(), true)
+                    .is_some()
+            );
+            assert!(
+                context
+                    .selected_comparison_source(query.old_form(), false)
+                    .is_none()
+            );
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
@@ -210,7 +239,7 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
             let native = OldConditionTerm::equal(sum.clone(), OldMachineTerm::constant(bound));
             Proposition::condition_is(
                 if shared {
-                    retained_arithmetic_comparison(&native).unwrap()
+                    retained_arithmetic_comparison(native.old_form()).unwrap()
                 } else {
                     native
                 },

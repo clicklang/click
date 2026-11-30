@@ -200,17 +200,21 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(962_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut condition = OldConditionTerm::Variable(Variable(963_000));
+            let mut condition = crate::kernel::StoredConditionTerm::from(
+                crate::kernel::StoredConditionTerm::variable(Variable(963_000)),
+            );
             for _ in 0..size {
-                condition = OldConditionTerm::BoolIf {
-                    condition: Box::new(OldConditionTerm::Variable(Variable(963_001))),
-                    then_condition: Box::new(condition),
-                    else_condition: Box::new(OldConditionTerm::Constant(false)),
-                };
+                condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                    crate::kernel::StoredConditionTerm::variable(Variable(963_001)),
+                    condition,
+                    crate::kernel::StoredConditionTerm::constant(false),
+                );
             }
-            let source = PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition),
-            ));
+            let source =
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::BoolCast {
+                    to: MachineIntegerType::Int32,
+                    value: condition,
+                }));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -576,7 +580,7 @@ fn conditional_observation_retyping_matches_native_import_without_expanding_dags
     let b = OldMachineTerm::Variable(Variable(995911));
     let guard = OldConditionTerm::unsigned_less_equal(a.clone(), b.clone());
     let native = OldMachineTerm::If {
-        condition: Box::new(guard.clone()),
+        condition: guard.clone(),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b),
     };
@@ -585,7 +589,7 @@ fn conditional_observation_retyping_matches_native_import_without_expanding_dags
     let expected = import.machine_arithmetic(signed, &native).unwrap();
     assert_eq!(original.with_machine_observation_type(signed), expected);
     assert_eq!(expected.with_machine_observation_type(unsigned), original);
-    let guard = import.condition(&guard);
+    let guard = import.stored_condition(&guard);
     for size in [16, 64, 256] {
         let mut root = original.clone();
         for _ in 0..size {
@@ -1223,9 +1227,9 @@ fn boolean_substitution_retains_shared_connective_prefixes() {
         }
         // An Int32 word is not a typed Bool literal. Preserve the native
         // truth conversion, including its explicit UInt8 comparison.
-        let expected = KernelTermImport::default().condition(
-            &OldConditionTerm::truth_of_bool_word(&OldMachineTerm::constant(1)),
-        );
+        let expected =
+            crate::kernel::StoredConditionTerm::truth_of_bool_word(&OldMachineTerm::constant(1))
+                .kernel_operand();
         assert_eq!(rewritten, expected);
     }
 }
@@ -1243,8 +1247,7 @@ fn boolean_substitution_reuses_overlapping_arithmetic_operands() {
             Variable(971_151),
         );
         let zero = KernelTermImport::default().machine(format, &OldMachineTerm::constant(0));
-        let mut condition =
-            KernelTermImport::default().condition(&OldConditionTerm::Constant(true));
+        let mut condition = KernelTerm::boolean_literal(true);
         for _ in 0..size {
             word = KernelTerm::machine_binary_shared(
                 format,

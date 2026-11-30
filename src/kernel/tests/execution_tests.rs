@@ -532,14 +532,14 @@ fn final_iteration_condition_can_use_the_pre_body_bound() {
         )),
     );
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(
                 original_bits.clone(),
                 OldMachineTerm::constant(0),
             ),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(original_bits, OldMachineTerm::constant(1)),
             true,
         );
@@ -702,7 +702,9 @@ fn symbolic_address_bases_do_not_imply_non_aliasing() {
     let concrete = Address::new("heap".into(), AddressOffset::constant(0));
 
     assert_eq!(
-        PureFactContext::new().decide(&OldConditionTerm::address_equal(symbolic, concrete)),
+        PureFactContext::new().decide_boolean_operand(
+            OldConditionTerm::address_equal(symbolic, concrete).producer_view()
+        ),
         None
     );
 }
@@ -1434,7 +1436,7 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
         statement.clone(),
         assumptions
             .clone()
-            .assume_condition(OldConditionTerm::Constant(true), true),
+            .assume_condition_field(crate::kernel::StoredConditionTerm::constant(true), true),
         ExecutionEnvironment::new().with_verified_loop_rules([loop_rule.clone()]),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
@@ -2139,10 +2141,11 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let second_guard = loop_rule_guard(2);
 
     let mut first = base_rule.clone();
-    first.required_assumptions = PureFactContext::new().assume_condition(first_guard.clone(), true);
+    first.required_assumptions =
+        PureFactContext::new().assume_condition_field(first_guard.clone(), true);
     let mut second = base_rule.clone();
     second.required_assumptions =
-        PureFactContext::new().assume_condition(second_guard.clone(), true);
+        PureFactContext::new().assume_condition_field(second_guard.clone(), true);
     // The second rule's path set is distinguishable, so the applied paths name
     // which rule the kernel selected.
     second.paths.extend(base_rule.paths.iter().cloned());
@@ -2152,7 +2155,7 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let applied_first = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(first_guard.clone(), true),
+        PureFactContext::new().assume_condition_field(first_guard.clone(), true),
         environment.clone(),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
@@ -2163,7 +2166,7 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let applied_second = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(second_guard.clone(), true),
+        PureFactContext::new().assume_condition_field(second_guard.clone(), true),
         environment.clone(),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
@@ -2174,7 +2177,7 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
     let applied_none = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
-        PureFactContext::new().assume_condition(loop_rule_guard(3), true),
+        PureFactContext::new().assume_condition_field(loop_rule_guard(3), true),
         environment.clone(),
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
@@ -2186,8 +2189,8 @@ fn verified_loop_rules_are_selected_by_their_exact_prerequisites() {
         state,
         statement,
         PureFactContext::new()
-            .assume_condition(first_guard, false)
-            .assume_condition(second_guard, false),
+            .assume_condition_field(first_guard, false)
+            .assume_condition_field(second_guard, false),
         environment,
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
@@ -2207,14 +2210,18 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
         OldConditionTerm::signed_greater_equal(bound.clone(), OldMachineTerm::constant(0));
     let stronger = OldConditionTerm::signed_greater_equal(bound, OldMachineTerm::constant(1));
     let mut rule = base_rule;
-    rule.required_assumptions = PureFactContext::new().assume_condition(required.clone(), true);
+    rule.required_assumptions =
+        PureFactContext::new().assume_condition_field(required.clone(), true);
     let environment = ExecutionEnvironment::new().with_verified_loop_rules([rule]);
 
-    let stronger_facts = PureFactContext::new().assume_condition(stronger, true);
+    let stronger_facts = PureFactContext::new().assume_condition_field(stronger, true);
     // The retained condition checker still decides the implication; the rule
     // is rejected anyway, because deciding a prerequisite is not the same as
     // the rule's prerequisite being available.
-    assert_eq!(stronger_facts.decide(&required), Some(true));
+    assert_eq!(
+        stronger_facts.decide_boolean_operand(required.producer_view()),
+        Some(true)
+    );
     let applied = prove_symbolic_execution_statement_verification_paths_with_environment(
         state.clone(),
         statement.clone(),
@@ -2227,14 +2234,14 @@ fn verified_loop_rule_prerequisites_are_not_reproved_from_ambient_facts() {
     let exact = prove_symbolic_execution_statement_verification_paths_with_environment(
         state,
         statement,
-        PureFactContext::new().assume_condition(required, true),
+        PureFactContext::new().assume_condition_field(required, true),
         environment,
         ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
     assert!(!exact.paths().is_empty());
 }
 
-fn loop_rule_guard(value: u32) -> OldConditionTerm {
+fn loop_rule_guard(value: u32) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::equal(
         OldMachineTerm::Variable(Variable(900_000)),
         OldMachineTerm::constant(value),
@@ -2502,20 +2509,31 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
 /// what a proof writes is `a != 0 or b != 0`.
 #[test]
 fn guard_path_disjunction_reads_in_short_circuit_order() {
-    let (a_nonzero, a_zero) = (guard_operand_fact(0, true), guard_operand_fact(0, false));
-    let b_nonzero = guard_operand_fact(1, true);
-    let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
-    let short_circuit_first = vec![
-        vec![a_nonzero.clone()],
-        vec![a_zero.clone(), b_nonzero.clone()],
-    ];
-    let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
-    for paths in [short_circuit_first, short_circuit_last] {
-        assert_eq!(
-            crate::kernel::loops::guard_path_disjunction(&paths),
-            Some(expected.clone()),
-            "the disjunction must not depend on the order the paths were enumerated in"
-        );
+    let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+        crate::kernel::StoredConditionTerm::variable(Variable(2)),
+        crate::kernel::StoredConditionTerm::variable(Variable(3)),
+    );
+    for (a_nonzero, a_zero) in [
+        (guard_operand_fact(0, true), guard_operand_fact(0, false)),
+        (
+            Proposition::condition_is(equality.clone(), true),
+            Proposition::condition_is(equality, false),
+        ),
+    ] {
+        let b_nonzero = guard_operand_fact(1, true);
+        let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
+        let short_circuit_first = vec![
+            vec![a_nonzero.clone()],
+            vec![a_zero.clone(), b_nonzero.clone()],
+        ];
+        let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
+        for paths in [short_circuit_first, short_circuit_last] {
+            assert_eq!(
+                crate::kernel::loops::guard_path_disjunction(&paths),
+                Some(expected.clone()),
+                "the disjunction must not depend on the order the paths were enumerated in"
+            );
+        }
     }
 }
 
@@ -3385,7 +3403,7 @@ fn loop_join_accepts_null_without_restoring_an_object_class() {
     );
     let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
     let empty = PureFactContext::new();
-    let known_null = empty.clone().assume_condition(
+    let known_null = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(unknown.address().clone(), Address::null()),
         true,
     );
@@ -3398,7 +3416,7 @@ fn loop_join_accepts_null_without_restoring_an_object_class() {
     }
     let back = ExecutionState::new().with_local("parent", ProgramValue::Pointer(unknown.clone()));
     assert!(loop_state_components_match_at_back_edge(&head, &back, &empty, &[]).is_err());
-    let nonnull = empty.assume_condition(
+    let nonnull = empty.assume_condition_field(
         OldConditionTerm::address_equal(unknown.address().clone(), Address::null()),
         false,
     );

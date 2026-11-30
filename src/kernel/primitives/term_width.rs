@@ -284,7 +284,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             then_term,
             else_term,
         } => {
-            condition_width_mismatch(condition).map_or(Ok(()), Err)?;
+            stored_condition_width_mismatch(condition).map_or(Ok(()), Err)?;
             let width = unify("If arms", term_width(then_term)?, term_width(else_term)?)?;
             if let Some(width) = width {
                 expect("If arms", width, then_term)?;
@@ -316,7 +316,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
         // Rule C1: the cast's carrier is its format's; its operand is a
         // condition, whose own widths are checked.
         T::BoolCast { to, value } => {
-            condition_width_mismatch(value.old_form()).map_or(Ok(()), Err)?;
+            stored_condition_width_mismatch(value).map_or(Ok(()), Err)?;
             Ok(Some(CarrierWidth::of_machine_type(*to)))
         }
         T::Cast {
@@ -531,6 +531,21 @@ fn value_site(value: &ProgramValue) -> &'static str {
 
 /// Where a condition's operands disagree with the width its comparison
 /// names, or with themselves.
+fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<WidthMismatch> {
+    condition.producer_view().fold_connectives(
+        |leaf| {
+            if leaf.constant().is_some() || leaf.variable().is_some() || leaf.call_name().is_some()
+            {
+                None
+            } else {
+                condition_width_mismatch(&leaf.native())
+            }
+        },
+        |children| children.into_iter().flatten().next(),
+        |children| children.into_iter().flatten().next(),
+    )
+}
+
 pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<WidthMismatch> {
     use CarrierWidth::{Bits32, Bits64, Bits128};
     use OldConditionTerm as C;
@@ -565,9 +580,6 @@ pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<W
             right,
         } => (*format, *op == OverflowOperation::ShiftLeft, left, right),
         // A `Bool` conditional or equality is as well-formed as its parts.
-        C::BoolIf { .. } | C::BoolEqual(..) => {
-            return condition.bool_children().find_map(condition_width_mismatch);
-        }
         _ => return None,
     };
     let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {

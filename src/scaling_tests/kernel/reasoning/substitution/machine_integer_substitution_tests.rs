@@ -69,15 +69,18 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
             target,
         );
         let substituted = substitute_bitvector_variable_in_condition(
-            &equality,
+            equality.old_form(),
             Variable(151_000),
             &OldMachineTerm::constant(1),
         );
         assert_ne!(substituted, equality);
         crate::instrumentation::measure_deterministic_work(|| {
-            let context =
-                crate::kernel::PureFactContext::new().assume_condition(equality.clone(), true);
-            assert_eq!(context.decide(&equality), Some(true));
+            let context = crate::kernel::PureFactContext::new()
+                .assume_condition_field(equality.clone(), true);
+            assert_eq!(
+                context.decide_boolean_operand(equality.producer_view()),
+                Some(true)
+            );
         })
         .1
     };

@@ -21,7 +21,7 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
                 );
             }
             let goal = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
                     )
@@ -47,7 +47,7 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
             assert_eq!(
                 result.proposition(),
                 &Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         IntegerTerm::constant_i64(1).into(),
                         IntegerTerm::constant_i64(5).into(),
                     ),
@@ -103,7 +103,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
                 ],
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
                     )
@@ -119,7 +119,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
             assert_eq!(
                 result.proposition(),
                 &Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         IntegerTerm::constant_i64(3).into(),
                         IntegerTerm::constant_i64(5).into(),
                     ),
@@ -160,7 +160,7 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                 &Proposition::condition_is(
                     if format == MachineIntegerType::Int32 {
                         // The existing signed rewrite folds closed comparisons.
-                        OldConditionTerm::Constant(true)
+                        crate::kernel::StoredConditionTerm::constant(true)
                     } else {
                         OldConditionTerm::Compare {
                             format,
@@ -168,6 +168,7 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                             left: Box::new(OldMachineTerm::constant(3)),
                             right: Box::new(OldMachineTerm::constant(100)),
                         }
+                        .into()
                     },
                     true
                 )
@@ -209,7 +210,7 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                     result,
                     &Proposition::condition_is(
                         if format == MachineIntegerType::Int32 {
-                            OldConditionTerm::Constant(i <= 100)
+                            crate::kernel::StoredConditionTerm::constant(i <= 100)
                         } else {
                             OldConditionTerm::Compare {
                                 format,
@@ -217,6 +218,7 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                                 left: Box::new(OldMachineTerm::constant(i as u32)),
                                 right: Box::new(OldMachineTerm::constant(100)),
                             }
+                            .into()
                         },
                         true
                     )

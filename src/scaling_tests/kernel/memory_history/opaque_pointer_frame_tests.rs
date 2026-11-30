@@ -22,7 +22,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
                 Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
                 ProgramValue::Int32(OldMachineTerm::constant(1)),
             );
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(9_881_000 + 2 * index)),
                     Address::symbolic(Variable(9_881_001 + 2 * index)),
@@ -52,13 +52,13 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_303)), 4),
         );
-        context = context.assume_condition(
+        context = context.assume_condition_field(
             OldConditionTerm::address_equal(write_alias.clone(), wide_address.clone()),
             true,
         );
         let parent = Address::symbolic(Variable(9_880_304));
         let parent_alias = Address::symbolic(Variable(9_880_305));
-        context = context.assume_condition(
+        context = context.assume_condition_field(
             OldConditionTerm::address_equal(parent.clone(), parent_alias.clone()),
             true,
         );
@@ -111,7 +111,7 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
             )
         };
         for index in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 equal(
                     Address::symbolic(Variable(9_890_000 + index * 2)),
                     Address::symbolic(Variable(9_890_001 + index * 2)),
@@ -121,7 +121,7 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
         }
         let a = Address::symbolic(Variable(9_889_000));
         let b = Address::symbolic(Variable(9_889_001));
-        facts = facts.assume_condition(equal(a.clone(), b.clone()), true);
+        facts = facts.assume_condition_field(equal(a.clone(), b.clone()), true);
         let memory = intern_memory(SymbolicMemory::new());
         let left = Address::loaded_value(&memory, &a);
         let right = Address::loaded_value(&memory, &b);
@@ -278,7 +278,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
                 Address::new(name.into(), AddressOffset::constant(0)),
                 ProgramValue::Int32(OldMachineTerm::constant(index)),
             );
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(9_892_000 + 2 * u64::from(index))),
                     Address::symbolic(Variable(9_892_001 + 2 * u64::from(index))),
@@ -389,7 +389,7 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
                 Address::symbolic(Variable(9_890_000 + index)),
                 crate::kernel::uint8(7),
             );
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(9_891_000 + index)),
                     OldMachineTerm::constant(3),

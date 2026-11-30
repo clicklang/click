@@ -458,7 +458,7 @@ fn call_borrow_restoration_ignores_ambient_aliases_and_frame() {
             let facts = (0..if axis == "aliases" { count } else { 0 }).fold(
                 PureFactContext::new(),
                 |facts, index| {
-                    facts.assume_condition(
+                    facts.assume_condition_field(
                         OldConditionTerm::address_equal(
                             selected.clone(),
                             symbolic(882_000 + index),
@@ -527,13 +527,13 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
         let _session = crate::kernel::VerificationSession::enter();
         let selected = symbolic(8_910_000);
         let neighbor = symbolic(8_920_000);
-        let mut facts = PureFactContext::new().assume_condition(
+        let mut facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(selected.clone(), neighbor.clone()),
             true,
         );
         for index in 1..count {
             if axis != "owners" {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::address_equal(
                         if axis == "aliases" {
                             selected.clone()

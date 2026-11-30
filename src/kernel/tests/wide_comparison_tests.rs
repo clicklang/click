@@ -27,16 +27,28 @@ fn compare(
     }
 }
 
-fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> OldConditionTerm {
+fn condition(operator: ComparisonOperator, ty: MachineIntegerType) -> StoredConditionTerm {
     let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
     let b = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(RIGHT)).unwrap();
     match operator {
-        ComparisonOperator::Equal => OldConditionTerm::integer_equal(a, b),
-        ComparisonOperator::NotEqual => OldConditionTerm::integer_not_equal(a, b),
-        ComparisonOperator::LessThan => OldConditionTerm::integer_less_than(a, b),
-        ComparisonOperator::LessEqual => OldConditionTerm::integer_less_equal(a, b),
-        ComparisonOperator::GreaterThan => OldConditionTerm::integer_greater_than(a, b),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::integer_greater_equal(a, b),
+        ComparisonOperator::Equal => {
+            crate::kernel::IntegerComparisonOperator::Equal.condition(a, b)
+        }
+        ComparisonOperator::NotEqual => {
+            crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b)
+        }
+        ComparisonOperator::LessThan => {
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(a, b)
+        }
+        ComparisonOperator::LessEqual => {
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(a, b)
+        }
+        ComparisonOperator::GreaterThan => {
+            crate::kernel::IntegerComparisonOperator::GreaterThan.condition(a, b)
+        }
+        ComparisonOperator::GreaterEqual => {
+            crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(a, b)
+        }
     }
 }
 
@@ -158,14 +170,14 @@ fn wide_comparison_symbolic_paths_retain_exact_true_and_false_guards() {
                     path.facts.iter().any(|fact| fact.proposition()
                         == &Proposition::condition_is(guard.clone(), truth))
                 );
-                let context = PureFactContext::new().assume_condition(guard.clone(), truth);
+                let context = PureFactContext::new().assume_condition_field(guard.clone(), truth);
                 let known = paths(&expression, &context);
                 assert_eq!(known.len(), 1);
                 assert_eq!(known[0].outcome, path.outcome);
             }
             for truth in [true, false] {
                 let context = PureFactContext::new()
-                    .assume_condition(condition(complement(operator), ty), !truth);
+                    .assume_condition_field(condition(complement(operator), ty), !truth);
                 let known = paths(&expression, &context);
                 assert_eq!(known.len(), 1);
                 assert_eq!(

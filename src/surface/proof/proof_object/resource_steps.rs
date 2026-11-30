@@ -1937,7 +1937,11 @@ impl<'a> Proof<'a> {
             else {
                 return Err(self.step_error("the empty fold law must have a range guard"));
             };
-            match self.facts().assumptions().decide(condition.old_form()) {
+            match self
+                .facts()
+                .assumptions()
+                .decide_boolean_operand(condition.producer_view())
+            {
                 Some(value) => value == *expected,
                 None => {
                     // A written predecessor guard also selects the append
@@ -2262,7 +2266,7 @@ impl<'a> Proof<'a> {
             // this changes presentation, never the kernel obligation.
             if lowered
                 == Some(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 ))
                 && let Some(claim) = checked_claim

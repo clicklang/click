@@ -2519,7 +2519,7 @@ fn synthesize_bool_word(
         );
     }
     synthesize_surface_bool(
-        crate::kernel::BooleanOperandView::Native(&OldConditionTerm::truth_of_bool_word(word)),
+        crate::kernel::StoredConditionTerm::truth_of_bool_word(word).producer_view(),
         parameter_binding,
         state,
         bound_variables,
@@ -2537,6 +2537,9 @@ fn synthesize_surface_bool(
 ) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("bool")?;
     crate::instrumentation::record_deterministic_work(1);
+    if let Some(value) = view.constant() {
+        return Some(bool_literal(value));
+    }
     let operand = |child| synthesize_surface_bool(child, parameter_binding, state, bound_variables);
     if let Some([guard, yes, no]) = view.conditional() {
         if yes.constant() == Some(false)
@@ -2569,23 +2572,25 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
+    if let Some(variable) = view.variable() {
+        if let Some(name) =
+            folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
+        {
+            return Some(name.reference());
+        }
+        return synthesize_surface_bitvector(
+            &OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                crate::kernel::StoredConditionTerm::variable(*variable),
+            ),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let written = view.native();
     let condition = written.as_ref();
     match condition {
-        OldConditionTerm::Constant(value) => Some(bool_literal(*value)),
-        OldConditionTerm::Variable(variable) => {
-            if let Some(name) = folds::binder_name(false, *variable)
-                .or_else(|| bound_variables.get(variable).cloned())
-            {
-                return Some(name.reference());
-            }
-            synthesize_surface_bitvector(
-                &OldMachineTerm::bool_cast(MachineIntegerType::UInt8, condition.clone()),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }
         OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_) => raise_kernel_term(
             &crate::kernel::KernelTermImport::default().condition(condition),
             parameter_binding,
@@ -3742,10 +3747,14 @@ fn machine_spelling_lowers_to_integer(
     let operands = operands
         .each_ref()
         .map(crate::kernel::MachineOperandView::Shared);
-    !comparison::retains_int32_match(format, operands)
+    if comparison::retains_int32_match(format, operands) {
+        return false;
+    }
+    let condition = comparison::logical_condition_for_operand_views(format, relation, operands);
+    condition.producer_view().constant().is_none()
         && !matches!(
-            comparison::logical_condition_for_operand_views(format, relation, operands),
-            OldConditionTerm::Compare { .. } | OldConditionTerm::Constant(_)
+            condition.try_old_form(),
+            Some(OldConditionTerm::Compare { .. })
         )
 }
 
@@ -3814,18 +3823,9 @@ fn raise_integer_comparison(
             SyntaxProposition::Not(Box::new(comparison))
         });
     }
-    use crate::kernel::IntegerComparisonOperator as Op;
-    let operator = match operator {
-        Op::Equal => ComparisonOperator::Equal,
-        Op::NotEqual => ComparisonOperator::NotEqual,
-        Op::LessThan => ComparisonOperator::LessThan,
-        Op::LessEqual => ComparisonOperator::LessEqual,
-        Op::GreaterThan => ComparisonOperator::GreaterThan,
-        Op::GreaterEqual => ComparisonOperator::GreaterEqual,
-    };
     integer_observation_comparison(
         &operands[0],
-        operator,
+        operator.into(),
         &operands[1],
         value,
         parameter_binding,
@@ -4830,8 +4830,8 @@ fn raise_kernel_term_dispatch(
         Node::PointerEqual(_) | Node::AddressEqual { .. } | Node::AddressOffsetEqual { .. } => {
             raise_pointer_comparison(term, parameter_binding, state, bound_variables)?
         }
-        Node::Variable(variable) if term.ty() == &KernelType::Bool => synthesize_surface_bool(
-            crate::kernel::BooleanOperandView::Native(&OldConditionTerm::Variable(*variable)),
+        Node::Variable(_) if term.ty() == &KernelType::Bool => synthesize_surface_bool(
+            crate::kernel::BooleanOperandView::Shared(term),
             parameter_binding,
             state,
             bound_variables,
@@ -7100,7 +7100,7 @@ fn synthesize_surface_bitvector(
             };
             Some(SyntaxTerm::If {
                 condition: Box::new(synthesize_surface_proposition_with_bound_variables(
-                    &Proposition::condition_is((**condition).clone(), true),
+                    &Proposition::condition_is(condition.clone(), true),
                     parameter_binding,
                     state,
                     bound_variables,

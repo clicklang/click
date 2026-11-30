@@ -63,9 +63,9 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
             bits: 2,
         },
         OldMachineTerm::Variable(Variable(998601)),
-        OldMachineTerm::bool_cast(
+        OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Variable(Variable(998602)),
+            crate::kernel::StoredConditionTerm::variable(Variable(998602)),
         ),
     ] {
         values.push(ProgramValue::Bool(word));
@@ -142,22 +142,21 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
 #[test]
 fn boolean_connective_keys_keep_native_condition_identity_and_order() {
     let _session = VerificationSession::enter();
-    let a = OldConditionTerm::Variable(Variable(998670));
-    let b = OldConditionTerm::Variable(Variable(998671));
+    let a = crate::kernel::StoredConditionTerm::variable(Variable(998670));
+    let b = crate::kernel::StoredConditionTerm::variable(Variable(998671));
     let cases = [
-        OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         a.clone(),
-        OldConditionTerm::BoolEqual(Box::new(a.clone()), Box::new(b.clone())),
-        OldConditionTerm::BoolIf {
-            condition: Box::new(a.clone()),
-            then_condition: Box::new(b.clone()),
-            else_condition: Box::new(a.clone()),
-        },
-        OldConditionTerm::BoolApplication(SharedPureApplication::intern("key_bool".into(), vec![])),
     ];
     let roots = cases
         .iter()
-        .map(|term| KernelTermImport::default().condition(term))
+        .map(|term| term.kernel_operand())
+        .chain([
+            crate::kernel::StoredConditionTerm::boolean_if_raw(a.clone(), b.clone(), a.clone())
+                .kernel_operand(),
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(a, b).kernel_operand(),
+            KernelTerm::checked_call(KernelType::Bool, "key_bool".into(), vec![]),
+        ])
         .collect::<Vec<_>>();
     let native = roots
         .iter()
@@ -233,7 +232,7 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
             &OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
         ));
         let native = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(998692))),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(998692)),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
@@ -342,11 +341,11 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
             pointer: Box::new(Address::symbolic(Variable(address))),
         }));
     }
-    let condition = OldConditionTerm::Variable(Variable(998736));
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(998736));
     let branches = values[..3].to_vec();
     for branch in branches {
         values.push(make(AlgebraicTermNode::If {
-            condition: Box::new(condition.clone()),
+            condition: condition.clone(),
             then_term: Box::new(branch.clone()),
             else_term: Box::new(variable.clone()),
         }));

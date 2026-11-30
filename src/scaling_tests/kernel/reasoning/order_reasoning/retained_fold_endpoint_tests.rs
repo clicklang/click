@@ -83,8 +83,12 @@ fn fold_endpoint_constant_spines_do_not_rewalk_growing_prefixes() {
                     KernelTerm::machine_binary_shared(format, Op::Add, [predecessor, one.clone()]);
                 let left = SharedMachineIntegerTerm::from_shared(format, wrapped).unwrap();
                 let right = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-                let context = PureFactContext::new()
-                    .assume_condition(OldConditionTerm::Variable(Variable(999600 + index)), true);
+                let context = PureFactContext::new().assume_proposition(
+                    crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(999600 + index)),
+                        true,
+                    ),
+                );
                 assert!(fold_endpoint_terms_proven_equal(&left, &right, &context));
             }
         });
@@ -142,7 +146,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
             let anchor = Variable(1001000);
             let mut context = PureFactContext::new();
             for index in 0..count {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
@@ -172,7 +176,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                     &context
                 ));
                 if format == MachineIntegerType::UInt64 {
-                    let low_word = PureFactContext::new().assume_condition(
+                    let low_word = PureFactContext::new().assume_condition_field(
                         OldConditionTerm::equal(
                             OldMachineTerm::Variable(anchor),
                             OldMachineTerm::Variable(Variable(1001500)),

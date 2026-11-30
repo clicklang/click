@@ -53,14 +53,16 @@ fn assumed_wide_pointer_equality_gives_count_equality() {
     let (s, t) = (wide(950_041, 950_050), wide(950_041, 950_051));
     let condition = OldConditionTerm::pointer_equal(s.clone(), t.clone());
     assert!(
-        matches!(&condition, OldConditionTerm::PointerEqual(..)),
+        condition.producer_view().pointer_values().is_some(),
         "{condition:?}"
     );
     // Their thin parts are one pointer, whose equality reduces as before.
-    assert!(!matches!(
-        OldConditionTerm::pointer_equal(s.as_ptr(), t.as_ptr()),
-        OldConditionTerm::PointerEqual(..)
-    ));
+    assert!(
+        OldConditionTerm::pointer_equal(s.as_ptr(), t.as_ptr())
+            .producer_view()
+            .pointer_values()
+            .is_none()
+    );
     assert!(matches!(
         crate::kernel::StoredConditionTerm::logical_pointer_equal(&s, &s)
             .root()
@@ -80,7 +82,7 @@ fn assumed_wide_pointer_equality_gives_count_equality() {
             .equality_graph
             .are_uint64_equal(&count(950_050), &count(950_051))
     );
-    let context = context.assume_condition(condition, true);
+    let context = context.assume_condition_field(condition, true);
     assert!(
         context
             .equality_graph

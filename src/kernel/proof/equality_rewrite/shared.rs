@@ -660,7 +660,10 @@ fn rewrite_guard(
             root, &call, from, to,
         ));
     }
-    let guard = OldMachineTerm::bool_cast_raw(T::UInt8, KernelTermExport::condition(root).ok()?);
+    let guard = OldMachineTerm::BoolCast {
+        to: T::UInt8,
+        value: root.written_boolean_atom()?,
+    };
     let rewritten = rewrite_leaf(&guard);
     Some(if rewritten == guard {
         root.clone()
@@ -965,7 +968,7 @@ mod tests {
         for ty in [T::Int32, T::UInt64] {
             let x = OldMachineTerm::Variable(Variable(1006400));
             let opaque = OldMachineTerm::If {
-                condition: OldConditionTerm::Variable(Variable(1006401)).into(),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(1006401)),
                 then_term: x.clone().into(),
                 else_term: OldMachineTerm::Variable(Variable(1006402)).into(),
             };
@@ -1003,7 +1006,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(1006410));
         let to = OldMachineTerm::If {
-            condition: OldConditionTerm::Variable(Variable(1006411)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(1006411)),
             then_term: x.clone().into(),
             else_term: OldMachineTerm::Variable(Variable(1006412)).into(),
         };
@@ -1035,7 +1038,8 @@ mod tests {
                     body: body.clone(),
                 };
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::integer_equal(fold, IntegerTerm::constant_i64(0)),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(fold, IntegerTerm::constant_i64(0)),
                     true,
                 );
                 let equality =
@@ -1073,7 +1077,7 @@ mod tests {
     fn opaque_compound_sources_match_without_export() {
         let _session = VerificationSession::enter();
         let opaque = OldMachineTerm::If {
-            condition: OldConditionTerm::Variable(Variable(1006420)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(1006420)),
             then_term: OldMachineTerm::Variable(Variable(1006421)).into(),
             else_term: OldMachineTerm::Variable(Variable(1006422)).into(),
         };
@@ -1098,7 +1102,8 @@ mod tests {
             assert!(rewrite.refusal().is_none());
         }
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(input, IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(input, IntegerTerm::constant_i64(0)),
             true,
         );
         let equality =
@@ -1106,7 +1111,7 @@ mod tests {
         assert_eq!(
             super::super::rewrite_with_admitted_equality_as_written(&goal, &equality).unwrap(),
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::constant_i64(7).into(),
                     IntegerTerm::constant_i64(0).into()
                 ),
@@ -1129,7 +1134,7 @@ mod tests {
             format: T::Int32,
             op: O::Add,
             left: OldMachineTerm::If {
-                condition: OldConditionTerm::Variable(Variable(1006430)).into(),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(1006430)),
                 then_term: OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     pointer.clone(),
@@ -1372,8 +1377,10 @@ mod tests {
                 word(&OldMachineTerm::constant(9)),
             ],
         );
-        let cast =
-            OldMachineTerm::bool_cast_raw(T::UInt8, KernelTermExport::condition(&call).unwrap());
+        let cast = OldMachineTerm::BoolCast {
+            to: T::UInt8,
+            value: crate::kernel::StoredConditionTerm::from_root(call.clone()).unwrap(),
+        };
         for (from, to) in [
             (&x, &y),
             (&cast, &OldMachineTerm::constant(0)),

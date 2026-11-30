@@ -15,12 +15,7 @@ enum WrittenFactKey<'a> {
 
 impl<'a> WrittenFactKey<'a> {
     fn native(term: &'a OldConditionTerm) -> Self {
-        match term {
-            OldConditionTerm::BoolEqual(..) | OldConditionTerm::BoolIf { .. } => {
-                Self::Connective(BooleanOperandView::Native(term))
-            }
-            _ => Self::Atomic(term.identity()),
-        }
+        Self::Atomic(term.identity())
     }
 
     fn compare(self, other: WrittenFactKey<'_>) -> Ordering {
@@ -36,7 +31,7 @@ impl<'a> WrittenFactKey<'a> {
 impl StoredConditionTerm {
     fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
         let root = match &self.0 {
-            StoredCondition::Input(input) => return read(WrittenFactKey::native(&input.value)),
+            StoredCondition::Input(input) => return read(WrittenFactKey::native(input)),
             StoredCondition::Shared(root) => root,
         };
         if let Some(written) = root.cached_condition_output() {

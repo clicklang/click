@@ -164,7 +164,7 @@ fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
         let variable = |id| OldMachineTerm::Variable(Variable(42_000 + id));
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(variable(index), variable(index + 1)),
                 true,
             );
@@ -369,7 +369,9 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
                 .fold(ResourceContext::new(), ResourceContext::unchecked_with_fact);
             let without_alias = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(resources));
-            let assumptions = without_alias.clone().assume_condition(alias.clone(), true);
+            let assumptions = without_alias
+                .clone()
+                .assume_condition_field(alias.clone(), true);
             let (hop, work) = crate::instrumentation::measure_deterministic_work(|| {
                 owned_composition_store_separated_evidence(&write, 4, &read, 4, &assumptions)
             });
@@ -400,7 +402,7 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
                 value: int64(7).into(),
             };
             assert!(!hop.checks(&wider_store, &read, 4, &assumptions));
-            let equal = assumptions.assume_condition(
+            let equal = assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(write.clone(), read.clone()),
                 true,
             );
@@ -508,7 +510,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
         for size in [0, 16, 64, 256, 1024] {
             let mut context = PureFactContext::new().assume_proposition(source(bytes.clone()));
             for offset in 0..size {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(9_319_100 + offset)),
                         OldMachineTerm::constant(offset as u32),
@@ -585,32 +587,38 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
         crate::kernel::reasoning::element_index_from_offset_with_facts(&query, 4, facts)
     };
     assert_eq!(project(&PureFactContext::new()), None);
-    let bounded = PureFactContext::new().assume_condition(bound.clone(), true);
+    let bounded = PureFactContext::new().assume_condition_field(bound.clone(), true);
     assert_eq!(project(&bounded), None);
-    let equal_only = PureFactContext::new().assume_condition(equality.clone(), true);
+    let equal_only = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert_eq!(project(&equal_only), None);
     let low_bound = OldConditionTerm::signed_less_equal(
         projected.clone(),
         OldMachineTerm::constant(1_073_741_822),
     );
     assert_eq!(
-        project(&equal_only.clone().assume_condition(low_bound, true)),
+        project(&equal_only.clone().assume_condition_field(low_bound, true)),
         None
     );
-    let signed_bound = OldConditionTerm::int64_signed_less_equal(
+    let signed_bound = crate::kernel::StoredConditionTerm::int64_signed_less_equal(
         last(native.clone()),
         OldMachineTerm::int64_constant(1_073_741_822),
     );
     assert_eq!(
-        project(&equal_only.clone().assume_condition(signed_bound, true)),
+        project(
+            &equal_only
+                .clone()
+                .assume_condition_field(signed_bound, true)
+        ),
         None
     );
     let mut measured = Vec::new();
     for count in [0, 2, 16, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut facts = bounded.clone().assume_condition(equality.clone(), true);
+        let mut facts = bounded
+            .clone()
+            .assume_condition_field(equality.clone(), true);
         for i in 0..count {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(984_000 + i)),
                     OldMachineTerm::uint64_constant(7),
@@ -886,7 +894,7 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
             };
             let ((result, _work), work) = crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    context.decide_pointer_disequality(&comparison)
+                    context.decide_pointer_disequality(comparison.old_form())
                 })
             });
             assert_eq!(result, Some(false));
@@ -927,11 +935,11 @@ fn kept_frame_class_lookup_adds_only_selected_physical_coverage() {
     let middle = pointer(951_002);
     let owner = pointer(951_003);
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(queried.clone(), middle.clone()),
             true,
         )
-        .assume_condition(OldConditionTerm::address_equal(middle, owner.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(middle, owner.clone()), true);
     let fact = |base| {
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             base,
@@ -984,16 +992,16 @@ fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inpu
     for size in [4u64, 16, 64, 256] {
         let inputs = || {
             let mut facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::address_equal(queried.clone(), middle.clone()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::address_equal(middle.clone(), owner.clone()),
                     true,
                 );
             for index in 0..size {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::address_equal(
                         pointer(955_000 + index),
                         pointer(957_000 + index),

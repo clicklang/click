@@ -14,7 +14,7 @@ fn rewritten_load_store_witness_binds_value_address_and_state() {
         "arg-memory".into(),
         AddressOffset::scale_int32(index.clone(), 4),
     );
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(index, OldMachineTerm::constant(1)),
         true,
     );
@@ -133,8 +133,8 @@ fn origin_load_equality_retains_singleton_index_bounds() {
     let lower = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone());
     let upper = OldConditionTerm::signed_less_than(index, OldMachineTerm::constant(1));
     let assumptions = PureFactContext::new()
-        .assume_condition(lower, true)
-        .assume_condition(upper, true);
+        .assume_condition_field(lower, true)
+        .assume_condition_field(upper, true);
 
     let capture = CheckedLoadEqualityCapture::start();
     assert!(checked_origin_load_equality(&left, &right, &assumptions));
@@ -447,7 +447,7 @@ fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
     // and reach into the next element, which `i != j` cannot separate.
     crate::kernel::eval::declare_load_access_width(&symbolic_read, 4);
     let inequality = OldConditionTerm::equal(write_index, read_index);
-    let assumptions = PureFactContext::new().assume_condition(inequality.clone(), false);
+    let assumptions = PureFactContext::new().assume_condition_field(inequality.clone(), false);
     let after_symbolic = base.store(
         symbolic_write,
         ProgramValue::Int32(OldMachineTerm::constant(9)),
@@ -538,8 +538,8 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
     let first = OldConditionTerm::signed_less_than(write_index.clone(), middle.clone());
     let second = OldConditionTerm::signed_less_equal(middle, read_index.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(first.clone(), true)
-        .assume_condition(second.clone(), true);
+        .assume_condition_field(first.clone(), true)
+        .assume_condition_field(second.clone(), true);
     let write = root.offset_by_int32_elements(write_index.clone());
     let read = root.offset_by_int32_elements(read_index.clone());
     let after = base
@@ -557,7 +557,7 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
         "byte-gap checking does not derive the endpoint order"
     );
     let endpoint = OldConditionTerm::signed_less_than(write_index.clone(), read_index.clone());
-    let assumptions = assumptions.assume_condition(endpoint.clone(), true);
+    let assumptions = assumptions.assume_condition_field(endpoint.clone(), true);
     let evidence = memory_load_equality_evidence_at(
         &crate::kernel::intern_memory_ref(&after),
         &crate::kernel::intern_memory_ref(&base),
@@ -598,7 +598,7 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
             hop.derivation.as_ref(),
             &read,
             4,
-            &PureFactContext::new().assume_condition(second, true),
+            &PureFactContext::new().assume_condition_field(second, true),
         ),
         "the retained path must still have every named premise"
     );
@@ -742,13 +742,13 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     )
     .expect("the entry-time partition initially supplies the hop");
     let assumptions = entry_assumptions
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(left.clone(), bridge.clone()),
             true,
         )
-        .assume_condition(OldConditionTerm::address_equal(bridge, right.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(bridge, right.clone()), true);
     assert_eq!(
-        assumptions.exact_condition_value(&OldConditionTerm::address_equal(
+        assumptions.exact_written_condition_value(&OldConditionTerm::address_equal(
             left.clone(),
             right.clone()
         )),
@@ -812,7 +812,7 @@ fn equal_range_bases_keep_a_separation_for_disjoint_byte_intervals() {
     };
     let assumptions = PureFactContext::new()
         .assume_proposition(separation)
-        .assume_condition(OldConditionTerm::address_equal(left, right), true);
+        .assume_condition_field(OldConditionTerm::address_equal(left, right), true);
 
     assert!(
         !assumptions.memory_ranges_overlap_after_base_equality(&left_range, &right_range),
@@ -855,10 +855,10 @@ fn separated_range_store_hop_retains_symbolic_membership_bounds() {
     );
     let assumptions = PureFactContext::new()
         .assume_proposition(separation.clone())
-        .assume_condition(zero_le_write.clone(), true)
-        .assume_condition(write_lt_three.clone(), true)
-        .assume_condition(zero_le_load.clone(), true)
-        .assume_condition(load_lt_write_successor.clone(), true);
+        .assume_condition_field(zero_le_write.clone(), true)
+        .assume_condition_field(write_lt_three.clone(), true)
+        .assume_condition_field(zero_le_load.clone(), true)
+        .assume_condition_field(load_lt_write_successor.clone(), true);
     let write = write_base.offset_by_int32_elements(write_index);
     let load = load_base.offset_by_int32_elements(load_index.clone());
     let after = base
@@ -913,9 +913,9 @@ fn separated_range_store_hop_retains_symbolic_membership_bounds() {
 
     let missing_successor = PureFactContext::new()
         .assume_proposition(separation)
-        .assume_condition(zero_le_write, true)
-        .assume_condition(write_lt_three, true)
-        .assume_condition(zero_le_load, true);
+        .assume_condition_field(zero_le_write, true)
+        .assume_condition_field(write_lt_three, true)
+        .assume_condition_field(zero_le_load, true);
     assert!(
         !hop.justification
             .checks(hop.derivation.as_ref(), &load, 4, &missing_successor),
@@ -982,11 +982,11 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
     let before = SymbolicMemory::new().with_block("arg-memory", 32);
     let length = OldMachineTerm::Variable(Variable(70_021));
     let range = MemoryRange::new(arc_pointer(0), OldMachineTerm::constant(0), length.clone());
-    let empty = PureFactContext::new().assume_condition(
+    let empty = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(length.clone(), OldMachineTerm::constant(0)),
         true,
     );
-    let positive = PureFactContext::new().assume_condition(
+    let positive = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(length, OldMachineTerm::constant(1)),
         true,
     );
@@ -1531,7 +1531,7 @@ fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
     let lower_bound = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone());
     let assumptions = PureFactContext::new()
         .assume_proposition(separation.clone())
-        .assume_condition(lower_bound.clone(), true);
+        .assume_condition_field(lower_bound.clone(), true);
     let mutable_ranges = vec![
         memory_range(owner, 0, 1),
         memory_range(data.offset_by_int32_elements(len), 0, 2),
@@ -1661,11 +1661,11 @@ fn loadable_bound_check_bridges_len_forms_across_block_and_prune_edges() {
             bytes: (OldMachineTerm::constant(32)).into(),
             wide: false,
         })
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), len_at_entry.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(len_at_entry, OldMachineTerm::constant(8)),
             true,
         );
@@ -1754,15 +1754,19 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
 
     // Same state: the two forms are literally one condition.
     assert!(
-        PureFactContext::new()
-            .conditions_equal_modulo_proven_states(&condition(&before), &condition(&before))
+        PureFactContext::new().conditions_equal_modulo_proven_states(
+            condition(&before).old_form(),
+            condition(&before).old_form()
+        )
     );
 
     // A call havoc stands between the states and nothing frames the load,
     // so the later form is a different fact, not another form.
     assert!(
-        !PureFactContext::new()
-            .conditions_equal_modulo_proven_states(&condition(&before), &condition(&after)),
+        !PureFactContext::new().conditions_equal_modulo_proven_states(
+            condition(&before).old_form(),
+            condition(&after).old_form()
+        ),
         "an unframed call havoc must not be matched away"
     );
 
@@ -2022,7 +2026,7 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
     // `kept` is never materialized: the observable is the canonical form of
     // its load, which only a crossed store edge keeps at the base state.
     let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let ordered = PureFactContext::new().assume_condition(
+    let ordered = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_than(index.clone(), length.clone()),
         true,
     );
@@ -2072,11 +2076,11 @@ fn direct_strict_order_is_an_indexed_lookup() {
     let b = OldMachineTerm::Variable(Variable(91_102));
     let c = OldMachineTerm::Variable(Variable(91_103));
     let context = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(a.clone(), b.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(b.clone(), c.clone()),
             true,
         );
@@ -2970,11 +2974,11 @@ fn constant_normalization_bridges_a_load_across_a_call() {
     );
     let copy = OldMachineTerm::Variable(Variable(930_102));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(load_in(&base), OldMachineTerm::constant(5)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(copy.clone(), load_in(&after_call)),
             true,
         );
@@ -3003,7 +3007,7 @@ fn seeded_pointer_read_context(
     address: &Address,
     alias: &Address,
 ) -> (PureFactContext, Address, Address) {
-    let context = PureFactContext::new().assume_condition(
+    let context = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(address.clone(), alias.clone()),
         true,
     );
@@ -3114,7 +3118,7 @@ fn direct_pointer_reads_retain_their_projection_definitions() {
     let observed = Address::loaded_value(&source, &alias);
     let context = PureFactContext::new();
     assert!(!context.pointers_known_equal(&named, &observed));
-    let context = context.assume_condition(
+    let context = context.assume_condition_field(
         OldConditionTerm::address_equal(address.clone(), alias),
         true,
     );
@@ -3122,13 +3126,16 @@ fn direct_pointer_reads_retain_their_projection_definitions() {
         context.pointers_known_equal(&named, &observed),
         "direct read names must use their producer-recorded projection edge"
     );
-    assert!(context.equality_graph.knows_condition(
-        &OldConditionTerm::pointer_equal(
-            Pointer::new(named.clone(), ProgramType::Int32Pointer),
-            Pointer::new(observed.clone(), ProgramType::Int32Pointer),
-        ),
-        true
-    ));
+    assert!(
+        context.equality_graph.knows_condition(
+            OldConditionTerm::pointer_equal(
+                Pointer::new(named.clone(), ProgramType::Int32Pointer),
+                Pointer::new(observed.clone(), ProgramType::Int32Pointer),
+            )
+            .old_form(),
+            true
+        )
+    );
     let shifted = context.clone();
     assert!(shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed.offset_by_bytes(8)));
     assert!(!shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed));
@@ -3163,7 +3170,7 @@ fn pointer_read_producer_closes_seeded_state_equality_in_the_shared_graph() {
     // Source normalization precedes the address alias. Ordinary congruence
     // must propagate this later fact, with no producer retry or fold hook.
     let context =
-        context.assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+        context.assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
     assert!(
         context.pointers_known_equal(&left, &right),
         "producer evidence should power the ordinary graph query without a fold-specific rule"
@@ -3263,7 +3270,7 @@ fn pointer_read_single_store_uses_only_its_branch_address_equality() {
     context.register_pointer_read(&left, &old, &read);
     context.register_pointer_read(&right, &current, &read);
     let sibling = context.clone();
-    let branch = context.clone().assume_condition(
+    let branch = context.clone().assume_condition_field(
         OldConditionTerm::address_equal(write, read.offset_by_bytes(16)),
         true,
     );
@@ -3302,7 +3309,8 @@ fn pointer_read_single_store_preservation_propagates_late_read_aliases() {
     context.register_pointer_read(&left, &old, &alias);
     context.register_pointer_read(&right, &current, &address);
     assert!(!context.pointers_known_equal(&left, &right));
-    let context = context.assume_condition(OldConditionTerm::address_equal(address, alias), true);
+    let context =
+        context.assume_condition_field(OldConditionTerm::address_equal(address, alias), true);
     assert!(context.pointers_known_equal(&left, &right));
 }
 
@@ -3344,7 +3352,8 @@ fn pointer_read_producer_admits_recorded_cache_forgetting() {
     let alias = Address::symbolic(Variable(98_400));
     let alias_read = Address::loaded_value(&forgotten, &alias);
     branch.register_pointer_read(&alias_read, &forgotten, &alias);
-    let branch = branch.assume_condition(OldConditionTerm::address_equal(address, alias), true);
+    let branch =
+        branch.assume_condition_field(OldConditionTerm::address_equal(address, alias), true);
     assert!(branch.pointers_known_equal(&left, &alias_read));
 }
 
@@ -3742,8 +3751,8 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
     let first = OldConditionTerm::address_equal(left.clone(), middle.clone());
     let second = OldConditionTerm::address_equal(middle, right.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(first.clone(), true)
-        .assume_condition(second.clone(), true);
+        .assume_condition_field(first.clone(), true)
+        .assume_condition_field(second.clone(), true);
     let left_load = OldMachineTerm::read_named(
         ProgramPoint::at(&memory),
         Box::new(left),
@@ -3781,7 +3790,7 @@ fn two_edge_pointer_alias_witness_rechecks_each_named_premise() {
     ));
     assert!(mismatched_capture.finish().is_empty());
     for remaining in [first, second] {
-        let partial = PureFactContext::new().assume_condition(remaining, true);
+        let partial = PureFactContext::new().assume_condition_field(remaining, true);
         assert!(!witness.checks(&partial));
     }
     assert!(!witness.checks(&PureFactContext::new()));
@@ -4036,7 +4045,7 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
     ) else {
         panic!("pointer load")
     };
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::pointer_equal(child.clone(), q.clone()),
         true,
     );
@@ -4226,7 +4235,7 @@ fn anchored_byte_separation_checks_full_width_and_scope() {
     assert!(!check(&context, 16));
     assert!(!check(&PureFactContext::new(), 8));
     assert!(!check(&PureFactContext::new(), 8));
-    let overlapping = context.assume_condition(
+    let overlapping = context.assume_condition_field(
         OldConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(q.clone()),
             OldMachineTerm::integer_address(p.offset_by_bytes(4)),
@@ -4246,9 +4255,11 @@ fn numeric_address_connectivity_forks_and_invalidates_an_overlapping_cell() {
         OldConditionTerm::uint64_equal(OldMachineTerm::integer_address(q.clone()), word.clone());
     let p_is_word =
         OldConditionTerm::uint64_equal(OldMachineTerm::integer_address(p.clone()), word);
-    let shared = PureFactContext::new().assume_condition(p_is_word, true);
-    let negative = shared.clone().assume_condition(q_is_word.clone(), false);
-    let connected = shared.clone().assume_condition(q_is_word, true);
+    let shared = PureFactContext::new().assume_condition_field(p_is_word, true);
+    let negative = shared
+        .clone()
+        .assume_condition_field(q_is_word.clone(), false);
+    let connected = shared.clone().assume_condition_field(q_is_word, true);
     assert!(!shared.addresses_numerically_connected(&p, &q));
     assert!(!negative.addresses_numerically_connected(&p, &q));
     assert!(connected.addresses_numerically_connected(&p, &q));
@@ -4270,7 +4281,7 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
             .unchecked_with_fact(ResourceFact::own_memory(memory_range(p.clone(), 0, 2)))
             .unchecked_with_fact(ResourceFact::own_memory(memory_range(q.clone(), 0, 2))),
     );
-    let address = PureFactContext::new().assume_condition(
+    let address = PureFactContext::new().assume_condition_field(
         OldConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(q.clone()),
             OldMachineTerm::Binary {
@@ -4392,7 +4403,7 @@ fn seeded_mixed_width_aliases_still_invalidate_overlapping_reads() {
         .with_seeded_cells(bytes.clone(), 1, ProgramType::UInt8, 0, 16, source.clone())
         .with_seeded_cells(word.clone(), 8, ProgramType::UInt64, 0, 1, source);
     assert!(memory.cells.contains_key(&word));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(word.clone(), bytes.clone()),
         true,
     );
@@ -4699,7 +4710,7 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
     let b = read(&right, &memory);
     let context = PureFactContext::new();
     assert!(!context.equality_graph.are_algebraic_equal(&a, &b));
-    let context = context.assume_condition(
+    let context = context.assume_condition_field(
         OldConditionTerm::address_equal(left.clone(), right.clone()),
         true,
     );

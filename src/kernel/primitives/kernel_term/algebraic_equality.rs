@@ -353,22 +353,21 @@ mod tests {
                 node: node.clone(),
                 algebraic_type: model.algebraic_type.clone(),
             };
-            let written = OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::AlgebraicEqual(
+            let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                OldConditionTerm::AlgebraicEqual(
                     Box::new(operand(&variable)),
                     Box::new(operand(&other)),
-                )),
-                Box::new(OldConditionTerm::Constant(false)),
+                ),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let stored = StoredConditionTerm::from(written);
             let root = stored.root().expect("shared nested algebraic equality");
             assert!(!root.has_cached_native_argument());
-            let OldConditionTerm::BoolEqual(condition, _) =
-                KernelTermExport::condition(root).unwrap()
-            else {
-                panic!("expected Boolean equality");
+            let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                panic!("expected Boolean equality")
             };
-            let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
+            let condition = KernelTermExport::condition(&arguments[0]).unwrap();
+            let OldConditionTerm::AlgebraicEqual(left, right) = condition else {
                 panic!("expected algebraic equality");
             };
             if let AlgebraicTermNode::Constructor { fields, .. } = &left.node
@@ -417,7 +416,7 @@ mod tests {
                 }],
             },
             AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::Constant(false)),
+                condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: Box::new(variable.clone()),
                 else_term: Box::new(variable.clone()),
             },
@@ -486,7 +485,7 @@ mod tests {
         let native = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: Box::new(native),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native),
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

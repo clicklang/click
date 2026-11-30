@@ -386,7 +386,10 @@ fn memory_erased_proposition_key_one(proposition: &Proposition) -> MemoryErasedP
         }
         // `Bool` values have no state-blind key yet: they are filed
         // exactly until their checked memory bridge has a structural view.
-        Proposition::ConditionIs(condition, _) if condition.operand_view().is_bool_value_form() => {
+        Proposition::ConditionIs(condition, _)
+            if condition.operand_view().is_bool_value_form()
+                && condition.operand_view().variable().is_none() =>
+        {
             MemoryErasedPropositionKey::Exact(proposition.clone())
         }
         Proposition::ConditionIs(condition, value) => MemoryErasedPropositionKey::Condition(
@@ -634,11 +637,9 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_pointer_key(right),
         ),
 
-        OldConditionTerm::Constant(value) => MemoryErasedConditionKey::Constant(*value),
         OldConditionTerm::AlgebraicEqual(left, right) => {
             MemoryErasedConditionKey::AlgebraicEqual(left.clone(), right.clone())
         }
-        OldConditionTerm::Variable(variable) => MemoryErasedConditionKey::Variable(*variable),
         OldConditionTerm::Float32(float_condition) => {
             MemoryErasedConditionKey::Float32(memory_erased_float_condition_key(float_condition))
         }
@@ -661,11 +662,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         }
         crate::kernel::integer_comparison_condition!(_, _) => {
             unreachable!("integer conditions use the exact proposition index")
-        }
-        OldConditionTerm::BoolApplication(_)
-        | OldConditionTerm::BoolIf { .. }
-        | OldConditionTerm::BoolEqual(..) => {
-            unreachable!("`Bool` values use the exact proposition index")
         }
     }
 }
@@ -1479,14 +1475,11 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         let mut child =
             |view| node::<ALLOW_LOADS>(view, bindings, next_binder, memo, intern, nodes);
-        let value = if let Some((condition, [left, right])) = view.conditional() {
+        let value = if let Some((condition, [left, right])) = view.conditional_view() {
             let arms = [child(left)?, child(right)?];
             let outer_next_binder = *next_binder;
-            let condition = alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                &condition,
-                bindings,
-                next_binder,
-            )?;
+            let condition =
+                alpha_condition_view_key::<ALLOW_LOADS>(condition, bindings, next_binder)?;
             *next_binder = outer_next_binder;
             AlphaMachineNode::If(Box::new(condition), arms)
         } else if let Some((format, operator, arguments)) = view.binary() {
@@ -2044,8 +2037,8 @@ fn alpha_integer_node(
             then_term,
             else_term,
         } => AlphaIntegerNode::If {
-            condition: Box::new(alpha_condition_key_with_bindings::<false>(
-                condition,
+            condition: Box::new(alpha_condition_view_key::<false>(
+                condition.producer_view(),
                 bindings,
                 next_binder,
             )?),
@@ -2795,8 +2788,8 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             then_term,
             else_term,
         } => AlphaBitvectorKey::If {
-            condition: Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                condition,
+            condition: Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                condition.producer_view(),
                 bindings,
                 next_binder,
             )?),
@@ -3109,24 +3102,16 @@ fn alpha_boolean_application_key<const ALLOW_LOADS: bool>(
     })
 }
 
-fn alpha_condition_key_with_bindings<const ALLOW_LOADS: bool>(
-    condition: &OldConditionTerm,
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaConditionKey> {
-    alpha_condition_view_key::<ALLOW_LOADS>(
-        crate::kernel::BooleanOperandView::Native(condition),
-        bindings,
-        next_binder,
-    )
-}
-
 fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     operand: crate::kernel::BooleanOperandView<'_>,
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
     use crate::kernel::BooleanOperandView;
+    if let Some(value) = operand.constant() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::Constant(value));
+    }
     if let Some([guard, yes, no]) = operand.conditional() {
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaConditionKey::BoolIf(
@@ -3166,6 +3151,16 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         return alpha_boolean_application_key::<ALLOW_LOADS>(&call, bindings, next_binder);
     }
+    if let Some(variable) = operand.variable() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::Variable(
+            alpha_variable_key_with_bindings::<ALLOW_LOADS>(
+                *variable,
+                bindings,
+                &bindings.bitvector,
+            )?,
+        ));
+    }
     let field;
     let condition = match operand {
         BooleanOperandView::Shared(root) => {
@@ -3197,14 +3192,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         ));
     }
     Some(match condition {
-        OldConditionTerm::Constant(value) => AlphaConditionKey::Constant(*value),
-        OldConditionTerm::Variable(variable) => {
-            AlphaConditionKey::Variable(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
-                *variable,
-                bindings,
-                &bindings.bitvector,
-            )?)
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => AlphaConditionKey::AddressOffsetEqual(
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
@@ -4455,10 +4442,8 @@ mod integer_alpha_scaling_tests {
                 Variable(binder),
                 Sort::Integer,
                 Proposition::condition_is(
-                    OldConditionTerm::IntegerGreaterEqual(
-                        applied.into(),
-                        IntegerTerm::constant_i64(0).into(),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .written(applied.into(), IntegerTerm::constant_i64(0).into()),
                     true,
                 ),
             )
@@ -4836,7 +4821,8 @@ mod memory_state_alpha_tests {
 
     fn equality(term: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(9).into(), term.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(9).into(), term.into()),
             true,
         )
     }
@@ -5634,15 +5620,13 @@ mod boolean_atom_tests {
     fn stored_boolean_atoms_keep_written_hash_order_and_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         let atoms = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(998651)),
-            OldConditionTerm::Variable(Variable(998652)),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
         ];
         let stored = atoms
             .each_ref()
-            .map(|atom| StoredConditionTerm::from(atom.clone()));
-        for (atom, term) in atoms.iter().zip(&stored) {
+            .map(|atom| StoredConditionTerm::from_root(atom.root().unwrap().clone()).unwrap());
+        for ((atom, term), value) in atoms.iter().zip(&stored).zip([false, true]) {
             let mut written_hash = DefaultHasher::new();
             let mut stored_hash = DefaultHasher::new();
             atom.hash(&mut written_hash);
@@ -5653,7 +5637,16 @@ mod boolean_atom_tests {
             }
             assert_stored_proposition_keys(
                 term.root().unwrap(),
-                &memory_erased_condition_key(atom),
+                &MemoryErasedConditionKey::Constant(value),
+            );
+        }
+        let variables = [Variable(998651), Variable(998652)];
+        let binders = variables.map(StoredConditionTerm::variable);
+        assert!(stored[1] < binders[0] && binders[0] < binders[1]);
+        for (binder, variable) in binders.iter().zip(variables) {
+            assert_stored_proposition_keys(
+                binder.root().unwrap(),
+                &MemoryErasedConditionKey::Variable(variable),
             );
         }
     }

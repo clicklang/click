@@ -463,8 +463,7 @@ fn shared_pointer_resource_read_collection_visits_each_node_once() {
 #[test]
 fn shared_conditional_guard_reads_keep_state_identity_in_linear_work() {
     use crate::kernel::{
-        KernelTerm, KernelTermExport, KernelTermImport, KernelType, MachineOperandView, Variable,
-        VerificationSession,
+        KernelTerm, KernelTermExport, KernelType, MachineOperandView, Variable, VerificationSession,
     };
     for size in [16usize, 64, 256] {
         let _session = VerificationSession::enter();
@@ -483,7 +482,7 @@ fn shared_conditional_guard_reads_keep_state_identity_in_linear_work() {
             ),
             OldMachineTerm::constant(0),
         );
-        let guard = KernelTermImport::default().condition(&guard);
+        let guard = guard.kernel_operand();
         let mut root =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998201));
         for _ in 0..size {

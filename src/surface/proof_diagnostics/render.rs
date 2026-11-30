@@ -2113,7 +2113,7 @@ impl Renderer<'_> {
                 else_term,
             } => {
                 self.push("if(");
-                self.condition(condition);
+                self.condition_operand(condition.producer_view());
                 self.push(", ");
                 self.algebraic(then_term);
                 self.push(", ");
@@ -2212,10 +2212,6 @@ impl Renderer<'_> {
         }
         self.depth -= 1;
     }
-    fn condition(&mut self, c: &OldConditionTerm) {
-        self.condition_operand(BooleanOperandView::Native(c));
-    }
-
     fn condition_operand(&mut self, view: BooleanOperandView<'_>) {
         if !self.visit() {
             return;
@@ -2226,6 +2222,10 @@ impl Renderer<'_> {
     }
 
     fn condition_body(&mut self, view: BooleanOperandView<'_>) {
+        if let Some(value) = view.constant() {
+            self.push(if value { "true" } else { "false" });
+            return;
+        }
         if let Some(name) = view.call_name() {
             self.push(name);
             self.push("(...)");
@@ -2249,6 +2249,24 @@ impl Renderer<'_> {
             self.push(")");
             return;
         }
+        if let Some(variable) = view.variable() {
+            let name = self.variable_name(*variable, "condition");
+            self.push(&name);
+            return;
+        }
+        if let Some((operator, [a, b])) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+        {
+            let symbol = crate::surface::ComparisonOperator::from(operator).symbol();
+            self.push("integer-condition(");
+            self.integer_shared(&a);
+            self.push(" ");
+            self.push(if symbol == "==" { "=" } else { symbol });
+            self.push(" ");
+            self.integer_shared(&b);
+            self.push(")");
+            return;
+        }
         let written = view.native();
         let c = written.as_ref();
         // Definedness of a partial machine operation is the condition a
@@ -2265,25 +2283,6 @@ impl Renderer<'_> {
             return;
         }
         match c {
-            OldConditionTerm::Constant(v) => self.push(if *v { "true" } else { "false" }),
-            OldConditionTerm::Variable(v) => {
-                let name = self.variable_name(*v, "condition");
-                self.push(&name);
-            }
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                self.push("integer-condition(");
-                self.integer_shared(a);
-                self.push(match c {
-                    OldConditionTerm::IntegerLessThan(..) => " < ",
-                    OldConditionTerm::IntegerLessEqual(..) => " <= ",
-                    OldConditionTerm::IntegerGreaterThan(..) => " > ",
-                    OldConditionTerm::IntegerGreaterEqual(..) => " >= ",
-                    OldConditionTerm::IntegerEqual(..) => " = ",
-                    _ => " != ",
-                });
-                self.integer_shared(b);
-                self.push(")");
-            }
             OldConditionTerm::AlgebraicEqual(a, b) => {
                 self.algebraic(a);
                 self.push(" = ");
@@ -2439,7 +2438,7 @@ impl Renderer<'_> {
                 else_term,
             } => {
                 self.push("if(");
-                self.condition(condition);
+                self.condition_operand(condition.producer_view());
                 self.push(", ");
                 self.integer_shared(then_term);
                 self.push(", ");
@@ -2845,7 +2844,7 @@ impl Renderer<'_> {
             Resource::Parameter(v) => self.push(&format!("resource#{:?}", v)),
             Resource::ConditionalMutexGuard(carrier) => {
                 self.push("if ");
-                self.condition(carrier.condition());
+                self.condition_operand(carrier.condition().operand_view());
                 self.push(" { owns mutex_guard(");
                 self.pointer(carrier.mutex());
                 self.push("); }");
@@ -3419,7 +3418,7 @@ mod tests {
             "path".into(),
             Variable(7),
             Sort::Algebraic(path),
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         let rendered = render_proposition(&proposition);
         assert!(rendered.starts_with("∃path:Path<Integer>. "), "{rendered}");
@@ -3460,7 +3459,8 @@ mod tests {
 
     #[test]
     fn deep_dag_is_bounded_and_marks_truncation() {
-        let mut proposition = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let mut proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for _ in 0..128 {
             proposition = Proposition::Not(Box::new(proposition));
         }
@@ -3473,8 +3473,10 @@ mod tests {
     fn integer_comparison_keeps_operands_and_operator() {
         let left = SharedIntegerTerm::from(IntegerTerm::from(11));
         let right = SharedIntegerTerm::from(IntegerTerm::from(19));
-        let proposition =
-            Proposition::condition_is(OldConditionTerm::IntegerLessThan(left, right), true);
+        let proposition = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left, right),
+            true,
+        );
         let rendered = render_proposition(&proposition);
         assert!(rendered.contains("integer-condition"));
         assert!(rendered.contains("<"));

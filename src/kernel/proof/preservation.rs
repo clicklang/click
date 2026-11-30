@@ -510,7 +510,7 @@ mod tests {
                 widen(T::UInt8, Variable(983411)),
                 widen(right_type, Variable(983412)),
             );
-            let root = KernelTermImport::default().condition(&written);
+            let root = KernelTermImport::default().condition(written.old_form());
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             let check = |condition: StoredConditionTerm| {
                 let goal = Proposition::condition_is(condition.clone(), true);
@@ -801,6 +801,7 @@ mod tests {
                         left: Box::new(after_value),
                         right: Box::new(before_value),
                     }
+                    .into()
                 }
                 _ => OldConditionTerm::equal(after_value, before_value),
             },
@@ -1050,9 +1051,9 @@ mod tests {
         };
         let address = Address::symbolic(Variable(983421));
         let word = OldMachineTerm::Variable(Variable(983422));
-        let cast = OldMachineTerm::bool_cast(
+        let cast = OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Variable(Variable(983423)),
+            crate::kernel::StoredConditionTerm::variable(Variable(983423)),
         );
         for before in [cast, word.clone()] {
             typed_reads::record_at(
@@ -1071,11 +1072,13 @@ mod tests {
             else {
                 panic!("expected Boolean observation equality");
             };
-            let expected = OldConditionTerm::bool_equal(
-                OldConditionTerm::truth_of_bool_word(&word),
-                OldConditionTerm::truth_of_bool_word(&before),
-            );
-            assert_eq!(condition, StoredConditionTerm::from(expected));
+            let [left, right] = [&word, &before].map(StoredConditionTerm::truth_of_bool_word);
+            let expected = if left == right {
+                StoredConditionTerm::constant(true)
+            } else {
+                StoredConditionTerm::boolean_equal_raw(left, right)
+            };
+            assert_eq!(condition, expected);
             assert!(!condition.root().unwrap().has_cached_native_argument());
         }
     }
@@ -1349,7 +1352,7 @@ mod tests {
         let comparison_type = ReadType::Integer(comparison);
         let operand = |bits| OldMachineTerm::machine_integer_cast(format, comparison, bits);
         let condition = match bytes {
-            16 => OldConditionTerm::integer_equal(
+            16 => crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(format, after_read.clone()).unwrap(),
                 IntegerTerm::from_machine(format, before_read.clone()).unwrap(),
             ),
@@ -1358,7 +1361,8 @@ mod tests {
                 relation: CompareRelation::Equal,
                 left: Box::new(after_read.clone()),
                 right: Box::new(before_read.clone()),
-            },
+            }
+            .into(),
             _ => OldConditionTerm::machine_compare(
                 comparison,
                 CompareRelation::Equal,

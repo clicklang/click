@@ -45,11 +45,14 @@ fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
     );
     let integer = |index: u64| IntegerTerm::var(Variable(786_100 + index));
     let le = |left: IntegerTerm, right: IntegerTerm| {
-        Proposition::condition_is(OldConditionTerm::integer_less_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+            true,
+        )
     };
     let eq = |left: IntegerTerm, right: IntegerTerm| {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.into(), right.into()),
             true,
         )
     };

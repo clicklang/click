@@ -375,10 +375,9 @@ fn checked_pair(
         return None;
     }
     if a.base() != b.base()
-        && facts.decide(&OldConditionTerm::address_equal(
-            a.base().clone(),
-            b.base().clone(),
-        )) != Some(true)
+        && facts.decide_boolean_operand(
+            OldConditionTerm::address_equal(a.base().clone(), b.base().clone()).producer_view(),
+        ) != Some(true)
     {
         let a = graph.address_class(a.base())?;
         let b = graph.address_class(b.base())?;
@@ -399,8 +398,10 @@ fn checked_pair(
         return None;
     }
     let lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        if facts.exact_condition_value(&OldConditionTerm::signed_less_than(a.clone(), b.clone()))
-            == Some(true)
+        if facts.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+            a.clone(),
+            b.clone(),
+        )) == Some(true)
         {
             return true;
         }

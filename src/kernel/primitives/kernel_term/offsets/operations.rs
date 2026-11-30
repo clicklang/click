@@ -368,7 +368,7 @@ mod tests {
                 let root = KernelTerm::address_offset_equal([shared.clone(), b.shared().clone()]);
                 let expected = OldConditionTerm::address_offset_equal(a.clone(), b.clone());
                 assert_eq!(
-                    KernelTermExport::condition(&root).unwrap(),
+                    KernelTermExport::stored_condition(&root).unwrap(),
                     expected,
                     "a={a:?}, b={b:?}"
                 );
@@ -386,13 +386,13 @@ mod tests {
         }
         assert_eq!(
             OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            OldConditionTerm::Constant(false)
+            crate::kernel::StoredConditionTerm::constant(false)
         );
         // The extra sum and its zero bring the walk from 63 occurrences to 65.
         let left = AddressOffset::raw_add(left, AddressOffset::constant(0));
         assert_eq!(
             OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right))
+            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)).into()
         );
     }
 
@@ -425,7 +425,7 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&shared).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&shared).unwrap()),
                     format!("{native:?}")
                 );
             }
@@ -542,17 +542,17 @@ mod identity_tests {
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
         for source in &sources {
-            let source = OldConditionTerm::BoolEqual(
-                Box::new(source.clone()),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                source.clone(),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
-            let root = KernelTermImport::default().condition(&source);
+            let root = nested.kernel_operand();
             let target = Address::symbolic(Variable(998401));
             let expected = crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
                 Variable(998400),
                 &target,
             )
-            .condition(&source);
+            .condition(source);
             let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
                 &root,
                 Variable(998400),
@@ -560,8 +560,13 @@ mod identity_tests {
             )
             .unwrap();
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                format!("{expected:?}")
+                super::super::super::boolean::written_substitution_result(&actual),
+                super::super::super::boolean::written_substitution_result(
+                    &KernelTerm::boolean_equal([
+                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected),
+                        KernelTerm::boolean_literal(false)
+                    ])
+                )
             );
         }
         for (root, source) in roots.iter().zip(&sources) {

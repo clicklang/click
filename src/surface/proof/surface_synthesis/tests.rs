@@ -716,7 +716,7 @@ fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     );
     let resolve = crate::kernel::resolve_load_variables_from_registry;
     let shared = Proposition::condition_is(
-        OldConditionTerm::integer_equal(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(
             crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, current).unwrap(),
             crate::kernel::IntegerTerm::add(
                 crate::kernel::IntegerTerm::from_machine(
@@ -2772,7 +2772,10 @@ fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
 #[test]
 fn constant_integer_domain_requirements_round_trip() {
     for (condition, truth) in [(false, false), (false, true), (true, false), (true, true)] {
-        let requirement = Proposition::condition_is(OldConditionTerm::Constant(condition), truth);
+        let requirement = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(condition),
+            truth,
+        );
         let state = ExecutionState::new();
         let surface =
             synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
@@ -3163,13 +3166,15 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             relation: CompareRelation::Equal,
             left: Box::new(quotient.clone()),
             right: Box::new(unsigned(result.clone())),
-        },
+        }
+        .into(),
         OldConditionTerm::Compare {
             format: MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,
             left: Box::new(remainder),
             right: Box::new(unsigned(result)),
-        },
+        }
+        .into(),
         OldConditionTerm::unsigned_less_equal(unsigned(x), quotient),
     ] {
         for polarity in [true, false] {
@@ -3180,9 +3185,11 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             let Proposition::ConditionIs(lowered, lowered_truth) = lowered else {
                 panic!("comparison")
             };
-            let expected =
-                crate::kernel::machine_integer::comparison::comparison_view(&condition, polarity)
-                    .unwrap();
+            let expected = crate::kernel::machine_integer::comparison::comparison_view(
+                condition.old_form(),
+                polarity,
+            )
+            .unwrap();
             let actual = crate::kernel::machine_integer::comparison::comparison_view(
                 lowered.old_form(),
                 lowered_truth,
@@ -4032,42 +4039,32 @@ fn array_index_spelling_keeps_the_source_index_at_each_integer_width() {
 #[test]
 fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let file = parser::parse("function positive(x: int32) -> Bool { x > 0 } function choose(flag: Bool, x: int32) -> Bool { if flag { positive(x) } else { false } }").unwrap();
-    let flag = OldConditionTerm::Variable(Variable(9001));
+    let flag = crate::kernel::StoredConditionTerm::variable(Variable(9001));
     let x = OldMachineTerm::Variable(Variable(9002));
     let state = ExecutionState::new()
-        .with_local("flag", ProgramValue::of_bool(flag.clone()))
+        .with_local("flag", ProgramValue::of_stored_bool(flag.clone()))
         .with_local("x", ProgramValue::Int32(x.clone()));
-    let positive = OldConditionTerm::bool_application(
-        "positive",
-        vec![crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(x.clone()),
-        )],
-    );
-    let chosen = OldConditionTerm::bool_application(
-        "choose",
-        vec![
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::of_bool(flag.clone())),
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(x)),
-        ],
-    );
-    for condition in [
+    use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
+    let x = KernelTermImport::default().machine(MachineIntegerType::Int32, &x);
+    let flag = flag.kernel_operand();
+    let positive = KernelTerm::checked_call(KernelType::Bool, "positive".into(), vec![x.clone()]);
+    let chosen = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
+    let yes = KernelTerm::boolean_literal(true);
+    let no = KernelTerm::boolean_literal(false);
+    let negated = KernelTerm::boolean_if_raw([positive.clone(), no.clone(), yes.clone()]);
+    for root in [
         flag.clone(),
         positive.clone(),
         chosen,
-        OldConditionTerm::bool_if(flag, positive.clone(), OldConditionTerm::Constant(false)),
-        OldConditionTerm::bool_equal(positive.clone(), OldConditionTerm::bool_not(positive)),
-        OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::Constant(true)),
-            Box::new(OldConditionTerm::Constant(false)),
-        ),
+        KernelTerm::boolean_if([flag, positive.clone(), no.clone()]),
+        KernelTerm::boolean_equal([positive, negated]),
+        KernelTerm::boolean_equal_raw([yes, no]),
     ] {
         for truth in [false, true] {
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
-            let retained = Proposition::ConditionIs(
-                crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap(),
+            let retained = Proposition::condition_is(
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
                 truth,
             );
-            let fact = condition.truth_claim(truth);
             let surface =
                 synthesize_surface_proposition(&retained, ParameterBinding::default(), &state)
                     .expect("retained Bool fact spelling");
@@ -4078,7 +4075,7 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
                 SpecDefinitions::new(&PredicateEnvironment::new(&[]), &ClickFunctionEnvironment::new(file.click_function_definitions())),
                 FixedStateLoweringOptions::default(),
             ).unwrap().0;
-            assert_eq!(lowered, fact, "{surface:?}");
+            assert_eq!(lowered, retained, "{surface:?}");
         }
     }
 }
@@ -5423,7 +5420,8 @@ fn range_fold_surface_separates_integer_and_machine_binder_ids() {
         .into(),
     };
     let proposition = Proposition::condition_is(
-        OldConditionTerm::integer_equal(fold, IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(fold, IntegerTerm::constant_i64(0)),
         true,
     );
     let spelled =
@@ -5667,7 +5665,8 @@ fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
         );
         let value = IntegerTerm::from_machine(format, read).unwrap();
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessThan(value.into(), IntegerTerm::constant_i64(1).into()),
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .written(value.into(), IntegerTerm::constant_i64(1).into()),
             true,
         );
         let spelled =
@@ -6006,13 +6005,13 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             "p",
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         );
-    let detached = OldConditionTerm::boolean_cell_read(
+    let detached = crate::kernel::StoredConditionTerm::boolean_cell_read(
         crate::kernel::ProgramPoint::of_memory(state.memory()),
         pointer.clone(),
     );
     assert!(
         synthesize_boolean_cell_read(
-            crate::kernel::BooleanOperandView::Native(detached.bool_negation_operand().unwrap()),
+            detached.operand_view().conditional().unwrap()[0],
             ParameterBinding::default(),
             &state,
             &BTreeMap::new(),
@@ -6039,8 +6038,8 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     let ProgramValue::Bool(word) = value else {
         panic!("the typed source read is a Boolean");
     };
-    let condition = OldConditionTerm::truth_of_bool_word(&word);
-    let root = crate::kernel::KernelTermImport::default().condition(&condition);
+    let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(&word);
+    let root = condition.kernel_operand();
     let surface = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
         .expect("name of the Boolean cell read");
     let text = diagnostics::describe_contract_expression(&surface);
@@ -6072,9 +6071,9 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             &PureFactContext::new(),
         )
         .unwrap();
-    assert_eq!(value, ProgramValue::of_bool(condition.clone()));
+    assert_eq!(value, ProgramValue::of_stored_bool(condition.clone()));
     for truth in [false, true] {
-        let goal = condition.truth_claim(truth);
+        let goal = condition.operand_view().truth_claim(truth);
         let spelled =
             synthesize_surface_proposition(&goal, ParameterBinding::default(), &state).unwrap();
         let text = crate::surface::printing::source_click_proposition(&spelled);
@@ -6102,7 +6101,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             &RecordedStates::new(),
         )
         .unwrap(),
-        condition.truth_claim(true),
+        condition.operand_view().truth_claim(true),
     );
 
     let byte_memory = crate::kernel::intern_memory(SymbolicMemory::new().with_classed_block(
@@ -6110,11 +6109,13 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
         Some(CAccessClass::Scalar(CScalarClass::Char)),
         1,
     ));
-    let byte_test =
-        OldConditionTerm::boolean_cell_read(crate::kernel::ProgramPoint::at(&byte_memory), pointer);
+    let byte_test = crate::kernel::StoredConditionTerm::boolean_cell_read(
+        crate::kernel::ProgramPoint::at(&byte_memory),
+        pointer,
+    );
     assert!(
         synthesize_boolean_cell_read(
-            crate::kernel::BooleanOperandView::Native(byte_test.bool_negation_operand().unwrap()),
+            byte_test.operand_view().conditional().unwrap()[0],
             ParameterBinding::default(),
             &state,
             &BTreeMap::new(),
@@ -7015,7 +7016,11 @@ fn common_float_predicates_round_trip_existing_spelling() {
                     &PureFactContext::new(),
                 )
                 .unwrap();
-            assert_eq!(value, ProgramValue::of_bool(condition), "{text}");
+            assert_eq!(
+                value,
+                ProgramValue::of_stored_bool(condition.into()),
+                "{text}"
+            );
             assert!(obligations.is_empty(), "{text}");
         }
     }
@@ -7262,7 +7267,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
     ));
     let parent = PureFactContext::new();
     assert!(!parent.contains_assumed_exact(&raw_signed_bound));
-    let small = parent.clone().assume_condition(
+    let small = parent.clone().assume_condition_field(
         OldConditionTerm::unsigned_less_equal(word.clone(), OldMachineTerm::constant(256)),
         true,
     );
@@ -7293,7 +7298,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
             "{text}"
         );
     }
-    let beyond_sign_bit = parent.assume_condition(
+    let beyond_sign_bit = parent.assume_condition_field(
         OldConditionTerm::unsigned_less_equal(word, OldMachineTerm::constant(0x8000_0000)),
         true,
     );
@@ -7309,7 +7314,7 @@ fn unsigned_small_bound_recovers_an_already_converted_signed_source() {
         MachineIntegerType::UInt32,
         signed.clone(),
     );
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::unsigned_less_equal(unsigned, OldMachineTerm::constant(256)),
         true,
     );
@@ -7342,9 +7347,9 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         int32(7),
         ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-        ProgramValue::of_bool(OldConditionTerm::Constant(true)),
-        ProgramValue::of_bool(OldConditionTerm::Constant(false)),
-        ProgramValue::of_bool(OldConditionTerm::Variable(variable)),
+        ProgramValue::bool_constant(true),
+        ProgramValue::bool_constant(false),
+        ProgramValue::bool_variable(variable),
     ] {
         let mut native =
             KernelMatch::test_scrutinee(vec![crate::kernel::AlgebraicValueType::Program(
@@ -7732,7 +7737,10 @@ fn range_decided_machine_orders_fold_after_checked_rewrite() {
         match folded {
             Some(value) => assert_eq!(
                 produced,
-                Proposition::condition_is(OldConditionTerm::Constant(value), true),
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(value),
+                    true
+                ),
                 "{case}"
             ),
             None => assert!(
@@ -8364,7 +8372,9 @@ impl<'a> ConditionalRoundTrip<'a> {
             )
             .with_local(
                 "flag",
-                ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999711))),
+                ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(
+                    Variable(999711),
+                )),
             );
         Self {
             spelling,
@@ -8573,7 +8583,9 @@ fn boolean_equality_guards_round_trip_after_rewrite() {
         for (name, id) in [("a", 999712), ("b", 999713)] {
             fixture.state = fixture.state.with_local(
                 name,
-                ProgramValue::of_bool(OldConditionTerm::Variable(Variable(id))),
+                ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(
+                    Variable(id),
+                )),
             );
         }
         for replacement in [
@@ -8709,7 +8721,10 @@ fn a_constant_condition_raises_as_a_bool_literal_that_lowers_back() {
     let state = ExecutionState::new();
     for constant in [false, true] {
         for held in [false, true] {
-            let kernel = Proposition::condition_is(OldConditionTerm::Constant(constant), held);
+            let kernel = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(constant),
+                held,
+            );
             let raised =
                 synthesize_surface_proposition(&kernel, ParameterBinding::default(), &state)
                     .unwrap();
@@ -8759,21 +8774,20 @@ fn closed_bool_literal_comparison_lowering_retains_its_comparison() {
             panic!("requirement")
         };
         let lowered = relower_written_proposition(written, &state).unwrap();
-        let Some((condition @ OldConditionTerm::BoolEqual(..), actual_held)) =
-            lowered.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, actual_held) = &lowered else {
             panic!("{source}: {lowered:?}")
         };
+        assert!(condition.operand_view().equality().is_some());
         assert_eq!(*actual_held, held, "{source}");
         assert_eq!(
             crate::kernel::machine_integer::comparison::closed_condition_value(
-                crate::kernel::BooleanOperandView::Native(condition)
+                condition.operand_view()
             ) == Some(held),
             truth,
             "{source}"
         );
         assert_eq!(
-            PureFactContext::new().decide(condition) == Some(held),
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()) == Some(held),
             truth,
             "{source}"
         );
@@ -8811,7 +8825,9 @@ fn nested_machine_conditionals_round_trip_after_rewrite() {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
         fixture.state = fixture.state.with_local(
             "inner",
-            ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999712))),
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(Variable(
+                999712,
+            ))),
         );
         for replacement in [
             "y".into(),
@@ -9008,8 +9024,9 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
                 other_format.value_from_term(OldMachineTerm::Variable(Variable(999709))),
             );
             for condition in [
-                OldConditionTerm::integer_less_than(left.clone(), right.clone()),
-                OldConditionTerm::integer_equal(left, right),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(left.clone(), right.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
             ] {
                 for truth in [true, false] {
                     let original = Proposition::condition_is(condition.clone(), truth);
@@ -9642,10 +9659,7 @@ fn identical_word_comparisons_keep_their_comparison_through_lowering() {
     let Proposition::ConditionIs(range, true) = lower("0u64 <= w") else {
         panic!("a held comparison")
     };
-    assert!(
-        matches!(range.old_form(), OldConditionTerm::Constant(true)),
-        "{range:?}"
-    );
+    assert!(range.producer_view().constant() == Some(true), "{range:?}");
 }
 
 #[test]
@@ -9662,7 +9676,9 @@ fn pure_machine_conditional_operands_round_trip_after_rewrite() {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
         fixture.state = fixture.state.with_local(
             "inner",
-            ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999712))),
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(Variable(
+                999712,
+            ))),
         );
         for replacement in [
             "y",
@@ -9766,19 +9782,21 @@ fn reflexive_boolean_comparisons_round_trip_after_exact_rewrite() {
         let original = fixture.lower(&format!("{left} {operator} {right}"));
         let proof = facts.check_equality_rewrite(&original, &equality).unwrap();
         let expected = proof.proposition();
-        let Some((condition @ OldConditionTerm::BoolEqual(left, right), polarity)) =
-            expected.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, polarity) = expected else {
             panic!("expected a Boolean comparison, got {expected:?}");
         };
-        assert_eq!(left, right);
+        let [left, right] = condition.operand_view().equality().unwrap();
+        assert!(left.syntax_equal(right));
         assert_eq!(*polarity, truth);
-        assert_eq!(PureFactContext::new().decide(condition), Some(true));
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()),
+            Some(true)
+        );
         let direct = fixture.lower(&format!("flag {operator} flag"));
         assert!(matches!(
-            direct.old_condition(),
-            Some((OldConditionTerm::BoolEqual(left, right), polarity))
-                if left == right && *polarity == truth
+            &direct,
+            Proposition::ConditionIs(condition, polarity)
+                if *polarity == truth && condition.operand_view().equality().is_some_and(|[left, right]| left.syntax_equal(right))
         ));
         let raised =
             synthesize_surface_proposition(expected, ParameterBinding::default(), &fixture.state)

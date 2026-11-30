@@ -1663,7 +1663,10 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
         // A written literal is the constant condition itself; no comparison
         // is formed or folded.
         SpecProposition::Truth(value) => Ok(vec![SpecPropositionPath {
-            proposition: Proposition::condition_is(OldConditionTerm::Constant(*value), true),
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(*value),
+                true,
+            ),
             facts: ExecutionFacts::new(),
             obligations: Vec::new(),
             introductions: Vec::new(),
@@ -2224,7 +2227,7 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
         )
     });
     normal_paths.next().map_or_else(
-        || Proposition::condition_is(OldConditionTerm::Constant(false), true),
+        || Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
         |first| {
             normal_paths.fold(first, |left, right| {
                 Proposition::Or(Box::new(left), Box::new(right))
@@ -2238,7 +2241,10 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
 /// all branches still describe the same witness.
 fn proposition_or_all(mut propositions: Vec<Proposition>) -> Proposition {
     if propositions.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        return Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(false),
+            true,
+        );
     }
     while propositions.len() > 1 {
         let mut next = Vec::with_capacity(propositions.len().div_ceil(2));
@@ -2388,7 +2394,7 @@ fn evaluate_spec_integer_expression_paths_in(
                 })
                 .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
                 .unwrap_or(Proposition::condition_is(
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     true,
                 ));
             paths
@@ -2994,6 +3000,9 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
 
     fn condition_contains(field: &crate::kernel::StoredConditionTerm, variable: Variable) -> bool {
         field.producer_view().any_dependency_leaf(|leaf| {
+            if leaf.constant().is_some() {
+                return false;
+            }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
                 || leaf
@@ -3022,7 +3031,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
             }
-            OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => false,
             OldConditionTerm::Float32(float_condition)
             | OldConditionTerm::Float64(float_condition) => {
                 let mut found = false;
@@ -3043,7 +3051,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_pointer(left, variable)
                     || integer_carrier_in_pointer(right, variable)
             }
-            _ => true,
         }
     }
 
@@ -3656,7 +3663,7 @@ fn evaluate_integer_binary_paths_in(
                 IntegerBinaryOperation::TruncatingQuotient
                     | IntegerBinaryOperation::TruncatingRemainder
             ) {
-                let nonzero = OldConditionTerm::integer_not_equal(
+                let nonzero = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
                     right_path.value.clone().into_native_compat(),
                     IntegerTerm::constant_i64(0),
                 );
@@ -3897,7 +3904,7 @@ fn evaluate_spec_algebraic_call_in(
                 && let Some(SpecCallArgument::Native(PureFunctionArgument::Integer(value))) =
                     arguments.first()
             {
-                let nonnegative = OldConditionTerm::integer_greater_equal(
+                let nonnegative = crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(
                     value.as_ref().clone(),
                     crate::kernel::IntegerTerm::Constant(0.into()),
                 );
@@ -4831,7 +4838,9 @@ fn sequence_member_comparisons<'a>(
 fn sequence_membership_disjunction(element: &ProgramValue, sequence: &SequenceTerm) -> Proposition {
     sequence_member_comparisons(element, sequence)
         .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
-        .unwrap_or_else(|| Proposition::condition_is(OldConditionTerm::Constant(false), true))
+        .unwrap_or_else(|| {
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
+        })
 }
 
 pub(crate) fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
@@ -4989,7 +4998,7 @@ pub(crate) fn retained_sequence_equality_view(proposition: &Proposition) -> Opti
 pub(crate) fn checks_retained_sequence_comparison(
     proposition: &Proposition,
     expected: bool,
-    mut proves: impl FnMut(&OldConditionTerm, bool) -> bool,
+    mut proves: impl FnMut(&StoredConditionTerm, bool) -> bool,
 ) -> Option<bool> {
     let (equation, expected) = match proposition {
         Proposition::Not(equation) => (equation.as_ref(), !expected),
@@ -4999,7 +5008,7 @@ pub(crate) fn checks_retained_sequence_comparison(
         let Proposition::ConditionIs(condition, truth) = component else {
             unreachable!("machine integer component equality")
         };
-        proves(condition.old_form(), truth == expected)
+        proves(&condition, truth == expected)
     };
     if let Proposition::SequenceMembership { element, sequence } = equation {
         let mut components = sequence_member_comparisons(element.old_form(), sequence);
@@ -5040,7 +5049,7 @@ fn finite_sequence_equalities(
             (None, None) => break,
             _ => {
                 return Some(vec![Proposition::condition_is(
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     true,
                 )]);
             }
@@ -5051,7 +5060,7 @@ fn finite_sequence_equalities(
 
 fn balance_sequence_equalities(mut equalities: Vec<Proposition>) -> Proposition {
     if equalities.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        return Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     }
     while equalities.len() > 1 {
         let mut next = Vec::with_capacity(equalities.len().div_ceil(2));
@@ -6150,7 +6159,9 @@ fn lower_spec_comparison_proposition_at_state_in(
             return Ok(vec![SpecPropositionPath {
                 introductions: Vec::new(),
                 proposition: Proposition::condition_is(
-                    OldConditionTerm::Constant(operator == ComparisonOperator::Equal),
+                    crate::kernel::StoredConditionTerm::constant(
+                        operator == ComparisonOperator::Equal,
+                    ),
                     true,
                 ),
                 facts: ExecutionFacts::new(),
@@ -7090,8 +7101,10 @@ fn evaluate_resource_count_paths(
                             &OldMachineTerm::constant(symbolic.delta as u32),
                         );
                         if !path_assumptions.proves_exact(&no_overflow)
-                            && PureFactContext::decide_intrinsically(&overflow) != Some(false)
-                            && path_assumptions.decide(&overflow) != Some(false)
+                            && PureFactContext::decide_intrinsic_operand(overflow.producer_view())
+                                != Some(false)
+                            && path_assumptions.decide_boolean_operand(overflow.producer_view())
+                                != Some(false)
                         {
                             obligations.push(
                                 ProofObligation::verification_condition(no_overflow)
@@ -7115,8 +7128,11 @@ fn evaluate_resource_count_paths(
                             );
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&no_overflow)
-                                && PureFactContext::decide_intrinsically(&overflow) != Some(false)
-                                && bounded.decide(&overflow) != Some(false)
+                                && PureFactContext::decide_intrinsic_operand(
+                                    overflow.producer_view(),
+                                ) != Some(false)
+                                && bounded.decide_boolean_operand(overflow.producer_view())
+                                    != Some(false)
                                 && !crate::kernel::api::checked_int32_reassociated_add_domain(
                                     &bounded,
                                     &no_overflow,
@@ -7135,7 +7151,8 @@ fn evaluate_resource_count_paths(
                             let within = Proposition::condition_is(condition.clone(), true);
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&within)
-                                && bounded.decide(condition.old_form()) != Some(true)
+                                && bounded.decide_boolean_operand(condition.producer_view())
+                                    != Some(true)
                             {
                                 obligations.push(
                                     ProofObligation::verification_condition(within)
@@ -7274,17 +7291,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     }
                 } else {
                     let lower_bound = Proposition::condition_is(
-                        OldConditionTerm::integer_greater_equal(
-                            path.value.clone().into_native_compat(),
-                            lower.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(path.value.clone().into_native_compat(), lower.clone()),
                         true,
                     );
                     let upper_bound = Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            path.value.clone().into_native_compat(),
-                            upper.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(path.value.clone().into_native_compat(), upper.clone()),
                         true,
                     );
                     retain_required_integer_obligation(&mut obligations, assumptions, lower_bound);
@@ -8813,10 +8826,9 @@ pub(crate) fn refine_object_pointer_argument(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.decide(&OldConditionTerm::address_equal(
-                pointer.clone(),
-                Address::null(),
-            )) == Some(true)
+            facts.decide_boolean_operand(
+                OldConditionTerm::address_equal(pointer.clone(), Address::null()).producer_view(),
+            ) == Some(true)
         },
     )
 }
@@ -8835,7 +8847,7 @@ pub(crate) fn refine_object_pointer_argument_using_facts(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.exact_condition_value(&OldConditionTerm::address_equal(
+            facts.exact_written_condition_value(&OldConditionTerm::address_equal(
                 pointer.clone(),
                 Address::null(),
             )) == Some(true)
@@ -9250,7 +9262,7 @@ fn refuted_narrowing_error(obligations: &[ProofObligation]) -> Option<RuntimeErr
         let Proposition::ConditionIs(condition, true) = obligation.proposition() else {
             continue;
         };
-        if PureFactContext::decide_intrinsically(condition.old_form()) != Some(false) {
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             continue;
         }
         let comparison = match condition.old_form() {
@@ -10243,9 +10255,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
 }
 
 fn retains_closed_value_if(proposition: &Proposition) -> bool {
-    proposition.old_condition().is_some_and(|(condition, _)| {
-        crate::kernel::proof::fact_reasoning::literal_value_if_guard(condition).is_some()
-    })
+    matches!(proposition, Proposition::ConditionIs(condition, _)
+        if crate::kernel::proof::fact_reasoning::literal_value_if_guard(condition.producer_view()).is_some())
 }
 
 /// Preserve a closed guard over simple arms in a logical comparison.
@@ -10350,8 +10361,8 @@ fn evaluate_spec_algebraic_if_paths_in(
                                     KernelTerm::algebraic_if(arguments)
                                 })
                             } else {
-                                AlgebraicTerm::if_then_else(
-                                    condition.old_form().clone(),
+                                AlgebraicTerm::if_then_else_stored(
+                                    condition.clone(),
                                     then_value.into_native_compat(),
                                     else_value.into_native_compat(),
                                 )
@@ -10880,47 +10891,51 @@ pub(super) fn symbolic_spec_range_fold_value(
 
 /// Preserve the producer's selected guard and carry outer negations in its polarity.
 fn conditional_guard(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
+    fold_conditional_guard(proposition, |conjunction, left, right| {
+        let word = |value| KernelTerm::int32_literal(u32::from(value));
+        let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant() {
+            Some(true) => yes,
+            Some(false) => no,
+            None if yes == no => yes,
+            None => KernelTerm::machine_if_shared(
+                MachineIntegerType::Int32,
+                [guard.kernel_operand(), yes, no],
+            ),
+        };
+        let value = compound_guard_word(conjunction, left, right, word, select);
+        let root = KernelTerm::boolean_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [value, word(true)],
+        );
+        StoredConditionTerm::from_root(root).expect("logical compound guard")
+    })
+}
+
+fn fold_conditional_guard(
+    proposition: &Proposition,
+    combine: fn(
+        bool,
+        (StoredConditionTerm, bool),
+        (StoredConditionTerm, bool),
+    ) -> StoredConditionTerm,
+) -> Option<(StoredConditionTerm, bool)> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::Not(body) => {
-            let (condition, expected) = conditional_guard(body)?;
+            let (condition, expected) = fold_conditional_guard(body, combine)?;
             Some((condition, !expected))
         }
-        Proposition::And(left, right) | Proposition::Or(left, right) => {
-            let conjunction = matches!(proposition, Proposition::And(..));
-            let (left, left_expected) = conditional_guard(left)?;
-            let (right, right_expected) = conditional_guard(right)?;
-            // The written guard compares a selected int32 word to one.
-            let word = |value| KernelTerm::int32_literal(u32::from(value));
-            let select =
-                |guard: &StoredConditionTerm, yes, no| match guard.operand_view().constant() {
-                    Some(true) => yes,
-                    Some(false) => no,
-                    None if yes == no => yes,
-                    None => KernelTerm::machine_if_shared(
-                        MachineIntegerType::Int32,
-                        [guard.kernel_operand(), yes, no],
-                    ),
-                };
-            let value = compound_guard_word(
-                conjunction,
-                (&left, left_expected),
-                (&right, right_expected),
-                word,
-                select,
-            );
-            let root = KernelTerm::boolean_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [value, word(true)],
-            );
-            Some((
-                StoredConditionTerm::from_root(root).expect("logical compound guard"),
-                true,
-            ))
-        }
+        Proposition::And(left, right) | Proposition::Or(left, right) => Some((
+            combine(
+                matches!(proposition, Proposition::And(..)),
+                fold_conditional_guard(left, combine)?,
+                fold_conditional_guard(right, combine)?,
+            ),
+            true,
+        )),
         Proposition::SequenceMembership { .. } => {
-            conditional_guard(&sequence_membership_view(proposition)?)
+            fold_conditional_guard(&sequence_membership_view(proposition)?, combine)
         }
         _ => proposition_as_stored_single_condition(proposition),
     }
@@ -10947,33 +10962,18 @@ fn compound_guard_word<C, W>(
 /// Turn a compound scalar guard into one existing condition without changing
 /// its meaning under ambient facts. Each logical node owns its children once;
 /// the selected value's arms are not copied through the guard tree.
-fn compound_spec_value_condition(proposition: &Proposition) -> Option<(OldConditionTerm, bool)> {
-    crate::instrumentation::record_deterministic_work(1);
-    let (left, right, conjunction) = match proposition {
-        Proposition::And(left, right) => (left.as_ref(), right.as_ref(), true),
-        Proposition::Or(left, right) => (left.as_ref(), right.as_ref(), false),
-        Proposition::Not(body) => {
-            let (condition, expected) = compound_spec_value_condition(body)?;
-            return Some((condition, !expected));
-        }
-        Proposition::SequenceMembership { .. } => {
-            return compound_spec_value_condition(&sequence_membership_view(proposition)?);
-        }
-        _ => return proposition_as_single_condition(proposition),
-    };
-    let (left, left_expected) = compound_spec_value_condition(left)?;
-    let (right, right_expected) = compound_spec_value_condition(right)?;
-    let value = compound_guard_word(
-        conjunction,
-        (left, left_expected),
-        (right, right_expected),
-        |bit| OldMachineTerm::constant(u32::from(bit)),
-        OldMachineTerm::if_then_else,
-    );
-    Some((
-        OldConditionTerm::equal(value, OldMachineTerm::constant(1)),
-        true,
-    ))
+fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
+    fold_conditional_guard(proposition, |conjunction, left, right| {
+        let word = |value| OldMachineTerm::constant(u32::from(value));
+        let value = compound_guard_word(
+            conjunction,
+            left,
+            right,
+            word,
+            OldMachineTerm::if_then_else_stored,
+        );
+        OldConditionTerm::equal(value, word(true))
+    })
 }
 
 /// The only mixed integer arms admitted by a specification conditional are
@@ -10999,7 +10999,7 @@ pub(super) fn conditional_spec_value(
         return Some(then_value);
     }
     let guard = || {
-        proposition_as_single_condition(proposition)
+        proposition_as_stored_single_condition(proposition)
             .or_else(|| compound_spec_value_condition(proposition))
     };
     let integer_arm = |value: ProgramValue| {
@@ -11013,14 +11013,15 @@ pub(super) fn conditional_spec_value(
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
             let (condition, expected) = guard()?;
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            Some(ProgramValue::Bool(OldMachineTerm::bool_cast(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::bool_if(
-                    condition,
-                    OldConditionTerm::truth_of_bool_word(&yes),
-                    OldConditionTerm::truth_of_bool_word(&no),
-                ),
-            )))
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let root = KernelTerm::boolean_if([
+                import.stored_condition(&condition),
+                import.truth_of_bool_word(&yes),
+                import.truth_of_bool_word(&no),
+            ]);
+            Some(ProgramValue::of_stored_bool(
+                StoredConditionTerm::from_root(root).expect("Boolean conditional"),
+            ))
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
@@ -11030,7 +11031,7 @@ pub(super) fn conditional_spec_value(
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
             Some(crate::kernel::wrap_exact_machine_value(
                 format,
-                OldMachineTerm::if_then_else(condition, yes, no),
+                OldMachineTerm::if_then_else_stored(condition, yes, no),
             ))
         }
     }
@@ -11059,21 +11060,23 @@ impl SingleCondition {
         }
     }
 
-    /// Borrow the producer's written condition when one is already available.
-    pub(super) fn written(&self) -> std::borrow::Cow<'_, OldConditionTerm> {
+    pub(super) fn logical_operand(&self) -> Option<crate::kernel::BooleanOperandView<'_>> {
+        let Self::Stored(field) = self else {
+            return None;
+        };
+        let operand = field.producer_view();
+        operand.is_bool_value_form().then_some(operand)
+    }
+
+    pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {
         use std::borrow::Cow;
-        match self {
-            Self::Stored(condition) => match condition.root().map(KernelTerm::node) {
-                Some(KernelTermNode::Variable(variable)) => {
-                    Cow::Owned(OldConditionTerm::Variable(*variable))
-                }
-                _ => Cow::Borrowed(condition.old_form()),
-            },
+        Some(match self {
+            Self::Stored(condition) => Cow::Borrowed(condition.try_old_form()?),
             Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
                 Box::new(left.old_form().clone()),
                 Box::new(right.old_form().clone()),
             )),
-        }
+        })
     }
 }
 
@@ -11118,7 +11121,8 @@ pub(super) fn proposition_as_stored_single_condition(
 pub(super) fn proposition_as_single_condition(
     proposition: &Proposition,
 ) -> Option<(OldConditionTerm, bool)> {
-    single_condition(proposition).map(|(leaf, truth)| (leaf.written().into_owned(), truth))
+    let (leaf, truth) = single_condition(proposition)?;
+    Some((leaf.try_written()?.into_owned(), truth))
 }
 
 /// The truth value a lowered specification condition establishes on its own,
@@ -11164,7 +11168,7 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
         else {
             return None;
         };
-        return PureFactContext::decide_intrinsically(resolved.old_form())
+        return PureFactContext::decide_intrinsic_operand(resolved.producer_view())
             .map(|value| value == truth);
     }
     if solve_builtin_prop(proposition) {
@@ -11175,7 +11179,7 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            PureFactContext::decide_intrinsically(condition.old_form())
+            PureFactContext::decide_intrinsic_operand(condition.producer_view())
                 .map(|decided| decided == *value)
         }
         _ => None,
@@ -11205,7 +11209,7 @@ fn bool_word_truth_proposition(word: &ProgramValue, value: bool) -> Option<Propo
     // A word that is not a cast (a havocked carrier) holds C's test
     // `w != 0` at `uint8`: the claim is that test, the very condition the
     // program's own test of the local decides, so the two are one fact.
-    Some(OldConditionTerm::truth_of_bool_word(term).truth_claim(value))
+    Some(StoredConditionTerm::bool_word_truth_claim(term, value))
 }
 
 /// A comparison with a `bool` operand (Stage 5). `Bool` has equality and
@@ -11245,9 +11249,9 @@ fn bool_comparison_proposition(
         // (`closed_condition_value`).
         (Some(left), Some(right)) => {
             return Some(Ok(Proposition::condition_is(
-                OldConditionTerm::BoolEqual(
-                    Box::new(OldConditionTerm::Constant(left)),
-                    Box::new(OldConditionTerm::Constant(right)),
+                StoredConditionTerm::boolean_equal_raw(
+                    StoredConditionTerm::constant(left),
+                    StoredConditionTerm::constant(right),
                 ),
                 equal,
             )));
@@ -11267,14 +11271,16 @@ fn bool_comparison_proposition(
     // C1a: the two tests are then one class once their words are, as when
     // the `match` reduces to the other side's cast, and the `match` stays
     // inside its test for that reduction.
-    let truth =
-        if left_term.bool_cast_operand().is_some() && right_term.bool_cast_operand().is_some() {
-            OldConditionTerm::truth_of_bool_word
-        } else {
-            OldConditionTerm::nonzero_bool_word
-        };
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let words = [left_term, right_term];
+    let operands = if words.iter().all(|word| word.bool_cast_operand().is_some()) {
+        words.map(|word| import.truth_of_bool_word(word))
+    } else {
+        words.map(|word| StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+    };
+    let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(
-        OldConditionTerm::bool_equal(truth(left_term), truth(right_term)),
+        StoredConditionTerm::from_root(condition).expect("Boolean equality"),
         equal,
     )))
 }
@@ -11469,13 +11475,17 @@ pub(super) fn program_value_comparison_proposition(
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
                 OldConditionTerm::int64_equal(left, right)
             }
-            ComparisonOperator::LessThan => OldConditionTerm::int64_signed_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::int64_signed_less_equal(left, right),
+            ComparisonOperator::LessThan => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            ComparisonOperator::LessEqual => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
             ComparisonOperator::GreaterThan => {
-                OldConditionTerm::int64_signed_greater_than(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_than(left, right)
             }
             ComparisonOperator::GreaterEqual => {
-                OldConditionTerm::int64_signed_greater_equal(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
             }
         };
         return Some(Proposition::condition_is(
@@ -11789,7 +11799,7 @@ mod assumed_arithmetic_domain_tests {
     #[test]
     fn held_body_arithmetic_assumes_only_its_own_domain_and_preserves_the_value() {
         let inherited = ProofObligation::evaluation_domain(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         let evaluate = |assumptions: &PureFactContext| {

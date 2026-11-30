@@ -326,9 +326,7 @@ fn input_arguments(
             // A `Bool` parameter is a binder of the kernel sort (Stage 5).
             InterfaceType::Bool => {
                 arguments.push(ProgramExpression::Value(
-                    crate::kernel::ProgramValue::of_bool(
-                        crate::kernel::OldConditionTerm::Variable(Variable(arguments.len() as u64)),
-                    ),
+                    crate::kernel::ProgramValue::bool_variable(Variable(arguments.len() as u64)),
                 ));
             }
             InterfaceType::VoidPointer
@@ -3365,7 +3363,7 @@ fn reject_impossible_range_guards(
     if guards.iter().any(|guard| match guard {
         guard if guard.literal_condition() == Some((false, true)) => true,
         Proposition::ConditionIs(condition, true) => {
-            assumptions.decide(condition.old_form()) == Some(false)
+            assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
         }
         _ => false,
     }) {

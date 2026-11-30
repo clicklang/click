@@ -13,12 +13,12 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
         let scalar = |id| OldMachineTerm::Variable(Variable(92_000 + id));
         let offset = |id| AddressOffset::scale_int32(scalar(id), 4);
         let named = AddressOffset::variable(Variable(94_000));
-        let mut context = PureFactContext::new().assume_condition(
+        let mut context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_offset_equal(offset(0), named.clone()),
             true,
         );
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(scalar(index), scalar(index + 1)),
                 true,
             );
@@ -49,7 +49,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
         AddressBase::ExternalArgument,
         AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(8_991_002)), 4),
     );
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_offset_equal(target.offset.clone(), alias.offset.clone()),
         true,
     );
@@ -111,7 +111,7 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactContext::new();
         for index in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::new(
                         AddressBase::Symbolic(Variable(930_000 + index)),
@@ -126,7 +126,7 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
             );
         }
         let absent = facts.clone();
-        facts = facts.assume_condition(equality.clone(), true);
+        facts = facts.assume_condition_field(equality.clone(), true);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for offset in [-1i64, 0, 1, 2, 3, 16] {
                 let read = alias.with_offset(AddressOffset::constant(offset));
@@ -385,7 +385,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
             let scaled = |value| AddressOffset::int64_scaled(value, 8, true);
             let stepped = AddressOffset::raw_add(scaled(index.clone()), AddressOffset::constant(8));
             let whole = scaled(advanced);
-            let mut facts = PureFactContext::new().assume_condition(
+            let mut facts = PureFactContext::new().assume_condition_field(
                 wide_index_comparison(
                     CompareRelation::LessEqual,
                     index.operand_view(),
@@ -394,7 +394,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
                 true,
             );
             for extra in 0..unrelated {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(1019000 + extra as u64)),
                         OldMachineTerm::constant(3),
@@ -439,11 +439,11 @@ fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
         let scalar = |id| OldMachineTerm::Variable(Variable(96_000 + id));
         let bounds = |context: PureFactContext, id| {
             context
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), scalar(id)),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(scalar(id), OldMachineTerm::constant(4)),
                     true,
                 )

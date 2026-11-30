@@ -164,7 +164,7 @@ impl super::ProofSearch<PureFactContext> {
             return None;
         };
         let view = crate::kernel::assumptions::order_view_at_format(
-            condition.old_form(),
+            condition.written_numeric_comparison()?,
             *truth,
             MachineIntegerType::Int32,
         )?;
@@ -215,8 +215,19 @@ impl super::ProofSearch<PureFactContext> {
         }
 
         let direct = match proposition {
+            Proposition::ConditionIs(condition, value)
+                if condition.producer_view().is_bool_value_form()
+                    || condition.producer_view().constant().is_some() =>
+            {
+                context.decide_boolean_operand(condition.producer_view()) == Some(*value)
+                    || context.proves_condition_from_facts(
+                        SearchPermission::new(),
+                        condition.producer_view(),
+                        *value,
+                    )
+            }
             Proposition::ConditionIs(condition, value) => {
-                context.decide(condition.old_form()) == Some(*value)
+                context.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     // The memory DAG answers first where it can: a bounded
                     // walk over named derivation edges, ahead of the deep
                     // canonicalization below.
@@ -240,7 +251,7 @@ impl super::ProofSearch<PureFactContext> {
                                 if canonicalize_atomic_loads(left)
                                         == canonicalize_atomic_loads(right)
                         )
-                    || context.proves_condition_from_facts(SearchPermission::new(), condition.old_form(), *value)
+                    || context.proves_condition_from_facts(SearchPermission::new(), condition.producer_view(), *value)
             }
             Proposition::And(left, right) => {
                 crate::kernel::search::ProofSearch::proves(context, left)
@@ -637,8 +648,8 @@ impl super::ProofSearch<PureFactContext> {
             }
         }
         if let Proposition::ConditionIs(condition, _) = proposition
-            && let Some(selected) =
-                context.widened_unsigned_sum_bound_premises(condition.old_form())
+            && let Some(written) = condition.written_numeric_comparison()
+            && let Some(selected) = context.widened_unsigned_sum_bound_premises(written)
         {
             let candidate = selected
                 .into_iter()
@@ -1774,7 +1785,7 @@ impl super::ProofSearch<PureFactContext> {
         crate::kernel::search::record_discovery("proves_not");
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                context.decide(condition.old_form()) == Some(!*value)
+                context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
             }
             Proposition::Not(body) => crate::kernel::search::ProofSearch::proves(context, body),
             _ => {
@@ -1861,7 +1872,7 @@ fn connected_condition_premises(
     context: &PureFactContext,
     proposition: &Proposition,
     exclude_exact_goal: bool,
-) -> Option<Vec<(OldConditionTerm, bool)>> {
+) -> Option<Vec<(crate::kernel::StoredConditionTerm, bool)>> {
     let _timing =
         crate::instrumentation::OperationTiming::new("", "", "condition premise selection");
     let mut reached = BTreeSet::new();
@@ -1883,11 +1894,16 @@ fn connected_condition_premises(
             let exact_goal_fact = matches!(
                 proposition,
                 Proposition::ConditionIs(goal, expected)
-                    if goal.old_form() == condition && *expected == value
+                    if goal.try_old_form() == Some(condition) && *expected == value
             );
-            if exclude_exact_goal && exact_goal_fact || selected.contains_key(condition) {
+            if exclude_exact_goal && exact_goal_fact {
                 continue;
             }
+            let key = crate::kernel::StoredConditionTerm::from_native_input(condition.clone());
+            let std::collections::btree_map::Entry::Vacant(entry) = selected.entry(key) else {
+                continue;
+            };
+            entry.insert(value);
             let mut variables = BTreeSet::new();
             collect_condition_bitvector_variables(condition, &mut variables);
             for next in variables {
@@ -1896,14 +1912,13 @@ fn connected_condition_premises(
                     frontier.push(next);
                 }
             }
-            selected.insert(condition.clone(), value);
         }
     }
     if !exclude_exact_goal
         && let Proposition::ConditionIs(condition, value) = proposition
         && context.contains_assumed_exact(proposition)
     {
-        selected.insert((condition.clone()).old_form().clone(), *value);
+        selected.insert(condition.clone(), *value);
     }
     Some(selected.into_iter().collect())
 }
@@ -2029,7 +2044,7 @@ mod condition_premise_tests {
     fn scanned_component(
         context: &PureFactContext,
         goal: &Proposition,
-    ) -> (Vec<(OldConditionTerm, bool)>, usize) {
+    ) -> (Vec<(crate::kernel::StoredConditionTerm, bool)>, usize) {
         let mut connected = BTreeSet::new();
         collect_proposition_bitvector_variables(goal, &mut connected);
         let mut selected = BTreeMap::new();
@@ -2037,13 +2052,15 @@ mod condition_premise_tests {
         loop {
             let mut changed = false;
             for (condition, value) in context.condition_fact_pairs(SearchPermission::new()) {
-                let condition = condition.old_form();
                 visits += 1;
                 if selected.contains_key(condition) {
                     continue;
                 }
                 let mut variables = BTreeSet::new();
-                collect_condition_bitvector_variables(condition, &mut variables);
+                crate::kernel::reasoning::collect_boolean_bitvector_variables(
+                    condition.producer_view(),
+                    &mut variables,
+                );
                 if !variables.is_disjoint(&connected) {
                     connected.extend(variables);
                     selected.insert(condition.clone(), value);
@@ -2119,7 +2136,7 @@ mod condition_premise_tests {
     fn condition_selection_tracks_restriction_contradiction_and_exclusion() {
         let (context, goal) = chain(8, 20);
         let selected = connected_condition_premises(&context, &goal, false).unwrap();
-        let restricted = context.restricted_to_facts(&selected, &[]);
+        let restricted = context.restricted_to_stored_facts(&selected, &[]);
         assert_eq!(
             connected_condition_premises(&restricted, &goal, false).unwrap(),
             selected
@@ -2130,14 +2147,15 @@ mod condition_premise_tests {
         assert!(
             connected_condition_premises(&replaced, &goal, false)
                 .unwrap()
-                .contains(&(condition, true))
+                .contains(&(condition.into(), true))
         );
         let stated = context.assume_proposition(goal.clone());
         assert_eq!(
             connected_condition_premises(&stated, &goal, true).unwrap(),
             selected
         );
-        let constant = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let constant =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let context = PureFactContext::new().assume_proposition(constant.clone());
         assert_eq!(
             connected_condition_premises(&context, &constant, false)
@@ -2607,12 +2625,12 @@ fn reduce_solve_atomic_premises(
             }
             match premise {
                 Proposition::ConditionIs(condition, value) => {
-                    conditions.push((condition.old_form().clone(), *value));
+                    conditions.push((condition.clone(), *value));
                 }
                 _ => propositions.push(premise.clone()),
             }
         }
-        let trial = context.restricted_to_facts(&conditions, &propositions);
+        let trial = context.restricted_to_stored_facts(&conditions, &propositions);
         let (trial_evidence, trial_id) =
             crate::kernel::SelectedFacts::for_search(&trial, SearchPermission::new())
                 .proves_atomic_for_derivation_with_id(proposition, extended_rules);
@@ -2650,15 +2668,23 @@ mod shared_atomic_premise_tests {
     #[test]
     fn connected_selection_and_restriction_keep_the_original_condition_producer() {
         let _session = VerificationSession::enter();
-        let written = OldConditionTerm::bool_application("selected_call", vec![]);
+        let written = crate::kernel::StoredConditionTerm::variable(Variable(994868));
         let goal = Proposition::condition_is(StoredConditionTerm::constant(true), true);
         for condition in [
-            StoredConditionTerm::from_native_input(written.clone()),
-            StoredConditionTerm::from(written.clone()),
+            written.clone(),
+            StoredConditionTerm::from(written),
+            StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
+                crate::kernel::KernelType::Bool,
+                "selected_call".into(),
+                vec![],
+            ))
+            .unwrap(),
         ] {
             let source = Proposition::condition_is(condition.clone(), false);
-            let different =
-                Proposition::condition_is(OldConditionTerm::Variable(Variable(994869)), true);
+            let different = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(994869)),
+                true,
+            );
             let available = PureFactContext::new()
                 .assume_proposition(source.clone())
                 .assume_proposition(different);

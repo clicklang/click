@@ -217,7 +217,7 @@ mod tests {
                 hidden,
             )],
         );
-        let comparison = KernelTermImport::default().condition(&OldConditionTerm::equal(
+        let comparison = KernelTermImport::default().stored_condition(&OldConditionTerm::equal(
             OldMachineTerm::Variable(visible),
             OldMachineTerm::constant(0),
         ));
@@ -258,10 +258,10 @@ mod tests {
                 bindings: vec![],
                 binding_names: Default::default(),
                 body: OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::equal(
+                    condition: OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(1005397)),
                         OldMachineTerm::Variable(Variable(1005398)),
-                    )),
+                    ),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },

@@ -727,7 +727,7 @@ fn assume_structural_path(
         let decided = match proposition {
             Proposition::MemoryLoadable { .. } => true,
             Proposition::ConditionIs(condition, value) => {
-                assumptions.decide(condition.old_form()) == Some(*value)
+                assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
             proposition => assumptions.proves_exact(proposition),
         };
@@ -882,10 +882,10 @@ fn call_passes_witness_child(
             let expected = expected.address();
             let actual = actual.address();
             if expected != actual
-                && assumptions.decide(&OldConditionTerm::address_equal(
-                    actual.clone(),
-                    expected.clone(),
-                )) != Some(true)
+                && assumptions.decide_boolean_operand(
+                    OldConditionTerm::address_equal(actual.clone(), expected.clone())
+                        .producer_view(),
+                ) != Some(true)
             {
                 continue 'children;
             }
@@ -2619,18 +2619,21 @@ pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Pr
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone())
             }
             // A signed 64-bit reading owes its lower bound as an int32 does.
-            RankingMeasureValue::Signed64(term) => OldConditionTerm::int64_signed_less_equal(
-                OldMachineTerm::int64_constant(0),
-                term.clone(),
-            ),
+            RankingMeasureValue::Signed64(term) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                    OldMachineTerm::int64_constant(0),
+                    term.clone(),
+                )
+            }
             RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
-                OldConditionTerm::Constant(true)
+                crate::kernel::StoredConditionTerm::constant(true)
             }
             RankingMeasureValue::Integer(term) if crate::kernel::is_nat_integer_image(term) => {
-                OldConditionTerm::Constant(true)
+                crate::kernel::StoredConditionTerm::constant(true)
             }
             RankingMeasureValue::Integer(term) => {
-                OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), term.clone())
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(IntegerTerm::constant_i64(0), term.clone())
             }
         },
         true,
@@ -2668,10 +2671,14 @@ pub(super) fn ranking_decrease_proposition(
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                OldConditionTerm::int64_signed_less_than(post.clone(), pre.clone())
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(
+                    post.clone(),
+                    pre.clone(),
+                )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
-                OldConditionTerm::integer_less_than(post.clone(), pre.clone())
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -2698,7 +2705,7 @@ pub(super) fn ranking_tie_proposition(
                 OldConditionTerm::int64_equal(post.clone(), pre.clone())
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
-                OldConditionTerm::integer_equal(post.clone(), pre.clone())
+                crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -3080,7 +3087,7 @@ fn ranking_measure_term_unfolded(
             Ok(RankingMachineTerm {
                 machine_type,
                 term: OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },
@@ -3257,7 +3264,7 @@ fn ranking_measure_condition_term(
     expression: &ProgramExpression,
     state: &ExecutionState,
     reader: &mut RankingMeasureReader<'_>,
-) -> Result<(OldConditionTerm, bool), String> {
+) -> Result<(crate::kernel::StoredConditionTerm, bool), String> {
     use ProgramExpression::*;
     use RankingMachineType::*;
     /// The relation `left < right` (or `<=`, or `==`) at the operands' common
@@ -3276,7 +3283,7 @@ fn ranking_measure_condition_term(
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
         relation: Relation,
-    ) -> Result<OldConditionTerm, String> {
+    ) -> Result<crate::kernel::StoredConditionTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
@@ -3296,11 +3303,17 @@ fn ranking_measure_condition_term(
             (UInt64, Relation::Greater) => OldConditionTerm::uint64_less_than(right, left),
             (UInt64, Relation::GreaterEqual) => OldConditionTerm::uint64_less_equal(right, left),
             (UInt64, Relation::Equal) => OldConditionTerm::uint64_equal(left, right),
-            (Int64, Relation::Less) => OldConditionTerm::int64_signed_less_than(left, right),
-            (Int64, Relation::LessEqual) => OldConditionTerm::int64_signed_less_equal(left, right),
-            (Int64, Relation::Greater) => OldConditionTerm::int64_signed_less_than(right, left),
+            (Int64, Relation::Less) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            (Int64, Relation::LessEqual) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
+            (Int64, Relation::Greater) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(right, left)
+            }
             (Int64, Relation::GreaterEqual) => {
-                OldConditionTerm::int64_signed_less_equal(right, left)
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(right, left)
             }
             (Int64, Relation::Equal) => OldConditionTerm::int64_equal(left, right),
         })
@@ -5654,7 +5667,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[0].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     observed_word(OldMachineTerm::constant(0)),
                     observed_word(post.clone())
                 ),
@@ -5665,10 +5678,8 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessThan(
-                    observed_word(post.clone()),
-                    observed_word(value.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post.clone()), observed_word(value.clone())),
                 true,
             ),
             "the decrease member is the retained comparison against the iteration entry"
@@ -5728,7 +5739,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     observed_word(OldMachineTerm::constant(0)),
                     observed_word(post_inner.clone())
                 ),
@@ -5745,7 +5756,8 @@ mod ranking_member_tests {
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::IntegerLessThan(observed_word(post_inner), observed_word(inner)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post_inner), observed_word(inner)),
                 true,
             )),
         );
@@ -5850,7 +5862,7 @@ mod ranking_member_tests {
         assert_eq!(
             members,
             vec![
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 Proposition::condition_is(
                     OldConditionTerm::unsigned_less_than(
                         canonical_ranking_term(&OldMachineTerm::subtract(
@@ -5887,11 +5899,11 @@ mod ranking_member_tests {
         };
         assert_eq!(
             decrease(0, 1),
-            Proposition::condition_is(OldConditionTerm::Constant(true), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             decrease(4, 5),
-            Proposition::condition_is(OldConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
@@ -5911,14 +5923,14 @@ mod ranking_member_tests {
         assert_eq!(
             down,
             vec![
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ]
         );
         let wrapped = ranking_members(&state(u64::MAX), &state(0), x()).expect("uint64 measure");
         assert_eq!(
             wrapped[1],
-            Proposition::condition_is(OldConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
@@ -5972,7 +5984,7 @@ mod ranking_member_tests {
         .expect("a pure uint32 value reads at both ends");
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::condition_is(OldConditionTerm::Constant(true), true)
+            &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             obligations[1].proposition(),
@@ -5996,7 +6008,9 @@ mod ranking_member_tests {
             )
         };
         let x = || ProgramExpression::Variable(("x".to_string()).into());
-        let holds = |value| Proposition::condition_is(OldConditionTerm::Constant(value), true);
+        let holds = |value| {
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
+        };
         let down = ranking_members(&state(4), &state(5), x()).expect("int64 measure");
         assert_eq!(down, vec![holds(true), holds(true)]);
         let negative = ranking_members(&state(-1), &state(5), x()).expect("int64 measure");
@@ -6066,7 +6080,7 @@ mod local_descent_tests {
         crate::kernel::program_while(
             crate::kernel::program_expression::int32_literal(condition),
             vec![Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             )],
             ProgramStatement::Skip,
@@ -7127,7 +7141,7 @@ mod local_descent_tests {
                 ),
                 update: None,
                 invariant: vec![Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )],
                 invariant_checks: Vec::new(),

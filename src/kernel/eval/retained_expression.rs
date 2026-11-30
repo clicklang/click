@@ -537,7 +537,7 @@ fn retained_comparison(
     operator: ComparisonOperator,
     left: &ExecutionValue,
     right: &ExecutionValue,
-) -> Option<OldConditionTerm> {
+) -> Option<crate::kernel::StoredConditionTerm> {
     let (format, left) = left.machine()?;
     let (right_format, right) = right.machine()?;
     if format != right_format
@@ -1298,9 +1298,11 @@ mod tests {
         let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
         let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
-        let nonnegative = empty.clone().assume_condition(lower, true);
-        let bounded = nonnegative.clone().assume_condition(upper.clone(), true);
-        let upper_only = empty.clone().assume_condition(upper, true);
+        let nonnegative = empty.clone().assume_condition_field(lower, true);
+        let bounded = nonnegative
+            .clone()
+            .assume_condition_field(upper.clone(), true);
+        let upper_only = empty.clone().assume_condition_field(upper, true);
         let left = ProgramValue::UInt64(OldMachineTerm::uint64_bitwise_or(
             word.clone(),
             OldMachineTerm::uint64_from_int32(tag),
@@ -1310,7 +1312,7 @@ mod tests {
             word.clone(),
             OldMachineTerm::uint64_constant(1),
         ));
-        let clear = empty.clone().assume_condition(
+        let clear = empty.clone().assume_condition_field(
             OldConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(1)),
                 OldMachineTerm::uint64_constant(0),
@@ -1486,8 +1488,8 @@ mod tests {
             Box::new(ProgramExpression::Value(ProgramValue::UInt32(count))),
         );
         let empty = PureFactContext::new();
-        let valid = empty.clone().assume_condition(bound.clone(), true);
-        let invalid = empty.clone().assume_condition(bound, false);
+        let valid = empty.clone().assume_condition_field(bound.clone(), true);
+        let invalid = empty.clone().assume_condition_field(bound, false);
         let mut roots = Vec::new();
         for (context, pending) in [(&empty, 1), (&valid, 0), (&invalid, 1)] {
             let paths = evaluate_expression_value_paths(
@@ -1810,8 +1812,10 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let term =
-                OldMachineTerm::bool_cast(format, OldConditionTerm::Variable(Variable(998325)));
+            let term = OldMachineTerm::bool_cast_stored(
+                format,
+                crate::kernel::StoredConditionTerm::variable(Variable(998325)),
+            );
             let expected =
                 crate::kernel::program_bool_cast_range_facts(&format.value_from_term(term.clone()))
                     .unwrap();

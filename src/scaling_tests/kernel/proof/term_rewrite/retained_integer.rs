@@ -134,7 +134,7 @@ fn exact_observation_rewrite_uses_retained_integer_dags() {
     let (_, other) = observe(unsigned, word.with_machine_observation_type(unsigned));
     let replacement: SharedIntegerTerm = IntegerTerm::var(Variable(992841)).into();
     let equality = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(source, replacement.clone()),
+        crate::kernel::IntegerComparisonOperator::Equal.written(source, replacement.clone()),
         true,
     );
     let add = |left, right| {
@@ -160,7 +160,7 @@ fn exact_observation_rewrite_uses_retained_integer_dags() {
             let mut facts = crate::kernel::proof::PureFactStore::default();
             for i in 0..unrelated {
                 facts = facts.with_fact(Proposition::condition_is(
-                    OldConditionTerm::IntegerEqual(
+                    crate::kernel::IntegerComparisonOperator::Equal.written(
                         IntegerTerm::var(Variable(994000 + i)).into(),
                         IntegerTerm::constant_i64(1).into(),
                     ),

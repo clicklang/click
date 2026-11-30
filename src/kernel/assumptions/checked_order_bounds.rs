@@ -492,12 +492,12 @@ mod tests {
             };
             let left = observe(&x);
             let right = observe(&bound);
-            let condition = OldConditionTerm::integer_less_equal(
+            let condition = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                 IntegerTerm::Machine(left.clone()),
                 IntegerTerm::Machine(right.clone()),
             );
             let mut index = CheckedOrderBounds::default();
-            index.adjust(&condition, true);
+            index.adjust(condition.old_form(), true);
             let read = |index: &CheckedOrderBounds| {
                 if format == MachineIntegerType::Int64 {
                     index.signed_wide_interval_view(left.operand_view())
@@ -515,8 +515,11 @@ mod tests {
     fn signed_wide_extrema_keep_strictness_and_branches() {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(982000));
-        let less = |n| {
-            OldConditionTerm::int64_signed_less_than(x.clone(), OldMachineTerm::int64_constant(n))
+        let less = |n| OldConditionTerm::Compare {
+            format: MachineIntegerType::Int64,
+            relation: crate::kernel::CompareRelation::LessThan,
+            left: Box::new(x.clone()),
+            right: Box::new(OldMachineTerm::int64_constant(n)),
         };
         let mut index = CheckedOrderBounds::default();
         index.adjust(&less(10), true);

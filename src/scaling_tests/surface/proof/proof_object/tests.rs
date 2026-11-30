@@ -48,7 +48,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             "missing premise raising",
             0,
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
             Some(&anchor),
@@ -313,7 +313,7 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
     let click_function_environment = ClickFunctionEnvironment::new(&[]);
     let theorem_environment = TheoremEnvironment::new(&[]);
     let context = pure_identity_fixture();
-    let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let truth = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let other = Proposition::Equal(
         Term::Bitvector32(OldMachineTerm::constant(7).into()),
         Term::Bitvector32(OldMachineTerm::constant(7).into()),
@@ -1030,11 +1030,12 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
         let x = IntegerTerm::var(Variable(9_103_000 + 2 * size as u64));
         let y = IntegerTerm::var(Variable(9_103_001 + 2 * size as u64));
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(x.clone().into(), y.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(x.clone().into(), y.clone().into()),
             true,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::multiply(x.clone(), x.clone()).into(),
                 y.clone().into(),
             ),
@@ -1687,7 +1688,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             "current scalar premise",
             0,
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
             Some(&anchor),
@@ -1804,7 +1805,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
             "mixed entry/current premise",
             0,
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
             Some(&anchor),
@@ -2242,7 +2243,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
 
         let mut contradictory = facts.clone();
         contradictory.push(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         let contradictory_context = PureTheoremContext {
@@ -2350,7 +2351,7 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let context = pure_identity_fixture();
-    let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let truth = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let surface_truth = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
         operator: ComparisonOperator::Equal,
@@ -2859,7 +2860,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let b = OldMachineTerm::Variable(Variable(8_179_901));
     let result = OldMachineTerm::Variable(Variable(8_179_902));
     let conditional = OldMachineTerm::If {
-        condition: Box::new(OldConditionTerm::unsigned_less_equal(a.clone(), b.clone())),
+        condition: OldConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b.clone()),
     };
@@ -2897,7 +2898,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             "retained conditional spelling",
             0,
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&entry, &state, None, &retained_states),
             Some(&anchor),

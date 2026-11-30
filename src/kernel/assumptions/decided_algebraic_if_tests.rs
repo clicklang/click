@@ -59,7 +59,7 @@ pub(super) fn tag(variable: u64) -> OldConditionTerm {
 /// `if tag == 0 { None } else { Some(payload) }`, a Rust option's view.
 pub(super) fn view(tag_variable: u64, payload: u64) -> AlgebraicTerm {
     term(AlgebraicTermNode::If {
-        condition: Box::new(tag(tag_variable)),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(tag(tag_variable)),
         then_term: Box::new(none()),
         else_term: Box::new(some(payload)),
     })
@@ -88,7 +88,7 @@ fn an_if_equal_to_the_other_branchs_constructor_decides_its_condition() {
 #[test]
 fn an_if_whose_branches_share_the_constructor_decides_nothing() {
     let both = term(AlgebraicTermNode::If {
-        condition: Box::new(tag(1)),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(tag(1)),
         then_term: Box::new(some(4)),
         else_term: Box::new(some(2)),
     });
@@ -145,7 +145,7 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
         )
     };
     let proposition = Proposition::condition_is(
-        OldConditionTerm::integer_equal(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(
             observe(OldMachineTerm::uint64_remainder(
                 n.clone(),
                 OldMachineTerm::uint64_constant(5),
@@ -155,7 +155,8 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
         true,
     );
     let expected = Proposition::condition_is(
-        OldConditionTerm::integer_equal(observe(n), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(observe(n), IntegerTerm::constant_i64(0)),
         true,
     );
     let exports = KernelTermExport::machine_export_count();

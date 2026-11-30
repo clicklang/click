@@ -3,8 +3,10 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let selected =
-            Proposition::condition_is(OldConditionTerm::Variable(Variable(700_000)), true);
+        let selected = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(700_000)),
+            true,
+        );
         let mut context = PureFactContext::new().assume_proposition(selected.clone());
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
@@ -22,8 +24,11 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
             });
         }
         let (restricted, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.restricted_to_facts(
-                &[(OldConditionTerm::Variable(Variable(700_000)), true)],
+            context.restricted_to_stored_facts(
+                &[(
+                    crate::kernel::StoredConditionTerm::variable(Variable(700_000)),
+                    true,
+                )],
                 &[],
             )
         });
@@ -88,7 +93,7 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
         let term = |id| OldMachineTerm::Variable(Variable(id));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::add(term(740_000 + index * 2), OldMachineTerm::constant(1)),
                     term(740_001 + index * 2),
@@ -99,7 +104,9 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
         let query = OldConditionTerm::signed_less_than(term(750_000), term(750_001));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(!context.has_matching_condition_fact_for_memory_resolution(&query, true));
+                assert!(
+                    !context.has_matching_stored_condition_fact_for_memory_resolution(&query, true)
+                );
             }
         });
         samples.push(work);
@@ -427,7 +434,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                 false,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::Variable(Variable(880001)),
+                crate::kernel::StoredConditionTerm::variable(Variable(880001)),
                 true,
             )),
         );
@@ -439,7 +446,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
             .into();
             let source = Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::IntegerNotEqual(
+                    crate::kernel::IntegerComparisonOperator::NotEqual.written(
                         I::from_machine(
                             MachineIntegerType::Int32,
                             OldMachineTerm::Variable(Variable(880000)),
@@ -451,7 +458,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Variable(Variable(880001)),
+                    crate::kernel::StoredConditionTerm::variable(Variable(880001)),
                     true,
                 )),
             );

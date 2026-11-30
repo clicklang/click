@@ -496,7 +496,11 @@ impl BitvectorComparisonOp {
     }
 
     /// Applies the comparison through its smart constructor.
-    pub(crate) fn build(self, left: OldMachineTerm, right: OldMachineTerm) -> OldConditionTerm {
+    pub(crate) fn build(
+        self,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> crate::kernel::StoredConditionTerm {
         match self {
             Self::Compare(format, relation) => {
                 OldConditionTerm::machine_compare(format, relation, left, right)
@@ -683,7 +687,7 @@ mod tests {
             OldMachineTerm::uint64_constant(1),
             variable(1),
             OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(true)),
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: Box::new(variable(1)),
                 else_term: Box::new(variable(2)),
             },
@@ -776,9 +780,11 @@ mod tests {
             );
         }
         assert_eq!(comparison_ops().len(), 24);
-        assert_eq!(
-            OldConditionTerm::Constant(true).as_bitvector_comparison(),
-            None
+        assert!(
+            crate::kernel::StoredConditionTerm::constant(true)
+                .producer_view()
+                .comparison()
+                .is_none()
         );
     }
 }

@@ -1114,7 +1114,7 @@ pub enum OldMachineTerm {
         operand: Box<OldMachineTerm>,
     },
     If {
-        condition: Box<OldConditionTerm>,
+        condition: StoredConditionTerm,
         then_term: Box<OldMachineTerm>,
         else_term: Box<OldMachineTerm>,
     },
@@ -1440,8 +1440,6 @@ pub enum OverflowOperation {
 /// order as equal. The `uint32` format is kept for presentation.
 #[derive(Clone, Debug)]
 pub enum OldConditionTerm {
-    Constant(bool),
-    Variable(Variable),
     /// Logical equality of immutable algebraic values, not a C comparison.
     AlgebraicEqual(Box<AlgebraicTerm>, Box<AlgebraicTerm>),
     /// `left REL right`, both operands read at `format`. A format of 8 to 32
@@ -1481,34 +1479,12 @@ pub enum OldConditionTerm {
     IntegerGreaterEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerNotEqual(SharedIntegerTerm, SharedIntegerTerm),
-    /// Click `Bool`, the logical sort (`design/machine-integers.md`, Stage
-    /// 5): conditions are its terms, `Constant` and `Variable` above its
-    /// literals and binders. The four forms below are its values that are
-    /// not comparisons. They follow every other variant, so the derived
-    /// order of the conditions before them is unchanged.
-    ///
-    /// The application of a `-> Bool` pure function. Rule L-Unfold relates
-    /// it to the function's body with a Boolean equality.
-    BoolApplication(SharedPureApplication),
-    /// `if condition { then } else { else }` over `Bool`. Rule L-If reads
-    /// it as the case split ([`OldConditionTerm::open_bool_if`]), opened only
-    /// on demand: by a decision of the conditional itself or by a proof
-    /// step that asks for the split, never when it is assumed.
-    BoolIf {
-        condition: Box<OldConditionTerm>,
-        then_condition: Box<OldConditionTerm>,
-        else_condition: Box<OldConditionTerm>,
-    },
-    /// Logical equality of two `Bool` values, `a == b` (iff). Rule L-Eq: a
-    /// true one merges the two values' classes in the e-graph, where their
-    /// truth is shared; a false one contradicts that merge.
-    BoolEqual(Box<OldConditionTerm>, Box<OldConditionTerm>),
 }
 
 /// A condition's identity: the condition itself, with a 32-bit equality's
 /// format read as `int32` (rule K6). Borrowed, so building it is one match
-/// on the root: no scan, no clone. The variants follow [`OldConditionTerm`]'s
-/// order, so hashes and the derived order are unchanged elsewhere.
+/// on the root: no scan, no clone. Keep the original written order, including
+/// the position of Boolean binders now supplied by typed roots.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum ConditionIdentity<'a> {
     Constant(bool),
@@ -1538,12 +1514,6 @@ enum ConditionIdentity<'a> {
     IntegerEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerNotEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     BoolApplication(u64),
-    BoolIf {
-        condition: &'a OldConditionTerm,
-        then_condition: &'a OldConditionTerm,
-        else_condition: &'a OldConditionTerm,
-    },
-    BoolEqual(&'a OldConditionTerm, &'a OldConditionTerm),
 }
 
 /// Storage keys hash and order every atom by its written condition identity.
@@ -1551,6 +1521,8 @@ enum ConditionIdentity<'a> {
 #[derive(Debug)]
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
+    Constant(bool),
+    Variable(Variable),
     Call(Arc<PureApplicationIdentity>),
 }
 
@@ -1558,6 +1530,8 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::Constant(value) => ConditionIdentity::Constant(*value),
+            Self::Variable(variable) => ConditionIdentity::Variable(variable),
             Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
         }
     }
@@ -1754,8 +1728,6 @@ impl OldConditionTerm {
     fn identity(&self) -> ConditionIdentity<'_> {
         use ConditionIdentity as I;
         match self {
-            Self::Constant(value) => I::Constant(*value),
-            Self::Variable(variable) => I::Variable(variable),
             Self::AlgebraicEqual(left, right) => I::AlgebraicEqual(left, right),
             Self::Compare {
                 format,
@@ -1797,17 +1769,6 @@ impl OldConditionTerm {
             Self::IntegerNotEqual(left, right) => {
                 I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
-            Self::BoolApplication(application) => I::BoolApplication(application.id()),
-            Self::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => I::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            },
-            Self::BoolEqual(left, right) => I::BoolEqual(left, right),
         }
     }
 }
@@ -5173,7 +5134,7 @@ pub enum AlgebraicTermNode {
     /// A conditional algebraic value, built by [`AlgebraicTerm::if_then_else`]
     /// so that a constant condition or equal branches never stand.
     If {
-        condition: Box<OldConditionTerm>,
+        condition: StoredConditionTerm,
         then_term: Box<AlgebraicTerm>,
         else_term: Box<AlgebraicTerm>,
     },
@@ -5320,11 +5281,11 @@ pub enum PureFunctionArgument {
 /// `if condition { 1 } else { 0 }`, so a rewrite that decides it leaves the
 /// constant it decided.
 pub(crate) fn rewrite_condition_through_bits(
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
     rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     let carrier = OldMachineTerm::If {
-        condition: Box::new(condition.clone()),
+        condition: condition.clone(),
         then_term: Box::new(OldMachineTerm::constant(1)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -5336,10 +5297,10 @@ pub(crate) fn rewrite_condition_through_bits(
         } if *then_term == OldMachineTerm::constant(1)
             && *else_term == OldMachineTerm::constant(0) =>
         {
-            *condition
+            condition
         }
-        bits32_constant!(1) => OldConditionTerm::Constant(true),
-        bits32_constant!(0) => OldConditionTerm::Constant(false),
+        bits32_constant!(1) => StoredConditionTerm::constant(true),
+        bits32_constant!(0) => StoredConditionTerm::constant(false),
         _ => condition.clone(),
     }
 }
@@ -5489,19 +5450,32 @@ impl AlgebraicTerm {
 
     /// `if condition { then_term } else { else_term }`: one branch when the
     /// condition is a constant or both branches are the same term.
+    #[cfg(test)]
     pub(crate) fn if_then_else(
         condition: OldConditionTerm,
         then_term: AlgebraicTerm,
         else_term: AlgebraicTerm,
     ) -> AlgebraicTerm {
-        match condition {
-            OldConditionTerm::Constant(true) => then_term,
-            OldConditionTerm::Constant(false) => else_term,
+        Self::if_then_else_stored(
+            StoredConditionTerm::from_native_input(condition),
+            then_term,
+            else_term,
+        )
+    }
+
+    pub(crate) fn if_then_else_stored(
+        condition: StoredConditionTerm,
+        then_term: AlgebraicTerm,
+        else_term: AlgebraicTerm,
+    ) -> AlgebraicTerm {
+        match condition.producer_view().constant() {
+            Some(true) => then_term,
+            Some(false) => else_term,
             _ if then_term == else_term => then_term,
-            condition => AlgebraicTerm {
+            None => AlgebraicTerm {
                 algebraic_type: then_term.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },
@@ -9922,7 +9896,7 @@ impl AllocationSize {
         &self,
         left: OldMachineTerm,
         right: OldMachineTerm,
-    ) -> OldConditionTerm {
+    ) -> crate::kernel::StoredConditionTerm {
         match self.kind {
             AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(left, right),
             AllocationSizeKind::UInt64 => OldConditionTerm::uint64_less_equal(left, right),
@@ -13080,8 +13054,8 @@ impl ConditionalMutexGuard {
     pub(crate) fn mutex(&self) -> &Address {
         self.guard.mutex()
     }
-    pub(crate) fn condition(&self) -> &OldConditionTerm {
-        self.held.old_form()
+    pub(crate) fn condition(&self) -> &StoredConditionTerm {
+        &self.held
     }
 }
 
@@ -14866,9 +14840,10 @@ impl Term {
 
     /// Selected native payload views. Storage and producers retain their own
     /// carriers; structural consumers name the compatibility reading explicitly.
+    #[cfg(test)]
     pub(crate) fn old_condition(&self) -> Option<&OldConditionTerm> {
         match self {
-            Self::Condition(value) => Some(value.old_form()),
+            Self::Condition(value) => value.try_old_form(),
             _ => None,
         }
     }
@@ -15257,21 +15232,32 @@ impl KernelProposition {
         }
     }
 
-    pub(crate) fn written_integer_condition(&self) -> Option<(&OldConditionTerm, bool)> {
-        let Self::ConditionIs(stored, truth) = self else {
+    /// The written operator, ordered operands and asserted polarity of an Integer comparison.
+    pub(crate) fn written_integer_comparison(
+        &self,
+    ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2], bool)> {
+        let Self::ConditionIs(condition, truth) = self else {
             return None;
         };
-        stored
-            .producer_view()
-            .is_integer_comparison()
-            .then(|| (stored.old_form(), *truth))
+        let (operator, operands) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view(),
+            )?;
+        Some((operator, operands, *truth))
     }
 
     /// Selected native condition-payload inspection. This view borrows the
     /// original payload and truth marker without rebuilding a proposition.
+    pub(crate) fn written_numeric_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
+        let Self::ConditionIs(condition, truth) = self else {
+            return None;
+        };
+        Some((condition.written_numeric_comparison()?, truth))
+    }
+
     pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
         match self {
-            Self::ConditionIs(condition, truth) => Some((condition.old_form(), truth)),
+            Self::ConditionIs(condition, truth) => Some((condition.try_old_form()?, truth)),
             _ => None,
         }
     }

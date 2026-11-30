@@ -17,7 +17,7 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
                     MachineBinaryOp::Add,
                     [root.clone(), root.clone()],
                 );
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(189330 + n as u64)),
                         OldMachineTerm::constant(n as u32),
@@ -26,19 +26,20 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
                 );
                 assert_eq!(
                     context.decide_exact_word_constant_order(
-                        &query(format, CompareRelation::LessThan, V::Shared(&root), 10),
+                        query(format, CompareRelation::LessThan, V::Shared(&root), 10).old_form(),
                         format
                     ),
                     None
                 );
                 assert_eq!(
                     context.decide_exact_word_constant_order(
-                        &query(
+                        query(
                             format,
                             CompareRelation::LessEqual,
                             V::Shared(&root),
                             i32::MAX as u32
-                        ),
+                        )
+                        .old_form(),
                         format
                     ),
                     Some(true)

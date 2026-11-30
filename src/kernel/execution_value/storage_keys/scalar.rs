@@ -120,7 +120,7 @@ impl ScalarStorageKey {
             ScalarArgument(ProgramType),
             WordBinary(MachineBinaryOp, MachineIntegerType),
             WordUnary(MachineIntegerType, MachineUnaryOp),
-            If(&'a OldConditionTerm),
+            If(&'a crate::kernel::StoredConditionTerm),
             Fold(Variable, Variable),
             Match(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm]),
             Cast(MachineCastSpelling, MachineIntegerType, MachineIntegerType),
@@ -260,7 +260,7 @@ impl ScalarStorageKey {
                     let no = values.pop().unwrap();
                     let yes = values.pop().unwrap();
                     values.push(Self::new(ScalarShape::If(
-                        ConditionStorageKey::native(guard),
+                        ConditionStorageKey::stored(guard),
                         [yes, no],
                     )));
                 }

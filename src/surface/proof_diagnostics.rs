@@ -886,7 +886,10 @@ mod tests {
     #[test]
     fn rendering_is_the_boundary_that_visits_retained_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
@@ -910,11 +913,9 @@ mod tests {
 
     #[test]
     fn trace_context_retains_a_refined_integer_goal_without_a_source_spelling() {
-        use crate::kernel::{
-            IntegerTerm, MachineIntegerType, OldConditionTerm, OldMachineTerm, Variable,
-        };
+        use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, Variable};
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
                     OldMachineTerm::Variable(Variable(981_701)),
@@ -968,7 +969,10 @@ mod tests {
     #[test]
     fn click_error_lazily_caches_and_preserves_structured_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
@@ -1107,7 +1111,10 @@ mod tests {
     #[test]
     fn terminal_search_report_renders_unclosed_goal_lazily() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = Arc::new(ProofFailureDiagnostic {

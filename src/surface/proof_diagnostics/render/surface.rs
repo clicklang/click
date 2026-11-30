@@ -785,19 +785,6 @@ impl Printer<'_> {
         }
     }
 
-    fn condition(
-        &mut self,
-        condition: &OldConditionTerm,
-        polarity: bool,
-        depth: usize,
-    ) -> Option<Spelled> {
-        self.condition_operand(
-            crate::kernel::BooleanOperandView::Native(condition),
-            polarity,
-            depth,
-        )
-    }
-
     fn condition_operand(
         &mut self,
         view: crate::kernel::BooleanOperandView<'_>,
@@ -808,6 +795,9 @@ impl Printer<'_> {
             return elided;
         }
         let depth = depth + 1;
+        if let Some(value) = view.constant() {
+            return Some(atom((value == polarity).to_string()));
+        }
         if let Some(application) = view.written_call() {
             let call = self.call(application.name(), application.arguments(), depth)?;
             return Some(if polarity { call } else { negation(call) });
@@ -839,8 +829,6 @@ impl Printer<'_> {
                 operand(right, ATOM)
             )));
         }
-        let written = view.native();
-        let condition = written.as_ref();
         let negate = |text: String, polarity: bool| {
             if polarity {
                 atom(text)
@@ -848,6 +836,14 @@ impl Printer<'_> {
                 negation(atom(text))
             }
         };
+        if let Some(variable) = view.variable() {
+            let name = match self.variable_name(*variable) {
+                Some(name) => name,
+                None if self.source_mode() => self.unnamed_variable(*variable),
+                None => return None,
+            };
+            return Some(negate(name, polarity));
+        }
         let comparison = |operator: &str, polarity: bool| -> &'static str {
             match (operator, polarity) {
                 ("==", true) | ("!=", false) => "==",
@@ -858,18 +854,22 @@ impl Printer<'_> {
                 _ => ">",
             }
         };
+        if let Some((operator, [a, b])) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+        {
+            let operator = crate::surface::ComparisonOperator::from(operator).symbol();
+            let left = self.integer(&a, depth)?;
+            let right = self.integer(&b, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, SHIFT),
+                comparison(operator, polarity),
+                operand(right, SHIFT)
+            )));
+        }
+        let written = view.native();
+        let condition = written.as_ref();
         match condition {
-            OldConditionTerm::Constant(value) => {
-                return Some(atom((value == &polarity).to_string()));
-            }
-            OldConditionTerm::Variable(variable) => {
-                let name = match self.variable_name(*variable) {
-                    Some(name) => name,
-                    None if self.source_mode() => self.unnamed_variable(*variable),
-                    None => return None,
-                };
-                return Some(negate(name, polarity));
-            }
             OldConditionTerm::PointerEqual(left, right) => {
                 if self.source_mode()
                     && !left.is_wide()
@@ -972,24 +972,7 @@ impl Printer<'_> {
                     operand(right, SHIFT)
                 )));
             }
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                let operator = match condition {
-                    OldConditionTerm::IntegerEqual(..) => "==",
-                    OldConditionTerm::IntegerNotEqual(..) => "!=",
-                    OldConditionTerm::IntegerLessThan(..) => "<",
-                    OldConditionTerm::IntegerLessEqual(..) => "<=",
-                    OldConditionTerm::IntegerGreaterThan(..) => ">",
-                    _ => ">=",
-                };
-                let left = self.integer(a, depth)?;
-                let right = self.integer(b, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, SHIFT),
-                    comparison(operator, polarity),
-                    operand(right, SHIFT)
-                )));
-            }
+
             OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
                 if !self.source_mode() {
                     return None;
@@ -1442,8 +1425,8 @@ impl Printer<'_> {
         match term {
             Term::Bitvector32(value) => self.bitvector(value.old_form(), None, depth + 1),
             Term::Integer(value) => self.integer(value.old_form(), depth + 1),
-            term_source_0 @ Term::Condition(_)
-                if let Some(OldConditionTerm::Constant(value)) = term_source_0.old_condition() =>
+            Term::Condition(condition)
+                if let Some(value) = condition.producer_view().constant() =>
             {
                 Some(atom(value.to_string()))
             }
@@ -1792,7 +1775,7 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth)?;
+                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
                 let then_term = self.bitvector(then_term, hint, depth)?;
                 let else_term = self.bitvector(else_term, hint, depth)?;
                 // Parenthesized wherever it is an operand, for the reader.
@@ -2674,7 +2657,7 @@ impl Printer<'_> {
                 ),
             Resource::ConditionalMutexGuard(carrier) => {
                 let condition = self
-                    .condition(carrier.condition(), true, 0)
+                    .condition_operand(carrier.condition().operand_view(), true, 0)
                     .expect("scalar loop condition has source syntax")
                     .text;
                 let mutex =
@@ -3128,7 +3111,8 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth + 1)?;
+                let condition =
+                    self.condition_operand(condition.producer_view(), true, depth + 1)?;
                 let then_term = self.algebraic(then_term, depth + 1)?;
                 let else_term = self.algebraic(else_term, depth + 1)?;
                 Some(spelled(
@@ -3262,7 +3246,7 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth)?;
+                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
                 let then_term = self.integer(then_term, depth)?;
                 let else_term = self.integer(else_term, depth)?;
                 // Parenthesized wherever it is an operand, as a machine

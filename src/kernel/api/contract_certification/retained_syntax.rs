@@ -145,8 +145,6 @@ impl Comparison {
                     && self.machine(Operand::Old(al), Operand::Old(bl))
                     && self.machine(Operand::Old(av), Operand::Old(bv))
             }
-            (C::Constant(a), C::Constant(b)) => a == b,
-            (C::Variable(a), C::Variable(b)) => a == b,
             // Other logical domains retain the existing certification route.
             _ => false,
         }
@@ -345,7 +343,19 @@ impl Comparison {
                         else_term: be,
                     },
                 ) => {
-                    if !self.condition(ac, bc) {
+                    let equal = match (ac.producer_view().variable(), bc.producer_view().variable())
+                    {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) if ac.producer_view().constant().is_some() => {
+                            ac.producer_view().constant() == bc.producer_view().constant()
+                        }
+                        (None, None) => ac
+                            .try_old_form()
+                            .zip(bc.try_old_form())
+                            .is_some_and(|(a, b)| self.condition(a, b)),
+                        _ => false,
+                    };
+                    if !equal {
                         return false;
                     }
                     pending.extend([
@@ -548,9 +558,9 @@ impl Comparison {
 
 fn boolean_argument_word(root: &KernelTerm) -> Option<OldMachineTerm> {
     if let Some(value) = crate::kernel::BooleanOperandView::Shared(root).constant() {
-        return Some(OldMachineTerm::bool_cast(
+        return Some(OldMachineTerm::bool_literal_word(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Constant(value),
+            value,
         ));
     }
     if root.ty() == &KernelType::Program(ProgramType::Bool)
@@ -822,28 +832,37 @@ mod tests {
         let _session = VerificationSession::enter();
         let mut cases = Vec::new();
         for condition in [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(999983)),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
                 left: Box::new(OldMachineTerm::Variable(Variable(999983))),
                 right: Box::new(OldMachineTerm::constant(4)),
-            },
-            OldConditionTerm::BoolIf {
-                condition: Box::new(OldConditionTerm::Variable(Variable(999983))),
-                then_condition: Box::new(OldConditionTerm::Constant(true)),
-                else_condition: Box::new(OldConditionTerm::Constant(false)),
-            },
+            }
+            .into(),
         ] {
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
-            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+            let root = condition.kernel_operand();
+            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 condition,
             )));
             cases.push((root, native));
         }
+        let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
+        cases.push((
+            binder.kernel_operand(),
+            A::Value(ProgramValue::of_stored_bool(binder)),
+        ));
+        let conditional = crate::kernel::StoredConditionTerm::boolean_if_raw(
+            crate::kernel::StoredConditionTerm::variable(Variable(999983)),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
+        );
+        cases.push((
+            conditional.kernel_operand(),
+            A::Value(ProgramValue::of_stored_bool(conditional)),
+        ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
             A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(

@@ -6,7 +6,7 @@ use super::*;
 /// that literal. A nonzero literal in an OR rules out zero directly.
 pub(super) fn decide_zero(
     divisor: &OldMachineTerm,
-    zero: &OldConditionTerm,
+    zero: &StoredConditionTerm,
     assumptions: &PureFactContext,
     facts: &ExecutionFacts,
 ) -> Option<bool> {
@@ -32,7 +32,7 @@ pub(super) fn decide_zero(
             }
         }
     }
-    decide_with_facts(assumptions, facts, zero)
+    decide_stored_with_facts(assumptions, facts, zero)
 }
 
 fn bitwise_excludes(
@@ -74,8 +74,8 @@ pub(super) fn apply_nonzero(
         Some(false)
     } else {
         match (
-            decide_with_facts(assumptions, &facts, &minimum),
-            decide_with_facts(assumptions, &facts, &minus_one),
+            decide_stored_with_facts(assumptions, &facts, &minimum),
+            decide_stored_with_facts(assumptions, &facts, &minus_one),
         ) {
             (Some(false), _) | (_, Some(false)) => Some(false),
             (Some(true), Some(true)) => Some(true),

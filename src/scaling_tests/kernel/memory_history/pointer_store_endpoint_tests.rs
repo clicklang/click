@@ -31,7 +31,7 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
         let mut context = PureFactContext::new().assume_proposition(alias.clone());
         let mut memory = SymbolicMemory::new();
         for index in 0..count {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(170_000 + index * 2)),
                     Address::symbolic(Variable(170_001 + index * 2)),

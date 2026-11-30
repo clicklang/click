@@ -532,7 +532,7 @@ fn invariant_bundle_leaf_fixture() -> (Proposition, Proposition) {
         ),
     );
     let fold_equality = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             SharedIntegerTerm::from(fold),
             SharedIntegerTerm::from(IntegerTerm::Variable(Variable(43))),
         ),
@@ -1156,7 +1156,8 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
-    let guard = Proposition::condition_is(OldConditionTerm::Constant(false), false);
+    let guard =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), false);
     let body_surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
         operator: ComparisonOperator::LessEqual,
@@ -1242,8 +1243,9 @@ fn both_rejects_an_unsupported_written_child_correspondence_boundedly() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let context = pure_identity_fixture();
-    let guard = Proposition::condition_is(OldConditionTerm::Constant(false), false);
-    let body = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let guard =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), false);
+    let body = Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let unsupported = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
         operator: ComparisonOperator::Equal,
@@ -1280,11 +1282,11 @@ fn both_rejects_unlowerable_child_without_exact_parent_metadata() {
     let context = pure_identity_fixture();
     let kernel = Proposition::And(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             false,
         )),
     );
@@ -4687,7 +4689,8 @@ fn smart_retry_retains_checked_have_and_exact_step_after_injected_refusal() {
         OldMachineTerm::constant(7),
     ))];
     let state = ExecutionState::new();
-    let true_fact = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let true_fact =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let requirement = Proposition::Or(Box::new(true_fact.clone()), Box::new(true_fact.clone()));
     let root = Proof::for_execution_frontier(
         "smart retry",
@@ -5169,7 +5172,7 @@ fn supported_source_refusal_on_branch_does_not_enter_planning() {
     ));
     let refusal = ClickError::new("injected supported branch refusal").with_unresolved_requirement(
         &ProofObligation::verification_condition(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         ))
         .with_call_requirement_site(source),

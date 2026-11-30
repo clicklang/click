@@ -8,9 +8,9 @@ fn native_observation_queries_use_the_selected_fact_index() {
             constant(0),
         );
         let (native, truth) = native_comparison_of_integer_observation(&condition, false).unwrap();
-        let mut context = PureFactContext::new().assume_condition(native, truth);
+        let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(word(890_000 + index), OldMachineTerm::constant(7)),
                 true,
             );
@@ -59,12 +59,14 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
                 .assume_condition(guard, true)
                 .assume_condition(lower, true)
         });
-        assert_eq!(context.decide(&uint32_guard(u32::MAX, 1, 2)), Some(true));
         assert_eq!(
-            context.decide(&OldConditionTerm::signed_subtract_overflows(
-                word(3),
-                word(4)
-            )),
+            context.decide_boolean_operand(uint32_guard(u32::MAX, 1, 2).producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            context.decide_boolean_operand(
+                OldConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
+            ),
             Some(false)
         );
         work
@@ -330,9 +332,9 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
             let miss =
                 OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(101));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert!(index.source(&hit, true).is_some());
-                assert!(index.source(&miss, true).is_none());
-                assert!(index.source(&hit, false).is_none());
+                assert!(index.source(hit.old_form(), true).is_some());
+                assert!(index.source(miss.old_form(), true).is_none());
+                assert!(index.source(hit.old_form(), false).is_none());
             });
             work
         });
@@ -521,7 +523,7 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
         );
         let mut child = PureFactContext::new();
         for n in 0..size {
-            child = child.assume_condition(
+            child = child.assume_condition_field(
                 OldConditionTerm::signed_less_equal(zero.clone(), word(189150 + n)),
                 true,
             );
@@ -532,19 +534,19 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
             assert_eq!(
                 parent
                     .checked_order_bounds
-                    .exact_observation_source(&goal, true),
+                    .exact_observation_source(goal.old_form(), true),
                 Some(source.clone())
             );
             assert_eq!(
                 child
                     .checked_order_bounds
-                    .exact_observation_source(&goal, true),
+                    .exact_observation_source(goal.old_form(), true),
                 None
             );
             assert_eq!(
                 parent
                     .checked_order_bounds
-                    .exact_observation_source(&goal, false),
+                    .exact_observation_source(goal.old_form(), false),
                 None
             );
             let (_, used) = collect_consulted_premises(|| {

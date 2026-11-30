@@ -9,7 +9,8 @@ fn exact_memory_condition_matches_ignore_other_facts() {
         0 => OldConditionTerm::IntegerEqual(
             crate::kernel::IntegerTerm::var(Variable(left)).into(),
             crate::kernel::IntegerTerm::var(Variable(right)).into(),
-        ),
+        )
+        .into(),
         1 => OldConditionTerm::address_equal(
             Address::symbolic(Variable(left)),
             Address::symbolic(Variable(right)),
@@ -29,17 +30,19 @@ fn exact_memory_condition_matches_ignore_other_facts() {
                 let mut context = PureFactContext::new();
                 for index in 0..size {
                     let left = if related { 950_000 } else { index };
-                    context = context.assume_condition(condition(kind, left, index + 10_000), true);
+                    context =
+                        context.assume_condition_field(condition(kind, left, index + 10_000), true);
                 }
                 let goal = condition(kind, 950_000, 950_001);
                 let (found, missing_work) =
                     crate::instrumentation::measure_deterministic_work(|| {
-                        context.has_matching_condition_fact_for_memory_resolution(&goal, true)
+                        context
+                            .has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
                     });
                 assert!(!found, "unmatched conditions need an explicit fact");
-                context = context.assume_condition(goal.clone(), true);
+                context = context.assume_condition_field(goal.clone(), true);
                 let (found, hit_work) = crate::instrumentation::measure_deterministic_work(|| {
-                    context.has_matching_condition_fact_for_memory_resolution(&goal, true)
+                    context.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
                 });
                 assert!(found);
                 samples.push((missing_work, hit_work));
@@ -196,18 +199,18 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
             let mut facts = PureFactContext::new();
             for id in 1..size {
                 facts = facts
-                    .assume_condition(OldConditionTerm::equal(left(0), left(id)), true)
-                    .assume_condition(OldConditionTerm::equal(right(0), right(id)), true);
+                    .assume_condition_field(OldConditionTerm::equal(left(0), left(id)), true)
+                    .assume_condition_field(OldConditionTerm::equal(right(0), right(id)), true);
             }
             let goal = compare(left(0), right(0));
             let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
-                facts.has_matching_condition_fact_for_memory_resolution(&goal, true)
+                facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
             });
             assert!(!found);
             let fact = compare(left(size - 1), right(size - 1));
-            facts = facts.assume_condition(fact, true);
+            facts = facts.assume_condition_field(fact, true);
             let (found, hit) = crate::instrumentation::measure_deterministic_work(|| {
-                facts.has_matching_condition_fact_for_memory_resolution(&goal, true)
+                facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
             });
             assert!(found);
             samples.push((missing, hit));
@@ -233,10 +236,10 @@ fn aliased_memory_condition_matches_ignore_unrelated_facts() {
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new()
-            .assume_condition(OldConditionTerm::equal(var(992_000), var(992_001)), true)
-            .assume_condition(OldConditionTerm::equal(var(993_000), var(993_001)), true);
+            .assume_condition_field(OldConditionTerm::equal(var(992_000), var(992_001)), true)
+            .assume_condition_field(OldConditionTerm::equal(var(993_000), var(993_001)), true);
         for id in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_less_than(var(id), var(id + 10_000)),
                 true,
             );
@@ -244,16 +247,16 @@ fn aliased_memory_condition_matches_ignore_unrelated_facts() {
         let goal = OldConditionTerm::signed_greater_than(var(993_000), var(992_000));
         let source = OldConditionTerm::signed_less_than(var(992_001), var(993_001));
         let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.has_matching_condition_fact_for_memory_resolution(&goal, true)
+            facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
         });
         assert!(!found);
         for value in [true, false] {
-            let held = facts.clone().assume_condition(source.clone(), value);
+            let held = facts.clone().assume_condition_field(source.clone(), value);
             let (found, hit) = crate::instrumentation::measure_deterministic_work(|| {
-                held.has_matching_condition_fact_for_memory_resolution(&goal, value)
+                held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
             });
             assert!(found);
-            assert!(!held.has_matching_condition_fact_for_memory_resolution(&goal, !value));
+            assert!(!held.has_matching_stored_condition_fact_for_memory_resolution(&goal, !value));
             samples.push((missing, hit));
         }
     }
@@ -271,10 +274,10 @@ fn unsigned_memory_condition_matches_ignore_unrelated_facts() {
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new()
-            .assume_condition(OldConditionTerm::equal(var(994_000), var(994_001)), true)
-            .assume_condition(OldConditionTerm::equal(var(995_000), var(995_001)), true);
+            .assume_condition_field(OldConditionTerm::equal(var(994_000), var(994_001)), true)
+            .assume_condition_field(OldConditionTerm::equal(var(995_000), var(995_001)), true);
         for id in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::unsigned_less_than(var(id), var(id + 10_000)),
                 true,
             );
@@ -282,16 +285,16 @@ fn unsigned_memory_condition_matches_ignore_unrelated_facts() {
         let goal = OldConditionTerm::unsigned_greater_than(var(995_000), var(994_000));
         let source = OldConditionTerm::unsigned_less_than(var(994_001), var(995_001));
         let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
-            facts.has_matching_condition_fact_for_memory_resolution(&goal, true)
+            facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
         });
         assert!(!found);
         for value in [true, false] {
-            let held = facts.clone().assume_condition(source.clone(), value);
+            let held = facts.clone().assume_condition_field(source.clone(), value);
             let (found, hit) = crate::instrumentation::measure_deterministic_work(|| {
-                held.has_matching_condition_fact_for_memory_resolution(&goal, value)
+                held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
             });
             assert!(found);
-            assert!(!held.has_matching_condition_fact_for_memory_resolution(&goal, !value));
+            assert!(!held.has_matching_stored_condition_fact_for_memory_resolution(&goal, !value));
             samples.push((missing, hit));
         }
     }
@@ -335,19 +338,19 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
                     } else {
                         var(id)
                     };
-                    facts = facts.assume_condition(condition(left, var(id + 10_000)), true);
+                    facts = facts.assume_condition_field(condition(left, var(id + 10_000)), true);
                 }
                 let source = condition(compound(named), var(998_000));
                 let goal = condition(compound(raw), var(998_000));
                 assert_ne!(source, goal);
                 let (found, miss_work) = crate::instrumentation::measure_deterministic_work(|| {
-                    facts.has_matching_condition_fact_for_memory_resolution(&goal, true)
+                    facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
                 });
                 assert!(!found);
                 for value in [false, true] {
-                    let held = facts.clone().assume_condition(source.clone(), value);
+                    let held = facts.clone().assume_condition_field(source.clone(), value);
                     let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-                        held.has_matching_condition_fact_for_memory_resolution(&goal, value)
+                        held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
                     });
                     assert!(found);
                     samples.push((miss_work, work));
@@ -376,7 +379,7 @@ fn ordinary_condition_misses_do_not_walk_aliases_or_variable_buckets() {
                 } else {
                     OldConditionTerm::signed_less_than(var(0), var(id))
                 };
-                context = context.assume_condition(condition, true);
+                context = context.assume_condition_field(condition, true);
             }
             let goal = OldConditionTerm::signed_less_than(var(0), var(1000));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -424,7 +427,7 @@ fn additive_dag_matching_retains_multiplicity_without_expanding_occurrences() {
                 CompareRelation::Equal,
                 [V::Shared(&root), V::Shared(&other)],
             );
-            assert_eq!(context.decide(&query), None);
+            assert_eq!(context.decide_boolean_operand(query.producer_view()), None);
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         samples.push(work);
@@ -462,7 +465,7 @@ fn retained_transport_reuses_growing_prefixes_across_context_changes() {
                     MachineBinaryOp::Multiply,
                     [root.clone(), b.clone()],
                 );
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(994000 + step)),
                         OldMachineTerm::constant(7),
@@ -484,15 +487,14 @@ fn retained_transport_reuses_growing_prefixes_across_context_changes() {
 
 #[test]
 fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, KernelType};
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType};
     let ty = MachineIntegerType::Int32;
     let mut samples = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let a = Variable(993531);
         let b = Variable(993532);
-        let guard =
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(993533)));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(993533)).kernel_operand();
         let mut left = KernelTerm::variable(KernelType::Program(ty.program_type()), a);
         let mut right = KernelTerm::variable(KernelType::Program(ty.program_type()), b);
         for _ in 0..size {
@@ -500,7 +502,7 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
             right = KernelTerm::machine_if_shared(ty, [guard.clone(), right.clone(), right]);
         }
         let empty = PureFactContext::new();
-        let facts = empty.clone().assume_condition(
+        let facts = empty.clone().assume_condition_field(
             OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)),
             true,
         );

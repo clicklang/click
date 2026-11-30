@@ -246,6 +246,17 @@ impl DifferenceGraph {
 
     /// Records a true or false condition fact. A fact difference logic does
     /// not express is ignored.
+    pub(in crate::kernel) fn assume_stored_condition(
+        &mut self,
+        field: &crate::kernel::StoredConditionTerm,
+        value: bool,
+    ) {
+        // Literals have no difference-graph endpoints.
+        if let Some(written) = field.try_old_form() {
+            self.assume_condition(written, value);
+        }
+    }
+
     pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
         if let Some(view) = shared_narrow_comparison(condition, value) {
             // Widening is injective. Share fresh aliases in their original
@@ -266,11 +277,12 @@ impl DifferenceGraph {
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
-            return self.assume_condition(&widened, value);
+            self.assume_stored_condition(&widened, value);
+            return;
         }
         if let OldConditionTerm::PointerEqual(a, b) = condition {
             if value {
-                self.assume_condition(
+                self.assume_stored_condition(
                     &OldConditionTerm::address_equal(a.address().clone(), b.address().clone()),
                     true,
                 );
@@ -284,7 +296,7 @@ impl DifferenceGraph {
             return;
         }
         if let Some(equality) = offset_equality(condition) {
-            self.assume_condition(&equality, value);
+            self.assume_stored_condition(&equality, value);
             return;
         }
         if let Some((operation, domain, a, b, commutative)) = overflow_parts(condition) {
@@ -1243,14 +1255,21 @@ impl DifferenceGraph {
         self.residues.decide_equal_views(V::Old(a), V::Old(b))
     }
 
+    pub(in crate::kernel) fn decide_stored(
+        &self,
+        field: &crate::kernel::StoredConditionTerm,
+    ) -> Option<bool> {
+        field
+            .producer_view()
+            .constant()
+            .or_else(|| self.decide(field.try_old_form()?))
+    }
+
     /// What the inserted facts decide about `condition`: its truth value,
     /// or `None` when difference logic leaves it open or the facts are
     /// contradictory.
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         use OldConditionTerm as C;
-        if let C::Constant(value) = condition {
-            return Some(*value);
-        }
         if let Some(widened) =
             shared_narrow_comparison(condition, true).and_then(|view| view.widened())
         {
@@ -1269,7 +1288,10 @@ impl DifferenceGraph {
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
-            return self.decide(&widened);
+            return widened
+                .producer_view()
+                .constant()
+                .or_else(|| self.decide(widened.try_old_form()?));
         }
         if let C::AddressOffsetEqual(a, b) = condition
             && let Some(answer) = offset_mismatch(a, b)
@@ -1320,7 +1342,7 @@ impl DifferenceGraph {
             ));
         }
         if let Some(equality) = offset_equality(condition) {
-            return self.decide(&equality);
+            return self.decide_stored(&equality);
         }
         if self.contradictory {
             // No model satisfies the facts, so the path is dead and every
@@ -1906,7 +1928,10 @@ impl DifferenceGraph {
                     then_term,
                     else_term,
                 },
-            ) => match self.decide(condition) {
+            ) => match condition
+                .try_old_form()
+                .and_then(|guard| self.decide(guard))
+            {
                 Some(true) => self.term_interval(domain, then_term),
                 Some(false) => self.term_interval(domain, else_term),
                 None => {
@@ -2420,7 +2445,7 @@ fn scaled_offset(offset: &crate::kernel::AddressOffset) -> Option<ScaledOffset> 
 /// `a == b` for two pointer offsets as an index-domain equality: equal widths
 /// compare their values, and a constant byte offset that is a whole
 /// number of elements compares the value with that count.
-fn offset_equality(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
+fn offset_equality(condition: &OldConditionTerm) -> Option<crate::kernel::StoredConditionTerm> {
     let OldConditionTerm::AddressOffsetEqual(a, b) = condition else {
         return None;
     };

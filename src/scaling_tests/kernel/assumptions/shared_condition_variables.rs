@@ -11,12 +11,12 @@ fn shared_dependency_admission_and_singleton_queries_scale_with_new_nodes() {
             for index in 0..size {
                 root = product(root.clone(), variable(995001 + index));
                 let condition = bound(root.clone(), index as i64);
-                context = context.assume_condition(condition.clone(), true);
+                context = context.assume_condition_field(condition.clone(), true);
                 assert_eq!(
                     context
                         .singleton_condition_variable(Variable(995001 + index))
                         .map(|(c, v)| (c.old_form(), v)),
-                    Some((&condition, true))
+                    Some((condition.old_form(), true))
                 );
                 assert_eq!(
                     context

@@ -22,7 +22,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
         assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
@@ -39,7 +39,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
         assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
@@ -1185,7 +1185,7 @@ fn return_composite_presentations_reject_other_execution_paths() {
 pub(super) fn bound_return_producer() -> (ExecutionProofCore, ProgramFunction, PureFactStore) {
     let state = ExecutionState::new();
     let facts = PureFactStore::from_ordered(&[Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Constant(true),
+        crate::kernel::StoredConditionTerm::constant(true),
         true,
     )]);
     let (function, events) = returned_proposition_trace(&state, &facts);
@@ -1227,7 +1227,7 @@ pub(super) fn bound_return_producer() -> (ExecutionProofCore, ProgramFunction, P
 fn return_producer_rejects_foreign_fact_lineage_at_the_operation() {
     let (mut core, _, facts) = bound_return_producer();
     let sibling = PureFactStore::from_ordered(&[Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     )]);
     assert!(core.retain_return_facts(0, &sibling).is_err());
@@ -1366,7 +1366,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
             bytes: 4.into(),
             wide: false,
         },
-        Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true),
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
     ] {
         assert!(check(&facts.with_fact(extra), observation.clone()).is_err());
     }
@@ -1843,7 +1843,7 @@ fn checked_entry_accepts_only_body_annotations_with_identical_entry_metadata() {
         .with_body(crate::kernel::api::program_while(
             condition.clone(),
             vec![Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             )],
             returned.clone(),
@@ -2018,7 +2018,7 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         "observation must not invent an unrelated child view"
     );
     let forged_fact = facts.with_fact(Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     assert!(
@@ -2434,7 +2434,7 @@ fn branch_split_obligations_require_evidence_on_each_named_arm() {
         "an omitted arm is not exhaustive"
     );
     let unrelated = PureFactStore::default().with_fact(Proposition::condition_is(
-        OldConditionTerm::Constant(true),
+        crate::kernel::StoredConditionTerm::constant(true),
         true,
     ));
     assert!(
@@ -3135,7 +3135,7 @@ fn common_arm_effects_read_only_the_two_deltas() {
 #[test]
 fn retained_condition_theorem_preserves_the_standalone_premises() {
     let ambient = PureFactContext::new()
-        .assume_condition(crate::kernel::OldConditionTerm::Constant(true), true)
+        .assume_condition_field(crate::kernel::StoredConditionTerm::constant(true), true)
         .assume_proposition(Proposition::Predicate {
             name: "ambient".into(),
             arguments: vec![],

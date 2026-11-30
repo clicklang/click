@@ -3514,11 +3514,12 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
                     (Some((required_start, required_end)), Some((caller_start, caller_end))) => {
                         let same = |left: &OldMachineTerm, right: &OldMachineTerm| {
                             left == right
-                                || assumptions.decide(
-                                    &crate::kernel::OldConditionTerm::uint64_equal(
+                                || assumptions.decide_boolean_operand(
+                                    crate::kernel::OldConditionTerm::uint64_equal(
                                         left.clone(),
                                         right.clone(),
-                                    ),
+                                    )
+                                    .producer_view(),
                                 ) == Some(true)
                         };
                         required.element_width() == caller.element_width()

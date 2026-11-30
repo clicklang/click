@@ -97,10 +97,10 @@ pub(in crate::kernel) fn map_index_with_fold_and_cache(
         descend,
         map_fold,
         |condition| {
-            let guard = OldMachineTerm::bool_cast_raw(
-                MachineIntegerType::UInt8,
-                crate::kernel::KernelTermExport::condition(condition).ok()?,
-            );
+            let guard = OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: condition.written_boolean_atom()?,
+            };
             let mapped = map_leaf(&guard)?;
             Some(if mapped == guard {
                 condition.clone()
@@ -685,7 +685,7 @@ mod tests {
     fn framed_index_transport_keeps_opaque_refusals() {
         let _session = VerificationSession::enter();
         let term = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: crate::kernel::StoredConditionTerm::constant(true),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
@@ -789,7 +789,7 @@ mod tests {
                 right: y.clone().into(),
             };
             let opaque = OldMachineTerm::If {
-                condition: OldConditionTerm::Variable(Variable(1018962)).into(),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(1018962)),
                 then_term: x.clone().into(),
                 else_term: y.clone().into(),
             };
@@ -922,7 +922,7 @@ mod tests {
                     load.clone(),
                     OldMachineTerm::add(load.clone(), load.clone()),
                     OldMachineTerm::If {
-                        condition: OldConditionTerm::Variable(Variable(1018951)).into(),
+                        condition: crate::kernel::StoredConditionTerm::variable(Variable(1018951)),
                         then_term: load.clone().into(),
                         else_term: OldMachineTerm::constant(3).into(),
                     },
@@ -951,7 +951,7 @@ mod tests {
             &OldMachineTerm::add(load.clone(), load),
         );
         let parent = normalize_exact_index(&value, &empty).unwrap();
-        let child = empty.clone().assume_condition(
+        let child = empty.clone().assume_condition_field(
             OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
             true,
         );
@@ -978,10 +978,10 @@ mod tests {
         let value = retained(
             ty,
             &OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::address_equal(
+                condition: OldConditionTerm::address_equal(
                     Address::symbolic(Variable(1007510)),
                     Address::symbolic(Variable(1007511)),
-                )),
+                ),
                 then_term: Box::new(OldMachineTerm::constant(1)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             },

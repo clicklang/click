@@ -106,7 +106,10 @@ mod tests {
                 let shared = [a.shared().clone(), b.shared().clone()];
                 let expected = OldConditionTerm::address_equal(a.clone(), b.clone());
                 let actual = KernelTerm::address_equal(shared);
-                assert_eq!(KernelTermExport::condition(&actual).unwrap(), expected);
+                assert_eq!(
+                    KernelTermExport::stored_condition(&actual).unwrap(),
+                    expected
+                );
                 let raw = OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone()));
                 let root = KernelTermImport::default().condition(&raw);
                 assert!(matches!(root.node(), KernelTermNode::AddressEqual { .. }));
@@ -132,14 +135,15 @@ mod tests {
         for pointer in pointers() {
             let source =
                 OldConditionTerm::AddressEqual(Box::new(pointer), Box::new(Address::null()));
-            for source in [
-                source.clone(),
-                OldConditionTerm::BoolEqual(
-                    Box::new(source),
-                    Box::new(OldConditionTerm::Constant(false)),
-                ),
-            ] {
-                let root = KernelTermImport::default().condition(&source);
+            for nested in [false, true] {
+                let wrap = |atom: KernelTerm| {
+                    if nested {
+                        KernelTerm::boolean_equal_raw([atom, KernelTerm::boolean_literal(false)])
+                    } else {
+                        atom
+                    }
+                };
+                let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
                 let bits = OldMachineTerm::constant(3);
                 let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source,
@@ -154,8 +158,10 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                    format!("{expected:?}"),
+                    super::super::written_substitution_result(&actual),
+                    super::super::written_substitution_result(&wrap(
+                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
+                    )),
                     "{source:?}"
                 );
                 let expected = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
@@ -166,6 +172,28 @@ mod tests {
                 let Proposition::ConditionIs(expected, true) = expected else {
                     panic!("condition")
                 };
+                let expected = if nested {
+                    // Keep the address comparison in a branch, where pointer substitution
+                    // preserves its written predicate even when both addresses coincide.
+                    let branch = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                        crate::kernel::StoredConditionTerm::variable(Variable(999012)),
+                        source.clone(),
+                        crate::kernel::StoredConditionTerm::constant(false),
+                    );
+                    let Proposition::ConditionIs(rewritten, true) =
+                        crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
+                            &Proposition::condition_is(branch, true),
+                            Variable(999001),
+                            &target,
+                        )
+                    else {
+                        panic!("the independent guard remains symbolic");
+                    };
+                    let [_, then_condition, _] = rewritten.producer_view().conditional().unwrap();
+                    then_condition.stored_field().kernel_operand()
+                } else {
+                    expected.kernel_operand()
+                };
                 let actual =
                     crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
                         &root,
@@ -174,8 +202,8 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                    format!("{expected:?}"),
+                    super::super::written_substitution_result(&actual),
+                    super::super::written_substitution_result(&wrap(expected)),
                     "{source:?}"
                 );
             }

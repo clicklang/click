@@ -28,12 +28,8 @@ fn boolean_calls_keep_shared_arguments_across_selected_native_readings() {
             };
             assert_eq!(arguments[0], operand);
             for _ in 0..size {
-                root.old_boolean_argument().unwrap();
-                let Some(OldConditionTerm::BoolApplication(native)) =
-                    root.cached_condition_output()
-                else {
-                    panic!();
-                };
+                let native = root.boolean_call_application().unwrap();
+                assert!(root.cached_condition_output().is_none());
                 let PureFunctionArgument::SharedMachine(value) = &native.arguments()[0] else {
                     panic!();
                 };

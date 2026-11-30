@@ -69,6 +69,23 @@ impl ExecutionValue {
                 }),
         }
     }
+    /// A borrowed program word can outlive this read. Store its Boolean field
+    /// on the owning cell or descriptor so it can hold a strong reference to
+    /// the call without making the call own itself.
+    fn stored_native<'a>(
+        &'a self,
+        output: &'a std::sync::OnceLock<Box<ProgramValue>>,
+    ) -> &'a ProgramValue {
+        match self {
+            Self::Native(value) => value,
+            Self::Shared(root) if root.requires_stored_boolean() => {
+                output.get_or_init(|| Box::new(root.boolean_value().expect("logical Bool")))
+            }
+            Self::Shared(root) => root
+                .program_value_native_compat()
+                .expect("stored program value"),
+        }
+    }
     pub fn pointer(&self) -> Option<&Pointer> {
         let value = match self {
             Self::Native(value) => value,
@@ -360,6 +377,7 @@ impl From<ExpressionPath> for ExpressionPath<ExecutionValue> {
 pub struct StoredMemoryValue(std::sync::Arc<StoredMemoryData>);
 #[derive(Debug)]
 struct StoredMemoryData {
+    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     key: std::sync::OnceLock<ProgramStorageKey>,
     /// Whether the cell records a value the verifier observed rather than
@@ -399,12 +417,7 @@ impl StoredMemoryValue {
         Self::labeled(self.into_value(), observed)
     }
     pub fn native(&self) -> &ProgramValue {
-        match &self.0.value {
-            ExecutionValue::Native(value) => value,
-            ExecutionValue::Shared(root) => root
-                .program_value_native_compat()
-                .expect("native cell output"),
-        }
+        self.0.value.stored_native(&self.0.boolean_output)
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
         &self.0.value
@@ -457,6 +470,7 @@ impl StoredMemoryValue {
             value
         };
         Self(std::sync::Arc::new(StoredMemoryData {
+            boolean_output: Default::default(),
             value,
             key: Default::default(),
             observed,
@@ -542,6 +556,7 @@ impl PartialEq<StoredMemoryValue> for ProgramValue {
 pub struct StoredExecutionValue(std::sync::Arc<StoredValueData>);
 #[derive(Debug)]
 struct StoredValueData {
+    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     identity: std::sync::OnceLock<StoredKey>,
 }
@@ -579,6 +594,16 @@ impl StoredKey {
 }
 
 impl StoredExecutionValue {
+    pub fn native_payload(&self) -> Option<&ProgramValue> {
+        if self
+            .shared()
+            .is_some_and(KernelTerm::requires_stored_boolean)
+        {
+            return Some(self.0.value.stored_native(&self.0.boolean_output));
+        }
+        self.0.value.native_payload()
+    }
+
     pub(crate) fn same_retained_root(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
             || matches!((self.shared(), other.shared()), (Some(a), Some(b)) if a == b)
@@ -639,6 +664,7 @@ impl From<ExecutionValue> for StoredExecutionValue {
             value
         };
         Self(std::sync::Arc::new(StoredValueData {
+            boolean_output: Default::default(),
             value,
             identity: Default::default(),
         }))
@@ -729,12 +755,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = KernelTerm::variable(KernelType::Bool, Variable(999500));
         let roots = [
-            KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
+            KernelTerm::boolean_literal(false),
             variable.clone(),
             KernelTerm::boolean_if([
                 variable.clone(),
                 KernelTerm::variable(KernelType::Bool, Variable(999501)),
-                KernelTermImport::default().condition(&OldConditionTerm::Constant(true)),
+                KernelTerm::boolean_literal(true),
             ]),
             KernelTermImport::default()
                 .boolean_call(&SharedPureApplication::intern("stored_bool".into(), vec![])),
@@ -755,6 +781,17 @@ mod tests {
             assert_eq!(stored.into_value().shared(), Some(&root));
             let cell = StoredMemoryValue::from(ExecutionValue::Shared(root.clone()));
             assert_eq!(cell.native(), &native);
+            assert!(std::ptr::eq(cell.native(), cell.native()));
+            if matches!(root.node(), KernelTermNode::Call { .. }) {
+                let ProgramValue::Bool(word) = cell.native() else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    word.bool_cast_operand()
+                        .and_then(crate::kernel::StoredConditionTerm::root),
+                    Some(&root)
+                );
+            }
             assert_eq!(hash(&cell), hash(&StoredMemoryValue::from(native.clone())));
             for other in [
                 ProgramValue::Void,
@@ -783,10 +820,6 @@ mod tests {
                 Some(&root)
             );
             assert_eq!(memory.known_value(&address), Some(native));
-            assert!(std::ptr::eq(
-                root.old_boolean_value().unwrap(),
-                root.old_boolean_value().unwrap()
-            ));
         }
         let raw = ProgramValue::Bool(OldMachineTerm::Constant {
             format: MachineIntegerType::UInt8,
@@ -1147,6 +1180,7 @@ pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 
 #[derive(Debug)]
 struct RetainedProgramData {
+    boolean_output: std::sync::OnceLock<Box<ProgramValue>>,
     value: ExecutionValue,
     key: std::sync::OnceLock<ProgramStorageKey>,
 }
@@ -1159,6 +1193,7 @@ impl From<ProgramValue> for RetainedProgramValue {
 impl From<ExecutionValue> for RetainedProgramValue {
     fn from(value: ExecutionValue) -> Self {
         Self(std::sync::Arc::new(RetainedProgramData {
+            boolean_output: Default::default(),
             value,
             key: Default::default(),
         }))
@@ -1194,12 +1229,7 @@ impl RetainedProgramValue {
     }
 
     pub(crate) fn old_form(&self) -> &ProgramValue {
-        match self.value() {
-            ExecutionValue::Native(value) => value,
-            ExecutionValue::Shared(root) => root
-                .program_value_native_compat()
-                .expect("stored program value output"),
-        }
+        self.value().stored_native(&self.0.boolean_output)
     }
     pub(crate) fn into_native_compat(self) -> ProgramValue {
         self.into_value().into_native()

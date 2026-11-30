@@ -141,7 +141,7 @@ fn recursive_empty_and_undecided_guards_retain_the_correct_finite_boundary() {
 fn recursive_visible_memory_still_refuses_a_held_alias_and_preserves_branches() {
     let pointer = Address::symbolic(Variable(8_860_003));
     let alias = Address::symbolic(Variable(8_860_004));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(pointer.clone(), alias.clone()),
         true,
     );

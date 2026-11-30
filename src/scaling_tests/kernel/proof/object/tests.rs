@@ -221,7 +221,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
             .as_mut()
             .unwrap()
             .goal =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert!(
             root(facts, wrong)
                 .validate_checked_invariant_lowerings(&checks, &[])
@@ -404,7 +404,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
             .as_mut()
             .unwrap()
             .goal =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert!(
             root(facts.clone(), incomplete)
                 .validate_checked_invariant_lowerings(&checks, &[])
@@ -517,7 +517,7 @@ fn pure_match_constructor_obligation_work_is_linear_in_the_family() {
             ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
-                        crate::kernel::OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     ),
                     (),
@@ -623,14 +623,14 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
                 .flat_map(|i| {
                     [
                         Proposition::condition_is(
-                            OldConditionTerm::integer_equal(
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 variable.clone(),
                                 IntegerTerm::var(Variable(883_000 + i)),
                             ),
                             true,
                         ),
                         Proposition::condition_is(
-                            OldConditionTerm::integer_equal(
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 IntegerTerm::var(Variable(884_000 + i)),
                                 IntegerTerm::var(Variable(885_000 + i)),
                             ),
@@ -773,7 +773,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
 
 #[test]
 fn computed_negations_known_work_scales_with_the_goal() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm, VerificationSession};
+    use crate::kernel::{IntegerTerm, VerificationSession};
 
     let mut goal_costs = Vec::new();
     for leaves in [4, 16, 64] {
@@ -782,9 +782,15 @@ fn computed_negations_known_work_scales_with_the_goal() {
             let _session = VerificationSession::enter();
             let variable = IntegerTerm::var(Variable(972_000));
             let equal = |left, right| {
-                Proposition::condition_is(OldConditionTerm::integer_equal(left, right), true)
+                Proposition::condition_is(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+                    true,
+                )
             };
-            let false_atom = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+            let false_atom = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            );
             let unknown = equal(variable.clone(), IntegerTerm::constant_i64(0));
             let goal = |tail| {
                 let disjunction = (1..leaves).fold(tail, |right, _| {
@@ -1153,7 +1159,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
 
 #[test]
 fn known_computation_work_is_linear_in_shared_integer_terms() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm};
+    use crate::kernel::IntegerTerm;
     let mut costs = Vec::new();
     for depth in [16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1164,7 +1170,8 @@ fn known_computation_work_is_linear_in_shared_integer_terms() {
         let successor = IntegerTerm::add(term.as_ref().clone(), IntegerTerm::constant_i64(1));
         let proof = known_computation_proof(
             Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterThan(successor.into(), term),
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .written(successor.into(), term),
                 true,
             ),
             PureFactStore::default(),
@@ -1458,7 +1465,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
                 );
                 Proposition::condition_is(
                     if shared {
-                        retained_arithmetic_comparison(&native).unwrap()
+                        retained_arithmetic_comparison(native.old_form()).unwrap()
                     } else {
                         native
                     },
@@ -1577,12 +1584,14 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
         OldConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
     };
     let conditional = |left, right, then_term| OldMachineTerm::If {
-        condition: Box::new(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(right),
-        }),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32,
+                relation: CompareRelation::Equal,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+        ),
         then_term: Box::new(then_term),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -1647,10 +1656,10 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     let at_parameter =
         |offset| AddressOffset::add(AddressOffset::variable(Variable(970_021)), offset);
     let compare = OldConditionTerm::address_offset_equal(at_parameter(narrow), at_parameter(wide));
-    let wide = pointer_projection_source(&compare).unwrap();
+    let wide = pointer_projection_source(compare.old_form()).unwrap();
     let goal = Proposition::condition_is(compare, true);
     let exact = Proposition::condition_is(
-        OldConditionTerm::IntegerLessEqual(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
             wide.into(),
             crate::kernel::IntegerTerm::constant_i64(i64::from(i32::MAX)).into(),
         ),

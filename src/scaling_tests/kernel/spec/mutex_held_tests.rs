@@ -11,7 +11,7 @@ fn typed_held_observation_ignores_unrelated_mutexes_and_facts() {
         for index in 1..size {
             context = context.initialize_empty(address(index), 40).unwrap();
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::Variable(Variable(800000 + index as u64)),
+                crate::kernel::StoredConditionTerm::variable(Variable(800000 + index as u64)),
                 true,
             ));
         }

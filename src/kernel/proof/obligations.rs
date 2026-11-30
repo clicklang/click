@@ -1158,12 +1158,12 @@ mod outcome_claim_goal_tests {
         let goal = FunctionOutcomeObligation::new(0, Arc::new(OutcomeProofState::new(core, ())));
         let owner = outcome_root(goal.clone());
         let fact = crate::kernel::Proposition::condition_is(
-            crate::kernel::OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         );
         assert!(owner.refute_function_outcome_in(&owner, &fact).is_err());
         let false_fact = crate::kernel::Proposition::condition_is(
-            crate::kernel::OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         );
         let routed = owner

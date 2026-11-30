@@ -1,6 +1,6 @@
-// Proof-result auto traits traverse the same Arc-linked alpha-key/load cycle
-// documented in src/lib.rs. This crate needs the library's compiler setting.
-#![recursion_limit = "256"]
+// Parallel example checks require the compiler to prove that the recursive
+// execution facts and their stored conditional guards can cross threads.
+#![recursion_limit = "512"]
 
 use click::surface::ProgramInputs;
 use std::collections::{BTreeMap, BTreeSet};

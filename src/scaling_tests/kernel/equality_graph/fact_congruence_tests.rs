@@ -72,14 +72,14 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
     let mut costs = Vec::new();
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut facts = PureFactContext::new().assume_condition(
+            let mut facts = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::signed_add_overflows(var(61000), var(61001)),
                 false,
             );
             for index in 0..size {
                 facts = facts
                     .assume_proposition(eq(var(61000), var(62000 + index)))
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_add_overflows(
                             var(63000 + index),
                             var(64000 + index),
@@ -87,10 +87,10 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
                         true,
                     );
                 assert_eq!(
-                    facts.decide(&OldConditionTerm::signed_add_overflows(
-                        var(62000 + index),
-                        var(61001)
-                    )),
+                    facts.decide_boolean_operand(
+                        OldConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
+                            .producer_view()
+                    ),
                     Some(false)
                 );
             }
@@ -106,7 +106,7 @@ fn pointer_disequality_projection_ignores_unrelated_pointer_predicates() {
     for size in [16, 64, 256] {
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(74000 + i)),
                     Address::symbolic(Variable(75000 + i)),
@@ -117,14 +117,14 @@ fn pointer_disequality_projection_ignores_unrelated_pointer_predicates() {
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 let source = Address::symbolic(Variable(72999));
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::address_equal(
                         source.clone(),
                         coordinate_pointer("storage".into(), 73000),
                     ),
                     false,
                 );
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::address_equal(
                         source,
                         coordinate_pointer("storage".into(), 73001),
@@ -154,7 +154,7 @@ fn pointer_comparison_evidence_work_ignores_unrelated_facts() {
     for size in [16, 64, 256] {
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     coordinate_pointer(AddressBase::ExternalArgument, 79000 + i * 2),
                     coordinate_pointer(AddressBase::ExternalArgument, 79001 + i * 2),
@@ -175,8 +175,11 @@ fn pointer_comparison_evidence_work_ignores_unrelated_facts() {
                 );
                 assert!(!facts.contains_known(&goal));
                 facts = facts
-                    .assume_condition(OldConditionTerm::address_equal(left, right.clone()), false)
-                    .assume_condition(OldConditionTerm::address_equal(right, alias), true);
+                    .assume_condition_field(
+                        OldConditionTerm::address_equal(left, right.clone()),
+                        false,
+                    )
+                    .assume_condition_field(OldConditionTerm::address_equal(right, alias), true);
                 assert!(facts.contains_known(&goal));
             })
         });
@@ -198,7 +201,7 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
             context = context.assume_proposition(premises[index].clone());
         }
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(9_000_000 + index)),
                     OldMachineTerm::constant(index as u32),
@@ -359,7 +362,7 @@ fn complete_pointer_read_registration_scales_with_new_definitions() {
         let _session = VerificationSession::enter();
         let mut facts = PureFactContext::new();
         for i in 0..unrelated {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(988_100 + i)),
                     1000u32.into(),

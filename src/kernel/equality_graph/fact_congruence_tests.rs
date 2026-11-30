@@ -105,14 +105,14 @@ fn fact_lookup_preserves_branch_restriction_and_contradiction() {
     );
     assert!(
         !child
-            .restricted_to_facts(
+            .restricted_to_stored_facts(
                 &[(OldConditionTerm::signed_less_than(var(20), var(21)), true)],
                 &[]
             )
             .contains_known(&target)
     );
     let replaced =
-        child.assume_condition(OldConditionTerm::signed_less_than(var(20), var(21)), false);
+        child.assume_condition_field(OldConditionTerm::signed_less_than(var(20), var(21)), false);
     assert!(replaced.is_inconsistent());
     assert!(replaced.contains_known(&source));
     assert!(replaced.contains_known(&target));
@@ -153,19 +153,37 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
 fn fact_congruence_keeps_predicate_truth_out_of_resource_equality_history() {
     let mut base = EqualityGraph::default();
     let condition = OldConditionTerm::signed_less_than(var(40), var(41));
-    base.add_condition(&condition, true);
+    base.add_condition(condition.old_form(), true);
     let mut derived = base.clone();
     let mut child = base.clone();
     child.add_int32_equality(&var(40), &var(42));
     let value_checkpoint = child.input_key();
-    child.add_condition(&OldConditionTerm::signed_less_than(var(42), var(43)), false);
+    child.add_condition(
+        OldConditionTerm::signed_less_than(var(42), var(43)).old_form(),
+        false,
+    );
     assert!(value_checkpoint == child.input_key());
-    assert!(child.knows_condition(&OldConditionTerm::signed_less_than(var(40), var(43)), false));
+    assert!(child.knows_condition(
+        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        false
+    ));
     assert!(derived.append_inputs_from(&child));
-    assert!(!derived.knows_condition(&OldConditionTerm::signed_less_than(var(40), var(43)), false));
-    assert!(!base.knows_condition(&OldConditionTerm::signed_less_than(var(40), var(43)), false));
-    assert!(derived.knows_condition(&OldConditionTerm::signed_less_than(var(42), var(41)), true));
-    assert!(!base.knows_condition(&OldConditionTerm::signed_less_than(var(42), var(41)), true));
+    assert!(!derived.knows_condition(
+        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        false
+    ));
+    assert!(!base.knows_condition(
+        OldConditionTerm::signed_less_than(var(40), var(43)).old_form(),
+        false
+    ));
+    assert!(derived.knows_condition(
+        OldConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+        true
+    ));
+    assert!(!base.knows_condition(
+        OldConditionTerm::signed_less_than(var(42), var(41)).old_form(),
+        true
+    ));
 }
 
 #[test]
@@ -212,35 +230,37 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
                     facts = facts.assume_proposition(alias.clone());
                 }
             }
-            facts = facts.assume_condition(source.clone(), truth);
+            facts = facts.assume_condition_field(source.clone(), truth);
             if !early {
-                assert_eq!(facts.decide(&target), None);
+                assert_eq!(facts.decide_boolean_operand(target.producer_view()), None);
                 for alias in &aliases {
                     facts = facts.assume_proposition(alias.clone());
                 }
             }
-            assert_eq!(facts.decide(&target), Some(truth));
             assert_eq!(
-                facts.decide(&OldConditionTerm::signed_add_overflows(
-                    var(60003),
-                    var(60002)
-                )),
+                facts.decide_boolean_operand(target.producer_view()),
+                Some(truth)
+            );
+            assert_eq!(
+                facts.decide_boolean_operand(
+                    OldConditionTerm::signed_add_overflows(var(60003), var(60002)).producer_view()
+                ),
                 Some(truth)
             );
             assert!(facts.contains_known(&Proposition::condition_is(target.clone(), truth)));
             assert!(!facts.contains_known(&Proposition::condition_is(target.clone(), !truth)));
             assert_eq!(
-                facts.decide(&OldConditionTerm::signed_subtract_overflows(
-                    var(60002),
-                    var(60003)
-                )),
+                facts.decide_boolean_operand(
+                    OldConditionTerm::signed_subtract_overflows(var(60002), var(60003))
+                        .producer_view()
+                ),
                 None
             );
             assert_eq!(
-                facts.decide(&OldConditionTerm::int64_signed_add_overflows(
-                    var(60002),
-                    var(60003)
-                )),
+                facts.decide_boolean_operand(
+                    OldConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
+                        .producer_view()
+                ),
                 None
             );
         }
@@ -257,10 +277,16 @@ fn signed_addition_definedness_stays_scoped() {
     let alias = eq(var(60100), var(60102));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());
-    assert_eq!(child.decide(&target), Some(false));
-    assert_eq!(parent.decide(&target), None);
+    assert_eq!(
+        child.decide_boolean_operand(target.producer_view()),
+        Some(false)
+    );
+    assert_eq!(parent.decide_boolean_operand(target.producer_view()), None);
     let alias_only = PureFactContext::new().assume_proposition(alias);
-    assert_eq!(alias_only.decide(&target), None);
+    assert_eq!(
+        alias_only.decide_boolean_operand(target.producer_view()),
+        None
+    );
 }
 
 fn coordinate_pointer(block: AddressBase, id: u64) -> Address {
@@ -305,7 +331,7 @@ fn pointer_disequality_projects_only_through_a_witnessed_common_base() {
             assert!(!parent.contains_known(&goal));
         }
     }
-    let distinct = PureFactContext::new().assume_condition(
+    let distinct = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(pointer("allocation-a"), pointer("allocation-b")),
         false,
     );
@@ -321,7 +347,7 @@ fn pointer_disequality_projects_only_through_a_witnessed_common_base() {
 #[test]
 fn pointer_disequality_follows_a_new_base_witness_on_the_kept_class() {
     let source = Address::symbolic(Variable(71999));
-    let mut facts = PureFactContext::new().assume_condition(
+    let mut facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(
             source.clone(),
             coordinate_pointer("storage".into(), 72000),
@@ -329,12 +355,12 @@ fn pointer_disequality_follows_a_new_base_witness_on_the_kept_class() {
         false,
     );
     for i in 0..8 {
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::address_equal(source.clone(), Address::symbolic(Variable(72100 + i))),
             true,
         );
     }
-    facts = facts.assume_condition(
+    facts = facts.assume_condition_field(
         OldConditionTerm::address_equal(source, coordinate_pointer("storage".into(), 72001)),
         true,
     );
@@ -354,11 +380,11 @@ fn pointer_disequality_projection_follows_offset_class_merges() {
     let right = coordinate_pointer(AddressBase::ExternalArgument, 76002);
     let replacement = coordinate_pointer(AddressBase::ExternalArgument, 76003);
     let parent = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(source.clone(), left.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(source, right.clone()),
             false,
         );

@@ -29,10 +29,11 @@ fn unindexed_boolean_loads_use_their_certified_observation_point() {
     };
     let assumptions = PureFactContext::new();
     for state in [&first, &second] {
-        let expected = ProgramValue::of_bool(OldConditionTerm::boolean_cell_read(
-            state.program_point().for_exact_read(),
-            address.clone(),
-        ));
+        let expected =
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
+                state.program_point().for_exact_read(),
+                address.clone(),
+            ));
         let mut execution = ExecutionBudget::new();
         let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
             SpecScope::unbound(state, None),

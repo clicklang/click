@@ -29,17 +29,17 @@ fn native_domain(value: &Proposition) -> Proposition {
         Proposition::And(a, b) => {
             Proposition::And(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(condition, truth) => {
-            if matches!(condition.old_form(), C::Compare { .. }) {
-                let lifted = crate::kernel::machine_integer::comparison::comparison_view(
-                    condition.old_form(),
-                    *truth,
-                )
-                .unwrap()
-                .integer_proposition();
+        Proposition::ConditionIs(condition, truth)
+            if let Some(native) = condition.try_old_form() =>
+        {
+            if matches!(native, C::Compare { .. }) {
+                let lifted =
+                    crate::kernel::machine_integer::comparison::comparison_view(native, *truth)
+                        .unwrap()
+                        .integer_proposition();
                 return native_domain(&lifted);
             }
-            let (a, b, less, negated) = match condition.old_form() {
+            let (a, b, less, negated) = match native {
                 C::IntegerLessThan(a, b) => (a, b, true, !truth),
                 C::IntegerGreaterThan(a, b) => (b, a, true, !truth),
                 C::IntegerLessEqual(a, b) => (a, b, false, !truth),
@@ -50,9 +50,9 @@ fn native_domain(value: &Proposition) -> Proposition {
             let (a, b, less) = if negated { (b, a, !less) } else { (a, b, less) };
             Proposition::condition_is(
                 if less {
-                    C::integer_less_than(a, b)
+                    crate::kernel::IntegerComparisonOperator::LessThan.condition(a, b)
                 } else {
-                    C::integer_less_equal(a, b)
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(a, b)
                 },
                 true,
             )

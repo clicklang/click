@@ -46,9 +46,9 @@ impl BooleanStorageKey {
         }
         Self(
             if let Some(value) = BooleanOperandView::Shared(root).constant() {
-                BooleanKeyKind::Word(OldMachineTerm::bool_cast(
+                BooleanKeyKind::Word(OldMachineTerm::bool_literal_word(
                     MachineIntegerType::UInt8,
-                    OldConditionTerm::Constant(value),
+                    value,
                 ))
             } else {
                 BooleanKeyKind::Cast(MachineIntegerType::UInt8, root.condition_storage_key())
@@ -158,6 +158,12 @@ impl ConditionStorageKey {
                 };
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
+            KernelTermNode::BoolLiteral(value) => {
+                Self::new(ConditionShape::Atom(AtomicConditionKey::Constant(*value)))
+            }
+            KernelTermNode::Variable(variable) => Self::new(ConditionShape::Atom(
+                AtomicConditionKey::Variable(*variable),
+            )),
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }
@@ -175,18 +181,11 @@ impl ConditionStorageKey {
     }
 
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
-        term.fold_bool_connectives(
-            |term| {
-                let key = match BooleanOperandView::Native(term).call_identity() {
-                    Some(identity) => AtomicConditionKey::Call(identity),
-                    None => AtomicConditionKey::Written(term.clone()),
-                };
-                Some(Self::new(ConditionShape::Atom(key)))
-            },
-            |arguments| Self::new(ConditionShape::If(arguments)),
-            |arguments| Self::new(ConditionShape::Equal(arguments)),
-        )
-        .expect("every Boolean leaf has a storage key")
+        let key = match BooleanOperandView::Native(term).call_identity() {
+            Some(identity) => AtomicConditionKey::Call(identity),
+            None => AtomicConditionKey::Written(term.clone()),
+        };
+        Self::new(ConditionShape::Atom(key))
     }
 }
 impl ConditionShape {
@@ -412,9 +411,7 @@ impl Drop for ConditionStorageKey {
             if let Some(data) = Arc::get_mut(&mut key.0) {
                 match std::mem::replace(
                     &mut data.shape,
-                    ConditionShape::Atom(AtomicConditionKey::Written(OldConditionTerm::Constant(
-                        false,
-                    ))),
+                    ConditionShape::Atom(AtomicConditionKey::Constant(false)),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
                     ConditionShape::Equal(children) => pending.extend(children),

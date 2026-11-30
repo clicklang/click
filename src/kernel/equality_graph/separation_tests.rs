@@ -14,7 +14,7 @@ fn separate(a: &Address, b: &Address) -> Proposition {
     }
 }
 
-fn numeric(a: &Address, b: &Address) -> OldConditionTerm {
+fn numeric(a: &Address, b: &Address) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::uint64_equal(
         OldMachineTerm::integer_address(a.clone()),
         OldMachineTerm::integer_address(b.clone()),
@@ -44,10 +44,13 @@ fn address_separation_follows_checked_graph_aliases_early_and_late() {
         }
         for (a, b) in [(&a, &d), (&d, &a)] {
             assert!(context.contains_known(&different(a, b)));
-            assert_eq!(context.decide(&numeric(a, b)), Some(false));
+            assert_eq!(
+                context.decide_boolean_operand(numeric(a, b).producer_view()),
+                Some(false)
+            );
             let deferred = context.clone().defer_non_exact_condition_reasoning();
             assert_eq!(
-                crate::kernel::reasoning::decide_with_facts(
+                crate::kernel::reasoning::decide_stored_with_facts(
                     &deferred,
                     &ExecutionFacts::new(),
                     &numeric(a, b)
@@ -98,7 +101,7 @@ fn numeric_aliases_transfer_only_address_separation_not_pointer_identity() {
     assert!(!context.contains_known(&alias(&b, &c)));
     assert!(!separated.contains_known(&different(&a, &c)));
     let same = context.assume_proposition(Proposition::condition_is(numeric(&a, &c), true));
-    assert!(!same.addresses_separated_by_class(&numeric(&a, &c)));
+    assert!(!same.addresses_separated_by_class(numeric(&a, &c).old_form()));
 }
 
 #[test]
@@ -158,5 +161,9 @@ fn constant_anchor_comparisons_do_not_require_an_application_node() {
     let _session = VerificationSession::enter();
     let p = Address::null();
     let context = PureFactContext::new().assume_proposition(separate(&p, &p));
-    assert!(!context.addresses_separated_by_class(&numeric(&p, &p)));
+    assert!(
+        !numeric(&p, &p)
+            .try_old_form()
+            .is_some_and(|v| context.addresses_separated_by_class(v))
+    );
 }

@@ -145,14 +145,17 @@ mod tests {
                 },
             }),
         );
-        let written = OldConditionTerm::BoolEqual(
-            Box::new(equality),
-            Box::new(OldConditionTerm::Constant(false)),
+        let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            equality.clone(),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
-        let stored = StoredConditionTerm::from(written.clone());
-        let root = stored.root().expect("shared nested numeric equality");
+        let root = written.root().expect("shared nested numeric equality");
         assert!(!root.has_cached_native_argument());
-        assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+        assert_eq!(
+            KernelTermExport::condition(&root.children()[0]).unwrap(),
+            equality
+        );
+        assert_eq!(root.children()[1], KernelTerm::boolean_literal(false));
     }
 
     #[test]
@@ -182,8 +185,8 @@ mod tests {
                 algebraic_type: model.algebraic_type.clone(),
             })
         };
-        let written = OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::AlgebraicEqual(
+        let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            OldConditionTerm::AlgebraicEqual(
                 term(AlgebraicTermNode::Constructor {
                     variant: "Arm".into(),
                     fields: vec![
@@ -198,16 +201,16 @@ mod tests {
                         PureFunctionArgument::Integer(integer.clone()),
                     ],
                 }),
-            )),
-            Box::new(OldConditionTerm::Constant(false)),
+            ),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let stored = StoredConditionTerm::from(written);
         let root = stored.root().expect("shared enclosing equality");
-        let OldConditionTerm::BoolEqual(condition, _) = KernelTermExport::condition(root).unwrap()
-        else {
+        let KernelTermNode::BoolEqual { arguments } = root.node() else {
             panic!("expected Boolean equality")
         };
-        let OldConditionTerm::AlgebraicEqual(left, right) = *condition else {
+        let condition = KernelTermExport::condition(&arguments[0]).unwrap();
+        let OldConditionTerm::AlgebraicEqual(left, right) = condition else {
             panic!("expected algebraic equality")
         };
         let AlgebraicTermNode::Constructor { fields, .. } = left.node else {
@@ -292,7 +295,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: Box::new(native_guard),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native_guard),
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

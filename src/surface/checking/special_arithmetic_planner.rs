@@ -27,8 +27,9 @@ pub(super) fn plan_special_arithmetic(
         return None;
     }
     if let Proposition::ConditionIs(condition, value) = goal
+        && let Some(written) = condition.written_numeric_comparison()
         && crate::kernel::PureFactContext::new()
-            .widened_unsigned_sum_bound_premises(condition.old_form())
+            .widened_unsigned_sum_bound_premises(written)
             .is_some()
     {
         let context = premises
@@ -36,7 +37,7 @@ pub(super) fn plan_special_arithmetic(
             .fold(crate::kernel::PureFactContext::new(), |context, premise| {
                 context.assume_proposition(premise.clone())
             });
-        if context.decide_widened_sum_bound(condition.old_form()) == Some(*value) {
+        if context.decide_widened_sum_bound(written) == Some(*value) {
             return Some(KernelPlan {
                 nodes: vec![KernelNode::UnsignedSumBound {
                     bounds: (0..premises.len()).collect(),
@@ -374,7 +375,7 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
 }
 
 fn is_positive_alignment(p: &Proposition) -> bool {
-    matches!(p, Proposition::ConditionIs(condition, true) if alignment_shape(condition.old_form()).is_some())
+    matches!(p, Proposition::ConditionIs(condition, true) if alignment_shape(condition).is_some())
 }
 
 fn alignment_is_relevant(
@@ -385,7 +386,7 @@ fn alignment_is_relevant(
     let Proposition::ConditionIs(condition, true) = alignment else {
         return false;
     };
-    let Some((pointer, _)) = alignment_shape(condition.old_form()) else {
+    let Some((pointer, _)) = alignment_shape(condition) else {
         return false;
     };
     proposition_mentions_pointer(relation, pointer) || proposition_mentions_pointer(goal, pointer)
@@ -401,8 +402,8 @@ fn proposition_mentions_pointer(
         match current {
             Proposition::ConditionIs(condition, _) => {
                 if let Some(view) =
-                    crate::kernel::machine_integer::comparison::structural_comparison_view(
-                        condition.old_form(),
+                    crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                        condition.producer_view(),
                     )
                 {
                     for operand in &view.operands {
@@ -539,7 +540,7 @@ fn bounded_address_equal(left: &crate::kernel::Address, right: &crate::kernel::A
     true
 }
 fn is_alignment_goal(p: &Proposition) -> bool {
-    matches!(p, Proposition::ConditionIs(condition, _) if alignment_shape(condition.old_form()).is_some())
+    matches!(p, Proposition::ConditionIs(condition, _) if alignment_shape(condition).is_some())
 }
 fn is_pointer_relation(p: &Proposition) -> bool {
     matches!(&p, condition_source_0 @ Proposition::ConditionIs(
@@ -623,8 +624,8 @@ fn word_comparison_truth(p: &Proposition) -> Option<bool> {
     let Proposition::ConditionIs(condition, truth) = p else {
         return None;
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )?;
     (matches!(
         view.format,
@@ -637,13 +638,13 @@ fn is_word_equality(p: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, _) = p else {
         return false;
     };
-    word_comparison_truth(p) == Some(true) && alignment_shape(condition.old_form()).is_none()
+    word_comparison_truth(p) == Some(true) && alignment_shape(condition).is_none()
 }
 fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<usize> {
     let Proposition::ConditionIs(condition, _) = goal else {
         return None;
     };
-    let (width, expression) = match condition.old_form() {
+    let (width, expression) = match condition.try_old_form()? {
         OldConditionTerm::Float32(FloatCondition::Comparison { left, right, .. })
             if bounded_term_equal(left, right) =>
         {
@@ -695,7 +696,10 @@ fn charge_proposition(proposition: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, _) = proposition else {
         return true;
     };
-    match condition.old_form() {
+    let Some(written) = condition.try_old_form() else {
+        return true;
+    };
+    match written {
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,
@@ -1019,7 +1023,9 @@ fn bounded_term_equal_count(
     true
 }
 
-fn alignment_shape(condition: &OldConditionTerm) -> Option<(&crate::kernel::Address, u64)> {
+fn alignment_shape(
+    condition: &crate::kernel::StoredConditionTerm,
+) -> Option<(&crate::kernel::Address, u64)> {
     crate::kernel::proof::arithmetic_special::checked_pointer_alignment(condition)
 }
 

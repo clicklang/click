@@ -6,12 +6,15 @@ fn compound_guard_construction_and_native_output_scale_linearly() {
     let mut previous = None;
     let mut unit_cost = None;
     for size in [16, 64, 256, 1024] {
-        let mut guard = Proposition::condition_is(OldConditionTerm::Variable(Variable(1)), true);
+        let mut guard = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(1)),
+            true,
+        );
         for index in 1..size {
             guard = Proposition::Or(
                 Box::new(guard),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Variable(Variable(index + 1)),
+                    crate::kernel::StoredConditionTerm::variable(Variable(index + 1)),
                     true,
                 )),
             );

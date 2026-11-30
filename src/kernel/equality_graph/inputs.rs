@@ -346,21 +346,25 @@ impl EqualityGraph {
                         ),
                     )
                 }
-                Input::Int32(left, right) if is_scalar_read(left) || is_scalar_read(right) => {
-                    Some(OldConditionTerm::Compare {
+                Input::Int32(left, right) if is_scalar_read(left) || is_scalar_read(right) => Some(
+                    OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::Equal,
                         left: Box::new(left.clone()),
                         right: Box::new(right.clone()),
-                    })
-                }
+                    }
+                    .into(),
+                ),
                 Input::UInt64(left, right) if is_scalar_read(left) || is_scalar_read(right) => {
-                    Some(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(left.clone()),
-                        right: Box::new(right.clone()),
-                    })
+                    Some(
+                        OldConditionTerm::Compare {
+                            format: MachineIntegerType::Int64,
+                            relation: CompareRelation::Equal,
+                            left: Box::new(left.clone()),
+                            right: Box::new(right.clone()),
+                        }
+                        .into(),
+                    )
                 }
                 _ => None,
             };

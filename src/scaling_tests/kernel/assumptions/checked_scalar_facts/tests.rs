@@ -88,7 +88,7 @@ fn scalar_sources_preserve_truth_and_format() {
     );
     let wide = OldConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
     let mut index = CheckedScalarFacts::default();
-    index.adjust(&wide, true);
+    index.adjust(wide.old_form(), true);
     assert!(index.literals.is_empty());
 }
 
@@ -100,14 +100,15 @@ fn shared_scalar_premise_selection_keeps_written_truth() {
         x,
     ));
     let source = Proposition::condition_is(
-        OldConditionTerm::IntegerNotEqual(
+        crate::kernel::IntegerComparisonOperator::NotEqual.written(
             observed.clone().into(),
             IntegerTerm::constant(7.into()).into(),
         ),
         false,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observed.into(), IntegerTerm::constant(7.into()).into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observed.into(), IntegerTerm::constant(7.into()).into()),
         true,
     );
     let facts = PureFactContext::new().assume_proposition(source);

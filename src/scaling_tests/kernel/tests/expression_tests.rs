@@ -12,7 +12,7 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
         let start = crate::persistent::persistent_node_allocations();
         let mut facts = PureFactContext::new();
         for i in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(1000 + i as u64)),
                     OldMachineTerm::uint64_constant(i as u64),
@@ -28,8 +28,9 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
         let target = OldMachineTerm::Variable(Variable(1000));
         let bound =
             OldConditionTerm::uint64_less_equal(target.clone(), OldMachineTerm::uint64_constant(1));
-        let (answer, work) =
-            crate::instrumentation::measure_deterministic_work(|| facts.decide(&bound));
+        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.decide_boolean_operand(bound.producer_view())
+        });
         assert_eq!(answer, Some(true));
         assert!(
             work <= 16,
@@ -37,10 +38,16 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
         );
         let original = facts.clone();
         let equality = OldConditionTerm::uint64_equal(target, OldMachineTerm::uint64_constant(0));
-        let changed = facts.assume_condition(equality, false);
+        let changed = facts.assume_condition_field(equality, false);
         assert!(changed.is_inconsistent());
-        assert_eq!(changed.decide(&bound), Some(true));
-        assert_eq!(original.decide(&bound), Some(true));
+        assert_eq!(
+            changed.decide_boolean_operand(bound.producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            original.decide_boolean_operand(bound.producer_view()),
+            Some(true)
+        );
     }
 }
 
@@ -93,12 +100,12 @@ fn exact_signed_constant_bound_lookup_ignores_unrelated_facts() {
     let query = OldConditionTerm::signed_greater_than(value.clone(), OldMachineTerm::constant(1));
     let mut samples = Vec::new();
     for size in [64, 256, 1024] {
-        let mut assumptions = PureFactContext::new().assume_condition(
+        let mut assumptions = PureFactContext::new().assume_condition_field(
             OldConditionTerm::signed_greater_equal(value.clone(), OldMachineTerm::constant(2)),
             true,
         );
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::signed_greater_equal(
                     OldMachineTerm::Variable(Variable(90_000 + index)),
                     OldMachineTerm::constant(2),
@@ -109,7 +116,7 @@ fn exact_signed_constant_bound_lookup_ignores_unrelated_facts() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             assumptions
                 .selected_for_test()
-                .decide_selected_condition(&query)
+                .decide_selected_field(&query)
         });
         assert_eq!(result, Some(true));
         samples.push(work);
@@ -240,7 +247,7 @@ fn stored_pointer_bounds_ignore_unrelated_numeric_classes() {
         );
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(97_000 + index)),
                     OldMachineTerm::uint64_constant(index),
@@ -268,7 +275,7 @@ fn narrow_value_range_construction_ignores_unrelated_order_facts() {
                 OldMachineTerm::Variable(Variable(987_000 + id)),
                 OldMachineTerm::Variable(Variable(989_000 + id)),
             );
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term),
                 true,
             );
@@ -369,7 +376,7 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
         for count in [4_u64, 16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let assumptions = (0..count).fold(PureFactContext::new(), |facts, index| {
-                facts.assume_condition(
+                facts.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(993_000 + index)),
                         OldMachineTerm::constant(index as u32),
@@ -383,7 +390,7 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
                 MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(0),
                 _ => unreachable!(),
             };
-            let known_zero = assumptions.clone().assume_condition(
+            let known_zero = assumptions.clone().assume_condition_field(
                 OldConditionTerm::machine_compare(
                     width,
                     CompareRelation::Equal,
@@ -490,7 +497,7 @@ fn signed_addition_does_not_walk_the_operands_equality_class() {
         let operand = OldMachineTerm::Variable(Variable(994_001));
         let unrelated = OldMachineTerm::Variable(Variable(994_002));
         for root in [&operand, &unrelated] {
-            let mut facts = PureFactContext::new().assume_condition(
+            let mut facts = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     operand.clone(),
                     OldMachineTerm::constant(i32::MAX as u32),
@@ -498,7 +505,7 @@ fn signed_addition_does_not_walk_the_operands_equality_class() {
                 true,
             );
             for index in 0..count {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::equal(
                         root.clone(),
                         OldMachineTerm::Variable(Variable(994_100 + index)),
@@ -540,7 +547,7 @@ fn float_cast_refutation_uses_fixed_fact_keys() {
         ));
         obligation.float_to_integer_bound = true;
         let facts = (0..count).fold(PureFactContext::new(), |facts, index| {
-            facts.assume_condition(
+            facts.assume_condition_field(
                 OldConditionTerm::float64_compare(
                     operand.clone(),
                     OldMachineTerm::uint64_constant(f64::from(index + 2).to_bits()),
@@ -551,7 +558,7 @@ fn float_cast_refutation_uses_fixed_fact_keys() {
         });
         let refuted = facts
             .clone()
-            .assume_condition(condition(ComparisonOperator::Equal), true);
+            .assume_condition_field(condition(ComparisonOperator::Equal), true);
         let mut work = Vec::new();
         for (context, expected) in [
             (&facts, None),
@@ -590,19 +597,19 @@ fn signed_shift_requirement_checks_one_bound_as_facts_grow() {
                 OldConditionTerm::signed_greater_equal(value, OldMachineTerm::constant(lower))
             };
             let facts = (0..size).fold(
-                PureFactContext::new().assume_condition(bound(operand.clone(), 0), true),
+                PureFactContext::new().assume_condition_field(bound(operand.clone(), 0), true),
                 |facts, index| {
                     let variable = if related {
                         operand.clone()
                     } else {
                         OldMachineTerm::Variable(Variable(994_501 + u64::from(index)))
                     };
-                    facts.assume_condition(bound(variable, !index), true)
+                    facts.assume_condition_field(bound(variable, !index), true)
                 },
             );
             [None, Some(true), Some(false)].map(|decision| {
                 let facts = match decision {
-                    Some(value) => facts.clone().assume_condition(fits.clone(), value),
+                    Some(value) => facts.clone().assume_condition_field(fits.clone(), value),
                     None => facts.clone(),
                 };
                 let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -661,7 +668,7 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
         expr::int32_literal(0),
     );
     let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
-    let exact = OldConditionTerm::integer_less_equal(
+    let exact = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
         observe(x),
         IntegerTerm::subtract(
             IntegerTerm::constant_i64(i64::from(i32::MAX)),
@@ -673,14 +680,14 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
     for related in [false, true] {
         let samples = [4u32, 16, 64, 256].map(|size| {
             let facts = (0..size).fold(
-                PureFactContext::new().assume_condition(nonnegative.clone(), true),
+                PureFactContext::new().assume_condition_field(nonnegative.clone(), true),
                 |facts, index| {
                     let value = if related {
                         y.clone()
                     } else {
                         OldMachineTerm::Variable(Variable(994_810 + u64::from(index)))
                     };
-                    facts.assume_condition(
+                    facts.assume_condition_field(
                         OldConditionTerm::signed_greater_equal(
                             value,
                             OldMachineTerm::constant(!index),
@@ -689,7 +696,7 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
                     )
                 },
             );
-            let facts = facts.assume_condition(exact.clone(), false);
+            let facts = facts.assume_condition_field(exact.clone(), false);
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
                 evaluate_program_expression_paths(
                     &state,

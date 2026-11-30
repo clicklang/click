@@ -7,7 +7,10 @@ use std::collections::HashMap;
 type Bounds = (i128, i128);
 
 fn parts(p: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm, bool)> {
-    let (condition, expected) = p.old_condition()?;
+    let Proposition::ConditionIs(field, expected) = p else {
+        return None;
+    };
+    let condition = field.written_numeric_comparison()?;
     // Integer order is total. A negative C safety test is the opposite
     // directed bound, with the opposite strictness.
     match (condition, expected) {
@@ -224,17 +227,19 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
             let Proposition::ConditionIs(condition, truth) = goal else {
                 return false;
             };
-            if !crate::kernel::machine_integer::comparison::comparison_view(
-                condition.old_form(),
-                *truth,
-            )
-            .is_some_and(|view| {
-                matches!(
-                    view.relation,
-                    crate::kernel::machine_integer::Relation::Less
-                        | crate::kernel::machine_integer::Relation::LessEqual
-                )
-            }) {
+            if !condition
+                .written_numeric_comparison()
+                .and_then(|written| {
+                    crate::kernel::machine_integer::comparison::comparison_view(written, *truth)
+                })
+                .is_some_and(|view| {
+                    matches!(
+                        view.relation,
+                        crate::kernel::machine_integer::Relation::Less
+                            | crate::kernel::machine_integer::Relation::LessEqual
+                    )
+                })
+            {
                 return false;
             }
         }
@@ -309,7 +314,10 @@ mod tests {
         IntegerTerm::constant_i64(n).into()
     }
     fn le(a: SharedIntegerTerm, b: SharedIntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a, b), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(a, b),
+            true,
+        )
     }
     fn observe(value: OldMachineTerm) -> SharedIntegerTerm {
         IntegerTerm::from_machine(MachineIntegerType::Int32, value)
@@ -378,7 +386,10 @@ mod tests {
             } else {
                 (x.clone(), endpoint)
             };
-            let premise = Proposition::condition_is(OldConditionTerm::IntegerLessThan(a, b), true);
+            let premise = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan.written(a, b),
+                true,
+            );
             assert!(!reduces_one_operation(&goal, &[premise]));
         }
     }

@@ -2796,7 +2796,7 @@ impl<'a> Proof<'a> {
                             _,
                             true,
                         ) if let Some((OldConditionTerm::IntegerLessEqual(left, right), _)) = condition_source_0.old_condition() => Some(Proposition::condition_is(
-                            OldConditionTerm::integer_equal(left.as_ref().clone(), right.as_ref().clone()),
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(left.as_ref().clone(), right.as_ref().clone()),
                             true,
                         )),
                         _ => None,

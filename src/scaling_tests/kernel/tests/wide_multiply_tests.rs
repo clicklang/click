@@ -11,11 +11,13 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
     for size in [16, 64, 256, 1024] {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions
-                .assume_condition(OldConditionTerm::Variable(Variable(151_000 + index)), true);
+            assumptions = assumptions.assume_proposition(crate::kernel::Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(151_000 + index)),
+                true,
+            ));
         }
         for bound in &bounds {
-            assumptions = assumptions.assume_condition(bound.clone(), true);
+            assumptions = assumptions.assume_condition_field(bound.clone(), true);
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::eval::apply_program_multiply(
@@ -61,10 +63,13 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
         for size in [16, 64, 256, 1024] {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions
-                    .assume_condition(OldConditionTerm::Variable(Variable(154_000 + index)), true);
+                assumptions =
+                    assumptions.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(154_000 + index)),
+                        true,
+                    ));
             }
-            assumptions = assumptions.assume_condition(condition.clone(), true);
+            assumptions = assumptions.assume_condition_field(condition.clone(), true);
             let widened = OldMachineTerm::machine_integer_cast(
                 ty,
                 MachineIntegerType::Int128,

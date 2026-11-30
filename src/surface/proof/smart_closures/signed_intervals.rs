@@ -169,14 +169,15 @@ fn bounded_observation_shape(
 ) -> Option<(
     crate::kernel::MachineIntegerFormat,
     bool,
-    &crate::kernel::IntegerTerm,
+    crate::kernel::SharedIntegerTerm,
 )> {
     use crate::kernel::machine_integer::{conversion, identity};
-    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = goal.written_integer_condition()
+    let Some((crate::kernel::IntegerComparisonOperator::Equal, [a, b], true)) =
+        goal.written_integer_comparison()
     else {
         return None;
     };
-    for (observed, exact, exact_on_left) in [(a, b, false), (b, a, true)] {
+    for (observed, exact, exact_on_left) in [(&a, &b, false), (&b, &a, true)] {
         let product = matches!(exact.as_ref(), crate::kernel::IntegerTerm::Multiply(..));
         let format = product
             .then(|| identity::explicit_mathematical(observed))
@@ -190,7 +191,7 @@ fn bounded_observation_shape(
                     .map(|(_, ty)| ty.format())
             });
         if let Some(format) = format {
-            return Some((format, exact_on_left, exact));
+            return Some((format, exact_on_left, exact.clone()));
         }
     }
     None
@@ -464,7 +465,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 surface_signed_integer_literal(value),
             )
         };
-        let source_range = match exact {
+        let source_range = match exact.as_ref() {
             IntegerTerm::Machine(value) => Some(
                 crate::kernel::machine_integer::range::observation_range(value),
             ),
@@ -525,7 +526,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // only once the equality above supplies the unsigned range.
             if format.is_signed()
                 && format.bits() < 32
-                && matches!(exact, IntegerTerm::Machine(value) if value.ty() == MachineIntegerType::UInt32)
+                && matches!(exact.as_ref(), IntegerTerm::Machine(value) if value.ty() == MachineIntegerType::UInt32)
                 && matches!(
                     goal.old_condition(),
                     Some((
@@ -782,7 +783,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Native unsigned comparisons use their own observation, rather than
         // relabelling their bits int32. Transport a written cast explicitly.
         if matches!(goal, Proposition::ConditionIs(condition, _) if
-            crate::kernel::machine_integer::comparison::structural_comparison_view(condition.old_form())
+            condition.written_numeric_comparison().and_then(crate::kernel::machine_integer::comparison::structural_comparison_view)
                 .is_some_and(|view| view.format == MachineIntegerType::UInt32))
             && let Some(surface @ SyntaxProposition::Comparison { left, right, .. }) =
                 input.surface_goal()
@@ -922,7 +923,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 };
                 if observation != &current
                     && !input.facts().pure_known_available(&Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(
+                        crate::kernel::IntegerComparisonOperator::Equal.written(
                             IntegerTerm::Machine(current.clone()).into(),
                             result.clone(),
                         ),

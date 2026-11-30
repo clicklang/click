@@ -30,11 +30,9 @@ fn growing_order_paths_reuse_shared_prefixes() {
                     );
                     let middle = variable(988010 + 2 * n);
                     let upper = variable(988011 + 2 * n);
-                    context = context.assume_condition(
-                        OldConditionTerm::integer_less_equal(
-                            observe(root.clone()),
-                            observe(middle.clone()),
-                        ),
+                    context = context.assume_condition_field(
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(observe(root.clone()), observe(middle.clone())),
                         true,
                     );
                     if ty == MachineIntegerType::Int32 {
@@ -44,11 +42,9 @@ fn growing_order_paths_reuse_shared_prefixes() {
                             false
                         ));
                     }
-                    context = context.assume_condition(
-                        OldConditionTerm::integer_less_than(
-                            observe(middle),
-                            observe(upper.clone()),
-                        ),
+                    context = context.assume_condition_field(
+                        crate::kernel::IntegerComparisonOperator::LessThan
+                            .condition(observe(middle), observe(upper.clone())),
                         true,
                     );
                     let path = if ty == MachineIntegerType::Int32 {

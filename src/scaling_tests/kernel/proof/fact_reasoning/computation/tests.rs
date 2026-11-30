@@ -21,9 +21,9 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
             let variable = Variable(id);
             match ty {
                 AlgebraicValueType::Integer => AlgebraicValue::Integer(IntegerTerm::var(variable)),
-                AlgebraicValueType::Program(ProgramType::Bool) => AlgebraicValue::Program(
-                    ProgramValue::of_bool(OldConditionTerm::Variable(variable)),
-                ),
+                AlgebraicValueType::Program(ProgramType::Bool) => {
+                    AlgebraicValue::Program(ProgramValue::bool_variable(variable))
+                }
                 AlgebraicValueType::Program(program_type) => AlgebraicValue::Program(
                     MachineIntegerType::from_program_type(*program_type)
                         .unwrap()
@@ -265,7 +265,7 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 },
             };
             body = value(AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::Variable(flag)),
+                condition: crate::kernel::StoredConditionTerm::variable(flag),
                 then_term: Box::new(body),
                 else_term: Box::new(link(end.clone())),
             });
@@ -279,9 +279,9 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                     binding_names: Default::default(),
                     bindings: vec![
                         AlgebraicValue::Algebraic(variable(0)),
-                        AlgebraicValue::Program(ProgramValue::of_bool(OldConditionTerm::Variable(
-                            flag,
-                        ))),
+                        AlgebraicValue::Program(ProgramValue::of_stored_bool(
+                            crate::kernel::StoredConditionTerm::variable(flag),
+                        )),
                     ],
                     body,
                 }],
@@ -415,7 +415,10 @@ fn constructor_match_computation_visits_shared_terms_once() {
             left = IntegerTerm::Add(left.clone(), left).into();
             right = IntegerTerm::Add(right.clone(), right).into();
         }
-        let goal = Proposition::condition_is(OldConditionTerm::IntegerEqual(left, right), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(left, right),
+            true,
+        );
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
         assert!(proved);
@@ -699,16 +702,19 @@ fn monomial_normalization_work_tracks_written_factors() {
             |values: Vec<IntegerTerm>| values.into_iter().reduce(IntegerTerm::multiply).unwrap();
         let a = product(factors.clone());
         let b = product(factors.into_iter().rev().collect());
-        let condition = OldConditionTerm::IntegerEqual(a.clone().into(), b.clone().into());
+        let condition: [SharedIntegerTerm; 2] = [a.clone().into(), b.clone().into()];
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            integer_linear_comparison(&condition)
+            integer_linear_comparison(IntegerComparisonOperator::Equal, condition.each_ref())
         });
         assert_eq!(result, Some(true));
         assert_ne!(
-            integer_linear_comparison(&OldConditionTerm::IntegerEqual(
-                a.into(),
-                IntegerTerm::add(b, IntegerTerm::constant_i64(1)).into()
-            )),
+            integer_linear_comparison(
+                IntegerComparisonOperator::Equal,
+                [
+                    &a.into(),
+                    &IntegerTerm::add(b, IntegerTerm::constant_i64(1)).into()
+                ]
+            ),
             Some(true)
         );
         work
@@ -722,15 +728,15 @@ fn distribution_check_is_one_local_step_and_never_expands_a_polynomial() {
         std::array::from_fn(|n| IntegerTerm::var(Variable(881000 + n as u64)));
     let mul = IntegerTerm::multiply;
     let add = IntegerTerm::add;
-    let step = OldConditionTerm::IntegerEqual(
+    let step: [SharedIntegerTerm; 2] = [
         mul(add(a.clone(), b.clone()), c.clone()).into(),
         add(mul(a.clone(), c.clone()), mul(b.clone(), c)).into(),
-    );
-    assert!(integer_distribution_step(&step));
+    ];
+    assert!(integer_distribution_step(step.each_ref()));
     // Surface evaluation retains raw arithmetic nodes, including products
     // by one. The local rule must retain that same representation.
     let factor = IntegerTerm::Add(a.clone().into(), IntegerTerm::constant_i64(2).into());
-    let raw_step = OldConditionTerm::IntegerEqual(
+    let raw_step: [SharedIntegerTerm; 2] = [
         IntegerTerm::Multiply(
             IntegerTerm::Add(a.clone().into(), IntegerTerm::constant_i64(1).into()).into(),
             factor.clone().into(),
@@ -741,18 +747,21 @@ fn distribution_check_is_one_local_step_and_never_expands_a_polynomial() {
             IntegerTerm::Multiply(IntegerTerm::constant_i64(1).into(), factor.into()).into(),
         )
         .into(),
-    );
-    assert!(integer_distribution_step(&raw_step));
-    let full = OldConditionTerm::IntegerEqual(
+    ];
+    assert!(integer_distribution_step(raw_step.each_ref()));
+    let full: [SharedIntegerTerm; 2] = [
         mul(add(a.clone(), b.clone()), add(a.clone(), d.clone())).into(),
         add(
             add(mul(a.clone(), a.clone()), mul(a.clone(), d.clone())),
             add(mul(b.clone(), a), mul(b, d)),
         )
         .into(),
+    ];
+    assert!(!integer_distribution_step(full.each_ref()));
+    assert_eq!(
+        integer_linear_comparison(IntegerComparisonOperator::Equal, full.each_ref()),
+        None
     );
-    assert!(!integer_distribution_step(&full));
-    assert_eq!(integer_linear_comparison(&full), None);
 }
 
 #[test]
@@ -787,9 +796,9 @@ fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
             let narrow = observation(variable, Ty::UInt8);
             right = IntegerTerm::add(right, IntegerTerm::add(narrow.clone(), narrow));
         }
-        let condition = OldConditionTerm::IntegerEqual(left.into(), right.into());
+        let condition: [SharedIntegerTerm; 2] = [left.into(), right.into()];
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            integer_linear_comparison(&condition)
+            integer_linear_comparison(IntegerComparisonOperator::Equal, condition.each_ref())
         });
         assert_eq!(result, Some(true));
         work
@@ -799,9 +808,12 @@ fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
         "{samples:?}"
     );
     // Converting the same byte to a signed byte may change its value.
-    let narrowing = OldConditionTerm::IntegerEqual(
+    let narrowing: [SharedIntegerTerm; 2] = [
         observation(883000, Ty::Int8).into(),
         observation(883000, Ty::UInt8).into(),
+    ];
+    assert_ne!(
+        integer_linear_comparison(IntegerComparisonOperator::Equal, narrowing.each_ref()),
+        Some(true)
     );
-    assert_ne!(integer_linear_comparison(&narrowing), Some(true));
 }
