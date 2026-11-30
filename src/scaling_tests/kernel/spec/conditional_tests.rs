@@ -827,11 +827,9 @@ fn closed_integer_conditional_lowering_ignores_ambient_bounds() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts
-                .assume_condition(
-                    OldConditionTerm::IntegerLessThan(
-                        arm.clone().into(),
-                        IntegerTerm::constant_i64(index).into(),
-                    ),
+                .assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .written(arm.clone().into(), IntegerTerm::constant_i64(index).into()),
                     true,
                 )
                 .assume_proposition(crate::kernel::Proposition::condition_is(

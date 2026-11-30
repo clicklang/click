@@ -334,7 +334,9 @@ fn cited_premises_only(
 fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<Vec<usize>> {
     use crate::kernel::IntegerTerm;
     use crate::kernel::machine_integer::conversion::{cast_operands, narrow_widening};
-    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = goal.old_condition() else {
+    let Some((crate::kernel::IntegerComparisonOperator::Equal, [a, b], true)) =
+        &goal.written_integer_comparison()
+    else {
         return None;
     };
     let (observed, original): (&IntegerTerm, &IntegerTerm) = [(a, b), (b, a)]
@@ -356,7 +358,7 @@ fn cast_identity_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<
             let readings =
                 crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(premise);
             std::iter::once(premise).chain(&readings).any(|reading| {
-                let Some((OldConditionTerm::IntegerLessEqual(left, right), true)) = reading.old_condition() else {
+                let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) = &reading.written_integer_comparison() else {
                     return false;
                 };
                 let (endpoint, operand) = if lower { (left, right) } else { (right, left) };

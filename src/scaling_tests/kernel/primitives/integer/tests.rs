@@ -68,7 +68,8 @@ fn truncating_integer_congruence_visits_shared_nodes_once() {
             crate::kernel::substitute_integer_term_in_proposition(&goal, &from, &to).unwrap()
         });
         assert!(work <= 4 * depth + 8, "depth={depth}, work={work}");
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) = rewritten.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+            &rewritten.written_integer_comparison()
         else {
             unreachable!()
         };

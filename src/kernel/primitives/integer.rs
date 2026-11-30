@@ -2965,9 +2965,10 @@ mod tests {
         let Proposition::And(defining, ordering) = guard.as_ref() else {
             unreachable!("the empty form carries the defining equation beside its guard")
         };
-        assert!(
-            matches!(&defining.as_ref(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(_, _), _))))
-        );
+        assert!(matches!(
+            defining.as_ref().written_integer_comparison().as_ref(),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
+        ));
         assert!(
             matches!(&ordering.as_ref(), condition_source_0 @ Proposition::ConditionIs(
                 _,
@@ -3018,11 +3019,14 @@ mod tests {
         let defining = premises
             .iter()
             .filter(|premise| {
-                matches!(&premise, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(_, _), _))))
+                matches!(
+                    premise.written_integer_comparison().as_ref(),
+                    Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
+                )
             })
             .count();
         assert_eq!(defining, 2, "both defining equations must be premises");
-        assert!(premises.iter().any(|premise| matches!(&premise, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(left, _), _)) if (left.as_ref() == &prior)))));
+        assert!(premises.iter().any(|premise| matches!(premise.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) if (left.as_ref() == &prior))));
         let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
             conclusion.as_ref().old_condition()
         else {
@@ -3056,7 +3060,8 @@ mod tests {
             &replacement,
         )
         .expect("the application occurs on the arithmetic spine");
-        let Some((OldConditionTerm::IntegerLessEqual(_, right), true)) = rewritten.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [_, right], true)) =
+            &rewritten.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -3532,7 +3537,8 @@ mod tests {
                 &IntegerTerm::constant_i64(3).into(),
             )
             .unwrap();
-            let Some((OldConditionTerm::IntegerEqual(left, _), true)) = rewritten.old_condition()
+            let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) =
+                &rewritten.written_integer_comparison()
             else {
                 unreachable!()
             };
@@ -3546,7 +3552,9 @@ mod tests {
                 &IntegerTerm::constant_i64(0).into(),
             )
             .unwrap();
-            let Some((OldConditionTerm::IntegerEqual(left, _), true)) = zero.old_condition() else {
+            let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) =
+                &zero.written_integer_comparison()
+            else {
                 unreachable!()
             };
             assert!(left.as_const().is_none(), "zero substitution stays opaque");

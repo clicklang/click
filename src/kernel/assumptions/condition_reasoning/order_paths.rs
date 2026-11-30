@@ -2951,8 +2951,7 @@ impl PureFactContext {
                 operands: [a, b]
                     .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
             }
-            .integer_condition()
-            .into(),
+            .integer_condition(),
         };
         let zero = OldMachineTerm::uint64_constant(0);
         if unsigned

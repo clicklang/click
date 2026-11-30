@@ -76,11 +76,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_quotient_shift_using");
-        if !matches!(&input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            )) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(..), _))))
-        {
+        if !matches!(
+            input
+                .goal()
+                .and_then(Proposition::written_integer_comparison),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
+        ) {
             return Ok(None);
         }
         let Some(SyntaxProposition::Comparison {
@@ -115,7 +116,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     &eq(d.clone(), d.clone()),
                     "quotient shift divisor",
                 )?;
-                let Some((OldConditionTerm::IntegerEqual(value, _), true)) = kernel.old_condition()
+                let Some((crate::kernel::IntegerComparisonOperator::Equal, [value, _], true)) =
+                    &kernel.written_integer_comparison()
                 else {
                     continue;
                 };

@@ -420,7 +420,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let kernel = search_input.lower_integer_surface_proposition(&canonical, "product bound")?;
-        let Some((OldConditionTerm::IntegerLessEqual(a, b), true)) = kernel.old_condition() else {
+        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [a, b], true)) =
+            &kernel.written_integer_comparison()
+        else {
             return Ok(None);
         };
         let (product, target, lower) = if let Some(target) = a.as_const() {
@@ -469,8 +471,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 vec![premise]
             };
             for premise in readings {
-                let Some((OldConditionTerm::IntegerLessEqual(a, b), true)) =
-                    premise.old_condition()
+                let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [a, b], true)) =
+                    &premise.written_integer_comparison()
                 else {
                     continue;
                 };
@@ -795,8 +797,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(Some(closed));
             }
         }
-        if matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(..), _))))
-            && specialized::needs_distribution(&observed)
+        if matches!(
+            goal.written_integer_comparison().as_ref(),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
+        ) && specialized::needs_distribution(&observed)
         {
             let plan = SpecializedCompositionPlan {
                 premises: Vec::new(),
@@ -1861,37 +1865,32 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         fn integer_equation(
             proposition: &Proposition,
-        ) -> Option<(
-            &crate::kernel::SharedIntegerTerm,
-            &crate::kernel::SharedIntegerTerm,
-        )> {
-            let Proposition::ConditionIs(field, true) = proposition else {
-                return None;
-            };
-            let OldConditionTerm::IntegerEqual(left, right) = field.written_numeric_comparison()?
+        ) -> Option<[crate::kernel::SharedIntegerTerm; 2]> {
+            let (crate::kernel::IntegerComparisonOperator::Equal, operands, true) =
+                proposition.written_integer_comparison()?
             else {
                 return None;
             };
-            Some((left, right))
+            Some(operands)
         }
-        let Some((c, d)) = integer_equation(goal) else {
+        let Some([c, d]) = integer_equation(goal) else {
             return Ok(None);
         };
         let direct = operation_identities(machine_observations(goal, &[]));
         let equivalent = |identity: &Proposition| {
-            let Some((a, b)) = integer_equation(identity) else {
+            let Some([a, b]) = integer_equation(identity) else {
                 return false;
             };
             let same = |left: &crate::kernel::SharedIntegerTerm,
                         right: &crate::kernel::SharedIntegerTerm| {
                 left == right
-                    || search_input
-                        .facts()
-                        .assumptions()
-                        .decide(&OldConditionTerm::IntegerEqual(left.clone(), right.clone()))
-                        == Some(true)
+                    || search_input.facts().assumptions().decide_boolean_operand(
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(left.clone(), right.clone())
+                            .operand_view(),
+                    ) == Some(true)
             };
-            (same(a, c) && same(b, d)) || (same(a, d) && same(b, c))
+            (same(&a, &c) && same(&b, &d)) || (same(&a, &d) && same(&b, &c))
         };
         if !direct.iter().any(|(_, _, identity)| equivalent(identity)) {
             return Ok(None);
@@ -2012,10 +2011,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if (generated_scalar_goal
             || equality_goal
             || (goal_values.is_empty()
-                && integer_composition::parts(goal).is_some()
+                && integer_composition::is_non_strict_integer_comparison(goal)
                 && candidates
                     .iter()
-                    .all(|premise| integer_composition::parts(premise).is_some())))
+                    .all(|premise| integer_composition::is_non_strict_integer_comparison(premise))))
             && let Some(direct) =
                 plan_arithmetic(ArithmeticEngine::IntegerAffine, goal, &integer_candidates)
                     .and_then(ArithmeticPlan::integer_affine)
@@ -10719,21 +10718,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     node: crate::kernel::AlgebraicTermNode::Constructor { .. },
                     ..
                 }),)));
-        let retained_branch_equality = match kernel {
-            Proposition::ConditionIs(condition, _)
-                if condition.operand_view().is_integer_comparison()
-                    && let OldConditionTerm::IntegerEqual(left, right)
-                    | OldConditionTerm::IntegerNotEqual(left, right) = condition.old_form() =>
-            {
-                [left, right].iter().any(|term| match term.as_ref() {
-                    crate::kernel::IntegerTerm::Machine(value) => {
-                        value.shared_operand().is_some_and(|term| {
-                            term.has_machine_conditionals() || term.has_machine_matches()
-                        })
-                    }
-                    _ => false,
-                })
-            }
+        let retained_branch_equality = match kernel.written_integer_comparison() {
+            Some((
+                crate::kernel::IntegerComparisonOperator::Equal
+                | crate::kernel::IntegerComparisonOperator::NotEqual,
+                operands,
+                _,
+            )) => operands.iter().any(|term| match term.as_ref() {
+                crate::kernel::IntegerTerm::Machine(value) => {
+                    value.shared_operand().is_some_and(|term| {
+                        term.has_machine_conditionals() || term.has_machine_matches()
+                    })
+                }
+                _ => false,
+            }),
             _ => false,
         };
         let pointer_addresses = match kernel {
@@ -11472,9 +11470,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             let equality_has_literal_endpoint = rewrite_equality_sides(&equality)
                 .is_some_and(|(left, right)| is_rewrite_literal(left) || is_rewrite_literal(right))
-                || matches!(
-                    &equality, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(left, right), _)) if (matches!(&**left, crate::kernel::IntegerTerm::Constant(_))
-                            || matches!(&**right, crate::kernel::IntegerTerm::Constant(_)))));
+                || matches!(equality.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) if (matches!(&**left, crate::kernel::IntegerTerm::Constant(_))
+                            || matches!(&**right, crate::kernel::IntegerTerm::Constant(_))));
             if exclude_goal_fact
                 && (equality == goal
                     || swapped_bitvector_equality(&equality).is_some_and(|swapped| swapped == goal))
@@ -11512,7 +11509,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let literal_endpoint = |kernel: &Proposition, source: bool| {
                         rewrite_equality_sides(kernel).is_some_and(|(left, right)| {
                             is_rewrite_literal(if source { left } else { right })
-                        }) || matches!(&kernel, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(left, right), _)) if (matches!(if source { &**left } else { &**right }, crate::kernel::IntegerTerm::Constant(_)))))
+                        }) || matches!(kernel.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) if (matches!(if source { &**left } else { &**right }, crate::kernel::IntegerTerm::Constant(_))))
                     };
                     // A retained source spelling may be a proxy for a
                     // symbolic operand. Trust its recorded lowering, not

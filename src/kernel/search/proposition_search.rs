@@ -695,7 +695,10 @@ impl super::ProofSearch<PureFactContext> {
         // connected through its operands. A positive answer still needs the
         // ordinary selected-premise derivation below.
         if extended_rules
-            && matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(..), _))))
+            && matches!(
+                proposition.written_integer_comparison().as_ref(),
+                Some((crate::kernel::IntegerComparisonOperator::Equal, _, _))
+            )
             && crate::kernel::SelectedFacts::for_search(context, SearchPermission::new())
                 .proves_atomic_for_derivation_with_id(proposition, extended_rules)
                 .0

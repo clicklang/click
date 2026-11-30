@@ -352,7 +352,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let kernel = input.lower_integer_surface_proposition(&surface, "division bound")?;
-        let Some((OldConditionTerm::IntegerLessEqual(left, right), true)) = kernel.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) =
+            &kernel.written_integer_comparison()
         else {
             return Ok(None);
         };

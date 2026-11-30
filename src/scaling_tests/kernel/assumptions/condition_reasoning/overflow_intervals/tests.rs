@@ -712,18 +712,16 @@ fn shared_overflow_queries_keep_prefixes_across_context_changes() {
                 // File the bounds normally, so their context identity and
                 // interval memoization are the ones used during proof steps.
                 context = context
-                    .assume_condition(
-                        OldConditionTerm::IntegerLessEqual(
+                    .assume_condition_field(
+                        crate::kernel::IntegerComparisonOperator::LessEqual.written(
                             IntegerTerm::constant(0.into()).into(),
                             observed.clone().into(),
                         ),
                         true,
                     )
-                    .assume_condition(
-                        OldConditionTerm::IntegerLessEqual(
-                            observed.into(),
-                            IntegerTerm::constant(10.into()).into(),
-                        ),
+                    .assume_condition_field(
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .written(observed.into(), IntegerTerm::constant(10.into()).into()),
                         true,
                     );
                 assert_eq!(

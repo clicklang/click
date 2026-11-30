@@ -160,7 +160,7 @@ pub(in crate::kernel) fn integer_relation(
     Some(order_integer_operands(operator, operands, value))
 }
 
-fn order_integer_operands<T>(
+pub(crate) fn order_integer_operands<T>(
     operator: IntegerComparisonOperator,
     [left, right]: [T; 2],
     value: bool,
@@ -1075,32 +1075,34 @@ impl NativeComparisonView<'_> {
 
     /// An exact Integer reading retaining the carrier's shared operands.
     /// This is a checking consequence; the original lowered term is untouched.
-    pub(crate) fn integer_condition(&self) -> OldConditionTerm {
-        let [left, right] = self.operands.each_ref().map(|operand| match operand {
+    pub(crate) fn integer_condition(&self) -> StoredConditionTerm {
+        let operator = match self.relation {
+            Relation::Equal => IntegerComparisonOperator::Equal,
+            Relation::NotEqual => IntegerComparisonOperator::NotEqual,
+            Relation::Less => IntegerComparisonOperator::LessThan,
+            Relation::LessEqual => IntegerComparisonOperator::LessEqual,
+        };
+        let [left, right] = self.integer_operands();
+        operator.written(left, right)
+    }
+
+    fn integer_operands(&self) -> [SharedIntegerTerm; 2] {
+        self.operands.each_ref().map(|operand| match operand {
             ComparisonOperand::Observation(value) => IntegerTerm::Machine(value.clone()).into(),
             other => IntegerTerm::from_machine(self.format, other.boxed_value().clone())
                 .expect("comparison carrier has its declared format")
                 .into(),
-        });
-        match self.relation {
-            Relation::Equal => OldConditionTerm::IntegerEqual(left, right),
-            Relation::NotEqual => OldConditionTerm::IntegerNotEqual(left, right),
-            Relation::Less => OldConditionTerm::IntegerLessThan(left, right),
-            Relation::LessEqual => OldConditionTerm::IntegerLessEqual(left, right),
-        }
+        })
     }
 
     /// Match the native comparison representation's polarity for exact
     /// quantified-body identity: disequality is a false equality.
-    pub(crate) fn integer_proposition(&self) -> crate::kernel::Proposition {
-        let condition = self.integer_condition();
-        if let OldConditionTerm::IntegerNotEqual(left, right) = condition {
-            crate::kernel::Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::Equal.written(left, right),
-                false,
-            )
+    pub(crate) fn integer_proposition(&self) -> Proposition {
+        if self.relation == Relation::NotEqual {
+            let [left, right] = self.integer_operands();
+            Proposition::condition_is(IntegerComparisonOperator::Equal.written(left, right), false)
         } else {
-            crate::kernel::Proposition::condition_is(condition, true)
+            Proposition::condition_is(self.integer_condition(), true)
         }
     }
 
@@ -1141,7 +1143,6 @@ pub(crate) fn comparison_view(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<NativeComparisonView<'_>> {
-    use crate::kernel::CompareRelation as R;
     let OldConditionTerm::Compare {
         format,
         relation,
@@ -1151,6 +1152,24 @@ pub(crate) fn comparison_view(
     else {
         return native_comparison_view(condition, value).map(NativeComparisonView::cancelled_form);
     };
+    Some(machine_comparison_view(
+        *format,
+        *relation,
+        [
+            ComparisonOperand::Written(left),
+            ComparisonOperand::Written(right),
+        ],
+        value,
+    ))
+}
+
+pub(in crate::kernel) fn machine_comparison_view(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    [left, right]: [ComparisonOperand<'_>; 2],
+    value: bool,
+) -> NativeComparisonView<'_> {
+    use crate::kernel::CompareRelation as R;
     let (relation, left, right) = match (relation, value) {
         (R::Equal, true) => (Relation::Equal, left, right),
         (R::Equal, false) => (Relation::NotEqual, left, right),
@@ -1159,14 +1178,11 @@ pub(crate) fn comparison_view(
         (R::GreaterThan, true) | (R::LessEqual, false) => (Relation::Less, right, left),
         (R::GreaterEqual, true) | (R::LessThan, false) => (Relation::LessEqual, right, left),
     };
-    Some(NativeComparisonView {
-        format: *format,
+    NativeComparisonView {
+        format,
         relation,
-        operands: [
-            ComparisonOperand::Written(left),
-            ComparisonOperand::Written(right),
-        ],
-    })
+        operands: [left, right],
+    }
 }
 
 pub(crate) fn native_comparison_view(
@@ -1473,7 +1489,8 @@ pub(crate) fn native_comparison_through_integer_operations(
     bool,
     Vec<identity::IntegerOperationRangeBound>,
 )> {
-    let (view, bounds) = comparison_view_through_integer_operations(condition, value)?;
+    let (view, bounds) =
+        comparison_view_through_integer_operations(BooleanOperandView::Native(condition), value)?;
     let (native, truth) = view.boxed_condition()?;
     Some((native.try_old_form()?.clone(), truth, bounds))
 }
@@ -1481,26 +1498,17 @@ pub(crate) fn native_comparison_through_integer_operations(
 /// The operation bridge before any legacy condition is exported. Range
 /// premises are explicit outputs, so callers retain the same authority checks.
 pub(crate) fn comparison_view_through_integer_operations(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(
     NativeComparisonView<'static>,
     Vec<identity::IntegerOperationRangeBound>,
 )> {
-    let (left, right) = match condition {
-        OldConditionTerm::IntegerLessThan(left, right)
-        | OldConditionTerm::IntegerLessEqual(left, right)
-        | OldConditionTerm::IntegerGreaterThan(left, right)
-        | OldConditionTerm::IntegerGreaterEqual(left, right)
-        | OldConditionTerm::IntegerEqual(left, right)
-        | OldConditionTerm::IntegerNotEqual(left, right) => {
-            // Each side is read through its observations' value relations
-            // (rule W), so `to_integer(x as uint32) + 1` is an operation on
-            // `x`'s own format. Both readings are cached on the sides.
-            (&**left.read_through_ref(), &**right.read_through_ref())
-        }
-        _ => return None,
-    };
+    let (operator, operands) = written_integer_comparison(condition)?;
+    // Read through value-preserving observations before choosing an operation format.
+    let [left, right] = operands
+        .each_ref()
+        .map(|operand| &**operand.read_through_ref());
     let operation =
         |side: &IntegerTerm| matches!(side, IntegerTerm::Add(..) | IntegerTerm::Subtract(..));
     if !operation(left) && !operation(right) {
@@ -1533,21 +1541,10 @@ pub(crate) fn comparison_view_through_integer_operations(
         };
         let (left, right) = (read(left)?, read(right)?);
         let (left, right): (SharedIntegerTerm, SharedIntegerTerm) = (left.into(), right.into());
-        let read = match condition {
-            OldConditionTerm::IntegerLessThan(..) => OldConditionTerm::IntegerLessThan(left, right),
-            OldConditionTerm::IntegerLessEqual(..) => {
-                OldConditionTerm::IntegerLessEqual(left, right)
-            }
-            OldConditionTerm::IntegerGreaterThan(..) => {
-                OldConditionTerm::IntegerGreaterThan(left, right)
-            }
-            OldConditionTerm::IntegerGreaterEqual(..) => {
-                OldConditionTerm::IntegerGreaterEqual(left, right)
-            }
-            OldConditionTerm::IntegerEqual(..) => OldConditionTerm::IntegerEqual(left, right),
-            _ => OldConditionTerm::IntegerNotEqual(left, right),
-        };
-        Some((native_comparison_view(&read, value)?, bounds))
+        Some((
+            native_comparison_from_integer_operands(operator, [&left, &right], value)?,
+            bounds,
+        ))
     })
 }
 
@@ -1687,18 +1684,18 @@ fn integer_comparisons_of_widenings(condition: &OldConditionTerm, value: bool) -
         return Vec::new();
     };
     let (condition, truth) = match (relation, value) {
-        (R::Equal, truth) => (OldConditionTerm::IntegerEqual(l, r), truth),
+        (R::Equal, truth) => (IntegerComparisonOperator::Equal.written(l, r), truth),
         (R::LessThan, true) | (R::GreaterEqual, false) => {
-            (OldConditionTerm::IntegerLessThan(l, r), true)
+            (IntegerComparisonOperator::LessThan.written(l, r), true)
         }
         (R::LessEqual, true) | (R::GreaterThan, false) => {
-            (OldConditionTerm::IntegerLessEqual(l, r), true)
+            (IntegerComparisonOperator::LessEqual.written(l, r), true)
         }
         (R::GreaterThan, true) | (R::LessEqual, false) => {
-            (OldConditionTerm::IntegerLessThan(r, l), true)
+            (IntegerComparisonOperator::LessThan.written(r, l), true)
         }
         (R::GreaterEqual, true) | (R::LessThan, false) => {
-            (OldConditionTerm::IntegerLessEqual(r, l), true)
+            (IntegerComparisonOperator::LessEqual.written(r, l), true)
         }
     };
     vec![Proposition::condition_is(condition, truth)]

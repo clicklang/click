@@ -1207,8 +1207,9 @@ fn exact_fold_endpoint_equality(
         }
         .integer_condition()
     };
-    let stated = |condition| {
-        let Some(source) = assumptions.selected_comparison_source(&condition, true) else {
+    let stated = |condition: crate::kernel::StoredConditionTerm| {
+        let Some(source) = assumptions.selected_comparison_source(condition.producer_view(), true)
+        else {
             return false;
         };
         crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, source);

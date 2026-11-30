@@ -177,8 +177,8 @@ fn every_format_has_its_range_and_spells_its_constants() {
         };
         for upper in [false, true] {
             let condition_source = range::range_fact(&machine, upper);
-            let Some((OldConditionTerm::IntegerLessEqual(low, high), true)) =
-                condition_source.old_condition()
+            let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [low, high], true)) =
+                &condition_source.written_integer_comparison()
             else {
                 panic!("{ty:?} range fact is an order");
             };

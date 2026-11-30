@@ -1654,8 +1654,11 @@ impl<'a> Proof<'a> {
             facts = facts.with_kernel_checked_fact(derived.clone());
             let branch = match self.focused_obligation() {
                 Some(Obligation::Proposition(goal)) => {
-                    let Some((OldConditionTerm::IntegerEqual(unfolded, replacement), true)) =
-                        derived.old_condition()
+                    let Some((
+                        crate::kernel::IntegerComparisonOperator::Equal,
+                        [unfolded, replacement],
+                        true,
+                    )) = &derived.written_integer_comparison()
                     else {
                         return Err(self.step_error(
                             "the restated fold law did not produce an Integer equation",
@@ -1895,7 +1898,8 @@ impl<'a> Proof<'a> {
         equality: &Proposition,
     ) -> Result<Option<(Proposition, Option<Proposition>)>, ClickError> {
         let name = &application.name;
-        let Some((OldConditionTerm::IntegerEqual(whole, folded), true)) = equality.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [whole, folded], true)) =
+            &equality.written_integer_comparison()
         else {
             return Err(self.step_error(format!(
                 "`unfold({name}(...))` applies to an `Integer`-valued pure function whose body is a range fold"

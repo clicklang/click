@@ -1506,7 +1506,7 @@ impl PureFactStore {
         };
         let (view, bounds) =
             crate::kernel::machine_integer::comparison::comparison_view_through_integer_operations(
-                condition.try_old_form()?,
+                condition.operand_view(),
                 *truth,
             )?;
         if !bounds

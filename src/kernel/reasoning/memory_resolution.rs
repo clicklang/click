@@ -5422,8 +5422,9 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
             );
         }
     }
-    let reversed = empty.clone().assume_condition(
-        OldConditionTerm::IntegerEqual(observed_narrow.into(), observed_wide.into()),
+    let reversed = empty.clone().assume_condition_field(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observed_narrow.into(), observed_wide.into()),
         true,
     );
     assert_eq!(

@@ -622,7 +622,6 @@ impl PureFactContext {
                         .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
                 }
                 .integer_condition()
-                .into()
             }
         };
         if self.exact_written_condition_value(&condition) == Some(true)
@@ -1034,8 +1033,8 @@ mod shared_bound_tests {
             let middle = make(994823);
             let child = parent
                 .clone()
-                .assume_condition(comparison(Relation::Less, &left, &middle), true)
-                .assume_condition(comparison(Relation::LessEqual, &middle, &right), true);
+                .assume_condition_field(comparison(Relation::Less, &left, &middle), true)
+                .assume_condition_field(comparison(Relation::LessEqual, &middle, &right), true);
             match format {
                 MachineIntegerType::Int32 => {
                     assert!(

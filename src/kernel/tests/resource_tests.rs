@@ -4118,7 +4118,9 @@ fn matched_resource_integer_binding_does_not_capture_free_integer_field() {
     let (_, unfolded_facts) =
         rewrite_resource_instance(&state, &instance, &definition, &assumptions, true).unwrap();
     let free_field_fact = unfolded_facts.iter().any(|fact| {
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) = fact.old_condition() else {
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+            &fact.written_integer_comparison()
+        else {
             return false;
         };
         (left.as_ref() == &IntegerTerm::var(binding)
