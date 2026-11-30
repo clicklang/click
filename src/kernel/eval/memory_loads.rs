@@ -71,6 +71,19 @@ impl MemoryLoadAliasCache {
     }
 }
 
+/// Where a memory read is made and which points it answers to. Each field
+/// has one meaning (`design/point-named-reads.md`, "Plan").
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReadContext<'a> {
+    /// Where the read is made. It places the read and names nothing.
+    pub(crate) site: Option<&'a ProgramPoint>,
+    /// The point whose recorded versions may name the read.
+    pub(crate) naming: Option<&'a ProgramPoint>,
+    /// The path point a program read's obligations attach to; none for a
+    /// specification query, whose obligations are only looked up.
+    pub(crate) step: Option<&'a ProgramPoint>,
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 pub(in crate::kernel) fn evaluate_memory_load_paths(
@@ -153,8 +166,11 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         &mut alias_cache,
         source,
         byte_order,
-        origin,
-        Some(point),
+        ReadContext {
+            site: Some(point),
+            naming: origin,
+            step: Some(point),
+        },
     );
     if let Some(address) = word_storage {
         for path in &mut paths {
@@ -619,7 +635,11 @@ fn evaluate_logical_memory_load_paths_unbridged(
         point_named_symbolic_read(origin, &pointer, value_type).or_else(|| {
             canonicalized_symbolic_load_value_with_identity(
                 memory,
-                origin,
+                ReadContext {
+                    site: origin,
+                    naming: origin,
+                    step: origin,
+                },
                 &pointer,
                 value_type,
                 facts,
@@ -655,8 +675,11 @@ fn evaluate_logical_memory_load_paths_unbridged(
             &mut MemoryLoadAliasCache::default(),
             None,
             None,
-            origin,
-            origin,
+            ReadContext {
+                site: origin,
+                naming: origin,
+                step: origin,
+            },
         );
         let mut paths: Vec<_> = paths
             .into_iter()
@@ -1017,8 +1040,7 @@ fn evaluate_memory_load_paths_with_alias_cache(
         alias_cache,
         source,
         byte_order,
-        None,
-        None,
+        ReadContext::default(),
     )
     .into_iter()
     .map(ExecutionValuePath::into_native)
@@ -1038,8 +1060,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
-    origin: Option<&ProgramPoint>,
-    site: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
 ) -> Vec<ExecutionValuePath> {
     let mut distinct_case = None;
     let mut paths = evaluate_retained_memory_load_case(
@@ -1055,8 +1076,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
         alias_cache,
         source,
         byte_order,
-        origin,
-        site,
+        read,
         true,
         &mut distinct_case,
     );
@@ -1101,8 +1121,7 @@ fn evaluate_retained_memory_load_paths_with_alias_cache(
             alias_cache,
             source,
             byte_order,
-            origin,
-            site,
+            read,
             splits,
             &mut distinct_case,
         ));
@@ -1142,8 +1161,7 @@ fn evaluate_retained_memory_load_case(
     alias_cache: &mut MemoryLoadAliasCache,
     source: Option<&LoadSourceId>,
     byte_order: Option<ByteOrder>,
-    origin: Option<&ProgramPoint>,
-    site: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
     splits: bool,
     distinct_case: &mut Option<DistinctLoadCase>,
 ) -> Vec<ExecutionValuePath> {
@@ -1153,7 +1171,11 @@ fn evaluate_retained_memory_load_case(
     // distinct case's memory, which only drops the undecided cell, is a view
     // of that state. A specification load has no site: it is a query whose
     // obligations are only looked up.
-    let read_point = site.or(origin).map_or_else(
+    // The C read's own fields: ordinary reads are named by `naming`, and the
+    // read is placed at `site`.
+    let origin = read.naming;
+    let site = read.site;
+    let read_point = read.step.map_or_else(
         crate::kernel::program_point::PathLink::lookup_key,
         |point| point.path_link().clone(),
     );
@@ -1164,7 +1186,12 @@ fn evaluate_retained_memory_load_case(
                 .or_else(|| {
                     canonicalized_retained_symbolic_load_value_with_identity(
                         memory,
-                        site,
+                        // An alias-selected read and a logical pointer read
+                        // are named at the read's site.
+                        ReadContext {
+                            naming: site,
+                            ..read
+                        },
                         &pointer,
                         value_type,
                         facts,
@@ -2236,7 +2263,11 @@ fn cell_value_recorded_on_path(
         }
         return canonicalized_retained_symbolic_load_value_with_identity(
             entry.memory(),
-            origin,
+            ReadContext {
+                site: origin,
+                naming: origin,
+                step: origin,
+            },
             pointer,
             value_type,
             facts,
@@ -2608,7 +2639,11 @@ fn symbolic_index_run_load(
     };
     canonicalized_symbolic_load_value_with_identity(
         run.reading_source().memory(),
-        Some(run.reading_source()),
+        ReadContext {
+            site: Some(run.reading_source()),
+            naming: Some(run.reading_source()),
+            step: Some(run.reading_source()),
+        },
         address,
         value_type,
         facts,
@@ -2650,7 +2685,7 @@ fn complete_loaded_word(
 
 fn canonicalized_symbolic_load_value_with_identity(
     memory: &SymbolicMemory,
-    site: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
     pointer: &Address,
     value_type: ProgramType,
     facts: &mut ExecutionFacts,
@@ -2660,7 +2695,7 @@ fn canonicalized_symbolic_load_value_with_identity(
 ) -> Option<ProgramValue> {
     canonicalized_retained_symbolic_load_value_with_identity(
         memory,
-        site,
+        read,
         pointer,
         value_type,
         facts,
@@ -2674,7 +2709,7 @@ fn canonicalized_symbolic_load_value_with_identity(
 #[allow(clippy::too_many_arguments)]
 fn canonicalized_retained_symbolic_load_value_with_identity(
     memory: &SymbolicMemory,
-    site: Option<&ProgramPoint>,
+    read: ReadContext<'_>,
     pointer: &Address,
     value_type: ProgramType,
     facts: &mut ExecutionFacts,
@@ -2682,6 +2717,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     source: Option<&LoadSourceId>,
     purpose: LoadPurpose,
 ) -> Option<ExecutionValue> {
+    let site = read.site;
     // An optional site is placed explicitly until the shared pointer chain
     // requires one.
     let placed = || {
@@ -2764,13 +2800,13 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     // address is; a memory-named read of the same cell would be a second
     // name for one version (`design/rust-slice-values.md`, step 3c-i).
     if address != *pointer
-        && let Some(value) = point_named_symbolic_read(site, &address, value_type)
+        && let Some(value) = point_named_symbolic_read(read.naming, &address, value_type)
     {
         return Some(value.into());
     }
     let value = if names_version {
         record_load_access_width(memory, &address, value_type.byte_width());
-        memory.symbolic_pointer_version_load(site, &address, value_type)
+        memory.symbolic_pointer_version_load(read.naming, &address, value_type)
     } else {
         symbolic_load_value(memory, &placed(), &address, value_type)?
     };
@@ -7776,7 +7812,7 @@ mod tests {
         let mut facts = ExecutionFacts::new();
         let value = canonicalized_symbolic_load_value_with_identity(
             &base,
-            None,
+            ReadContext::default(),
             &address,
             ProgramType::Int32,
             &mut facts,
@@ -9340,7 +9376,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
                 memory,
-                None,
+                ReadContext::default(),
                 &field,
                 ProgramType::Int32Pointer,
                 &mut facts,
@@ -9454,7 +9490,7 @@ mod tests {
         let read = |memory: &SymbolicMemory| {
             canonicalized_symbolic_load_value_with_identity(
                 memory,
-                None,
+                ReadContext::default(),
                 &field,
                 ProgramType::UInt64,
                 &mut ExecutionFacts::new(),
@@ -9936,7 +9972,7 @@ mod tests {
             let uncached_read = |facts: &PureFactContext| {
                 canonicalized_symbolic_load_value_with_identity(
                     &memory,
-                    None,
+                    ReadContext::default(),
                     &slot,
                     ProgramType::Int32Pointer,
                     &mut ExecutionFacts::new(),
