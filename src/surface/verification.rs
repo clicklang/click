@@ -1051,7 +1051,7 @@ fn changed_outside_proof_unit(
         != renumbered_generated_binders(&format!("{baseline:?}"))
 }
 
-/// Clears where the parser read `file`, which never makes two files unequal.
+/// Clears diagnostic read positions before comparing the files' debug forms.
 fn erase_read_positions(file: &mut ClickFile) {
     file.source_spans = Default::default();
     file.termination_span = None;
@@ -1069,12 +1069,31 @@ fn erase_read_positions(file: &mut ClickFile) {
         )
         .chain(file.binding_contracts.written.values_mut())
         .chain(
+            file.contract_definitions
+                .iter_mut()
+                .map(|contract| &mut contract.function_block),
+        )
+        .chain(
             file.tactic_definitions
                 .iter_mut()
                 .map(TacticDefinition::function_block_mut),
         )
     {
         function.body = Default::default();
+        for clause in function
+            .ensures
+            .iter_mut()
+            .chain(&mut function.exceptional_ensures)
+        {
+            if let Some(origin) = &mut clause.refinement {
+                match Arc::make_mut(origin) {
+                    RefinementClaimOrigin::Interface { position, .. } => *position = None,
+                    RefinementClaimOrigin::Preserves { position, .. } => {
+                        *position = SourcePosition::new(1, 1);
+                    }
+                }
+            }
+        }
     }
 }
 

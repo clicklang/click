@@ -1167,6 +1167,34 @@ theorem identity(x: int32) {
 }
 
 #[test]
+fn cpp_retained_replay_accepts_a_proof_rewrite_and_rejects_a_contract_edit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_class_object_state.md");
+    let limits = AuditLimits::default();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut worker = AuditSessionWorker::start(&path, limits.session).unwrap();
+    let claim = "Shape::twice.contract";
+    let expanded = expand_claim_with_source(&path, &worker.source, claim).unwrap();
+
+    verify_rewrite_in_session(&mut worker, claim, &expanded, &limits, deadline)
+        .expect("the selected method's proof rewrite should replay");
+
+    for requirement in [
+        "requires 0 <= size(this) and size(this) <= 100;",
+        "requires 0 <= square.side and square.side <= 100;",
+    ] {
+        assert!(expanded.contains(requirement));
+        let changed = expanded.replacen(requirement, &requirement.replace("100", "99"), 1);
+        let error = verify_rewrite_in_session(&mut worker, claim, &changed, &limits, deadline)
+            .err()
+            .expect("a contract edit must invalidate retained replay");
+        assert!(
+            error.contains("rewritten sidecar changed source outside the selected proof unit"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn cpp_theorem_expansion_uses_imported_record_layouts() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/cpp_class_template_override_calls_its_own_method.md");
