@@ -1363,7 +1363,9 @@ pub(crate) fn reads_wide_integer_observations(proposition: &Proposition) -> bool
     let Proposition::ConditionIs(condition, value) = proposition else {
         return false;
     };
-    comparison_view_at_format(condition.old_form(), *value)
+    condition
+        .written_numeric_comparison()
+        .and_then(|written| comparison_view_at_format(written, *value))
         .is_some_and(|view| !representation::spells_comparison_natively(view.format))
 }
 

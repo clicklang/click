@@ -379,16 +379,33 @@ batch with both exporters disabled, including the pointer-binder fixture.
 The proof readers and guard identity code now consume stored Boolean terms.
 The last production caller of the old Boolean call constructor moved to a
 typed call. The deletion probe reports eight direct production references,
-down from fifteen. With both exporters disabled, 18 of the 22 fixtures
-declaring Boolean functions pass. Three stop at the pointer alignment reader,
-and the generic-class separation fixture also fails with the exporters enabled.
+down from fifteen, and 16 test-only references, down from 21. With both
+exporters disabled, 18 of the 22 fixtures declaring Boolean functions pass.
+Three stop at the pointer alignment reader, and the generic-class separation
+fixture also fails with the exporters enabled.
 
-For subsequent variants, use the same repeatable batch:
+The alignment batch clears the first failure in all three proofs. The next
+strict run stops in signed-order premise selection in the same three proofs.
+Tracing each proof through completion with exports enabled also identifies
+numeric comparison readers later in the same search, including bounds,
+disequality and pinned-equality queries. These readers can share a single
+change to recognize the comparison before requesting its written operands.
+With the alignment and numeric readers migrated together, all three focused
+acceptance cases pass without either exporter. The same three corpus proofs
+now reach a later optional condition lookup in the surface closure search.
+On the deletion branch, where optional lookups can return no native form,
+all three proofs reach the conditional-guard rewriter. The standard-library
+theorem check reaches the same proposition rewriter during binder renaming. The first full kernel and surface run with
+the variant removed passes 7,643 of 7,658 tests.
+
+For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record
    the production and test-only errors separately.
-2. Disable its compatibility exporters on the comparison branch. Group
-   fixture failures by their first caller that requests the old form.
+2. Disable its compatibility exporters on the comparison branch to locate
+   the first failing caller. Rerun those fixtures to completion with both
+   exporters enabled and trace every request, including cache hits. Group
+   the callers by the operation or owning field they need.
 3. Move one shared operation and its callers together. Check the affected
    fixtures, including any case with distinct producers that have equal keys.
 4. Repeat the deletion build and fixture run on the batch. Close the numbered

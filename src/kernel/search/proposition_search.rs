@@ -164,7 +164,7 @@ impl super::ProofSearch<PureFactContext> {
             return None;
         };
         let view = crate::kernel::assumptions::order_view_at_format(
-            condition.old_form(),
+            condition.written_numeric_comparison()?,
             *truth,
             MachineIntegerType::Int32,
         )?;
@@ -637,8 +637,8 @@ impl super::ProofSearch<PureFactContext> {
             }
         }
         if let Proposition::ConditionIs(condition, _) = proposition
-            && let Some(selected) =
-                context.widened_unsigned_sum_bound_premises(condition.old_form())
+            && let Some(written) = condition.written_numeric_comparison()
+            && let Some(selected) = context.widened_unsigned_sum_bound_premises(written)
         {
             let candidate = selected
                 .into_iter()

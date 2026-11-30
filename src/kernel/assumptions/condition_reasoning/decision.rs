@@ -15,7 +15,7 @@ impl PureFactContext {
         let Proposition::ConditionIs(condition, value) = proposition else {
             return None;
         };
-        let view = comparison_view(condition.old_form(), *value)?;
+        let view = comparison_view(condition.written_numeric_comparison()?, *value)?;
         if !matches!(
             view.format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32
