@@ -14930,48 +14930,16 @@ fn is_pure_undefined_behavior_condition(proposition: &Proposition) -> bool {
         return false;
     };
     matches!(
-        condition.old_form(),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Multiply,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Divide,
-            ..
-        } | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::ShiftLeft,
-            ..
-        }
+        condition.producer_view().overflow(),
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::Int64,
+            OverflowOperation::Add
+                | OverflowOperation::Subtract
+                | OverflowOperation::Multiply
+                | OverflowOperation::Divide
+                | OverflowOperation::ShiftLeft,
+            _,
+        ))
     )
 }
 
@@ -15052,10 +15020,9 @@ fn lower_selected_resource_body_clauses(
             .ok_or("instance body fact needs an unsupported conditional proof")?
             .clone();
         if let Proposition::ConditionIs(condition, truth) = &path.proposition
-            && let Some(condition) =
-                crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
-                    condition.old_form(),
-                )
+            && let Some(condition) = condition.written_numeric_comparison().and_then(
+                crate::kernel::machine_integer::comparison::retained_arithmetic_comparison,
+            )
         {
             path.proposition = Proposition::condition_is(condition, *truth);
         }
@@ -15236,6 +15203,7 @@ fn resource_body_fact_is_established(
     // two loads denote one value when the states are proven to agree at
     // its address.
     if let Proposition::ConditionIs(condition, value) = proposition
+        && condition.written_algebraic_sides().is_some()
         && established.proves_algebraic_condition_modulo_states(condition.old_form(), *value)
     {
         return true;

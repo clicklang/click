@@ -11687,7 +11687,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Proposition::ConditionIs(term, polarity) = premise else {
                 continue;
             };
-            let bound = match (term.old_form(), polarity, lower_bound) {
+            let Some(comparison) = term.written_numeric_comparison() else {
+                continue;
+            };
+            let bound = match (comparison, polarity, lower_bound) {
                 (
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
