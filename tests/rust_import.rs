@@ -4425,6 +4425,48 @@ fn charon_str_as_bytes_reads_the_same_bytes() {
     }
 }
 
+const CALL_SLICE_METHODS_SIDECAR: &str =
+    include_str!("fixtures/rust-verification/call-slice-methods/methods.click");
+
+// A method called directly on a call's slice result, `whole(bytes).len()`
+// and `s.as_bytes().len()`: rustc keeps the result in a compiler local the
+// source does not name, which holds it as one slice. A claim the length
+// does not meet fails, and its goal spells the length through the call's
+// result, `<call>.result.len()`, not through the callee's contract.
+#[test]
+fn charon_methods_on_a_call_slice_result_read_the_result() {
+    let p = Project::from_fixture("tests/fixtures/rust-verification/call-slice-methods");
+    fs::write(p.root.join("borrow.click"), CALL_SLICE_METHODS_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(CALL_SLICE_METHODS_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (function, before, after, call) in [
+        (
+            "call_slice_methods::whole_len",
+            "    ensures result == bytes.len();",
+            "    ensures result == bytes.len() + 1;",
+            "statement(0).call(call_slice_methods::whole, 0).result).len()",
+        ),
+        (
+            "call_slice_methods::byte_count",
+            "    ensures result == s.len();",
+            "    ensures result == s.len() + 1;",
+            "statement(0).call(str::as_bytes, 0).result).len()",
+        ),
+    ] {
+        assert!(CALL_SLICE_METHODS_SIDECAR.contains(before), "{before}");
+        let invalid = CALL_SLICE_METHODS_SIDECAR.replacen(before, after, 1);
+        let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn {function}"))
+            .expect_err("a claim the call's slice result does not meet must fail");
+        assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(function), "{rendered}");
+        assert!(rendered.contains(call), "{rendered}");
+        assert!(!rendered.contains("<temporary storage>"), "{rendered}");
+    }
+}
+
 const OPTION_TAKE_SIDECAR: &str = include_str!("../design/charon-trial/option-take/take.click");
 
 // `o.take()` moves the option out and leaves `None`, for an option of a box,

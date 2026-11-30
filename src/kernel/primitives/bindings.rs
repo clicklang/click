@@ -187,7 +187,9 @@ impl LocalBindingId {
 
     /// Runtime storage for a tuple the source does not name, as the pair
     /// `split_at` returns before it is destructured: one value of the
-    /// tuple datatype (`design/tuples.md`, step T2).
+    /// tuple datatype (`design/tuples.md`, step T2). Also a call's slice
+    /// result that a method reads in place, `s.as_bytes().len()`
+    /// (`design/rust-slice-values.md`, step 3c-ii).
     pub(crate) fn tuple_temporary(owner: LocalFunctionId, ordinal: u32) -> Self {
         Self::new_unnamed(owner, ordinal, LocalBindingKind::TupleTemporary)
     }
