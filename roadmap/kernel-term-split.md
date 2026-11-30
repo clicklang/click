@@ -592,6 +592,13 @@ when the total improves. For a scaling failure, measure the traversal before
 changing it. Record the commit, recovered cases, new failures and remaining
 failures for each batch.
 
+Step 6 has removed the old overflow constructors. The premise index and
+comparison readers use stored operands, and checking signed overflow now
+folds literal operands through the shared operator. Signed definedness proofs,
+source-range capability checks and diagnostics also read stored predicates.
+Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
+[PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |

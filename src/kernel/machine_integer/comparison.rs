@@ -1617,7 +1617,7 @@ pub(crate) fn native_narrow_comparison(
     };
     let (format, relation, left, right) = condition.comparison_fact()?;
     (format.format().bits() < 32).then(|| {
-        OldConditionTerm::narrow_compare(
+        StoredConditionTerm::machine_compare(
             format,
             relation,
             left.term(format).into_owned(),

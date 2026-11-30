@@ -1693,7 +1693,7 @@ impl Drop for ConditionDecisionGuard {
 
 #[test]
 fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
-    let narrow = OldConditionTerm::narrow_compare(
+    let narrow = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt8,
         CompareRelation::LessEqual,
         OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
@@ -13008,7 +13008,7 @@ mod integer_observation_tests {
             native_comparison_of_integer_observation(condition.producer_view(), true).unwrap();
         assert_eq!(
             native,
-            OldConditionTerm::narrow_compare(
+            StoredConditionTerm::machine_compare(
                 MachineIntegerType::UInt8,
                 CompareRelation::LessThan,
                 byte,

@@ -970,6 +970,23 @@ impl StoredConditionTerm {
         })
     }
 
+    /// Compare the exact written operands with the folding rules of their machine format.
+    pub(crate) fn machine_compare(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let operands = [&left, &right].map(|word| {
+            written_arithmetic_operand(format, word, &mut import, false)
+                .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
+        });
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison(
+            format, relation, operands,
+        )))
+    }
+
     pub(crate) fn machine_overflows(
         format: MachineIntegerType,
         op: OverflowOperation,
@@ -2064,7 +2081,7 @@ mod protocol_value_tests {
     }
 
     #[test]
-    fn nested_boolean_comparison_keeps_the_written_machine_operands() {
+    fn nested_boolean_comparison_keeps_the_overflow_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let value = OldMachineTerm::Variable(Variable(10994006));
         let cast = OldMachineTerm::cast_node(
