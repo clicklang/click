@@ -4932,7 +4932,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Offset(right, depth + 1));
                     pending.push(Node::Offset(left, depth + 1));
                 }
-                OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
+                OldConditionTerm::BoolIf { .. } => {
                     pending.extend(
                         condition
                             .bool_children()
@@ -9230,10 +9230,6 @@ mod common_boolean_transport_tests {
         for source in [
             OldConditionTerm::Constant(true),
             OldConditionTerm::Variable(Variable(972_002)),
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Constant(true)),
-                Box::new(OldConditionTerm::Constant(false)),
-            ),
             OldConditionTerm::boolean_cell_read(
                 crate::kernel::ProgramPoint::at(&memory),
                 Address::symbolic(Variable(972_003)),
@@ -9257,6 +9253,18 @@ mod common_boolean_transport_tests {
                 .is_none()
             );
         }
+        let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            OldConditionTerm::Constant(true),
+            OldConditionTerm::Constant(false),
+        );
+        assert!(
+            transport_framed_common_condition(
+                &equality.kernel_operand(),
+                &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+                None
+            )
+            .is_none()
+        );
     }
 }
 

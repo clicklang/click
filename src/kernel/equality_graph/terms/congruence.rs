@@ -2265,7 +2265,6 @@ impl TermClasses {
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
-            C::BoolEqual(..) => ConditionKind::BoolEq,
             condition if condition.is_bool_value_form() => ConditionKind::BoolValue,
             _ => return None,
         })

@@ -808,12 +808,12 @@ mod conditional_tests {
         let other = Variable(995101);
         let guard = Variable(995102);
         for condition in [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(guard),
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Variable(guard)),
-                Box::new(OldConditionTerm::Variable(guard)),
+            OldConditionTerm::Constant(false).into(),
+            OldConditionTerm::Constant(true).into(),
+            OldConditionTerm::Variable(guard).into(),
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                OldConditionTerm::Variable(guard),
+                OldConditionTerm::Variable(guard),
             ),
         ] {
             for no in [IntegerTerm::Variable(other), IntegerTerm::constant_i64(3)] {

@@ -662,7 +662,7 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         crate::kernel::integer_comparison_condition!(_, _) => {
             unreachable!("integer conditions use the exact proposition index")
         }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
+        OldConditionTerm::BoolIf { .. } => {
             unreachable!("`Bool` values use the exact proposition index")
         }
     }
@@ -1477,14 +1477,11 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         let mut child =
             |view| node::<ALLOW_LOADS>(view, bindings, next_binder, memo, intern, nodes);
-        let value = if let Some((condition, [left, right])) = view.conditional() {
+        let value = if let Some((condition, [left, right])) = view.conditional_view() {
             let arms = [child(left)?, child(right)?];
             let outer_next_binder = *next_binder;
-            let condition = alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                &condition,
-                bindings,
-                next_binder,
-            )?;
+            let condition =
+                alpha_condition_view_key::<ALLOW_LOADS>(condition, bindings, next_binder)?;
             *next_binder = outer_next_binder;
             AlphaMachineNode::If(Box::new(condition), arms)
         } else if let Some((format, operator, arguments)) = view.binary() {
@@ -3105,18 +3102,6 @@ fn alpha_boolean_application_key<const ALLOW_LOADS: bool>(
             })
             .collect::<Option<Vec<_>>>()?,
     })
-}
-
-fn alpha_condition_key_with_bindings<const ALLOW_LOADS: bool>(
-    condition: &OldConditionTerm,
-    bindings: &mut AlphaBindings,
-    next_binder: &mut usize,
-) -> Option<AlphaConditionKey> {
-    alpha_condition_view_key::<ALLOW_LOADS>(
-        crate::kernel::BooleanOperandView::Native(condition),
-        bindings,
-        next_binder,
-    )
 }
 
 fn alpha_condition_view_key<const ALLOW_LOADS: bool>(

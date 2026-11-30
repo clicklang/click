@@ -1497,7 +1497,7 @@ impl PureFactStore {
         };
         let (view, bounds) =
             crate::kernel::machine_integer::comparison::comparison_view_through_integer_operations(
-                condition.old_form(),
+                condition.try_old_form()?,
                 *truth,
             )?;
         if !bounds
@@ -2719,8 +2719,8 @@ fn index_guarded_implication_fact(
     let Proposition::ConditionIs(condition, _) = consequent.as_ref() else {
         return index;
     };
-    let Some(view) = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let Some(view) = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     ) else {
         return index;
     };

@@ -28,17 +28,6 @@ pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
     StoredConditionTerm::from_written_call(&call)
 }
 
-fn stored_equality(
-    left: impl Into<StoredConditionTerm>,
-    right: impl Into<StoredConditionTerm>,
-) -> StoredConditionTerm {
-    let root = crate::kernel::KernelTerm::boolean_equal_raw([
-        left.into().kernel_operand(),
-        right.into().kernel_operand(),
-    ]);
-    StoredConditionTerm::from_root(root).unwrap()
-}
-
 fn unfolding_equation(name: &str, id: u64, body: OldConditionTerm) -> Proposition {
     use crate::kernel::{KernelTerm, KernelType};
     let argument = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
@@ -60,8 +49,8 @@ pub(super) fn bool_if(
     }
 }
 
-pub(super) fn bool_equal(left: OldConditionTerm, right: OldConditionTerm) -> OldConditionTerm {
-    OldConditionTerm::BoolEqual(Box::new(left), Box::new(right))
+pub(super) fn bool_equal(left: OldConditionTerm, right: OldConditionTerm) -> StoredConditionTerm {
+    StoredConditionTerm::boolean_equal_raw(left, right)
 }
 
 #[test]
@@ -84,13 +73,14 @@ fn the_constructors_fold_only_what_their_shape_decides() {
         OldConditionTerm::bool_if(c.clone(), a.clone(), b.clone()),
         bool_if(c, a.clone(), b.clone())
     );
+    let [a, b] = [a, b].map(|value| StoredConditionTerm::from(value).kernel_operand());
     assert_eq!(
-        OldConditionTerm::bool_equal(a.clone(), a.clone()),
-        OldConditionTerm::Constant(true)
+        KernelTerm::boolean_equal([a.clone(), a.clone()]),
+        KernelTerm::boolean_literal(true)
     );
     assert_eq!(
-        OldConditionTerm::bool_equal(a.clone(), b.clone()),
-        bool_equal(a, b)
+        KernelTerm::boolean_equal([a.clone(), b.clone()]),
+        KernelTerm::boolean_equal_raw([a, b])
     );
 }
 
@@ -161,7 +151,7 @@ fn a_conditional_is_decided_by_its_condition_or_by_branches_that_agree() {
 fn a_true_equality_carries_truth_between_its_operands_in_either_order() {
     let _session = VerificationSession::enter();
     let (application, flag) = (applied("valid", 30), binder(31));
-    let equality = stored_equality(application.clone(), flag.clone());
+    let equality = StoredConditionTerm::boolean_equal_raw(application.clone(), flag.clone());
     let fact_first = PureFactContext::new()
         .assume_condition(flag.clone(), true)
         .assume_stored_condition(equality.clone(), true, None);
@@ -186,34 +176,29 @@ fn a_true_equality_carries_truth_between_its_operands_in_either_order() {
 fn equation_partner_index_borrows_both_operands_from_the_admitted_fact() {
     let _session = VerificationSession::enter();
     let equation = bool_equal(positive(32), binder(33));
-    for stored in [
-        StoredConditionTerm::from(equation.clone()),
-        StoredConditionTerm::from_native_input(equation.clone()),
-    ] {
-        let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
-            unreachable!()
+    let [left, right] = equation.producer_view().equality().unwrap();
+    for polarity in [false, true] {
+        let mut context = PureFactContext::new()
+            .assume_proposition(Proposition::condition_is(equation.clone(), polarity));
+        let check = |context: &PureFactContext| {
+            for (query, other) in [(left, right), (right, left)] {
+                let partners = context
+                    .bool_equation_partners
+                    .get_by(|operand| query.cmp_written(operand.view()))
+                    .unwrap();
+                let (partner, value) = partners.iter().next().unwrap();
+                let (BooleanOperandView::Shared(actual), BooleanOperandView::Shared(expected)) =
+                    (partner.view(), other)
+                else {
+                    panic!("retained equation operand")
+                };
+                assert_eq!(actual, expected);
+                assert_eq!(*value, polarity);
+            }
         };
-        for polarity in [false, true] {
-            let mut context = PureFactContext::new()
-                .assume_proposition(Proposition::condition_is(stored.clone(), polarity));
-            let check = |context: &PureFactContext| {
-                for (query, other) in [(left, right), (right, left)] {
-                    use crate::kernel::BooleanOperandView as B;
-                    let partners = context
-                        .bool_equation_partners
-                        .get_by(|operand| B::Native(query).cmp_written(operand.view()))
-                        .unwrap();
-                    let (partner, value) = partners.iter().next().unwrap();
-                    assert!(
-                        matches!(partner.view(), B::Native(written) if std::ptr::eq(written, other.as_ref()))
-                    );
-                    assert_eq!(*value, polarity);
-                }
-            };
-            check(&context);
-            context.rebuild_condition_match_indexes();
-            check(&context);
-        }
+        check(&context);
+        context.rebuild_condition_match_indexes();
+        check(&context);
     }
 }
 
@@ -387,14 +372,25 @@ fn a_false_equality_contradicts_a_merge_of_its_operands() {
     let _session = VerificationSession::enter();
     let (a, b, c) = (binder(40), applied("p", 41), applied("q", 42));
     let context = PureFactContext::new()
-        .assume_stored_condition(stored_equality(a.clone(), b.clone()), true, None)
-        .assume_stored_condition(stored_equality(b.clone(), c.clone()), true, None);
+        .assume_stored_condition(
+            StoredConditionTerm::boolean_equal_raw(a.clone(), b.clone()),
+            true,
+            None,
+        )
+        .assume_stored_condition(
+            StoredConditionTerm::boolean_equal_raw(b.clone(), c.clone()),
+            true,
+            None,
+        );
     assert_eq!(
-        context.decide_boolean_operand(stored_equality(a.clone(), c.clone()).operand_view()),
+        context.decide_boolean_operand(
+            StoredConditionTerm::boolean_equal_raw(a.clone(), c.clone()).operand_view()
+        ),
         Some(true)
     );
     assert!(!context.is_inconsistent());
-    let contradicted = context.assume_stored_condition(stored_equality(a, c), false, None);
+    let contradicted =
+        context.assume_stored_condition(StoredConditionTerm::boolean_equal_raw(a, c), false, None);
     assert!(contradicted.is_inconsistent());
 }
 
@@ -405,14 +401,17 @@ fn applications_to_equal_arguments_are_congruent() {
     let (left, right) = (applied("valid", 50), applied("valid", 51));
     let context = PureFactContext::new();
     assert_eq!(
-        context.decide_boolean_operand(stored_equality(left.clone(), right.clone()).operand_view()),
+        context.decide_boolean_operand(
+            StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
+        ),
         None
     );
     let equal_arguments =
         context.assume_condition(OldConditionTerm::equal(word(50), word(51)), true);
     assert_eq!(
-        equal_arguments
-            .decide_boolean_operand(stored_equality(left.clone(), right.clone()).operand_view()),
+        equal_arguments.decide_boolean_operand(
+            StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
+        ),
         Some(true)
     );
     let known = equal_arguments.assume_stored_condition(left, false, None);
@@ -466,7 +465,10 @@ fn a_bool_read_is_one_value_per_cell() {
         )
     };
     let context = PureFactContext::new()
-        .assume_condition(bool_equal(read(), binder(71)), true)
+        .assume_proposition(Proposition::condition_is(
+            bool_equal(read(), binder(71)),
+            true,
+        ))
         .assume_condition(binder(71), true);
     assert_eq!(context.decide(&read()), Some(true));
 }
@@ -480,7 +482,7 @@ fn substitution_reaches_every_part_of_a_bool_value() {
         crate::kernel::KernelTerm::boolean_if_raw([
             StoredConditionTerm::from(positive(id)).kernel_operand(),
             applied("valid", id).kernel_operand(),
-            stored_equality(binder(81), positive(id)).kernel_operand(),
+            StoredConditionTerm::boolean_equal_raw(binder(81), positive(id)).kernel_operand(),
         ])
     };
     let rewritten = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
@@ -566,11 +568,17 @@ fn a_bool_equality_fact_decides_one_operand_from_the_other() {
     let _session = VerificationSession::enter();
     let (a, b) = (binder(80), binder(81));
     let unequal = PureFactContext::new()
-        .assume_condition(bool_equal(a.clone(), b.clone()), false)
+        .assume_proposition(Proposition::condition_is(
+            bool_equal(a.clone(), b.clone()),
+            false,
+        ))
         .assume_condition(a.clone(), true);
     assert_eq!(unequal.decide(&b), Some(false));
     let equal = PureFactContext::new()
-        .assume_condition(bool_equal(a.clone(), b.clone()), true)
+        .assume_proposition(Proposition::condition_is(
+            bool_equal(a.clone(), b.clone()),
+            true,
+        ))
         .assume_condition(b, false);
     assert_eq!(equal.decide(&a), Some(false));
 }

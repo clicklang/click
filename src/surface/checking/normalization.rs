@@ -240,7 +240,7 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
         OldConditionTerm::Constant(value) => Some(*value),
         // A closed comparison, native at any width or of two `bool`
         // literals, which lowering retains.
-        condition @ (OldConditionTerm::Compare { .. } | OldConditionTerm::BoolEqual(..))
+        condition @ OldConditionTerm::Compare { .. }
             if let Some(value) =
                 crate::kernel::machine_integer::comparison::closed_condition_value(
                     crate::kernel::BooleanOperandView::Native(condition),
@@ -455,10 +455,8 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
                 .or_else(|| right.uint64_as_const())?;
             Some(left == right)
         }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            crate::kernel::SelectedFacts::from_propositions(&[])
-                .decide_selected_condition(condition)
-        }
+        OldConditionTerm::BoolIf { .. } => crate::kernel::SelectedFacts::from_propositions(&[])
+            .decide_selected_condition(condition),
         // A bare function call has no truth assignment without facts.
         // Other unsupported scalar predicates and formats remain undecided.
         _ => None,

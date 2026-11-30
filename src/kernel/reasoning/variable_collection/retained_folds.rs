@@ -1517,7 +1517,7 @@ mod tests {
         let integer = |n| SharedIntegerTerm::from(IntegerTerm::Variable(Variable(n)));
         let comparison = OldConditionTerm::IntegerEqual(integer(62), integer(63));
         for (index, condition) in [
-            OldConditionTerm::Variable(Variable(61)),
+            OldConditionTerm::Variable(Variable(61)).into(),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
@@ -1526,12 +1526,13 @@ mod tests {
                     destination: MachineIntegerType::Int32,
                 }),
                 right: Box::new(OldMachineTerm::Variable(Variable(63))),
-            },
-            OldConditionTerm::BoolEqual(
-                Box::new(comparison.clone()),
-                Box::new(OldConditionTerm::Constant(true)),
+            }
+            .into(),
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                comparison.clone(),
+                OldConditionTerm::Constant(true),
             ),
-            comparison,
+            comparison.into(),
         ]
         .into_iter()
         .enumerate()

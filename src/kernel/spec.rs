@@ -11244,10 +11244,10 @@ fn bool_comparison_proposition(
         // (`closed_condition_value`).
         (Some(left), Some(right)) => {
             return Some(Ok(Proposition::condition_is(
-                StoredConditionTerm::from_root(KernelTerm::boolean_equal_raw(
-                    [left, right].map(KernelTerm::boolean_literal),
-                ))
-                .expect("Boolean equality"),
+                StoredConditionTerm::boolean_equal_raw(
+                    StoredConditionTerm::constant(left),
+                    StoredConditionTerm::constant(right),
+                ),
                 equal,
             )));
         }

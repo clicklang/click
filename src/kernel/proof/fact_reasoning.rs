@@ -334,8 +334,9 @@ fn normalize_condition_selection(
             vec![premise]
         };
         for premise in leaves {
-            let (condition, value) = crate::kernel::spec::proposition_as_single_condition(premise)
-                .ok_or(ConditionalNormalizationError::UnsupportedPremise(index))?;
+            let (condition, value) =
+                crate::kernel::spec::proposition_as_stored_single_condition(premise)
+                    .ok_or(ConditionalNormalizationError::UnsupportedPremise(index))?;
             let previous = conditions.insert(condition.clone(), value);
             if previous.is_some_and(|previous| previous != value) {
                 return Err(ConditionalNormalizationError::UnsupportedPremise(index));
@@ -349,7 +350,7 @@ fn normalize_condition_selection(
             // machine types, `Integer`, pointers). A fixed set per premise.
             for form in order_claim_forms(premise) {
                 let Some((spelled, spelled_value)) =
-                    crate::kernel::spec::proposition_as_single_condition(&form)
+                    crate::kernel::spec::proposition_as_stored_single_condition(&form)
                 else {
                     continue;
                 };
@@ -367,7 +368,10 @@ fn normalize_condition_selection(
             // the same two orientations.  The fingerprint is charged before it
             // becomes a map key; collision candidates are checked with the
             // bounded key comparator below.
-            if value && let OldConditionTerm::IntegerEqual(left, right) = &condition {
+            if value
+                && let Some(OldConditionTerm::IntegerEqual(left, right)) =
+                    condition.written_numeric_comparison()
+            {
                 for condition in [
                     OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
                     OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
@@ -393,10 +397,13 @@ fn normalize_condition_selection(
     // bucket instead of scanning all cited conditions.  Only a top-level
     // atomic goal is admitted here; compound goals still follow the ordinary
     // explicit structural normalizer below.
+    let stored_goal = crate::kernel::spec::proposition_as_stored_single_condition(goal);
     let goal_condition = crate::kernel::spec::proposition_as_single_condition(goal);
-    if let Some((condition, goal_value)) = goal_condition.as_ref()
-        && *goal_value
-        && let OldConditionTerm::IntegerEqual(_, _) = condition
+    if let Some((condition, true)) = &stored_goal
+        && matches!(
+            condition.written_numeric_comparison(),
+            Some(OldConditionTerm::IntegerEqual(..))
+        )
         && !conditions.contains_key(condition)
     {
         let proposition = Proposition::condition_is(condition.clone(), true);
@@ -466,21 +473,19 @@ fn normalize_condition_selection(
     // pass over the cited premises; nothing ambient is read.
     let cited_equations = admission_order
         .iter()
-        .filter_map(|(condition, value)| match condition {
-            OldConditionTerm::BoolEqual(left, right) => {
-                Some((left.as_ref().clone(), right.as_ref().clone(), *value))
-            }
-            _ => None,
+        .filter_map(|(condition, value)| {
+            let [left, right] = condition.producer_view().equality()?;
+            Some((left.stored_field(), right.stored_field(), *value))
         })
         .collect::<Vec<_>>();
     for (left, right, equal) in cited_equations {
         let truth =
-            |operand: &OldConditionTerm,
-             conditions: &std::collections::HashMap<OldConditionTerm, bool>| {
-                match operand {
-                    OldConditionTerm::Constant(value) => Some(*value),
-                    operand => conditions.get(operand).copied(),
-                }
+            |operand: &StoredConditionTerm,
+             conditions: &std::collections::HashMap<StoredConditionTerm, bool>| {
+                operand
+                    .producer_view()
+                    .constant()
+                    .or_else(|| conditions.get(operand).copied())
             };
         for (known, other) in [(&left, &right), (&right, &left)] {
             if let Some(known) = truth(known, &conditions)
@@ -495,7 +500,7 @@ fn normalize_condition_selection(
     // recorded above, is decided by it. This is the only route for an
     // algebraic equality goal, which is an equality of terms rather than a
     // condition the reduction below visits.
-    if let Some((condition, value)) = goal_condition.as_ref()
+    if let Some((condition, value)) = stored_goal.as_ref()
         && let Some(cited) = conditions.get(condition)
     {
         return if cited == value {
@@ -513,7 +518,7 @@ fn normalize_condition_selection(
         );
         if !bounds.is_empty()
             && bounds.iter().all(|bound| {
-                crate::kernel::spec::proposition_as_single_condition(bound)
+                crate::kernel::spec::proposition_as_stored_single_condition(bound)
                     .is_some_and(|(condition, truth)| conditions.get(&condition) == Some(&truth))
             })
         {
@@ -526,7 +531,7 @@ fn normalize_condition_selection(
     let mut selected = PureFactContext::new();
     for (condition, value) in admission_order {
         crate::instrumentation::record_deterministic_work(1);
-        selected = selected.assume_condition(condition, value);
+        selected = selected.assume_proposition(Proposition::condition_is(condition, value));
     }
     if crate::kernel::spec::checks_retained_sequence_comparison(goal, true, |condition, truth| {
         selected.decide(condition) == Some(truth)
@@ -599,8 +604,12 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
+    let native_conditions = conditions
+        .iter()
+        .filter_map(|(condition, truth)| Some((condition.try_old_form()?.clone(), *truth)))
+        .collect();
     let reduced = super::term_rewrite::TermRewrite::for_cited_conditions_with_context(
-        &conditions,
+        &native_conditions,
         &selected,
         facts.assumptions(),
     )
@@ -611,7 +620,7 @@ fn normalize_condition_selection(
     // consults nothing else.
     if let Some((condition, value)) = crate::kernel::spec::proposition_as_single_condition(&reduced)
         && let Some(subject) = constant_comparison_subject(&condition)
-        && conditions
+        && native_conditions
             .keys()
             .any(|cited| constant_comparison_subject(cited).as_ref() == Some(&subject))
         && selected.decide(&condition) == Some(value)

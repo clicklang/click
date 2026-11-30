@@ -344,10 +344,13 @@ fn direct_loop_guard_keeps_negated_conditions_as_boolean_terms() {
         &PureFactContext::new(),
     )
     .unwrap();
-    assert!(matches!(
-        carrier(&head).condition(),
-        OldConditionTerm::BoolEqual(..)
-    ));
+    assert!(
+        carrier(&head)
+            .condition()
+            .operand_view()
+            .equality()
+            .is_some()
+    );
     let opened = MutexContext::new(head)
         .release_current(&address(0), &PureFactContext::new())
         .unwrap();

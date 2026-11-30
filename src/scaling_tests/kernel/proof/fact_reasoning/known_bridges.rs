@@ -452,7 +452,10 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
     let a = OldConditionTerm::Variable(Variable(998001));
     let b = OldConditionTerm::Variable(Variable(998002));
     let boolean = Proposition::condition_is(
-        OldConditionTerm::bool_equal(OldConditionTerm::bool_if(guard.clone(), a.clone(), b), a),
+        crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            OldConditionTerm::bool_if(guard.clone(), a.clone(), b),
+            a,
+        ),
         true,
     );
     let variants: std::sync::Arc<[AlgebraicVariantType]> = ["A", "B"]

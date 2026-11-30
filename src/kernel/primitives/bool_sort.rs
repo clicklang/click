@@ -12,7 +12,7 @@
 //!   reads its condition first (`PureFactContext::decide_bool_if`), or by a
 //!   proof step that asks for the split. Assuming a conditional files it as
 //!   one fact; nothing expands it.
-//! - **L-Eq** ([`OldConditionTerm::bool_equal`]): `ConditionIs(a == b, true)`
+//! - **L-Eq** ([`super::KernelTerm::boolean_equal`]): `ConditionIs(a == b, true)`
 //!   holds exactly when `a` and `b` have the same truth. A true one merges
 //!   the two values' classes in the e-graph, which then share their truth;
 //!   a false one contradicts the merge.
@@ -56,7 +56,7 @@ impl OldConditionTerm {
     /// Whether this is one of the `Bool` value forms that are not
     /// comparisons. One match on the root.
     pub(crate) fn is_bool_value_form(&self) -> bool {
-        matches!(self, Self::BoolIf { .. } | Self::BoolEqual(..))
+        matches!(self, Self::BoolIf { .. })
     }
 
     /// `if condition { then } else { else }` over `Bool`, folded where its
@@ -85,16 +85,6 @@ impl OldConditionTerm {
                 else_condition: Box::new(else_condition),
             },
         }
-    }
-
-    /// The logical equality `left == right` of two `Bool` values. A value
-    /// is equal to itself, so equal operands fold to `true`.
-    pub(crate) fn bool_equal(left: Self, right: Self) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
-        if left == right {
-            return Self::Constant(true);
-        }
-        Self::BoolEqual(Box::new(left), Box::new(right))
     }
 
     /// Rule L-If: the case split `ConditionIs(self, value)` means, for a
@@ -137,12 +127,10 @@ impl OldConditionTerm {
         &self,
         mut leaf: impl FnMut(&Self) -> Option<T>,
         mut conditional: impl FnMut([T; 3]) -> T,
-        mut equal: impl FnMut([T; 2]) -> T,
     ) -> Option<T> {
         enum Task<'a> {
             Enter(&'a OldConditionTerm),
             If,
-            Equal,
         }
         let mut pending = vec![Task::Enter(self)];
         let mut values = Vec::new();
@@ -158,22 +146,12 @@ impl OldConditionTerm {
                         [else_condition, then_condition, condition].map(|v| Task::Enter(v)),
                     );
                 }
-                Task::Enter(OldConditionTerm::BoolEqual(a, b)) => {
-                    pending.push(Task::Equal);
-                    pending.push(Task::Enter(b));
-                    pending.push(Task::Enter(a));
-                }
                 Task::Enter(term) => values.push(leaf(term)?),
                 Task::If => {
                     let no = values.pop().unwrap();
                     let yes = values.pop().unwrap();
                     let guard = values.pop().unwrap();
                     values.push(conditional([guard, yes, no]));
-                }
-                Task::Equal => {
-                    let b = values.pop().unwrap();
-                    let a = values.pop().unwrap();
-                    values.push(equal([a, b]));
                 }
             }
         }
@@ -190,7 +168,6 @@ impl OldConditionTerm {
                 then_condition,
                 else_condition,
             } => [Some(condition), Some(then_condition), Some(else_condition)],
-            Self::BoolEqual(left, right) => [Some(left), Some(right), None],
             _ => [None, None, None],
         };
         children.into_iter().flatten()
@@ -214,9 +191,6 @@ impl OldConditionTerm {
                 then_condition: Box::new(child(then_condition)),
                 else_condition: Box::new(child(else_condition)),
             },
-            Self::BoolEqual(left, right) => {
-                Self::BoolEqual(Box::new(child(left)), Box::new(child(right)))
-            }
             _ => return None,
         })
     }

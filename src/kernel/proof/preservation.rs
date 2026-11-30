@@ -1071,11 +1071,13 @@ mod tests {
             else {
                 panic!("expected Boolean observation equality");
             };
-            let expected = OldConditionTerm::bool_equal(
-                OldConditionTerm::truth_of_bool_word(&word),
-                OldConditionTerm::truth_of_bool_word(&before),
-            );
-            assert_eq!(condition, StoredConditionTerm::from(expected));
+            let [left, right] = [&word, &before].map(OldConditionTerm::truth_of_bool_word);
+            let expected = if left == right {
+                StoredConditionTerm::constant(true)
+            } else {
+                StoredConditionTerm::boolean_equal_raw(left, right)
+            };
+            assert_eq!(condition, expected);
             assert!(!condition.root().unwrap().has_cached_native_argument());
         }
     }

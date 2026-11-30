@@ -1760,8 +1760,7 @@ fn check_loop_guard_custody(
         .ok_or("Requires an initialized loop mutex")?;
     let expected = condition_is_decided(assumptions, held)
         .ok_or("Requires the loop resource condition to determine guard ownership")?;
-    if condition_is_decided(assumptions, ledger.held_condition(mutex).old_form()) != Some(expected)
-    {
+    if stored_condition_is_decided(assumptions, &ledger.held_condition(mutex)) != Some(expected) {
         return Err("loop resource guard ownership does not match the mutex acquisition".into());
     }
     Ok(())
@@ -1864,7 +1863,7 @@ fn condition_path_is_ruled_out(
         let Proposition::ConditionIs(condition, value) = fact.proposition() else {
             return false;
         };
-        condition_value_is_proven(assumptions, condition.old_form(), !value)
+        condition_value_is_proven(assumptions, condition, !value)
     })
 }
 
@@ -1883,18 +1882,32 @@ pub(super) fn condition_is_decided(
         .or_else(|| assumptions.difference_decision(condition, &[]))
 }
 
+pub(super) fn stored_condition_is_decided(
+    assumptions: &PureFactContext,
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    if let Some(native) = condition.try_old_form() {
+        return condition_is_decided(assumptions, native);
+    }
+    assumptions
+        .exact_stored_condition_value(condition)
+        .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
+}
+
 fn condition_is_decided_true(assumptions: &PureFactContext, condition: &OldConditionTerm) -> bool {
     condition_is_decided(assumptions, condition) == Some(true)
 }
 
 fn condition_value_is_proven(
     assumptions: &PureFactContext,
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
     value: bool,
 ) -> bool {
-    condition_is_decided(assumptions, condition) == Some(value)
+    stored_condition_is_decided(assumptions, condition) == Some(value)
         || (!value
-            && condition_complement(condition)
+            && condition
+                .try_old_form()
+                .and_then(condition_complement)
                 .is_some_and(|complement| condition_is_decided_true(assumptions, &complement)))
 }
 
@@ -2214,7 +2227,7 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
     // the negation of this fact" is one lookup. Asking every earlier fact of
     // every earlier path instead compared each pair of paths, fact by fact:
     // a hundred exits of a long loop body spent most of the join here.
-    let mut earlier: std::collections::HashSet<(&OldConditionTerm, bool)> =
+    let mut earlier: std::collections::HashSet<(&StoredConditionTerm, bool)> =
         std::collections::HashSet::new();
     for own in &ordered {
         crate::instrumentation::record_deterministic_work(own.len());
@@ -2222,14 +2235,14 @@ pub(super) fn guard_path_disjunction(own_facts: &[Vec<Proposition>]) -> Option<P
             .iter()
             .filter(|fact| match fact {
                 Proposition::ConditionIs(condition, value) => {
-                    !earlier.contains(&(condition.old_form(), !*value))
+                    !earlier.contains(&(condition, !*value))
                 }
                 _ => true,
             })
             .collect::<Vec<_>>();
         for fact in own.iter() {
             if let Proposition::ConditionIs(condition, value) = fact {
-                earlier.insert((condition.old_form(), *value));
+                earlier.insert((condition, *value));
             }
         }
         let mut own = if narrowed.is_empty() {
@@ -3006,10 +3019,15 @@ fn indexed_loop_exit_load_equality(
     else {
         return None;
     };
-    if let Some(answer) = context.exact_condition_value(condition.old_form()) {
+    let Some(native) = condition.try_old_form() else {
+        return context
+            .exact_stored_condition_value(&condition)
+            .map(|answer| answer == expected);
+    };
+    if let Some(answer) = context.exact_condition_value(native) {
         return Some(answer == expected);
     }
-    match condition.old_form() {
+    match native {
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,

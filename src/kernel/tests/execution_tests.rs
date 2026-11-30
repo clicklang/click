@@ -2502,20 +2502,31 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
 /// what a proof writes is `a != 0 or b != 0`.
 #[test]
 fn guard_path_disjunction_reads_in_short_circuit_order() {
-    let (a_nonzero, a_zero) = (guard_operand_fact(0, true), guard_operand_fact(0, false));
-    let b_nonzero = guard_operand_fact(1, true);
-    let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
-    let short_circuit_first = vec![
-        vec![a_nonzero.clone()],
-        vec![a_zero.clone(), b_nonzero.clone()],
-    ];
-    let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
-    for paths in [short_circuit_first, short_circuit_last] {
-        assert_eq!(
-            crate::kernel::loops::guard_path_disjunction(&paths),
-            Some(expected.clone()),
-            "the disjunction must not depend on the order the paths were enumerated in"
-        );
+    let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+        OldConditionTerm::Variable(Variable(2)),
+        OldConditionTerm::Variable(Variable(3)),
+    );
+    for (a_nonzero, a_zero) in [
+        (guard_operand_fact(0, true), guard_operand_fact(0, false)),
+        (
+            Proposition::condition_is(equality.clone(), true),
+            Proposition::condition_is(equality, false),
+        ),
+    ] {
+        let b_nonzero = guard_operand_fact(1, true);
+        let expected = Proposition::Or(Box::new(a_nonzero.clone()), Box::new(b_nonzero.clone()));
+        let short_circuit_first = vec![
+            vec![a_nonzero.clone()],
+            vec![a_zero.clone(), b_nonzero.clone()],
+        ];
+        let short_circuit_last = vec![vec![a_zero, b_nonzero], vec![a_nonzero]];
+        for paths in [short_circuit_first, short_circuit_last] {
+            assert_eq!(
+                crate::kernel::loops::guard_path_disjunction(&paths),
+                Some(expected.clone()),
+                "the disjunction must not depend on the order the paths were enumerated in"
+            );
+        }
     }
 }
 

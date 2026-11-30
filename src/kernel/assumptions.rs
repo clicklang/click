@@ -95,43 +95,20 @@ pub(crate) mod proposition_reasoning;
 
 pub(crate) use proposition_reasoning::finite_forall_goal_instances;
 
-/// Prefer a supplied written equality. Otherwise retain its typed children,
-/// whose nested spelling is the spelling used when exporting the equality.
+/// An equation records its producer's Boolean operand for partner lookup.
 #[derive(Clone, Debug)]
-pub(super) enum BoolEquationOperand {
-    Shared(KernelTerm),
-    Left(StoredConditionTerm),
-    Right(StoredConditionTerm),
-}
+pub(super) struct BoolEquationOperand(KernelTerm);
 
 impl BoolEquationOperand {
     fn pair(source: &StoredConditionTerm) -> Option<[Self; 2]> {
-        if let Some(written) = source.available_written() {
-            return matches!(written, OldConditionTerm::BoolEqual(..))
-                .then(|| [Self::Left(source.clone()), Self::Right(source.clone())]);
-        }
         let KernelTermNode::BoolEqual { arguments } = source.root()?.node() else {
             return None;
         };
-        Some(arguments.clone().map(Self::Shared))
+        Some(arguments.clone().map(Self))
     }
 
     fn view(&self) -> crate::kernel::BooleanOperandView<'_> {
-        use crate::kernel::BooleanOperandView as B;
-        match self {
-            Self::Shared(child) => B::Shared(child),
-            Self::Left(source)
-                if let Some(OldConditionTerm::BoolEqual(left, _)) = source.available_written() =>
-            {
-                B::Native(left)
-            }
-            Self::Right(source)
-                if let Some(OldConditionTerm::BoolEqual(_, right)) = source.available_written() =>
-            {
-                B::Native(right)
-            }
-            _ => unreachable!("written Boolean equality operand"),
-        }
+        crate::kernel::BooleanOperandView::Shared(&self.0)
     }
 }
 
@@ -14267,34 +14244,25 @@ mod shared_load_atom_comparison_tests {
         };
         let a = atom(a);
         let b = atom(b);
-        for (a, b) in [
-            (
-                OldConditionTerm::BoolEqual(Box::new(a.clone()), Box::new(a.clone())),
-                OldConditionTerm::BoolEqual(Box::new(b.clone()), Box::new(b.clone())),
-            ),
-            (
-                OldConditionTerm::BoolIf {
-                    condition: Box::new(a),
-                    then_condition: Box::new(OldConditionTerm::Constant(true)),
-                    else_condition: Box::new(OldConditionTerm::Constant(false)),
-                },
-                OldConditionTerm::BoolIf {
-                    condition: Box::new(b),
-                    then_condition: Box::new(OldConditionTerm::Constant(true)),
-                    else_condition: Box::new(OldConditionTerm::Constant(false)),
-                },
-            ),
-        ] {
-            let ar = KernelTermImport::default().condition(&a);
-            let br = KernelTermImport::default().condition(&b);
-            assert!(!conditions_equal_with_load_atoms(&a, &b, &|_, _| true));
+        let [ae, be] = [&a, &b].map(|operand| {
+            StoredConditionTerm::boolean_equal_raw(operand.clone(), operand.clone())
+        });
+        assert!(!boolean_operands_equal_with_load_atoms(
+            ae.operand_view(),
+            be.operand_view(),
+            &|_, _| true
+        ));
+        let [a, b] = [a, b].map(|guard| OldConditionTerm::BoolIf {
+            condition: Box::new(guard),
+            then_condition: Box::new(OldConditionTerm::Constant(true)),
+            else_condition: Box::new(OldConditionTerm::Constant(false)),
+        });
+        let ar = KernelTermImport::default().condition(&a);
+        let br = KernelTermImport::default().condition(&b);
+        assert!(!conditions_equal_with_load_atoms(&a, &b, &|_, _| true));
+        for left in [B::Native(&a), B::Shared(&ar)] {
             assert!(!boolean_operands_equal_with_load_atoms(
-                B::Shared(&ar),
-                B::Shared(&br),
-                &|_, _| true
-            ));
-            assert!(!boolean_operands_equal_with_load_atoms(
-                B::Native(&a),
+                left,
                 B::Shared(&br),
                 &|_, _| true
             ));

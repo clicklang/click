@@ -2845,7 +2845,7 @@ impl Renderer<'_> {
             Resource::Parameter(v) => self.push(&format!("resource#{:?}", v)),
             Resource::ConditionalMutexGuard(carrier) => {
                 self.push("if ");
-                self.condition(carrier.condition());
+                self.condition_operand(carrier.condition().operand_view());
                 self.push(" { owns mutex_guard(");
                 self.pointer(carrier.mutex());
                 self.push("); }");

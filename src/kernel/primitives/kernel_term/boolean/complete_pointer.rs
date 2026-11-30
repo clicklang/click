@@ -406,14 +406,18 @@ mod tests {
                         ProgramType::Int32Pointer,
                     )),
                 );
-                for source in [
-                    source.clone(),
-                    OldConditionTerm::BoolEqual(
-                        Box::new(source),
-                        Box::new(OldConditionTerm::Constant(false)),
-                    ),
-                ] {
-                    let root = KernelTermImport::default().condition(&source);
+                for nested in [false, true] {
+                    let wrap = |atom: KernelTerm| {
+                        if nested {
+                            KernelTerm::boolean_equal_raw([
+                                atom,
+                                KernelTerm::boolean_literal(false),
+                            ])
+                        } else {
+                            atom
+                        }
+                    };
+                    let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
                     let bits = OldMachineTerm::constant(3);
                     let expected =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
@@ -423,8 +427,10 @@ mod tests {
                         );
                     let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999102),&bits).unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}"),
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(
+                            KernelTermImport::for_exact_field_inputs().condition(&expected)
+                        )),
                         "bits {source:?}"
                     );
                     let expected =
@@ -444,8 +450,8 @@ mod tests {
                         )
                         .unwrap();
                     assert_eq!(
-                        format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                        format!("{expected:?}"),
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&wrap(expected.kernel_operand())),
                         "pointer {source:?}, target {to:?}"
                     );
                 }

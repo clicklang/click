@@ -96,13 +96,15 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
             right: surface,
         };
         let lowered = relower_written_proposition(&equality, &state).unwrap();
-        let Some((condition @ OldConditionTerm::BoolEqual(left, right), true)) =
-            lowered.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, true) = &lowered else {
             panic!("expected the retained Boolean equality: {lowered:?}");
         };
-        assert_eq!(left, right);
-        assert_eq!(PureFactContext::new().decide(condition), Some(true));
+        let [left, right] = condition.operand_view().equality().unwrap();
+        assert!(left.syntax_equal(right));
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()),
+            Some(true)
+        );
     }
 }
 

@@ -184,7 +184,6 @@ impl ConditionStorageKey {
                 Some(Self::new(ConditionShape::Atom(key)))
             },
             |arguments| Self::new(ConditionShape::If(arguments)),
-            |arguments| Self::new(ConditionShape::Equal(arguments)),
         )
         .expect("every Boolean leaf has a storage key")
     }

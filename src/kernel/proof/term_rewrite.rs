@@ -6870,11 +6870,6 @@ impl<'a> TermRewrite<'a> {
                             else_condition,
                         )
                     }
-                    OldConditionTerm::BoolEqual(..) if self.integer_exact.is_none() => {
-                        let left = children.next().expect("a left operand");
-                        let right = children.next().expect("a right operand");
-                        OldConditionTerm::bool_equal(left, right)
-                    }
                     v => v
                         .map_bool_value_form(|_| children.next().expect("one rewrite per child"))
                         .expect("a `Bool` value form maps"),

@@ -423,7 +423,10 @@ compiler errors in the initial probe. The scalar-to-Boolean and logical
 operator paths now keep an input call through an integer cast, a cell read,
 a path split and both truth values of a comparison. The specification
 conditional shares one compound-guard traversal between result formats.
-The four enum variants and their remaining native producers are still open.
+Boolean equality now uses the shared term throughout. Its fact key compares
+the original operands, and substitution preserves written comparisons inside
+the equality. The old condition enum has 17 variants. Constants, variables
+and Boolean conditionals remain in step 4b.
 
 For subsequent variants, use the same repeatable batch.
 
