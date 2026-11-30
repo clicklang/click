@@ -91,11 +91,13 @@ impl Elaborator<'_> {
     /// - a written proposition is that proposition, elaborated as a clause;
     /// - a `let` of a `Prop` value is its body with the value substituted,
     ///   and a `let` of an Integer or native value binds it for its body;
+    /// - `at(p, v)` is `v` elaborated where it is read, in that point's
+    ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
-    /// Every other value stays `Untyped`, so lowering reads it as before:
-    /// one read at another state, a `let` of an algebraic value, a call of a
-    /// generic `Prop` function, and one whose elaboration fails. A value
+    /// Every other value stays `Untyped`, so lowering reads it as before: a
+    /// `let` of an algebraic value, a call of a generic `Prop` function, and
+    /// one whose elaboration fails. A value
     /// elaboration builds, such as a specialized body, is owned
     /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
@@ -132,7 +134,26 @@ impl Elaborator<'_> {
             SyntaxTerm::Proposition(proposition) => {
                 return Some(self.elaborate_clause(proposition, typing).into_owned());
             }
-            SyntaxTerm::At { .. } => return None,
+            // The value read at that state, elaborated in that point's
+            // scope, or in this one where the point has none here.
+            SyntaxTerm::At {
+                selector,
+                expression: value,
+            } => {
+                let scope = typing
+                    .at_point(selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let body = match &scope {
+                    Some(scope) => self.elaborate_proposition_value(value, &typing.over(&**scope)),
+                    None => self.elaborate_proposition_value(value, typing),
+                }?;
+                return Some(SurfaceProposition::At {
+                    selector: selector.clone(),
+                    body: Box::new(body),
+                    syntax: std::borrow::Cow::Owned(SyntaxProposition::Value(expression.clone())),
+                });
+            }
             SyntaxTerm::Let {
                 name,
                 click_type,
