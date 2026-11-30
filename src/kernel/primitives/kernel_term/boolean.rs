@@ -526,9 +526,10 @@ impl<'a> BooleanOperandView<'a> {
             Self::Shared(root) if matches!(root.node(), KernelTermNode::IntegerCompare { .. }) => {
                 true
             }
-            _ => self.native_leaf().is_some_and(|value| {
-                matches!(value, crate::kernel::integer_comparison_condition!(_, _))
-            }),
+            _ => self
+                .native_leaf()
+                .and_then(crate::kernel::machine_integer::comparison::integer_comparison_operands)
+                .is_some(),
         }
     }
 
@@ -801,22 +802,12 @@ impl KernelTermImport {
                 relation: *relation,
                 arguments: [self.machine(*format, left), self.machine(*format, right)],
             },
-            Old::IntegerLessThan(left, right)
-            | Old::IntegerLessEqual(left, right)
-            | Old::IntegerGreaterThan(left, right)
-            | Old::IntegerGreaterEqual(left, right)
-            | Old::IntegerEqual(left, right)
-            | Old::IntegerNotEqual(left, right) => {
-                use IntegerComparisonOperator as Op;
-                let operator = match condition {
-                    Old::IntegerLessThan(..) => Op::LessThan,
-                    Old::IntegerLessEqual(..) => Op::LessEqual,
-                    Old::IntegerGreaterThan(..) => Op::GreaterThan,
-                    Old::IntegerGreaterEqual(..) => Op::GreaterEqual,
-                    Old::IntegerEqual(..) => Op::Equal,
-                    Old::IntegerNotEqual(..) => Op::NotEqual,
-                    _ => unreachable!(),
-                };
+            crate::kernel::integer_comparison_condition!(_, _) => {
+                let (operator, [left, right]) =
+                    crate::kernel::machine_integer::comparison::integer_comparison_operands(
+                        condition,
+                    )
+                    .expect("Integer comparison operands");
                 Node::IntegerCompare {
                     operator,
                     arguments: [self.integer(left), self.integer(right)],

@@ -6033,14 +6033,7 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         ) {
             return None;
         }
-        let reversed = op.written(right.clone(), left.clone());
-        // An interned root can already carry a producer-specific spelling.
-        // Keep this lookup's written operands if that root has an output.
-        let reversed = if reversed.available_written().is_some() {
-            StoredConditionTerm::from_native_input(op.written_condition(right, left))
-        } else {
-            reversed
-        };
+        let reversed = op.written_lookup(&right, &left);
         return Some(Proposition::condition_is(reversed, *value));
     }
     if let Some(root) = condition.root()

@@ -2484,6 +2484,23 @@ impl IntegerComparisonOperator {
         self.written(left.into(), right.into())
     }
 
+    /// Build a lookup key in the requested direction. A previously interned
+    /// comparison can retain a different producer's written spelling.
+    pub(crate) fn written_lookup(
+        self,
+        left: &SharedIntegerTerm,
+        right: &SharedIntegerTerm,
+    ) -> StoredConditionTerm {
+        let stored = self.written(left.clone(), right.clone());
+        if stored.available_written().is_some() {
+            StoredConditionTerm::from_native_input(
+                self.written_condition(left.clone(), right.clone()),
+            )
+        } else {
+            stored
+        }
+    }
+
     /// Keep the comparison spelling, including when both operands are literals.
     pub(crate) fn written(
         self,
