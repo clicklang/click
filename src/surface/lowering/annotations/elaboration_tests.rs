@@ -782,3 +782,28 @@ fn a_conversion_to_a_machine_integer_converts_its_integer_operand() {
         }
     );
 }
+
+#[test]
+fn a_resolved_c_constant_is_read_as_the_front_end_resolved_it() {
+    // `x == 0u64` with the constant resolved by the front end: elaboration
+    // types it as that C expression.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::UInt64)],
+    };
+    let constant =
+        ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)));
+    let Ok(SurfaceProposition::Comparison { right, .. }) = declared.elaborate_comparison(
+        c_variable("x"),
+        ComparisonOperator::Equal,
+        SyntaxTerm::ProgramExpression(constant.clone()),
+    ) else {
+        panic!("a native comparison elaborates to a comparison");
+    };
+    assert_eq!(
+        right,
+        SurfaceTerm::Program {
+            expression: constant
+        }
+    );
+}

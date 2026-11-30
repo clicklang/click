@@ -428,6 +428,10 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reads a field: the read the front end
             // resolved.
             SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
+            // As the Syntax lowering reads a resolved C expression.
+            SurfaceTerm::Program { expression } => {
+                self.lower_program_expression_to_spec(expression, environment)
+            }
             // As the Syntax lowering reads `array[index]`: the element at
             // `index` elements past the array's pointer, in the memory of
             // the state the name is read in.
@@ -626,6 +630,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::PointerStep { .. }
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
+            | SurfaceTerm::Program { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
             | SurfaceTerm::Negate {
@@ -928,6 +933,11 @@ impl Elaborator<'_> {
                 arguments,
             };
         }
+        // A C expression the front end resolved is read as it resolved it,
+        // once lowering would not refuse it as an untyped pointer access.
+        if let Some(expression) = self.resolved_program_expression(&term, typing) {
+            return SurfaceTerm::Program { expression };
+        }
         if self.is_current_field_read(&term, typing) {
             let SyntaxTerm::Field { lowered, .. } = term else {
                 unreachable!("matched above");
@@ -1198,6 +1208,43 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The C expression the front end resolved `term` to, where lowering
+    /// reads `term` as that expression: a resolved expression other than a
+    /// name, a qualified C name, or an array element not read through a
+    /// region or `result`, which lowering would not refuse as an untyped
+    /// pointer access. A name keeps its own typed form.
+    fn resolved_program_expression(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramExpression> {
+        let expression = match term {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(_)) => return None,
+            SyntaxTerm::ProgramExpression(expression)
+            | SyntaxTerm::QualifiedC {
+                lowered: expression,
+                ..
+            } => expression,
+            SyntaxTerm::ArrayIndex {
+                base,
+                indexes,
+                lowered,
+                ..
+            } if region_parameter_read(term).is_none()
+                && !contract_expression_has_explicit_program_result_reference(base)
+                && !indexes
+                    .iter()
+                    .any(contract_expression_has_explicit_program_result_reference) =>
+            {
+                lowered
+            }
+            _ => return None,
+        };
+        self.refuse_untyped_pointer_access(term, typing)
+            .is_ok()
+            .then(|| expression.clone())
     }
 
     /// Whether `term` is a field read lowering reads as the front end
