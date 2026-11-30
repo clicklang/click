@@ -55,7 +55,7 @@ void put(struct Node *p, struct Node *q, int32 x, uint64 stamp) {
         have &child->tag == &q->tag by { rewrite(child, q); close(); }
         apply(same_tag(&q->tag, &child->tag));
         have q->tag == address(id) + stamp;
-        branch ensuring { fact child->tag == address(id) + stamp; } {
+        branch ensuring { fact to_integer(child->tag) == to_integer(address(id) + stamp); } {
             true => {
                 step();
                 have viewable(memory(q->tag)) by { observe(q->tag); }
