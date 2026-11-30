@@ -158,6 +158,9 @@ impl ConditionStorageKey {
                 };
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
+            KernelTermNode::BoolLiteral(value) => {
+                Self::new(ConditionShape::Atom(AtomicConditionKey::Constant(*value)))
+            }
             KernelTermNode::Variable(variable) => Self::new(ConditionShape::Atom(
                 AtomicConditionKey::Variable(*variable),
             )),
@@ -408,9 +411,7 @@ impl Drop for ConditionStorageKey {
             if let Some(data) = Arc::get_mut(&mut key.0) {
                 match std::mem::replace(
                     &mut data.shape,
-                    ConditionShape::Atom(AtomicConditionKey::Written(OldConditionTerm::Constant(
-                        false,
-                    ))),
+                    ConditionShape::Atom(AtomicConditionKey::Constant(false)),
                 ) {
                     ConditionShape::If(children) => pending.extend(children),
                     ConditionShape::Equal(children) => pending.extend(children),

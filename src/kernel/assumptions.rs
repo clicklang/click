@@ -2654,7 +2654,7 @@ fn collect_condition_operand_memory_loads(
     seen_integers: &mut BTreeSet<u64>,
 ) -> Result<(), String> {
     condition.try_for_each_dependency_leaf(|leaf| {
-        if leaf.variable().is_some() {
+        if leaf.variable().is_some() || leaf.constant().is_some() {
             return Ok(());
         }
         if leaf.call_name().is_some() {

@@ -2222,6 +2222,10 @@ impl Renderer<'_> {
     }
 
     fn condition_body(&mut self, view: BooleanOperandView<'_>) {
+        if let Some(value) = view.constant() {
+            self.push(if value { "true" } else { "false" });
+            return;
+        }
         if let Some(name) = view.call_name() {
             self.push(name);
             self.push("(...)");

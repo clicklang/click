@@ -790,6 +790,9 @@ pub(in crate::surface) fn value_naming_tables(
 /// The kind of comparison or check a kernel condition makes, for a
 /// diagnostic that has no source spelling of its operands.
 pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'static str {
+    if view.constant().is_some() {
+        return "constant condition";
+    }
     if view.variable().is_some() {
         return "condition variable";
     }
@@ -803,6 +806,7 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         return "Bool equality";
     }
     match view.native().as_ref() {
+        OldConditionTerm::Constant(_) => "constant condition",
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
@@ -992,7 +996,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         }
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
-        OldConditionTerm::Constant(_) => "constant condition",
     }
 }
 
@@ -9131,6 +9134,9 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
 }
 
 fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    if let Some(literal) = view.constant() {
+        return Some(literal.to_string());
+    }
     if let Some(variable) = view.variable() {
         return Some(lowering_only_variable("cond", variable.0));
     }
