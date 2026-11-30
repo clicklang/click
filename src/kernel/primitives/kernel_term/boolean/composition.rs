@@ -2,7 +2,7 @@
 use super::*;
 
 impl KernelTermImport {
-    pub(in crate::kernel::primitives::kernel_term) fn stored_condition(
+    pub(in crate::kernel) fn stored_condition(
         &mut self,
         condition: &StoredConditionTerm,
     ) -> KernelTerm {

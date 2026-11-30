@@ -411,6 +411,20 @@ compatibility value. The cutover tests borrow or export the conditional and
 check that its guard is still the original call, then verify the rebuilt
 operands. Each route reaches a distinct output constructor.
 
+Step 4a merged at `7ca59a122e`. The old condition enum now has 18
+variants and the old machine enum has 20. The generic-list conditional and
+modeled binary tree both exercised the same listed-premise check during
+integration. The standard-library list also exercised numeric normalization
+on a logical goal. Both integration shards passed after the proof rules
+started asking for the operands they use.
+
+For step 4b, removing the four forms together produced 375 production
+compiler errors in the initial probe. The scalar-to-Boolean and logical
+operator paths now keep an input call through an integer cast, a cell read,
+a path split and both truth values of a comparison. The specification
+conditional shares one compound-guard traversal between result formats.
+The four enum variants and their remaining native producers are still open.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record
@@ -437,7 +451,7 @@ not measure work remaining.
 | 3 | Separate fact-key ordering from access to the written condition. | Remove the map's dependency on whole-condition export for comparison and lookup. Check old ordering, fingerprints, and original premises on equal keys. |
 | 3a | Compare Boolean connective keys in written field order during fact insertion and lookup. | Retained `BoolIf` and `BoolEqual` roots can be inserted and found in either operand representation without materializing their whole condition. A nested atom uses the spelling the enclosing connective would export. Merged in [PR 4696](https://github.com/clicklang/click/pull/4696). |
 | 3b | Remove the remaining standalone atomic export from fact-key comparison. | Inspect `written_order_view` and the atomic identity fallbacks, preserve producer-specific standalone spelling, and verify ordering, fingerprints and equal-key premise retention against the written reference. Merged in [PR 4701](https://github.com/clicklang/click/pull/4701). |
-| 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. |
+| 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. Completed on master in [PR 4748](https://github.com/clicklang/click/pull/4748). |
 | 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. |
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. Delete the six-way old comparison dispatch there. Test complement, reversal and reflexivity. |
 | 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |

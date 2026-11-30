@@ -5813,11 +5813,13 @@ fn apply_program_equality(
         && left_word.bool_cast_operand().is_some()
         && right_word.bool_cast_operand().is_some()
     {
-        return condition_as_program_int32_paths_valued(
-            OldConditionTerm::bool_equal(
-                OldConditionTerm::truth_of_bool_word(left_word),
-                OldConditionTerm::truth_of_bool_word(right_word),
-            ),
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let equality = KernelTerm::boolean_equal([
+            import.truth_of_bool_word(left_word),
+            import.truth_of_bool_word(right_word),
+        ]);
+        return stored_condition_as_program_int32_paths(
+            StoredConditionTerm::from_root(equality).expect("Boolean equality"),
             facts,
             obligations,
             assumptions,
@@ -5965,14 +5967,14 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
             // A Rust `Bool` value (decision D5): `not c`, with no split.
             ExpressionOutcome::Value(value)
                 if super::ConditionValueScope::is_active()
-                    && OldConditionTerm::nonzero_test(&value).is_some() =>
+                    && let Some(condition) =
+                        crate::kernel::StoredConditionTerm::nonzero_test(&value) =>
             {
-                let condition = OldConditionTerm::nonzero_test(&value).expect("tested above");
                 paths.push(ExpressionPath {
                     outcome: ExpressionOutcome::Value(ProgramValue::Int32(
-                        OldMachineTerm::bool_cast(
+                        OldMachineTerm::bool_cast_stored(
                             MachineIntegerType::Int32,
-                            OldConditionTerm::bool_not(condition),
+                            condition.negated(),
                         ),
                     )),
                     facts: path.facts,
@@ -6025,7 +6027,7 @@ fn connective_bool_value_paths(
     right: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    combine: impl Fn(OldConditionTerm, OldConditionTerm) -> OldConditionTerm,
+    combine: impl Fn(KernelTerm, KernelTerm) -> KernelTerm,
 ) -> ExecutionResult<Option<Vec<ExpressionPath>>> {
     let simple = |operand: &ProgramExpression| {
         matches!(
@@ -6047,8 +6049,8 @@ fn connective_bool_value_paths(
         return Ok(None);
     };
     let (Some(left_condition), Some(right_condition)) = (
-        OldConditionTerm::nonzero_test(left_value),
-        OldConditionTerm::nonzero_test(right_value),
+        crate::kernel::StoredConditionTerm::nonzero_test(left_value),
+        crate::kernel::StoredConditionTerm::nonzero_test(right_value),
     ) else {
         return Ok(None);
     };
@@ -6061,10 +6063,15 @@ fn connective_bool_value_paths(
     ) else {
         return Ok(None);
     };
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let combined = combine(
+        import.stored_condition(&left_condition),
+        import.stored_condition(&right_condition),
+    );
     Ok(Some(vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::bool_cast(
+        outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::Int32,
-            combine(left_condition, right_condition),
+            crate::kernel::StoredConditionTerm::from_root(combined).expect("Boolean connective"),
         ))),
         facts,
         obligations,
@@ -6081,7 +6088,7 @@ pub(in crate::kernel) fn evaluate_program_logical_and_paths(
     if super::ConditionValueScope::is_active()
         && let Some(paths) =
             connective_bool_value_paths(state, left, right, assumptions, budget, |left, right| {
-                OldConditionTerm::bool_if(left, right, OldConditionTerm::Constant(false))
+                KernelTerm::boolean_if([left, right, KernelTerm::boolean_literal(false)])
             })?
     {
         return Ok(paths);
@@ -6183,7 +6190,7 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
     if super::ConditionValueScope::is_active()
         && let Some(paths) =
             connective_bool_value_paths(state, left, right, assumptions, budget, |left, right| {
-                OldConditionTerm::bool_if(left, OldConditionTerm::Constant(true), right)
+                KernelTerm::boolean_if([left, KernelTerm::boolean_literal(true), right])
             })?
     {
         return Ok(paths);

@@ -703,6 +703,69 @@ fn boolean_call_handoffs_retain_nested_boolean_arguments() {
 }
 
 #[test]
+fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
+    let _session = VerificationSession::enter();
+    let call = KernelTerm::checked_call(KernelType::Bool, "byte_guard".into(), vec![]);
+    let carrier = OldMachineTerm::bool_cast_stored(
+        MachineIntegerType::UInt8,
+        StoredConditionTerm::from_root(call.clone()).unwrap(),
+    );
+    let value = crate::kernel::bool_value(carrier);
+    let compare = |right| {
+        let Proposition::ConditionIs(condition, true) =
+            bool_comparison_proposition(&value, ComparisonOperator::Equal, &right)
+                .unwrap()
+                .unwrap()
+        else {
+            panic!("Boolean comparison")
+        };
+        condition
+    };
+    assert_eq!(
+        compare(ProgramValue::bool_constant(true)).root(),
+        Some(&call)
+    );
+    let right = KernelTerm::checked_call(KernelType::Bool, "other_guard".into(), vec![]);
+    let other = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+        MachineIntegerType::UInt8,
+        StoredConditionTerm::from_root(right.clone()).unwrap(),
+    ));
+    assert_eq!(
+        compare(other).root().unwrap().children(),
+        &[call.clone(), right]
+    );
+    let context = PureFactContext::new();
+    let split = |facts| {
+        crate::kernel::eval::program_truthiness_paths(value.clone(), facts, vec![], &context)
+    };
+    let paths = split(ExecutionFacts::new());
+    assert_eq!(paths.len(), 2);
+    for path in paths {
+        let repeated = split(path.facts);
+        assert_eq!(repeated.len(), 1);
+        assert_eq!(repeated[0].is_true, path.is_true);
+    }
+    let wide = ProgramValue::Int32(OldMachineTerm::bool_word_as(
+        MachineIntegerType::Int32,
+        match &value {
+            ProgramValue::Bool(word) => word,
+            _ => unreachable!(),
+        },
+    ));
+    let truth = StoredConditionTerm::nonzero_test(&wide).unwrap();
+    assert_eq!(truth.root(), Some(&call));
+    assert_eq!(truth.negated().negated().root(), Some(&call));
+    let Proposition::ConditionIs(claim, true) = SpecValue::Shared(call.clone())
+        .program_truth_claim()
+        .unwrap()
+    else {
+        panic!("Boolean truth claim")
+    };
+    assert_eq!(claim.root(), Some(&call));
+    assert!(!call.has_cached_native_argument());
+}
+
+#[test]
 fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let _session = VerificationSession::enter();
     let condition = OldConditionTerm::Variable(Variable(999440));

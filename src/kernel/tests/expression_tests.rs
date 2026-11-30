@@ -6,6 +6,41 @@ use crate::kernel::binary_node;
 use crate::kernel::{constant_u32, int32_constant};
 
 #[test]
+fn logical_and_of_two_call_carriers_retains_both_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = crate::kernel::eval::ConditionValueScope::enter();
+    let calls = ["left_guard", "right_guard"]
+        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+    let [left, right] = calls.each_ref().map(|call| {
+        let guard = StoredConditionTerm::from_root(call.clone()).unwrap();
+        Box::new(ProgramExpression::Value(ProgramValue::of_stored_bool(
+            guard,
+        )))
+    });
+    let paths = evaluate_program_expression_paths(
+        &ExecutionState::new(),
+        &ProgramExpression::And(left, right),
+        &PureFactContext::new(),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
+        panic!("expected one logical word");
+    };
+    let guard = word.bool_cast_operand().unwrap().root().unwrap();
+    assert_eq!(
+        guard.children(),
+        &[
+            calls[0].clone(),
+            calls[1].clone(),
+            KernelTerm::boolean_literal(false)
+        ]
+    );
+    assert!(calls.iter().all(|call| !call.has_cached_native_argument()));
+}
+
+#[test]
 fn pointer_values_do_not_adopt_fact_supplied_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(989_900));
