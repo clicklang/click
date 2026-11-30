@@ -3533,6 +3533,9 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     }
                 }
             }
+            KernelTermNode::IntegerCompare { .. } => {
+                collect_condition_view_bound_variables(BooleanOperandView::Shared(root), variables);
+            }
             _ if root.ty() == &crate::kernel::KernelType::Bool => {
                 collect_condition_bound_variables(
                     &BooleanOperandView::Shared(root).native(),
