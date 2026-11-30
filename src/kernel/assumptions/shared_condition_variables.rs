@@ -43,10 +43,11 @@ pub(in crate::kernel) struct Index {
 impl Index {
     /// This fragment's only dependencies are its written scalar variables.
     /// Registered reads retain the existing state/address-dependent index.
-    fn source(condition: &OldConditionTerm, truth: bool) -> Option<Source> {
-        let crate::kernel::integer_comparison_condition!(left, right) = condition else {
-            return None;
-        };
+    fn source(condition: &StoredConditionTerm, truth: bool) -> Option<Source> {
+        let (_, [left, right]) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view(),
+            )?;
         let mut roots = Vec::new();
         let mut direct_variables = BTreeSet::new();
         let mut shared = false;
@@ -184,16 +185,11 @@ impl Index {
         self.sources.insert(fact, source);
     }
 
-    pub(super) fn adjust(
-        &mut self,
-        condition: &OldConditionTerm,
-        fact: &Fact,
-        value: bool,
-    ) -> bool {
+    pub(super) fn adjust(&mut self, fact: &Fact, value: bool) -> bool {
         if self.sources.contains_key(fact) {
             return true;
         }
-        let Some(source) = Self::source(condition, value) else {
+        let Some(source) = Self::source(&fact.0, value) else {
             return false;
         };
         self.add_source(fact.clone(), source);
@@ -254,6 +250,30 @@ mod tests {
             IntegerTerm::constant_i64(n),
         )
     }
+    #[test]
+    fn restating_integer_bound_keeps_the_filed_source_and_shared_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for truth in [false, true] {
+            let left = SharedIntegerTerm::intern(IntegerTerm::var(Variable(994810)));
+            let right = SharedIntegerTerm::intern(IntegerTerm::constant_i64(13));
+            let op = crate::kernel::IntegerComparisonOperator::LessThan;
+            let source = StoredConditionTerm::from_native_input(
+                op.written_condition(left.clone(), right.clone()),
+            );
+            let query = op.written(left, right);
+            let mut context = PureFactContext::new();
+            context.condition_facts = context.condition_facts.with_inserted(source, truth);
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+            let repeated = context.clone().assume_condition_field(query.clone(), truth);
+            assert!(
+                context
+                    .condition_facts
+                    .shares_root_with(&repeated.condition_facts)
+            );
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+        }
+    }
+
     #[test]
     fn shared_adjacency_matches_variable_collection_and_keeps_branch_sources() {
         let _session = crate::kernel::VerificationSession::enter();

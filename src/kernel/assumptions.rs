@@ -5052,7 +5052,7 @@ impl PureFactContext {
                 self.adjust_pointer_equality(&source);
             }
             self.adjust_scalar_evidence_input(condition, *value, Some(&source));
-            self.adjust_condition_variable_index(condition, stored, *value, false);
+            self.adjust_condition_variable_index(stored, *value, false);
             self.adjust_condition_side_indexes(condition, *value, &source);
             self.adjust_address_base_alias(condition, *value);
             self.adjust_pointer_offset_alias(condition, *value);
@@ -5136,7 +5136,7 @@ impl PureFactContext {
         let Proposition::ConditionIs(stored, _) = proposition else {
             unreachable!("condition fact source");
         };
-        self.adjust_condition_variable_index(condition, stored, value, true);
+        self.adjust_condition_variable_index(stored, value, true);
         self.adjust_condition_side_indexes(condition, value, proposition);
         self.adjust_comparison_view(proposition);
         self.adjust_atomic_connection_fact(proposition);
@@ -5144,7 +5144,6 @@ impl PureFactContext {
 
     fn adjust_condition_variable_index(
         &mut self,
-        condition: &OldConditionTerm,
         stored: &StoredConditionTerm,
         value: bool,
         entry_charged: bool,
@@ -5159,17 +5158,15 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
         }
         let indexed = WrittenConditionKey(stored.clone());
-        if self
-            .shared_condition_variables
-            .adjust(condition, &indexed, value)
-        {
+        if self.shared_condition_variables.adjust(&indexed, value) {
             return;
         }
         let mut variables = BTreeSet::new();
-        let deferred = super::reasoning::variable_collection::collect_condition_index_variables(
-            condition,
-            &mut variables,
-        );
+        let deferred =
+            super::reasoning::variable_collection::collect_stored_condition_index_variables(
+                stored,
+                &mut variables,
+            );
         self.file_condition_variables(indexed, variables, value, deferred);
     }
 
@@ -7745,9 +7742,11 @@ impl PureFactContext {
             && condition
                 .root()
                 .is_some_and(|root| root.cached_condition_output().is_none())
-            && !condition.operand_view().is_integer_comparison()
         {
-            return self;
+            let reading = crate::kernel::proof::fact_reasoning::closed_integer_if_comparison(
+                condition.producer_view(),
+            );
+            return self.assume_selected_integer_comparison(reading, value);
         }
         let source = source.unwrap_or_else(|| {
             std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
@@ -7917,11 +7916,9 @@ impl PureFactContext {
         let closed_if = crate::kernel::proof::fact_reasoning::closed_integer_if_comparison(
             BooleanOperandView::Native(condition),
         );
-        let mut next = self.assume_condition_once_shared(condition, value, source);
-        if let Some(reading) = closed_if {
-            let premise = std::sync::Arc::new(Proposition::condition_is(reading.clone(), value));
-            next = next.assume_condition_once_shared(reading.old_form(), value, Some(premise));
-        }
+        let mut next = self
+            .assume_condition_once_shared(condition, value, source)
+            .assume_selected_integer_comparison(closed_if, value);
         if let Some(reading) = match_order {
             next = next.assume_condition_once(reading, value);
         }
@@ -7955,6 +7952,21 @@ impl PureFactContext {
             next = next.assume_proposition_uncharged(reduced);
         }
         next
+    }
+
+    fn assume_selected_integer_comparison(
+        mut self,
+        reading: Option<StoredConditionTerm>,
+        value: bool,
+    ) -> Self {
+        let Some(reading) = reading else {
+            return self;
+        };
+        if self.restates_known_condition(self.condition_facts.stored_value(&reading), value) {
+            return self;
+        }
+        let source = std::sync::Arc::new(Proposition::condition_is(reading.clone(), value));
+        self.assume_condition_once_shared(reading.old_form(), value, Some(source))
     }
 
     /// A repeated assumption is either redundant or immediately contradictory.

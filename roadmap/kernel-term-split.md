@@ -509,6 +509,17 @@ variants under the fast-gate feature flagged 150 library lines in 36
 files. Compiling the test target flagged 218 additional lines in 51
 files. Both counts use the physical source line at the macro call site.
 
+On the same 484 fact and rewrite tests, moving equality and assumption
+indexes to typed operands reduced the number of distinct callers requesting
+an old Integer comparison from a shared field from 87 to 51. Contradiction
+indexing, known-fact lookup, and retained order bounds made no such requests
+in that run. Assumption admission still requested the old form in 34 tests.
+The index changes merged at `dcf7134c90`. [PR 4763](https://github.com/clicklang/click/pull/4763)
+
+With proof keys, repeat admission, variable indexing, narrowing diagnostics,
+and equality-premise selection migrated, the same deletion check flagged
+127 distinct production lines in 34 files.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
