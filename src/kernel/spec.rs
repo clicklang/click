@@ -9247,6 +9247,45 @@ fn evaluate_spec_pointer_offset_paths_in(
     Ok(paths)
 }
 
+fn narrowing_bound_description(condition: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    if let Some((operator, [left, right])) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(condition)
+    {
+        let op = match operator {
+            IntegerComparisonOperator::LessEqual => "<=",
+            IntegerComparisonOperator::GreaterEqual => ">=",
+            _ => return None,
+        };
+        return Some(format!("{} {op} {}", left.as_const()?, right.as_const()?));
+    }
+    let (format, relation, [left, right]) = condition.comparison()?;
+    let op = match relation {
+        CompareRelation::LessEqual => "<=",
+        CompareRelation::GreaterEqual => ">=",
+        _ => return None,
+    };
+    Some(match format {
+        MachineIntegerType::Int32 => format!(
+            "{} {op} {}",
+            left.word32_constant()? as i32,
+            right.word32_constant()? as i32
+        ),
+        MachineIntegerType::Int64 => format!(
+            "{} {op} {}",
+            left.int64_constant()?,
+            right.int64_constant()?
+        ),
+        MachineIntegerType::UInt64 if relation == CompareRelation::LessEqual => {
+            format!(
+                "{} <= {}",
+                left.uint64_constant()?,
+                right.uint64_constant()?
+            )
+        }
+        _ => return None,
+    })
+}
+
 /// A specification cannot use the value of a conversion whose range bound
 /// is intrinsically false. Keep that bound's diagnostic before path merging
 /// removes the impossible value path; otherwise lowering reports only zero
@@ -9265,85 +9304,7 @@ fn refuted_narrowing_error(obligations: &[ProofObligation]) -> Option<RuntimeErr
         if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             continue;
         }
-        let comparison = match condition.old_form() {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            }
-            | OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => {
-                let op = if matches!(
-                    condition.old_form(),
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        ..
-                    }
-                ) {
-                    "<="
-                } else {
-                    ">="
-                };
-                left.as_const()
-                    .zip(right.as_const())
-                    .map(|(left, right)| format!("{} {op} {}", left as i32, right as i32))
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            }
-            | OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => {
-                let op = if matches!(
-                    condition.old_form(),
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::LessEqual,
-                        ..
-                    }
-                ) {
-                    "<="
-                } else {
-                    ">="
-                };
-                left.int64_as_const()
-                    .zip(right.int64_as_const())
-                    .map(|(left, right)| format!("{left} {op} {right}"))
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => left
-                .uint64_as_const()
-                .zip(right.uint64_as_const())
-                .map(|(left, right)| format!("{left} <= {right}")),
-            OldConditionTerm::IntegerLessEqual(left, right)
-            | OldConditionTerm::IntegerGreaterEqual(left, right) => {
-                let op = if matches!(condition.old_form(), OldConditionTerm::IntegerLessEqual(..)) {
-                    "<="
-                } else {
-                    ">="
-                };
-                left.as_const()
-                    .zip(right.as_const())
-                    .map(|(left, right)| format!("{left} {op} {right}"))
-            }
-            _ => None,
-        };
+        let comparison = narrowing_bound_description(condition.producer_view());
         let reason = comparison.map_or_else(
             || "the range prerequisite is false".to_string(),
             |comparison| format!("{comparison} is false"),
