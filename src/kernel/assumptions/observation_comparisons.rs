@@ -419,28 +419,9 @@ impl ObservationComparisons {
         };
     }
 
-    fn selected_native_equality_source(
-        &self,
-        condition: &OldConditionTerm,
-        truth: bool,
-    ) -> Option<&Proposition> {
-        if self.selected_native_equalities.is_empty() {
-            return None;
-        }
-        let view = match condition {
-            OldConditionTerm::Compare {
-                relation: CompareRelation::Equal,
-                ..
-            } => comparison_view(condition, truth)?,
-            OldConditionTerm::IntegerEqual(..) | OldConditionTerm::IntegerNotEqual(..) => {
-                crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                    condition, truth,
-                )?
-            }
-            _ => return None,
-        };
+    fn selected_equality_source(&self, view: &NativeComparisonView<'_>) -> Option<&Proposition> {
         self.selected_native_equalities
-            .get(&key(&view))?
+            .get(&key(view))?
             .iter()
             .next()
     }
@@ -782,7 +763,7 @@ mod compound_observation_lookup_tests {
                         .map(|operand| operand.operand_view().literal())
                 );
                 let source = child
-                    .selected_comparison_source(query.old_form(), truth)
+                    .selected_comparison_source(query.producer_view(), truth)
                     .unwrap();
                 assert_eq!(source, &Proposition::condition_is(native.clone(), truth));
                 let Proposition::ConditionIs(condition, _) = source else {
@@ -791,12 +772,12 @@ mod compound_observation_lookup_tests {
                 assert_eq!(condition.root(), Some(&source_root));
                 assert!(
                     child
-                        .selected_comparison_source(query.old_form(), !truth)
+                        .selected_comparison_source(query.producer_view(), !truth)
                         .is_none()
                 );
                 assert!(
                     parent
-                        .selected_comparison_source(query.old_form(), truth)
+                        .selected_comparison_source(query.producer_view(), truth)
                         .is_none()
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -928,7 +909,9 @@ impl PureFactContext {
             return self.exact_condition_value(condition);
         }
         for truth in [true, false] {
-            if let Some(source) = self.selected_comparison_source(condition, truth) {
+            if let Some(source) =
+                self.selected_comparison_source(BooleanOperandView::Native(condition), truth)
+            {
                 record_implicit_consulted_premises(self, source);
                 return Some(truth);
             }
@@ -944,17 +927,44 @@ impl PureFactContext {
     /// exposing these aliases globally changes unrelated automatic search.
     pub(in crate::kernel) fn selected_comparison_source(
         &self,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         truth: bool,
     ) -> Option<&Proposition> {
-        use crate::kernel::machine_integer::comparison::structural_native_comparison_view;
-        let order = matches!(
-            condition,
-            OldConditionTerm::IntegerLessThan(..)
-                | OldConditionTerm::IntegerLessEqual(..)
-                | OldConditionTerm::IntegerGreaterThan(..)
-                | OldConditionTerm::IntegerGreaterEqual(..)
-        );
+        use crate::kernel::IntegerComparisonOperator as Op;
+        use crate::kernel::machine_integer::comparison::{
+            native_comparison_from_integer_operands, structural_comparison_from_integer_operands,
+            written_integer_comparison,
+        };
+        let Some((operator, operands)) = written_integer_comparison(condition) else {
+            use crate::kernel::machine_integer::comparison::{
+                machine_comparison_view, structural_boolean_comparison_view,
+            };
+            let comparison = structural_boolean_comparison_view(condition)?;
+            let view = machine_comparison_view(
+                comparison.format,
+                comparison.relation,
+                comparison.operands,
+                truth,
+            );
+            return self
+                .observation_comparisons
+                .lookup_source(|| Some(key(&view)))
+                .or_else(|| {
+                    if comparison.relation != CompareRelation::Equal
+                        || self
+                            .observation_comparisons
+                            .selected_native_equalities
+                            .is_empty()
+                    {
+                        return None;
+                    }
+                    self.observation_comparisons.selected_equality_source(&view)
+                });
+        };
+        let operands = operands.each_ref();
+        let order = !matches!(operator, Op::Equal | Op::NotEqual);
+        let structural = || structural_comparison_from_integer_operands(operator, operands, truth);
+        let native = || native_comparison_from_integer_operands(operator, operands, truth);
         let exact = |view: &NativeComparisonView<'_>| {
             let index = match view.format {
                 MachineIntegerType::Int32 => &self.signed_order_bounds,
@@ -972,20 +982,27 @@ impl PureFactContext {
         // Retain the written carrier's source before a value reading through
         // casts can select a different, derived bound.
         if order
-            && let Some(view) = structural_native_comparison_view(condition, truth)
+            && let Some(view) = structural()
             && let Some(source) = exact(&view)
         {
             return Some(source);
         }
         self.observation_comparisons
-            .source(condition, truth)
+            .lookup_source(|| Some(key(&native()?.cancelled_form())))
             .or_else(|| {
                 if !order {
+                    if self
+                        .observation_comparisons
+                        .selected_native_equalities
+                        .is_empty()
+                    {
+                        return None;
+                    }
                     return self
                         .observation_comparisons
-                        .selected_native_equality_source(condition, truth);
+                        .selected_equality_source(&structural()?);
                 }
-                let view = native_comparison_view(condition, truth)?;
+                let view = native()?;
                 exact(&view).or_else(|| view.widened().and_then(|view| exact(&view)))
             })
     }

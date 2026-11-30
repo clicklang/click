@@ -7418,46 +7418,6 @@ pub fn substitute_integer_term_in_proposition(
         result
     }
 
-    fn walk_condition(
-        condition: &OldConditionTerm,
-        from: &SharedIntegerTerm,
-        to: &SharedIntegerTerm,
-        changed: &mut bool,
-        memo: &mut std::collections::HashMap<u64, SharedIntegerTerm>,
-    ) -> OldConditionTerm {
-        let mut rebuild =
-            |constructor: fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm,
-             left: &SharedIntegerTerm,
-             right: &SharedIntegerTerm,
-             changed: &mut bool| {
-                constructor(
-                    walk_term(left, from, to, changed, memo),
-                    walk_term(right, from, to, changed, memo),
-                )
-            };
-        match condition {
-            OldConditionTerm::IntegerLessThan(left, right) => {
-                rebuild(OldConditionTerm::IntegerLessThan, left, right, changed)
-            }
-            OldConditionTerm::IntegerLessEqual(left, right) => {
-                rebuild(OldConditionTerm::IntegerLessEqual, left, right, changed)
-            }
-            OldConditionTerm::IntegerGreaterThan(left, right) => {
-                rebuild(OldConditionTerm::IntegerGreaterThan, left, right, changed)
-            }
-            OldConditionTerm::IntegerGreaterEqual(left, right) => {
-                rebuild(OldConditionTerm::IntegerGreaterEqual, left, right, changed)
-            }
-            OldConditionTerm::IntegerEqual(left, right) => {
-                rebuild(OldConditionTerm::IntegerEqual, left, right, changed)
-            }
-            OldConditionTerm::IntegerNotEqual(left, right) => {
-                rebuild(OldConditionTerm::IntegerNotEqual, left, right, changed)
-            }
-            condition => condition.clone(),
-        }
-    }
-
     fn walk(
         proposition: &Proposition,
         from: &SharedIntegerTerm,
@@ -7466,13 +7426,13 @@ pub fn substitute_integer_term_in_proposition(
         memo: &mut std::collections::HashMap<u64, SharedIntegerTerm>,
     ) -> Proposition {
         match proposition {
-            Proposition::ConditionIs(condition, expected)
-                if condition.producer_view().is_integer_comparison() =>
+            Proposition::ConditionIs(_, expected)
+                if let Some((operator, operands, _)) = proposition.written_integer_comparison() =>
             {
-                Proposition::condition_is(
-                    walk_condition(condition.old_form(), from, to, changed, memo),
-                    *expected,
-                )
+                let [left, right] = operands
+                    .each_ref()
+                    .map(|term| walk_term(term, from, to, changed, memo));
+                Proposition::condition_is(operator.written(left, right), *expected)
             }
             Proposition::And(left, right) => Proposition::And(
                 Box::new(walk(left, from, to, changed, memo)),
@@ -7683,8 +7643,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
     let Proposition::Implies(guard, conclusion) = append.proposition() else {
         return Err("the Integer fold append law is not a guarded theorem");
     };
-    let Some((OldConditionTerm::IntegerEqual(extended, _), true)) =
-        conclusion.as_ref().old_condition()
+    let Some((crate::kernel::IntegerComparisonOperator::Equal, [extended, _], true)) =
+        &conclusion.written_integer_comparison()
     else {
         return Err("the Integer fold append law did not conclude an equation");
     };

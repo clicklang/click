@@ -38,11 +38,9 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
     let samples = [8u64, 32, 128, 512].map(|size| {
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::IntegerLessEqual(
-                    difference(900_000 + index, 900_001 + index),
-                    constant(7),
-                ),
+            context = context.assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(difference(900_000 + index, 900_001 + index), constant(7)),
                 true,
             );
         }
@@ -88,11 +86,9 @@ fn filing_a_quantified_integer_antecedent_visits_only_its_own_bounds() {
     let samples = [8u64, 32, 128, 512].map(|size| {
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::IntegerLessEqual(
-                    difference(900_000 + index, 900_001 + index),
-                    constant(7),
-                ),
+            context = context.assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(difference(900_000 + index, 900_001 + index), constant(7)),
                 true,
             );
         }
@@ -104,8 +100,10 @@ fn filing_a_quantified_integer_antecedent_visits_only_its_own_bounds() {
         );
         let (native, truth, _) =
             native_comparison_through_integer_operations(&reading, true).unwrap();
-        let context =
-            context.assume_condition(OldConditionTerm::IntegerLessEqual(sum, uint64_max()), true);
+        let context = context.assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
+            true,
+        );
         let (context, work) = crate::persistent::measure_persistent_work(|| {
             context.assume_proposition(quantified_over_k(Proposition::condition_is(reading, true)))
         });
@@ -143,8 +141,8 @@ fn admitting_modular_equalities_does_not_export_shared_operands() {
                     IntegerTerm::Machine(machine.clone()).into(),
                     IntegerTerm::constant(1.into()).into(),
                 );
-                context = context.clone().assume_condition(
-                    OldConditionTerm::IntegerEqual(
+                context = context.clone().assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::Equal.written(
                         exact.into(),
                         IntegerTerm::from_machine(
                             format,
@@ -404,11 +402,9 @@ fn repeated_shared_comparison_admission_is_near_linear() {
                     [root.clone(), root.clone()],
                 );
                 let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-                facts = facts.clone().assume_condition(
-                    OldConditionTerm::IntegerLessEqual(
-                        IntegerTerm::Machine(operand.clone()).into(),
-                        constant(100),
-                    ),
+                facts = facts.clone().assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(IntegerTerm::Machine(operand.clone()).into(), constant(100)),
                     true,
                 );
                 assert!(!operand.has_boxed_operand());
@@ -445,12 +441,15 @@ fn operation_and_quantified_bridges_retain_shared_operands() {
         let source = OldConditionTerm::IntegerLessThan(observe(ty, 830), sum.clone());
         let (view, _) =
             crate::kernel::machine_integer::comparison::comparison_view_through_integer_operations(
-                &source, true,
+                crate::kernel::BooleanOperandView::Native(&source),
+                true,
             )
             .unwrap();
         let reading = view.integer_condition();
-        let bounded = PureFactContext::new()
-            .assume_condition(OldConditionTerm::IntegerLessEqual(sum, uint64_max()), true);
+        let bounded = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
+            true,
+        );
         let facts = bounded.clone().assume_condition(source.clone(), true);
         assert!(facts.contains_known(&Proposition::condition_is(reading.clone(), true)));
         let facts =

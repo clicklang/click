@@ -1049,7 +1049,8 @@ mod tests {
                     super::super::rewrite_with_admitted_equality_as_written(&goal, &equality)
                         .unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                let Some((OldConditionTerm::IntegerEqual(left, _), true)) = result.old_condition()
+                let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) =
+                    &result.written_integer_comparison()
                 else {
                     panic!("integer equality")
                 };

@@ -29,7 +29,10 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
             )
         });
         assert_eq!(paths.len(), 1);
-        assert!(paths[0].facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(_, _), _))))));
+        assert!(paths[0].facts.iter().any(|fact| matches!(
+            fact.proposition().written_integer_comparison().as_ref(),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))
+        )));
         assert!(work < 4096, "{size}: {work}");
         samples.push(work);
     }

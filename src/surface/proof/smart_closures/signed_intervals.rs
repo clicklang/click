@@ -2,6 +2,7 @@
 //! The plan supplies topology and endpoints, never semantic authority.
 use super::super::wide_arithmetic::to_integer;
 use super::*;
+use crate::kernel::IntegerComparisonOperator as Op;
 
 #[derive(Clone)]
 enum Value {
@@ -143,7 +144,7 @@ pub(super) fn is_int32_add_sub_obligation(goal: &Proposition) -> bool {
                 && matches!(value.operand_view().binary(),
                     Some((MachineIntegerType::Int32, op, _)) if operation(exact) == Some(op)))
     };
-    let Some((condition, true)) = goal.old_condition() else {
+    let Some((operator, [left, right], true)) = &goal.written_integer_comparison() else {
         return false;
     };
     let at_limit = |endpoint: &IntegerTerm, limit: i32| {
@@ -151,10 +152,10 @@ pub(super) fn is_int32_add_sub_obligation(goal: &Proposition) -> bool {
             .as_const()
             .is_some_and(|n| n == &BigInt::from(limit))
     };
-    let (left, right) = match condition {
-        OldConditionTerm::IntegerLessEqual(left, right) => (left, right),
-        OldConditionTerm::IntegerGreaterEqual(left, right) => (right, left),
-        OldConditionTerm::IntegerEqual(left, right) => {
+    let (left, right) = match operator {
+        Op::LessEqual => (left, right),
+        Op::GreaterEqual => (right, left),
+        Op::Equal => {
             return observation(left, right) || observation(right, left);
         }
         _ => return false,
@@ -201,15 +202,17 @@ fn bounded_observation_shape(
 fn integer_order(
     proposition: &Proposition,
 ) -> Option<(
-    &crate::kernel::SharedIntegerTerm,
-    &crate::kernel::SharedIntegerTerm,
+    crate::kernel::SharedIntegerTerm,
+    crate::kernel::SharedIntegerTerm,
     bool,
 )> {
-    match proposition.old_condition()? {
-        (OldConditionTerm::IntegerLessEqual(a, b), true) => Some((a, b, false)),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true) => Some((b, a, false)),
-        (OldConditionTerm::IntegerLessThan(a, b), true) => Some((a, b, true)),
-        (OldConditionTerm::IntegerGreaterThan(a, b), true) => Some((b, a, true)),
+    let (operator, operands, true) = proposition.written_integer_comparison()? else {
+        return None;
+    };
+    use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
+    let (relation, left, right) = order_integer_operands(operator, operands, true);
+    match relation {
+        Relation::Less | Relation::LessEqual => Some((left, right, relation == Relation::Less)),
         _ => None,
     }
 }
@@ -580,19 +583,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_int32_add_sub_using");
         use super::super::wide_arithmetic::have;
         use crate::kernel::IntegerTerm;
-        let Some((goal, true)) = input.goal().and_then(Proposition::old_condition) else {
+        let Some((operator, [left, right], true)) = &input
+            .goal()
+            .and_then(Proposition::written_integer_comparison)
+        else {
             return Ok(None);
         };
-        if matches!(goal, OldConditionTerm::IntegerEqual(..)) {
+        if *operator == Op::Equal {
             return if Self::known_bridge_using(input, premises)? {
                 input.driver().apply_step(ProofStep::Known).map(Some)
             } else {
                 Ok(None)
             };
         }
-        let (left, right) = match goal {
-            OldConditionTerm::IntegerLessEqual(left, right) => (left, right),
-            OldConditionTerm::IntegerGreaterEqual(left, right) => (right, left),
+        let (left, right) = match operator {
+            Op::LessEqual => (left, right),
+            Op::GreaterEqual => (right, left),
             _ => return Ok(None),
         };
         let Some(SyntaxProposition::Comparison {
@@ -649,10 +655,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     &premise,
                 );
             for premise in std::iter::once(&premise).chain(&readings) {
-                let (lo, hi) = match premise.old_condition() {
-                    Some((OldConditionTerm::IntegerLessEqual(lo, hi), true))
-                    | Some((OldConditionTerm::IntegerGreaterEqual(hi, lo), true)) => (lo, hi),
-                    _ => continue,
+                let Some((lo, hi, false)) = &integer_order(premise) else {
+                    continue;
                 };
                 for ((operand, slot), lower) in operands.iter().zip(&mut endpoints).zip(directions)
                 {
@@ -906,7 +910,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
 
         let Some((difference, previous, amount)) = selected.iter().find_map(|(premise, source)| {
-            let (OldConditionTerm::IntegerEqual(left, right), true) = premise.old_condition()?
+            let (Op::Equal, [left, right], true) = &premise.written_integer_comparison()?
             else {
                 return None;
             };

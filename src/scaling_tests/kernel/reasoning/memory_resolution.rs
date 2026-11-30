@@ -176,8 +176,8 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
     for size in [8, 32, 128] {
         let mut context = PureFactContext::new().assume_condition(fact.clone(), true);
         for i in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::IntegerEqual(
+            context = context.assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::Variable(Variable(83000 + i)).into(),
                     IntegerTerm::constant_i64(i as i64).into(),
                 ),

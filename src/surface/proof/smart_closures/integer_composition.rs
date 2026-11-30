@@ -2,7 +2,8 @@
 //! Node results use flat linear forms over the original source operands. A
 //! node never embeds another node's source tree, even when the plan is a DAG.
 use super::*;
-use crate::kernel::{IntegerTerm, SharedIntegerTerm};
+use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
+use crate::kernel::{IntegerComparisonOperator as Op, IntegerTerm, SharedIntegerTerm};
 
 #[derive(Clone, Default)]
 struct Form {
@@ -179,30 +180,11 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u
     }
 }
 
-pub(super) fn parts(
-    proposition: &Proposition,
-) -> Option<(&SharedIntegerTerm, bool, &SharedIntegerTerm)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, false, b))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerGreaterEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((b, false, a))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, true, b))
-        }
-        _ => None,
-    }
+pub(super) fn is_non_strict_integer_comparison(proposition: &Proposition) -> bool {
+    matches!(
+        proposition.written_integer_comparison(),
+        Some((Op::LessEqual | Op::GreaterEqual | Op::Equal, _, true))
+    )
 }
 
 #[derive(Clone)]
@@ -224,8 +206,7 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
         return None;
     };
     let truth = *truth != negative;
-    let written = condition.written_numeric_comparison()?;
-    if matches!(written, OldConditionTerm::Compare { .. }) {
+    if condition.producer_view().comparison().is_some() {
         let observed =
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
                 &Proposition::condition_is(condition.clone(), truth),
@@ -234,25 +215,17 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
             .next()?;
         return reading(&observed);
     }
-    let (a, b, equal, strict, reverse) = match (written, truth) {
-        (OldConditionTerm::IntegerEqual(a, b), true)
-        | (OldConditionTerm::IntegerNotEqual(a, b), false) => (a, b, true, false, false),
-        (OldConditionTerm::IntegerLessEqual(a, b), true)
-        | (OldConditionTerm::IntegerGreaterThan(a, b), false) => (a, b, false, false, false),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true)
-        | (OldConditionTerm::IntegerLessThan(a, b), false) => (a, b, false, false, true),
-        (OldConditionTerm::IntegerLessThan(a, b), true)
-        | (OldConditionTerm::IntegerGreaterEqual(a, b), false) => (a, b, false, true, false),
-        (OldConditionTerm::IntegerGreaterThan(a, b), true)
-        | (OldConditionTerm::IntegerLessEqual(a, b), false) => (a, b, false, true, true),
-        _ => return None,
-    };
-    Some(Reading {
-        left: if reverse { b.clone() } else { a.clone() },
-        right: if reverse { a.clone() } else { b.clone() },
-        equal,
-        strict,
-    })
+    let (operator, operands, _) = proposition.written_integer_comparison()?;
+    let (relation, left, right) = order_integer_operands(operator, operands, truth);
+    match relation {
+        Relation::NotEqual => None,
+        _ => Some(Reading {
+            left,
+            right,
+            equal: relation == Relation::Equal,
+            strict: relation == Relation::Less,
+        }),
+    }
 }
 
 /// Native equalities and promoted comparisons can have more than one exact
@@ -455,10 +428,7 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
     let Proposition::ConditionIs(c, v) = p else {
         return Vec::new();
     };
-    let Some(written) = c.written_numeric_comparison() else {
-        return Vec::new();
-    };
-    if matches!(written, OldConditionTerm::Compare { .. }) {
+    if c.producer_view().comparison().is_some() {
         return crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
             &Proposition::condition_is(c.clone(), *v != negative),
         )
@@ -466,9 +436,9 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
         .flat_map(disequality_operands)
         .collect();
     }
-    match (written, *v != negative) {
-        (OldConditionTerm::IntegerNotEqual(a, b), true)
-        | (OldConditionTerm::IntegerEqual(a, b), false) => vec![(a.clone(), b.clone())],
+    match p.written_integer_comparison() {
+        Some((Op::NotEqual, [a, b], truth)) if truth != negative => vec![(a, b)],
+        Some((Op::Equal, [a, b], truth)) if truth == negative => vec![(a, b)],
         _ => Vec::new(),
     }
 }
@@ -864,26 +834,15 @@ fn range_bound_available(proof: &Proof<'_>, bound: &Proposition) -> bool {
     if facts.listed_premise_available(bound, &[], false) {
         return true;
     }
-    let reversed = match bound {
-        Proposition::ConditionIs(condition, value)
-            if let Some(written) = condition.written_numeric_comparison() =>
-        {
-            match written {
-                OldConditionTerm::IntegerGreaterEqual(left, right) => Proposition::condition_is(
-                    crate::kernel::IntegerComparisonOperator::LessEqual
-                        .written(right.clone(), left.clone()),
-                    *value,
-                ),
-                OldConditionTerm::IntegerLessEqual(left, right) => Proposition::condition_is(
-                    crate::kernel::IntegerComparisonOperator::GreaterEqual
-                        .written(right.clone(), left.clone()),
-                    *value,
-                ),
-                _ => return false,
-            }
-        }
+    let Some((operator, [left, right], truth)) = bound.written_integer_comparison() else {
+        return false;
+    };
+    let reversed = match operator {
+        Op::GreaterEqual => Op::LessEqual,
+        Op::LessEqual => Op::GreaterEqual,
         _ => return false,
     };
+    let reversed = Proposition::condition_is(reversed.written(right, left), truth);
     facts.listed_premise_available(&reversed, &[], false)
 }
 

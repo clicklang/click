@@ -2769,8 +2769,9 @@ mod shared_overflow_query_tests {
             .unwrap(),
         )
         .unwrap();
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerEqual(observed.into(), IntegerTerm::constant(6.into()).into()),
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(observed.into(), IntegerTerm::constant(6.into()).into()),
             true,
         );
         assert_eq!(context.decide_overflow_query(&query), None);

@@ -31,7 +31,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let goal = input.lower_integer_surface_proposition(&surface, "multiplication order")?;
-        let Some((OldConditionTerm::IntegerLessEqual(left, right), true)) = goal.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) =
+            &goal.written_integer_comparison()
         else {
             return Ok(None);
         };

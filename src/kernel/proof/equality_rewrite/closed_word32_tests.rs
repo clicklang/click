@@ -125,7 +125,8 @@ fn newly_closed_word32_arithmetic_keeps_undefined_values_opaque() {
                 right: Box::new(word(operand)),
             };
             let result = rewrite_observation(format, expression, &variable, word(value), shared);
-            let Some((OldConditionTerm::IntegerLessEqual(left, _), true)) = result.old_condition()
+            let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, _], true)) =
+                &result.written_integer_comparison()
             else {
                 panic!("{result:?}");
             };

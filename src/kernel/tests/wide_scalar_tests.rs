@@ -256,7 +256,10 @@ fn wide_scalar_truthiness_uses_all_bits_and_retains_symbolic_guards() {
             path.outcome,
             ExpressionOutcome::Value(ProgramValue::Int32(_))
         ));
-        assert!(path.facts.iter().any(|fact| matches!(&fact.proposition(), condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(_, _), _))))));
+        assert!(path.facts.iter().any(|fact| matches!(
+            fact.proposition().written_integer_comparison().as_ref(),
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, _))
+        )));
     }
 }
 

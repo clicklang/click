@@ -154,7 +154,9 @@ enum Establish {
 fn observed_operation_format(
     identity: &Proposition,
 ) -> Option<crate::kernel::MachineIntegerFormat> {
-    let Some((OldConditionTerm::IntegerEqual(left, right), true)) = identity.old_condition() else {
+    let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+        &identity.written_integer_comparison()
+    else {
         return None;
     };
     [left, right].into_iter().find_map(|side| {

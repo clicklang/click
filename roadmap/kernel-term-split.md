@@ -485,6 +485,20 @@ Report the last passing end-to-end case, the outstanding
 export boundary and the remaining direct-use counts. Site counts alone do
 not measure work remaining.
 
+Step 5 uses one deletion build for all six mathematical Integer predicates.
+The initial library build flagged 568 distinct source lines in 75 files.
+Moving comparison construction, computation and rendering to the typed
+operator reduced that to 436 lines in 71 files. The arithmetic proof
+computation module went from 81 flagged lines to zero. The exact-work
+regressions for product, division and quotient bounds run the same proof
+with cold and warm caches. This batch merged at `ea195fa5a0`. [PR 4757](https://github.com/clicklang/click/pull/4757)
+
+After migrating the machine/Integer bridge, selected comparison lookups
+and the first group of arithmetic proof callers, the same deletion build
+flagged 357 lines in 62 files. These counts include macro call sites and
+count each line once. Step 5 stays open until the six cases are removed
+and the integration gate passes.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |

@@ -377,12 +377,14 @@ fn normalize_condition_selection(
             // becomes a map key; collision candidates are checked with the
             // bounded key comparator below.
             if value
-                && let Some(OldConditionTerm::IntegerEqual(left, right)) =
-                    condition.written_numeric_comparison()
+                && let Some((IntegerComparisonOperator::Equal, [left, right])) =
+                    crate::kernel::machine_integer::comparison::written_integer_comparison(
+                        condition.producer_view(),
+                    )
             {
                 for condition in [
-                    OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
-                    OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                    IntegerComparisonOperator::Equal.written(left.clone(), right.clone()),
+                    IntegerComparisonOperator::Equal.written(right, left),
                 ] {
                     let proposition = Proposition::condition_is(condition, true);
                     let Some(key) = super::fact_keys::integer_equality_alpha_key(&proposition)
@@ -413,8 +415,10 @@ fn normalize_condition_selection(
     });
     if let Some((condition, true)) = &stored_goal
         && matches!(
-            condition.written_numeric_comparison(),
-            Some(OldConditionTerm::IntegerEqual(..))
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view()
+            ),
+            Some((IntegerComparisonOperator::Equal, _))
         )
         && !conditions.contains_key(condition)
     {
@@ -439,11 +443,11 @@ fn normalize_condition_selection(
     // Native orders can be the lowered form of written Integer observations.
     // Use their unique order reading, retaining the actual operand handles.
     // No fact selection is involved: at most four explicit bounds are read.
-    if matches!(&(premises.len(), goal), (2, condition_source @ Proposition::ConditionIs(_, true))
-        if matches!(condition_source.old_condition(), Some((OldConditionTerm::IntegerEqual(..), _))))
-        || matches!(&(premises.len(), goal), (4, condition_source @ Proposition::ConditionIs(_, true))
-            if matches!(condition_source.old_condition(), Some((OldConditionTerm::IntegerLessEqual(..), _))))
-    {
+    if matches!(
+        (premises.len(), goal.written_integer_comparison()),
+        (2, Some((IntegerComparisonOperator::Equal, _, true)))
+            | (4, Some((IntegerComparisonOperator::LessEqual, _, true)))
+    ) {
         let bounds = premises
             .iter()
             .map(|premise| {
@@ -454,18 +458,14 @@ fn normalize_condition_selection(
                     .into_iter()
                     .next()
                     .unwrap_or_else(|| premise.clone());
-                match reading {
-                    ref condition_source_0 @ Proposition::ConditionIs(_, true)
-                        if let Some((OldConditionTerm::IntegerGreaterEqual(a, b), _)) =
-                            condition_source_0.old_condition() =>
-                    {
+                match reading.written_integer_comparison() {
+                    Some((IntegerComparisonOperator::GreaterEqual, [a, b], true)) => {
                         Proposition::condition_is(
-                            crate::kernel::IntegerComparisonOperator::LessEqual
-                                .written(b.clone(), a.clone()),
+                            IntegerComparisonOperator::LessEqual.written(b, a),
                             true,
                         )
                     }
-                    other => other,
+                    _ => reading,
                 }
             })
             .collect::<Vec<_>>();

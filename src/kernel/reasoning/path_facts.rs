@@ -1812,9 +1812,8 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
     }
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(source) = condition
-                .written_numeric_comparison()
-                .and_then(|native| assumptions.selected_comparison_source(native, *truth))
+            let Some(source) =
+                assumptions.selected_comparison_source(condition.producer_view(), *truth)
             else {
                 return false;
             };

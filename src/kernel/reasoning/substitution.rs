@@ -8833,7 +8833,8 @@ mod machine_integer_pointer_substitution_tests {
         );
         let rewritten =
             substitute_pointer_variable_in_proposition(&proposition, binder, &replacement);
-        let Some((OldConditionTerm::IntegerEqual(left, _), true)) = rewritten.old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) =
+            &rewritten.written_integer_comparison()
         else {
             panic!("unexpected proposition")
         };

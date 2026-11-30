@@ -5921,65 +5921,59 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
             None
         }
     };
-    let Some(condition) = condition.written_numeric_comparison() else {
-        return false;
-    };
-    let truth = match condition {
-        OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } => {
-            let constant = |term: &OldMachineTerm| {
-                format
-                    .constant_from_term(term)
-                    .and_then(MachineIntegerConstant::to_i128)
-            };
-            match (constant(left), constant(right)) {
-                (None, Some(c)) => machine_range(MachineOperandView::Old(left), *format)
-                    .and_then(|range| decide(range, *relation, c, false)),
-                (Some(c), None) => machine_range(MachineOperandView::Old(right), *format)
-                    .and_then(|range| decide(range, *relation, c, true)),
-                _ => None,
+    let view = condition.producer_view();
+    let truth = if let Some((format, relation, [left, right])) = view.comparison() {
+        let constant = |term: MachineOperandView<'_>| {
+            match term {
+                MachineOperandView::Old(term) => format.constant_from_term(term),
+                MachineOperandView::Shared(term) => term.machine_literal()?.constant_at(format),
             }
-        }
-        OldConditionTerm::IntegerLessThan(left, right)
-        | OldConditionTerm::IntegerLessEqual(left, right)
-        | OldConditionTerm::IntegerGreaterThan(left, right)
-        | OldConditionTerm::IntegerGreaterEqual(left, right) => {
-            let relation = match condition {
-                OldConditionTerm::IntegerLessThan(..) => R::LessThan,
-                OldConditionTerm::IntegerLessEqual(..) => R::LessEqual,
-                OldConditionTerm::IntegerGreaterThan(..) => R::GreaterThan,
-                _ => R::GreaterEqual,
-            };
-            let range = |term: &IntegerTerm| match term {
-                IntegerTerm::Machine(machine) => machine
-                    .operand_view()
-                    .narrow_widening32_operand()
-                    .map_or(machine.ty(), |(source, _)| source)
-                    .format()
-                    .bounds(),
-                _ => (num_bigint::BigInt::from(1), num_bigint::BigInt::from(0)),
-            };
-            let constant =
-                |term: &IntegerTerm| term.as_const().and_then(|c| i128::try_from(c).ok());
-            let in_range = |(lo, hi): (num_bigint::BigInt, num_bigint::BigInt)| {
-                Some((i128::try_from(lo).ok()?, i128::try_from(hi).ok()?))
-                    .filter(|(lo, hi)| lo <= hi)
-            };
-            match (constant(left), constant(right)) {
-                (None, Some(c)) => {
-                    in_range(range(left)).and_then(|range| decide(range, relation, c, false))
-                }
-                (Some(c), None) => {
-                    in_range(range(right)).and_then(|range| decide(range, relation, c, true))
-                }
-                _ => None,
+            .and_then(MachineIntegerConstant::to_i128)
+        };
+        match (constant(left), constant(right)) {
+            (None, Some(c)) => {
+                machine_range(left, format).and_then(|range| decide(range, relation, c, false))
             }
+            (Some(c), None) => {
+                machine_range(right, format).and_then(|range| decide(range, relation, c, true))
+            }
+            _ => None,
         }
-        _ => None,
+    } else if let Some((operator, [left, right])) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+    {
+        use IntegerComparisonOperator as Op;
+        let relation = match operator {
+            Op::LessThan => R::LessThan,
+            Op::LessEqual => R::LessEqual,
+            Op::GreaterThan => R::GreaterThan,
+            Op::GreaterEqual => R::GreaterEqual,
+            Op::Equal | Op::NotEqual => return false,
+        };
+        let range = |term: &IntegerTerm| match term {
+            IntegerTerm::Machine(machine) => machine
+                .operand_view()
+                .narrow_widening32_operand()
+                .map_or(machine.ty(), |(source, _)| source)
+                .format()
+                .bounds(),
+            _ => (num_bigint::BigInt::from(1), num_bigint::BigInt::from(0)),
+        };
+        let constant = |term: &IntegerTerm| term.as_const().and_then(|c| i128::try_from(c).ok());
+        let in_range = |(lo, hi): (num_bigint::BigInt, num_bigint::BigInt)| {
+            Some((i128::try_from(lo).ok()?, i128::try_from(hi).ok()?)).filter(|(lo, hi)| lo <= hi)
+        };
+        match (constant(&left), constant(&right)) {
+            (None, Some(c)) => {
+                in_range(range(&left)).and_then(|range| decide(range, relation, c, false))
+            }
+            (Some(c), None) => {
+                in_range(range(&right)).and_then(|range| decide(range, relation, c, true))
+            }
+            _ => None,
+        }
+    } else {
+        None
     };
     truth == Some(*value)
 }

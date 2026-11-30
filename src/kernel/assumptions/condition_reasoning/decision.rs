@@ -551,7 +551,8 @@ impl PureFactContext {
                     condition, true,
                 )
                 && let Some(widened) = view.widened()
-                && let Some(value) = self.decide(&widened.integer_condition())
+                && let Some(value) =
+                    self.decide_boolean_operand(widened.integer_condition().operand_view())
             {
                 return Some(value);
             }
@@ -1823,14 +1824,15 @@ impl PureFactContext {
             self.decide_boolean_operand(condition.producer_view())
                 .map(|answer| answer == truth)
         } else {
-            self.decide(
-                &NativeComparisonView {
+            self.decide_boolean_operand(
+                NativeComparisonView {
                     format,
                     relation,
                     operands: [left, right]
                         .map(|operand| ComparisonOperand::Observation(operand.retain(format))),
                 }
-                .integer_condition(),
+                .integer_condition()
+                .operand_view(),
             )
         }
     }

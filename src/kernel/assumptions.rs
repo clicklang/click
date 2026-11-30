@@ -8123,7 +8123,8 @@ impl PureFactContext {
                 && !super::machine_integer::modular::has_word_equality_projection(condition, value))
             .then(|| {
                 super::machine_integer::comparison::comparison_view_through_integer_operations(
-                    condition, value,
+                    BooleanOperandView::Native(condition),
+                    value,
                 )
             })
             .flatten()
@@ -8131,7 +8132,7 @@ impl PureFactContext {
                 .iter()
                 .all(|bound| self.knows_operation_range_bound(bound))
         {
-            self = self.assume_condition_uncharged(view.integer_condition(), true);
+            self = self.assume_stored_condition(view.integer_condition(), true, None);
         }
         // Arithmetic domains stay as ordinary bounds. Overflow queries read
         // those bounds directly; do not publish a second opaque fact here.
@@ -8396,7 +8397,7 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 let (view, bounds) =
                     super::machine_integer::comparison::comparison_view_through_integer_operations(
-                        condition.written_numeric_comparison()?,
+                        condition.operand_view(),
                         *value,
                     )?;
                 (bounds.iter().all(|bound| {
@@ -12696,8 +12697,9 @@ mod integer_observation_tests {
             let source = Proposition::condition_is(original, true);
             let weakened = PureFactContext::new()
                 .assume_condition_field(native(1821, 1822), true)
-                .assume_condition(
-                    OldConditionTerm::IntegerLessThan(observe(ty, 1820), observe(ty, 1823)),
+                .assume_condition_field(
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .written(observe(ty, 1820), observe(ty, 1823)),
                     true,
                 );
             let facts = weakened.clone().assume_proposition(source);
@@ -12851,7 +12853,10 @@ mod integer_observation_tests {
         let unbounded = PureFactContext::new().assume_proposition(integer_fact.clone());
         assert!(!unbounded.contains_known(&native_fact));
         let bounded = PureFactContext::new()
-            .assume_condition(OldConditionTerm::IntegerLessEqual(sum, uint64_max()), true)
+            .assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
+                true,
+            )
             .assume_proposition(integer_fact);
         assert!(bounded.contains_known(&native_fact));
     }
@@ -12869,7 +12874,10 @@ mod integer_observation_tests {
         let (native, truth, _) = native_comparison_through_integer_operations(&reading, true)
             .expect("the sum has a native reading");
         let context = PureFactContext::new()
-            .assume_condition(OldConditionTerm::IntegerLessEqual(sum, uint64_max()), true)
+            .assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
+                true,
+            )
             .assume_proposition(quantified_over_k(Proposition::condition_is(reading, true)));
         assert!(
             !context.contains_known(&quantified_over_k(Proposition::condition_is(native, truth)))
@@ -12928,8 +12936,8 @@ mod integer_observation_tests {
             );
         }
         // A guard with a different constant is not this reading.
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerLessEqual(
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(
                 observe(MachineIntegerType::UInt32, 1),
                 uint32_difference_from(4_294_967_295, 2),
             ),
@@ -12962,8 +12970,9 @@ mod integer_observation_tests {
             Some(true)
         );
         let bounded = PureFactContext::new()
-            .assume_condition(
-                OldConditionTerm::IntegerLessEqual(sum(), constant(4_294_967_295)),
+            .assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(sum(), constant(4_294_967_295)),
                 true,
             )
             .assume_condition(reading, true);
@@ -13004,12 +13013,14 @@ mod integer_observation_tests {
         }
         // A bound one past the range is not the definedness bound.
         let wide = PureFactContext::new()
-            .assume_condition(
-                OldConditionTerm::IntegerLessEqual(difference(1, 2), constant(2_147_483_648)),
+            .assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(difference(1, 2), constant(2_147_483_648)),
                 true,
             )
-            .assume_condition(
-                OldConditionTerm::IntegerGreaterEqual(difference(1, 2), constant(-2_147_483_648)),
+            .assume_condition_field(
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .written(difference(1, 2), constant(-2_147_483_648)),
                 true,
             );
         assert_ne!(
@@ -13038,8 +13049,8 @@ mod integer_observation_tests {
     #[test]
     fn an_integer_equality_files_its_wrapped_word_equality() {
         // to_integer(a) - to_integer(b) == 0 implies the word a - b is 0.
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerEqual(difference(1, 2), constant(0)),
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::Equal.written(difference(1, 2), constant(0)),
             true,
         );
         assert_eq!(
@@ -13083,8 +13094,9 @@ mod integer_observation_tests {
 
     #[test]
     fn an_integer_bound_files_its_native_comparison() {
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerLessEqual(constant(0), observe(MachineIntegerType::Int32, 1)),
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(constant(0), observe(MachineIntegerType::Int32, 1)),
             true,
         );
         assert_eq!(
@@ -13098,8 +13110,9 @@ mod integer_observation_tests {
 
     #[test]
     fn an_unsigned_bound_files_the_unsigned_comparison() {
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerLessThan(observe(MachineIntegerType::UInt32, 1), constant(10)),
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .written(observe(MachineIntegerType::UInt32, 1), constant(10)),
             true,
         );
         assert_eq!(
@@ -13114,8 +13127,9 @@ mod integer_observation_tests {
     #[test]
     fn a_false_comparison_files_its_negation() {
         // not (to_integer(x) < 5) is 5 <= x.
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerLessThan(observe(MachineIntegerType::Int32, 1), constant(5)),
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .written(observe(MachineIntegerType::Int32, 1), constant(5)),
             false,
         );
         assert_eq!(
@@ -13129,8 +13143,8 @@ mod integer_observation_tests {
 
     #[test]
     fn an_integer_disequality_files_a_false_native_equality() {
-        let context = PureFactContext::new().assume_condition(
-            OldConditionTerm::IntegerNotEqual(
+        let context = PureFactContext::new().assume_condition_field(
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(
                 observe(MachineIntegerType::Int32, 1),
                 observe(MachineIntegerType::Int32, 2),
             ),

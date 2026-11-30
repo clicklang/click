@@ -4,22 +4,11 @@
 //! bounds on the mathematical result.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
+use super::integer_product_bounds::order;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::machine_integer::{identity::mathematical, range};
-use crate::kernel::{OldConditionTerm, Proposition, SharedIntegerTerm};
-
-fn order(proposition: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, b))
-        }
-        _ => None,
-    }
-}
+use crate::kernel::{IntegerComparisonOperator, Proposition};
 
 pub(super) fn check(
     node: usize,
@@ -34,7 +23,9 @@ pub(super) fn check(
     if bounds.len() != 2 {
         return Err(invalid());
     }
-    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = result.old_condition() else {
+    let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
+        &result.written_integer_comparison()
+    else {
         return Err(invalid());
     };
     let (ty, value, stated) = if let Some((ty, value)) = mathematical(a) {
@@ -53,8 +44,8 @@ pub(super) fn check(
     let upper = premises
         .get(bounds[1])
         .ok_or(Error::InvalidPremise(bounds[1]))?;
-    let (lo, operand) = order(lower).ok_or_else(invalid)?;
-    let (other_operand, hi) = order(upper).ok_or_else(invalid)?;
+    let [lo, operand] = &order(lower).ok_or_else(invalid)?;
+    let [other_operand, hi] = &order(upper).ok_or_else(invalid)?;
     if operand != stated || other_operand != stated {
         return Err(invalid());
     }
@@ -164,7 +155,8 @@ mod tests {
             for subtract in [false, true] {
                 let (premises, goal, _) = inputs(ty, subtract, min.clone(), max.clone());
                 assert!(check_rule(vec![0, 1], &goal, &premises).is_ok());
-                let Some((OldConditionTerm::IntegerEqual(a, b), true)) = goal.old_condition()
+                let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
+                    &goal.written_integer_comparison()
                 else {
                     unreachable!()
                 };

@@ -1,19 +1,8 @@
 //! Exact multiplication ordering from two selected premises; no ambient search.
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use crate::kernel::{IntegerTerm, OldConditionTerm, Proposition, SharedIntegerTerm};
+use super::integer_product_bounds::order;
+use crate::kernel::{IntegerTerm, Proposition, SharedIntegerTerm};
 use num_traits::{One, Zero};
-
-fn order(p: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm)> {
-    match p {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, b))
-        }
-        _ => None,
-    }
-}
 
 // The constructor folds constants, zero and one. Match those roots without
 // rebuilding either opaque operand or traversing unrelated expression state.
@@ -54,9 +43,9 @@ pub(super) fn check(
         return Err(Error::InvalidIntegerMultiplyOrder(node));
     }
     let premise = |i| premises.get(i).ok_or(Error::InvalidPremise(i));
-    let (a, b) = order(premise(bounds[0])?).ok_or(Error::InvalidIntegerMultiplyOrder(node))?;
-    let (s, t) = order(premise(bounds[1])?).ok_or(Error::InvalidIntegerMultiplyOrder(node))?;
-    let (left, right) = order(result).ok_or(Error::InvalidOperator(node))?;
+    let [a, b] = &order(premise(bounds[0])?).ok_or(Error::InvalidIntegerMultiplyOrder(node))?;
+    let [s, t] = &order(premise(bounds[1])?).ok_or(Error::InvalidIntegerMultiplyOrder(node))?;
+    let [left, right] = &order(result).ok_or(Error::InvalidOperator(node))?;
     let follows = if s.as_const().is_some_and(Zero::is_zero) {
         product(left, a, t)? && product(right, b, t)?
     } else if t.as_const().is_some_and(Zero::is_zero) {

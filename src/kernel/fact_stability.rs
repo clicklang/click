@@ -102,11 +102,11 @@ fn same_native_int32_fold_equality(left: &Proposition, right: &Proposition) -> b
 // state-aware alpha key for the comparison, preserving free variables and
 // the identity of any loads.
 fn has_retained_machine_fold_comparison(proposition: &Proposition) -> bool {
-    use crate::kernel::{IntegerTerm, integer_comparison_condition};
-    let Some((integer_comparison_condition!(left, right), _)) = proposition.old_condition() else {
+    use crate::kernel::IntegerTerm;
+    let Some((_, operands, _)) = proposition.written_integer_comparison() else {
         return false;
     };
-    [left, right].into_iter().any(|operand| {
+    operands.iter().any(|operand| {
         matches!(operand.as_ref(), IntegerTerm::Machine(machine)
             if machine.shared_operand().is_some_and(|root| root.has_machine_folds()))
     })

@@ -4509,8 +4509,8 @@ fn forall_integer_instantiation_renames_nested_forall_and_exists_once() {
     assert_ne!(**renamed_exists, repeated);
     assert_ne!(renamed_forall, *renamed_exists);
     assert!(
-        matches!(&body.as_ref(), condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::IntegerEqual(left, right), _)) if (left.as_ref() == &IntegerTerm::var(repeated)
-                && right.as_ref() == &IntegerTerm::var(**renamed_exists))))
+        matches!(body.as_ref().written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) if (left.as_ref() == &IntegerTerm::var(repeated)
+                && right.as_ref() == &IntegerTerm::var(**renamed_exists)))
     );
 }
 

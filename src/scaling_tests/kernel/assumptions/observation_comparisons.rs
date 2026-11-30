@@ -46,12 +46,12 @@ fn native_order_sources_do_not_add_native_query_work() {
             [V::Shared(&root), V::Old(&bound)],
         );
         assert_eq!(
-            context.selected_comparison_source(shared.old_form(), true),
+            context.selected_comparison_source(shared.producer_view(), true),
             Some(&Proposition::condition_is(native, true))
         );
         assert!(
             context
-                .selected_comparison_source(shared.old_form(), false)
+                .selected_comparison_source(shared.producer_view(), false)
                 .is_none()
         );
 
@@ -67,25 +67,25 @@ fn native_order_sources_do_not_add_native_query_work() {
         // unrelated native order bucket, which cannot answer equalities.
         assert!(
             without_orders
-                .selected_comparison_source(shared_equality.old_form(), true)
+                .selected_comparison_source(shared_equality.producer_view(), true)
                 .is_some()
         );
         assert!(
             context
-                .selected_comparison_source(shared_equality.old_form(), true)
+                .selected_comparison_source(shared_equality.producer_view(), true)
                 .is_some()
         );
         let (_, baseline) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(
                 without_orders
-                    .selected_comparison_source(shared_equality.old_form(), true)
+                    .selected_comparison_source(shared_equality.producer_view(), true)
                     .is_some()
             );
         });
         let (_, alongside_orders) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(
                 context
-                    .selected_comparison_source(shared_equality.old_form(), true)
+                    .selected_comparison_source(shared_equality.producer_view(), true)
                     .is_some()
             );
         });
@@ -148,17 +148,17 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
                     let child = parent.clone().assume_condition_field(source.clone(), truth);
                     let exports = KernelTermExport::machine_export_count();
                     assert_eq!(
-                        child.selected_comparison_source(query.old_form(), truth),
+                        child.selected_comparison_source(query.producer_view(), truth),
                         Some(&Proposition::condition_is(source.clone(), truth))
                     );
                     assert!(
                         child
-                            .selected_comparison_source(query.old_form(), !truth)
+                            .selected_comparison_source(query.producer_view(), !truth)
                             .is_none()
                     );
                     assert!(
                         parent
-                            .selected_comparison_source(query.old_form(), truth)
+                            .selected_comparison_source(query.producer_view(), truth)
                             .is_none()
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -199,19 +199,19 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
         let query = observed_call_condition(format, CompareRelation::LessThan, &root, &bound);
         assert!(
             context
-                .selected_comparison_source(query.old_form(), true)
+                .selected_comparison_source(query.producer_view(), true)
                 .is_some()
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(
                 context
-                    .selected_comparison_source(query.old_form(), true)
+                    .selected_comparison_source(query.producer_view(), true)
                     .is_some()
             );
             assert!(
                 context
-                    .selected_comparison_source(query.old_form(), false)
+                    .selected_comparison_source(query.producer_view(), false)
                     .is_none()
             );
         });
