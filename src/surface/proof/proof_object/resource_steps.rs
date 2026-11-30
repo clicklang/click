@@ -1227,7 +1227,18 @@ impl<'a> Proof<'a> {
         let outcome = self.focused_outcome_data().ok_or_else(|| {
             self.step_error("`with` after function exit requires a returned outcome")
         })?;
-        let (transition, restoration) = self.open_named_instance(resource, &outcome.core.state)?;
+        let (transition, restoration) = if matches!(resource, ResourceClause::Named { .. }) {
+            self.open_named_instance(resource, &outcome.core.state)?
+        } else {
+            let (transition, preserve_exposed_body) =
+                self.open_outcome_composite(resource, resource, ResourceBodyAccess::Open)?;
+            (
+                transition,
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                },
+            )
+        };
         let opened = Self {
             state: self.publish_checked_transition(transition)?,
             ..self.clone()
@@ -3165,6 +3176,16 @@ impl<'a> Proof<'a> {
         if let ResourceClause::Named { binding, .. } = resource {
             return self.apply_instance_rewrite(binding, resource, true, None, &[]);
         }
+        self.open_outcome_composite(resource, source_resource, ResourceBodyAccess::Finalize)
+            .map(|(transition, _)| transition)
+    }
+
+    fn open_outcome_composite(
+        &self,
+        resource: &ResourceClause,
+        source_resource: &ResourceClause,
+        access: ResourceBodyAccess,
+    ) -> Result<(CheckedFocusedTransition, bool), ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("outcome resource `unfold` requires an execution proof"));
         };
@@ -3189,7 +3210,7 @@ impl<'a> Proof<'a> {
                 self.step_error("outcome resource unfold lost its execution state")
             })?;
         let mut data = (*goal.data).clone();
-        let checked = unfold_composite_resource_for_proof(
+        let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
             &resource,
             source_resource,
@@ -3200,7 +3221,8 @@ impl<'a> Proof<'a> {
             context.spec_definitions,
             context.claim_label,
             context.tactic_index,
-            false,
+            access,
+            access == ResourceBodyAccess::Open,
         )?;
         {
             execution
@@ -3221,18 +3243,21 @@ impl<'a> Proof<'a> {
         data.core.state = checked.state.into();
         let mut updated = goal.clone();
         updated.data = Arc::new(data);
-        Ok(CheckedFocusedTransition {
-            locals: self.state().locals().clone(),
-            branch: Some(OpenBranch::function_outcome(
-                updated,
-                BranchState {
-                    facts: checked.facts,
-                    execution: Some(Arc::new(execution)),
-                },
-            )),
-            added_facts: checked.added_facts.clone(),
-            checked_facts: checked.added_facts,
-        })
+        Ok((
+            CheckedFocusedTransition {
+                locals: self.state().locals().clone(),
+                branch: Some(OpenBranch::function_outcome(
+                    updated,
+                    BranchState {
+                        facts: checked.facts,
+                        execution: Some(Arc::new(execution)),
+                    },
+                )),
+                added_facts: checked.added_facts.clone(),
+                checked_facts: checked.added_facts,
+            },
+            checked.body_was_already_exposed,
+        ))
     }
 
     /// Applies one source-ordered composite fold to the focused branch's typed outcome.
@@ -3261,6 +3286,7 @@ impl<'a> Proof<'a> {
             resource,
             ResourceBodyClosure::Initialize,
             true,
+            false,
         )
     }
 
@@ -3271,6 +3297,7 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
         restoration: &OpenResourceRestoration,
         contract_resources_established: bool,
+        opened_at_return: bool,
     ) -> Result<Self, ClickError> {
         let OpenResourceRestoration::Declared {
             preserve_exposed_body,
@@ -3287,6 +3314,7 @@ impl<'a> Proof<'a> {
                 preserve_exposed_body: *preserve_exposed_body,
             },
             !contract_resources_established,
+            opened_at_return,
         )?;
         let successor = Self {
             site: self.site.clone(),
@@ -3302,6 +3330,7 @@ impl<'a> Proof<'a> {
         resource: &ResourceClause,
         closure: ResourceBodyClosure,
         retain_return_exchange: bool,
+        restore_return_exchange: bool,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("outcome resource `fold` requires an execution proof"));
@@ -3366,7 +3395,8 @@ impl<'a> Proof<'a> {
         // presentation against the earlier C-body publication.
         if retain_return_exchange
             && *state != *goal.data.core.state
-            && (operational_exchange
+            && (restore_return_exchange
+                || operational_exchange
                 || context
                     .function
                     .resource_ensures()

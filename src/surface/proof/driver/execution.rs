@@ -1136,8 +1136,14 @@ fn deferred_region_with_bindings(
                 continuation,
             } => {
                 for indexed in tactics {
-                    let tactic =
-                        flat_post_execution_tactic(&indexed.tactic).ok_or(Decline::Shape)?;
+                    let tactic = flat_post_execution_tactic(&indexed.tactic)
+                        .or_else(|| {
+                            // Keep the site of a step written in an outcome
+                            // arm. The checked driver refuses it if reached.
+                            post_exit_execution_tactic_error(&indexed.tactic)
+                                .map(|_| PostExecutionTactic::Leaf(indexed.tactic.clone()))
+                        })
+                        .ok_or(Decline::Shape)?;
                     deferred.push(DeferredPostExecutionTactic {
                         lexical_bindings: None,
                         reads_deferred_binding: tactic.reads_deferred_binding(&bindings),
@@ -6019,7 +6025,9 @@ fn frontier_ahead_of_exit(proof: &Proof<'_>) -> String {
 const INDUCT_EXECUTION_REFUSAL: &str =
     "`induct` requires a pure theorem. Prove the property as a pure theorem and apply it here.";
 
-fn post_exit_execution_tactic_error(tactic: &ProofTactic) -> Option<String> {
+pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
+    tactic: &ProofTactic,
+) -> Option<String> {
     let name = match tactic {
         ProofTactic::Induct { .. } => return Some(INDUCT_EXECUTION_REFUSAL.to_owned()),
         ProofTactic::Step => "step()".to_string(),

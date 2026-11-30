@@ -3051,6 +3051,7 @@ pub(super) fn unfold_composite_resource_for_proof(
 pub(super) fn open_composite_resource_for_proof(
     resource_environment: &ResourceEnvironment,
     resource: &ResourceClause,
+    source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     facts: PureFactStore,
@@ -3062,7 +3063,7 @@ pub(super) fn open_composite_resource_for_proof(
     unfold_composite_resource_for_proof_with_access(
         resource_environment,
         resource,
-        resource,
+        source_resource,
         parameter_binding,
         state,
         facts,
@@ -3076,7 +3077,7 @@ pub(super) fn open_composite_resource_for_proof(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn unfold_composite_resource_for_proof_with_access(
+pub(super) fn unfold_composite_resource_for_proof_with_access(
     resource_environment: &ResourceEnvironment,
     resource: &ResourceClause,
     source_resource: &ResourceClause,

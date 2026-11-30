@@ -1285,6 +1285,7 @@ impl<'a> Proof<'a> {
                 let checked = open_composite_resource_for_proof(
                     context.resource_environment,
                     &resource,
+                    &resource,
                     context.parameter_binding(),
                     (*execution.core.state).clone(),
                     self.facts().clone(),

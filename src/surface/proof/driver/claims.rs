@@ -4922,12 +4922,13 @@ pub(super) fn finish_ordered_proof<'a>(
                                                 resource,
                                                 restoration,
                                                 resource_transition_applied,
+                                                scope_choice.is_some(),
                                             )
                                         },
                                     )?
                                 };
-                                has_return_resource_rewrite |= named
-                                    && closed.execution().is_some_and(|execution| {
+                                has_return_resource_rewrite |=
+                                    closed.execution().is_some_and(|execution| {
                                         execution
                                             .core
                                             .has_checked_return_resource_rewrite(path_index)
@@ -5044,10 +5045,12 @@ pub(super) fn finish_ordered_proof<'a>(
                                 // before publishing a new outcome fact as well:
                                 // otherwise the later transition changes a
                                 // count-dependent predicate's captured ledger.
-                                // An introduced proposition keeps its own scope.
-                                if !opened_claim
-                                    .as_ref()
-                                    .is_some_and(|opened| opened.introduces_scope)
+                                // Keep the selected resource's open body until
+                                // the enclosing scope restores it.
+                                if outcome_open_scopes.is_empty()
+                                    && !opened_claim
+                                        .as_ref()
+                                        .is_some_and(|opened| opened.introduces_scope)
                                     && !resource_transition_applied
                                     && matches!(
                                         outcome,
@@ -5659,6 +5662,14 @@ pub(super) fn finish_ordered_proof<'a>(
                             // proof; the leaves that refine or close a claim
                             // have their own arms above.
                             PostExecutionTactic::Leaf(tactic) => {
+                                if let Some(message) =
+                                    super::checked_drivers::post_exit_execution_tactic_error(tactic)
+                                {
+                                    return Err(required_outcome(&outcome_proof)?
+                                        .at_source_tactic(*source_index)
+                                        .step_error(message));
+                                }
+
                                 // A predicate unfold and a theorem application
                                 // read the returned value.
                                 let return_operation = match tactic {
