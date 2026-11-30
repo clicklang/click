@@ -1094,15 +1094,20 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize) {
                 line(output, &prefix, &format!("match {scrutinee} {{"));
             }
             for arm in &proof_match.arms {
-                let arguments = if arm.bindings.is_empty() {
-                    String::new()
+                let pattern = if tuples::arity(&arm.type_name).is_some() {
+                    tuples::spell(&arm.bindings)
                 } else {
-                    format!("({})", arm.bindings.join(", "))
+                    let arguments = if arm.bindings.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", arm.bindings.join(", "))
+                    };
+                    format!("{}::{}{arguments}", arm.type_name, arm.variant)
                 };
                 line(
                     output,
                     &format!("{prefix}    "),
-                    &format!("{}::{}{arguments} => {{", arm.type_name, arm.variant),
+                    &format!("{pattern} => {{"),
                 );
                 for tactic in &arm.tactics {
                     write_tactic(output, tactic, indent + 2);
