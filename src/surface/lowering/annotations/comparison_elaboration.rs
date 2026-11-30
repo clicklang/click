@@ -1028,6 +1028,13 @@ impl Elaborator<'_> {
         if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
             return SurfaceTerm::Untyped(term);
         }
+        // A `let` lowering reduces first, of a lambda or a `Prop` value,
+        // stays `Untyped`, so lowering substitutes it as before.
+        if matches!(term, SyntaxTerm::Let { .. })
+            && !matches!(lambdas::reduce_head(&term), Ok(None))
+        {
+            return SurfaceTerm::Untyped(term);
+        }
         // An application lowering inlines, because it passes a callback or
         // returns a proposition, is its specialized body, elaborated here
         // as an Integer operand as lowering lowers it.
