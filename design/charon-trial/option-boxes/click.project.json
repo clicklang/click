@@ -11,7 +11,10 @@
         "features": [],
         "roots": [
           "option_boxes::maybe",
-          "option_boxes::dropped"
+          "option_boxes::dropped",
+          "option_boxes::made",
+          "option_boxes::read_made",
+          "option_boxes::tried"
         ],
         "files": [
           "options.rs"

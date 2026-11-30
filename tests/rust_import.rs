@@ -3582,7 +3582,8 @@ fn charon_return_expression_result_survives_cleanup() {
 const OPTION_BOX_SIDECAR: &str = include_str!("../design/charon-trial/option-boxes/options.click");
 
 // An `Option<Box<R>>` is the box's address or null: `Some` and `None` make
-// it, a `match` reads its payload, and its drop frees a `Some`.
+// it, a `match` reads its payload, and its drop frees a `Some`. A call's
+// returned one is matched, or tested by `?`, as the call step's result.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.9s in the parallel gate"]
@@ -3602,6 +3603,20 @@ fn charon_option_boxes_match_and_drop_their_box() {
             "    ensures make == false implies result == 0;",
             "    ensures make == false implies result == x;",
             "option_boxes::maybe.ensures_1",
+        ),
+        (
+            "// The call's result is tested and moved out whole: no local holds it.\n\
+             fn option_boxes::read_made(x: u32, make: bool) -> u32 {\n    \
+             ensures make implies result == x;",
+            "// The call's result is tested and moved out whole: no local holds it.\n\
+             fn option_boxes::read_made(x: u32, make: bool) -> u32 {\n    \
+             ensures make implies result == x + 1;",
+            "option_boxes::read_made.ensures_0",
+        ),
+        (
+            "    ensures make == false implies result == Option<u32>::None;",
+            "    ensures make == false implies result == Option<u32>::Some(x);",
+            "option_boxes::tried.ensures_1",
         ),
     ] {
         assert!(OPTION_BOX_SIDECAR.contains(before), "{before}");
