@@ -3705,7 +3705,7 @@ pub(in crate::kernel) fn run_shape_representatives(
             run.element_width(),
             run.element_type(),
             run.count(),
-            run.source_point().clone(),
+            run.reading_source().clone(),
             crate::kernel::primitives::RunValueMode::Load,
             run.holes().clone(),
         );
@@ -3748,7 +3748,11 @@ pub(in crate::kernel) fn run_shape_representatives(
         return Some(representatives);
     }
     let first = run.live_indexes().next()?;
-    if source_holds_cells_observable_by(run.source(), &run.base().base) {
+    // A constant run reads nothing, so no source cell can be observed.
+    if run
+        .source()
+        .is_some_and(|source| source_holds_cells_observable_by(source, &run.base().base))
+    {
         return None;
     }
     let stem = run_stem_slot(run).filter(|index| !run.holes().contains(*index));
@@ -3778,10 +3782,11 @@ pub(in crate::kernel) fn run_shape_representatives(
 // to a stored value invalidates the uniform spelling argument. Walk source
 // representations, never the logical array length.
 fn copied_source_has_observable_slots(run: &crate::kernel::primitives::CellRun) -> bool {
-    if !source_holds_cells_observable_by(run.source(), &run.base().base) {
+    let source = run.reading_source().shared_memory();
+    if !source_holds_cells_observable_by(source, &run.base().base) {
         return false;
     }
-    let source = run.source().memory();
+    let source = source.memory();
     let candidates = AliasCandidates::of_block(&run.base().base);
     let width = i64::from(run.element_width());
     let intersects = |shift: i64, bytes: u64| {

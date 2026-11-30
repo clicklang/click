@@ -4108,7 +4108,7 @@ fn seeded_mixed_width_runs_match_per_cell_caching() {
                     run.element_type(),
                     0,
                     run.count(),
-                    run.source().clone(),
+                    run.reading_source().shared_memory().clone(),
                 );
                 for index in 0..run.count() {
                     expected
