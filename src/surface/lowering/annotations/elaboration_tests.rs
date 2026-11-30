@@ -267,7 +267,9 @@ fn connectives_elaborate_around_each_comparison_and_a_refused_one_stays_untyped(
     // Lowering reaches the refused comparison and reports its error there.
     assert_eq!(
         *right,
-        SurfaceProposition::Not(Box::new(SurfaceProposition::Untyped(&refused)))
+        SurfaceProposition::Not(Box::new(SurfaceProposition::Untyped(
+            std::borrow::Cow::Borrowed(&refused)
+        )))
     );
 }
 
@@ -368,7 +370,7 @@ fn a_quantifier_body_elaborates_with_its_binder_declared() {
     // The connective-only elaboration leaves the quantifier for lowering.
     assert_eq!(
         declared.elaborate(&quantifier),
-        SurfaceProposition::Untyped(&quantifier)
+        SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(&quantifier))
     );
 }
 
@@ -510,7 +512,7 @@ fn an_at_proposition_elaborates_its_body_where_it_is_read() {
                 operator: ComparisonOperator::Equal,
                 right: program_literal("3", ProgramType::Int32),
             }),
-            syntax: &proposition,
+            syntax: std::borrow::Cow::Borrowed(&proposition),
         }
     );
 }

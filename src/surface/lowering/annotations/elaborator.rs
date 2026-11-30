@@ -1266,7 +1266,10 @@ impl Elaborator<'_> {
                     pending.push(left);
                 }
                 SurfaceProposition::Not(body) => pending.push(body),
-                SurfaceProposition::Untyped(syntax) => {
+                // Elaboration reads only Syntax borrowed from the clause as
+                // written; an owned proposition is built from its result.
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(syntax)) => {
+                    let syntax: &'s SyntaxProposition = syntax;
                     if let Some(binder) = self.elaborate_binder(syntax, typing) {
                         *node = binder;
                     } else if let SyntaxProposition::At {
@@ -1290,7 +1293,7 @@ impl Elaborator<'_> {
                         *node = SurfaceProposition::At {
                             selector: selector.clone(),
                             body: Box::new(body),
-                            syntax,
+                            syntax: std::borrow::Cow::Borrowed(syntax),
                         };
                     }
                 }
@@ -1317,7 +1320,7 @@ impl Elaborator<'_> {
                 body: Box::new(
                     self.elaborate_clause(body, &typing.with_declared(name, click_type.clone())),
                 ),
-                syntax,
+                syntax: std::borrow::Cow::Borrowed(syntax),
             }
         };
         let range = |quantifier, start, end, item: &SurfaceBinder, body| {
@@ -1334,7 +1337,7 @@ impl Elaborator<'_> {
                     body,
                     &typing.with_declared(item, range_item_click_type(item_type)),
                 )),
-                syntax,
+                syntax: std::borrow::Cow::Borrowed(syntax),
             }
         };
         Some(match syntax {
