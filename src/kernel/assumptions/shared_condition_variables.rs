@@ -251,6 +251,30 @@ mod tests {
         )
     }
     #[test]
+    fn restating_integer_bound_keeps_the_filed_source_and_shared_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for truth in [false, true] {
+            let left = SharedIntegerTerm::intern(IntegerTerm::var(Variable(994810)));
+            let right = SharedIntegerTerm::intern(IntegerTerm::constant_i64(13));
+            let op = crate::kernel::IntegerComparisonOperator::LessThan;
+            let source = StoredConditionTerm::from_native_input(
+                op.written_condition(left.clone(), right.clone()),
+            );
+            let query = op.written(left, right);
+            let mut context = PureFactContext::new();
+            context.condition_facts = context.condition_facts.with_inserted(source, truth);
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+            let repeated = context.clone().assume_condition_field(query.clone(), truth);
+            assert!(
+                context
+                    .condition_facts
+                    .shares_root_with(&repeated.condition_facts)
+            );
+            assert!(query.root().unwrap().cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
     fn shared_adjacency_matches_variable_collection_and_keeps_branch_sources() {
         let _session = crate::kernel::VerificationSession::enter();
         let xy = product(variable(994700), variable(994701));
