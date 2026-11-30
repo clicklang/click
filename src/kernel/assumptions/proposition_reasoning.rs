@@ -341,12 +341,12 @@ impl PureFactContext {
         for premise in premises {
             match premise {
                 Proposition::ConditionIs(condition, value) => {
-                    conditions.push((condition.old_form().clone(), value))
+                    conditions.push((condition, value))
                 }
                 other => propositions.push(other),
             }
         }
-        let restricted = self.restricted_to_facts(&conditions, &propositions);
+        let restricted = self.restricted_to_stored_facts(&conditions, &propositions);
         let id = PureFactContextIdScope::enter(&restricted).id;
         Some((restricted, id))
     }

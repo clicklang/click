@@ -5795,11 +5795,15 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             PureFactContext::decide_intrinsically(condition) == Some(*value)
         }
         Proposition::ConditionIs(condition, value) => {
-            let condition = condition.old_form();
-            condition
-                .reflexive_value()
-                .or_else(|| condition.literal_float_comparison_value())
-                == Some(*value)
+            let operand = condition.producer_view();
+            if let Some([left, right]) = operand.equality() {
+                return *value && left.syntax_equal(right);
+            }
+            condition.try_old_form().and_then(|native| {
+                native
+                    .reflexive_value()
+                    .or_else(|| native.literal_float_comparison_value())
+            }) == Some(*value)
         }
         _ => false,
     }
@@ -5861,7 +5865,10 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
             None
         }
     };
-    let truth = match condition.old_form() {
+    let Some(condition) = condition.written_numeric_comparison() else {
+        return false;
+    };
+    let truth = match condition {
         OldConditionTerm::Compare {
             format,
             relation,
@@ -5885,7 +5892,7 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
         | OldConditionTerm::IntegerLessEqual(left, right)
         | OldConditionTerm::IntegerGreaterThan(left, right)
         | OldConditionTerm::IntegerGreaterEqual(left, right) => {
-            let relation = match condition.old_form() {
+            let relation = match condition {
                 OldConditionTerm::IntegerLessThan(..) => R::LessThan,
                 OldConditionTerm::IntegerLessEqual(..) => R::LessEqual,
                 OldConditionTerm::IntegerGreaterThan(..) => R::GreaterThan,

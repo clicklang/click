@@ -2617,12 +2617,12 @@ fn reduce_solve_atomic_premises(
             }
             match premise {
                 Proposition::ConditionIs(condition, value) => {
-                    conditions.push((condition.old_form().clone(), *value));
+                    conditions.push((condition.clone(), *value));
                 }
                 _ => propositions.push(premise.clone()),
             }
         }
-        let trial = context.restricted_to_facts(&conditions, &propositions);
+        let trial = context.restricted_to_stored_facts(&conditions, &propositions);
         let (trial_evidence, trial_id) =
             crate::kernel::SelectedFacts::for_search(&trial, SearchPermission::new())
                 .proves_atomic_for_derivation_with_id(proposition, extended_rules);
