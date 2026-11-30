@@ -164,6 +164,16 @@ impl ConditionStorageKey {
             KernelTermNode::Variable(variable) => Self::new(ConditionShape::Atom(
                 AtomicConditionKey::Variable(*variable),
             )),
+            KernelTermNode::IntegerCompare { .. }
+                if let Some((operator, operands)) =
+                    crate::kernel::machine_integer::comparison::written_integer_comparison(
+                        BooleanOperandView::Shared(root),
+                    ) =>
+            {
+                Self::new(ConditionShape::Atom(AtomicConditionKey::IntegerComparison(
+                    operator, operands,
+                )))
+            }
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }
@@ -183,7 +193,15 @@ impl ConditionStorageKey {
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         let key = match BooleanOperandView::Native(term).call_identity() {
             Some(identity) => AtomicConditionKey::Call(identity),
-            None => AtomicConditionKey::Written(term.clone()),
+            None => {
+                match crate::kernel::machine_integer::comparison::integer_comparison_operands(term)
+                {
+                    Some((operator, operands)) => {
+                        AtomicConditionKey::IntegerComparison(operator, operands.map(Clone::clone))
+                    }
+                    None => AtomicConditionKey::Written(term.clone()),
+                }
+            }
         };
         Self::new(ConditionShape::Atom(key))
     }

@@ -1521,6 +1521,7 @@ enum ConditionIdentity<'a> {
 #[derive(Debug)]
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
+    IntegerComparison(IntegerComparisonOperator, [SharedIntegerTerm; 2]),
     Constant(bool),
     Variable(Variable),
     Call(Arc<PureApplicationIdentity>),
@@ -1530,6 +1531,9 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::IntegerComparison(operator, [left, right]) => {
+                ConditionIdentity::integer_comparison(*operator, left, right)
+            }
             Self::Constant(value) => ConditionIdentity::Constant(*value),
             Self::Variable(variable) => ConditionIdentity::Variable(variable),
             Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
@@ -1751,23 +1755,11 @@ impl OldConditionTerm {
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
-            Self::IntegerLessThan(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::LessThan, left, right)
-            }
-            Self::IntegerLessEqual(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::LessEqual, left, right)
-            }
-            Self::IntegerGreaterThan(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::GreaterThan, left, right)
-            }
-            Self::IntegerGreaterEqual(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::GreaterEqual, left, right)
-            }
-            Self::IntegerEqual(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::Equal, left, right)
-            }
-            Self::IntegerNotEqual(left, right) => {
-                I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
+            crate::kernel::integer_comparison_condition!(_, _) => {
+                let (operator, [left, right]) =
+                    crate::kernel::machine_integer::comparison::integer_comparison_operands(self)
+                        .expect("written Integer comparison");
+                I::integer_comparison(operator, left, right)
             }
         }
     }
