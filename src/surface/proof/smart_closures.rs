@@ -133,8 +133,8 @@ fn is_reflexive_pointer_equality(mut proposition: &Proposition) -> bool {
         proposition = inner;
         positive = !positive;
     }
-    matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(_, value) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(left, right), _)) if (*value == positive && left == right)))
-        || matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(_, value) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::PointerEqual(left, right), _)) if (*value == positive && left == right)))
+    matches!(proposition, Proposition::ConditionIs(condition, value)
+        if *value == positive && condition.is_reflexive_pointer_equality())
 }
 
 fn collect_signed_surface_terms<'a>(expression: &'a SyntaxTerm, terms: &mut Vec<&'a SyntaxTerm>) {
