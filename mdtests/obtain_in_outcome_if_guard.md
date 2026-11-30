@@ -15,12 +15,12 @@ int32 use_obtain(int32 n) {
     let k = obtain((0..n).any(|i| { i != 1 }));
     have 0 <= k by close();
     have k != 1 by close();
-    if k < n {
+    if k < n ensuring { fact k < n; } then {
         have k < n by close();
     } else {
         have false by close();
     }
-    if result == n {
+    if result == n ensuring {} then {
         let j = obtain(at(function.entry, (0..n).any(|j| { j != 1 })));
         if j >= n {
             have false by close();

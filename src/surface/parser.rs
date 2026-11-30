@@ -12496,7 +12496,7 @@ impl Parser {
 
     /// A proof `if` uses `then` when an interface precedes its arms.
     fn parse_binary_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
-        let ensuring = self.parse_optional_join_interface(false)?;
+        let ensuring = self.parse_optional_join_interface(true)?;
         if ensuring.is_some() {
             self.expect_ident_spelling("then")?;
         } else if self.peek_ident() == Some("then") {

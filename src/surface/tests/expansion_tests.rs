@@ -20128,7 +20128,7 @@ fn loop_preservation_case_after_step_expands_in_place() {
                 initialize by close();
                 maintain by {
                     step();
-                    if flag == i {
+                    if flag == i ensuring {} then {
                         have flag == i by { close(); }
                     } else {
                         have not (flag == i) by { close(); }
