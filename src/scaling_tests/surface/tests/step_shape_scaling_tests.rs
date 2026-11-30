@@ -545,8 +545,7 @@ int32 caller(int32* data) {{
 /// Stores into one object, each followed by a read of a cell no store
 /// wrote: the read's version is the object's entry, behind every earlier
 /// store into the same object. A walk back over the object's history to
-/// name it costs the stores before it (`legacy_walk_naming_of_fresh_cells_still_grows_with_same_block_stores`
-/// in the resource tracker's scaling tests); an indexed version does not.
+/// name it costs the stores before it; an indexed version does not.
 fn fresh_reads_after_stores(
     n: usize,
     declarations: &str,

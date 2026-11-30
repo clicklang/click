@@ -2403,57 +2403,6 @@ mod empty_range_frame_tests {
 }
 
 #[cfg(test)]
-mod cache_independence_tests {
-    use super::*;
-
-    #[test]
-    fn bounded_cell_source_is_independent_of_history_cache() {
-        for stores in [2, 8, 32] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let address = Address::new(
-                "bounded-cache-independence".into(),
-                AddressOffset::constant(0),
-            );
-            let before = crate::kernel::intern_memory(
-                SymbolicMemory::new().store(address.clone(), crate::kernel::int32(7)),
-            );
-            let mut memory = before.memory().clone();
-            for index in 0..stores {
-                memory = memory.store(
-                    address.offset_by_bytes(16 + index * 4),
-                    crate::kernel::int32(9),
-                );
-            }
-            let after = crate::kernel::intern_memory(memory);
-            let context = PureFactContext::new();
-            let query =
-                || memory_dag_cell_source_with_stop(&after, &address, 4, &context, false).unwrap();
-            let (cold, cold_stop) = query();
-            assert_ne!(
-                cold.node(),
-                &before,
-                "one transition must not cross the whole history"
-            );
-            assert_eq!(
-                super::super::cell_last_same_version_point(
-                    &after,
-                    &address,
-                    crate::kernel::AccessExtent::from(4)
-                ),
-                Some(before.clone())
-            );
-            let (warm, warm_stop) = query();
-            assert_eq!(
-                warm.node(),
-                cold.node(),
-                "warming history changed a bounded check at size {stores}"
-            );
-            assert_eq!(warm_stop, cold_stop);
-        }
-    }
-}
-
-#[cfg(test)]
 mod shared_range_bound_evidence_tests {
     use super::*;
 

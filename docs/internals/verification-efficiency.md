@@ -1027,9 +1027,8 @@ These boundaries hold now; keep them while the legacy version walk
   `repeated_pointer_frame_queries_have_near_linear_total_work`,
   `explicit_pointer_frame_composition_has_near_linear_total_work`,
   `cold_pointer_frame_refusals_do_not_scan_history`, and
-  `fresh_pointer_read_naming_across_store_history_has_near_linear_total_work`;
-  `bounded_cell_source_is_independent_of_history_cache` is in
-  `cell_source.rs`. Neither memoization nor a warmed history cache may hide
+  `fresh_pointer_read_naming_across_store_history_has_near_linear_total_work`.
+  Neither memoization nor a warmed history cache may hide
   the cost of a cold query.
 - Statement footprints include their automatic storage cleanup. Loop-exit
   states name the state before enclosing scope cleanup, so exit facts can

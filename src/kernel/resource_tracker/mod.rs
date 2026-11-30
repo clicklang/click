@@ -1228,11 +1228,6 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-#[cfg(test)]
-pub(crate) fn block_version_memo_len() -> usize {
-    BLOCK_VERSION_MEMO.with(|memo| memo.borrow().len())
-}
-
 #[derive(Clone)]
 struct NamedCellVersion {
     memory: SharedMemory,
