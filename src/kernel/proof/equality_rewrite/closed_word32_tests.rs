@@ -20,7 +20,7 @@ fn rewrite_observation(
         SharedMachineIntegerTerm::intern(format, expression)
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::IntegerLessEqual(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
             IntegerTerm::Machine(machine).into(),
             IntegerTerm::constant_i64(5).into(),
         ),
@@ -85,7 +85,7 @@ fn newly_closed_word32_arithmetic_has_the_same_value_for_native_and_shared_sourc
                 assert_eq!(
                     rewrite_observation(format, expression, &variable, word(value), shared),
                     Proposition::condition_is(
-                        OldConditionTerm::IntegerLessEqual(
+                        crate::kernel::IntegerComparisonOperator::LessEqual.written(
                             IntegerTerm::constant_i64(expected).into(),
                             IntegerTerm::constant_i64(5).into()
                         ),

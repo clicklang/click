@@ -4,6 +4,9 @@
 //! stored scalar and union cell values. Legacy normalization shares arithmetic
 //! below but supplies its own atom key.
 use crate::kernel::machine_integer::bounds::positive_literal_remainder_divisor;
+use crate::kernel::machine_integer::comparison::{
+    integer_comparison_operands, written_integer_comparison,
+};
 use crate::kernel::*;
 use crate::kernel::{
     constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, uint64_constant,
@@ -72,7 +75,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             condition
                 .producer_view()
                 .constant()
-                .or_else(|| condition_value(condition.try_old_form()?))
+                .or_else(|| condition_value(condition))
                 == Some(value)
         },
     ) {
@@ -92,9 +95,8 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             .constant()
             .or_else(|| condition.operand_view().closed_float_predicate_value())
             .or_else(|| {
-                let condition = condition.old_form();
                 condition_value(condition)
-                    .or_else(|| super::machine_ranges::comparison_value(condition))
+                    .or_else(|| super::machine_ranges::comparison_value(condition.try_old_form()?))
             })
             .map(|value| value == *truth),
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
@@ -115,15 +117,13 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             }
         }
         Proposition::Equal(Term::Integer(left), Term::Integer(right)) => {
-            let left = left.old_form();
-            let right = right.old_form();
-            if unchanged_integer_folds_equal(left, right) {
+            if unchanged_integer_folds_equal(left.old_form(), right.old_form()) {
                 Some(true)
             } else {
-                integer_affine_comparison(&OldConditionTerm::IntegerEqual(
-                    left.clone().into(),
-                    right.clone().into(),
-                ))
+                integer_affine_comparison(
+                    IntegerComparisonOperator::Equal,
+                    [&left.clone().into_shared(), &right.clone().into_shared()],
+                )
             }
         }
         // Empty spans have no accesses to check. Other concrete spans
@@ -303,37 +303,30 @@ pub(crate) fn trivial_condition_value(condition: &OldConditionTerm) -> Option<bo
                 CompareRelation::GreaterEqual => !order.is_lt(),
             })
         }
-        OldConditionTerm::IntegerEqual(left, right)
-        | OldConditionTerm::IntegerNotEqual(left, right)
-        | OldConditionTerm::IntegerLessThan(left, right)
-        | OldConditionTerm::IntegerLessEqual(left, right)
-        | OldConditionTerm::IntegerGreaterThan(left, right)
-        | OldConditionTerm::IntegerGreaterEqual(left, right) => {
-            let order = if left == right {
-                std::cmp::Ordering::Equal
-            } else {
-                let (IntegerTerm::Constant(a), IntegerTerm::Constant(b)) =
-                    (left.as_ref(), right.as_ref())
-                else {
-                    return None;
-                };
-                crate::instrumentation::record_deterministic_work(
-                    a.bits() as usize + b.bits() as usize + 1,
-                );
-                a.cmp(b)
-            };
-            Some(match condition {
-                OldConditionTerm::IntegerEqual(..) => order.is_eq(),
-                OldConditionTerm::IntegerNotEqual(..) => !order.is_eq(),
-                OldConditionTerm::IntegerLessThan(..) => order.is_lt(),
-                OldConditionTerm::IntegerLessEqual(..) => !order.is_gt(),
-                OldConditionTerm::IntegerGreaterThan(..) => order.is_gt(),
-                OldConditionTerm::IntegerGreaterEqual(..) => !order.is_lt(),
-                _ => unreachable!(),
-            })
+        _ => {
+            let (operator, [left, right]) = integer_comparison_operands(condition)?;
+            if left == right {
+                return Some(operator.accepts_order(std::cmp::Ordering::Equal));
+            }
+            literal_integer_order(operator, left, right)
         }
-        _ => None,
     }
+}
+
+fn literal_integer_order(
+    operator: IntegerComparisonOperator,
+    left: &SharedIntegerTerm,
+    right: &SharedIntegerTerm,
+) -> Option<bool> {
+    let (IntegerTerm::Constant(a), IntegerTerm::Constant(b)) = (left.as_ref(), right.as_ref())
+    else {
+        return None;
+    };
+    if left == right {
+        return Some(operator.accepts_order(std::cmp::Ordering::Equal));
+    }
+    crate::instrumentation::record_deterministic_work(a.bits() as usize + b.bits() as usize + 1);
+    Some(operator.accepts_order(a.cmp(b)))
 }
 
 /// Guards whose truth is determined by their literal operands.
@@ -346,14 +339,14 @@ pub(in crate::kernel) fn literal_value_if_guard(guard: BooleanOperandView<'_>) -
     {
         return None;
     }
+    if let Some((operator, [left, right])) = written_integer_comparison(guard) {
+        return literal_integer_order(operator, &left, &right);
+    }
     let condition = guard.native();
     match condition.as_ref() {
         OldConditionTerm::Compare { left, right, .. }
             if matches!(left.as_ref(), OldMachineTerm::Constant { .. })
                 && matches!(right.as_ref(), OldMachineTerm::Constant { .. }) => {}
-        integer_comparison_condition!(left, right)
-            if matches!(left.as_ref(), IntegerTerm::Constant(_))
-                && matches!(right.as_ref(), IntegerTerm::Constant(_)) => {}
         _ => return None,
     }
     trivial_condition_value(&condition)
@@ -468,81 +461,51 @@ fn observed_bitwise_or_has_set_bit(value: &IntegerTerm) -> bool {
     bitwise_or_has_set_bit(value.operand_view(), value.ty().format().bits())
 }
 
-fn condition_value(condition: &OldConditionTerm) -> Option<bool> {
-    match condition {
-        OldConditionTerm::IntegerEqual(..)
-        | OldConditionTerm::IntegerNotEqual(..)
-        | OldConditionTerm::IntegerLessThan(..)
-        | OldConditionTerm::IntegerLessEqual(..)
-        | OldConditionTerm::IntegerGreaterThan(..)
-        | OldConditionTerm::IntegerGreaterEqual(..) => {
-            let (left, right) = match condition {
-                OldConditionTerm::IntegerEqual(left, right)
-                | OldConditionTerm::IntegerNotEqual(left, right)
-                | OldConditionTerm::IntegerLessThan(left, right)
-                | OldConditionTerm::IntegerLessEqual(left, right)
-                | OldConditionTerm::IntegerGreaterThan(left, right)
-                | OldConditionTerm::IntegerGreaterEqual(left, right) => (left, right),
-                _ => unreachable!(),
-            };
-            if matches!(
-                condition,
-                OldConditionTerm::IntegerEqual(..) | OldConditionTerm::IntegerNotEqual(..)
-            ) && ((left.as_const().is_some_and(num_traits::Zero::is_zero)
+fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
+    use IntegerComparisonOperator as Op;
+    if let Some((operator, operands)) = written_integer_comparison(condition.operand_view()) {
+        let [left, right] = &operands;
+        if matches!(operator, Op::Equal | Op::NotEqual)
+            && ((left.as_const().is_some_and(num_traits::Zero::is_zero)
                 && observed_bitwise_or_has_set_bit(right))
                 || (right.as_const().is_some_and(num_traits::Zero::is_zero)
                     && observed_bitwise_or_has_set_bit(left)))
-            {
-                return Some(matches!(condition, OldConditionTerm::IntegerNotEqual(..)));
-            }
-            if left == right {
-                return Some(matches!(
-                    condition,
-                    OldConditionTerm::IntegerEqual(..)
-                        | OldConditionTerm::IntegerLessEqual(..)
-                        | OldConditionTerm::IntegerGreaterEqual(..)
-                ));
-            }
-            if matches!(
-                condition,
-                OldConditionTerm::IntegerEqual(..) | OldConditionTerm::IntegerNotEqual(..)
-            ) && (unchanged_integer_folds_equal(left, right)
+        {
+            return Some(operator == Op::NotEqual);
+        }
+        if left == right {
+            return Some(operator.accepts_order(std::cmp::Ordering::Equal));
+        }
+        if matches!(operator, Op::Equal | Op::NotEqual)
+            && (unchanged_integer_folds_equal(left, right)
                 || observed_machine_folds_alpha_equal(left, right)
                 || conditional_matches_alpha_equal(left, right))
-            {
-                return Some(matches!(condition, OldConditionTerm::IntegerEqual(..)));
-            }
-            if matches!(
-                condition,
-                OldConditionTerm::IntegerEqual(..) | OldConditionTerm::IntegerNotEqual(..)
-            ) && let Some(equal) = conditional_int32_equality(left, right)
-            {
-                return Some(equal == matches!(condition, OldConditionTerm::IntegerEqual(..)));
-            }
-            let left_byte = stored_uint8_observation(left);
-            let right_byte = stored_uint8_observation(right);
-            if (left_byte.is_some() || right_byte.is_some())
-                && let (Some(a), Some(b)) = (
-                    left_byte.as_ref().or_else(|| left.as_const()),
-                    right_byte.as_ref().or_else(|| right.as_const()),
-                )
-            {
-                return Some(match condition {
-                    OldConditionTerm::IntegerEqual(..) => a == b,
-                    OldConditionTerm::IntegerNotEqual(..) => a != b,
-                    OldConditionTerm::IntegerLessThan(..) => a < b,
-                    OldConditionTerm::IntegerLessEqual(..) => a <= b,
-                    OldConditionTerm::IntegerGreaterThan(..) => a > b,
-                    OldConditionTerm::IntegerGreaterEqual(..) => a >= b,
-                    _ => unreachable!(),
-                });
-            }
-            super::super::integer_arithmetic::literal_integer_comparison_value(
-                BooleanOperandView::Native(condition),
-            )
-            .or_else(|| integer_affine_comparison(condition))
-            .or_else(|| integer_operation_bound_comparison(condition))
+        {
+            return Some(operator == Op::Equal);
         }
+        if matches!(operator, Op::Equal | Op::NotEqual)
+            && let Some(equal) = conditional_int32_equality(left, right)
+        {
+            return Some(equal == (operator == Op::Equal));
+        }
+        let left_byte = stored_uint8_observation(left);
+        let right_byte = stored_uint8_observation(right);
+        if (left_byte.is_some() || right_byte.is_some())
+            && let (Some(a), Some(b)) = (
+                left_byte.as_ref().or_else(|| left.as_const()),
+                right_byte.as_ref().or_else(|| right.as_const()),
+            )
+        {
+            return Some(operator.accepts_order(a.cmp(b)));
+        }
+        return super::super::integer_arithmetic::literal_integer_comparison_value(
+            condition.operand_view(),
+        )
+        .or_else(|| integer_affine_comparison(operator, [left, right]))
+        .or_else(|| integer_operation_bound_comparison(operator, [left, right]));
+    }
+    let condition = condition.try_old_form()?;
+    match condition {
         OldConditionTerm::Compare {
             format,
             relation,
@@ -658,7 +621,9 @@ fn condition_value(condition: &OldConditionTerm) -> Option<bool> {
                     )
                 {
                     if let Proposition::ConditionIs(reading, true) = reading
-                        && integer_operation_bound_comparison(reading.old_form()) == Some(true)
+                        && let Some((op, operands)) =
+                            written_integer_comparison(reading.operand_view())
+                        && integer_operation_bound_comparison(op, operands.each_ref()) == Some(true)
                     {
                         return Some(true);
                     }
@@ -881,8 +846,8 @@ fn selected_closed_integer_arm(term: &KernelTerm) -> Option<&KernelTerm> {
 }
 
 pub(in crate::kernel) fn closed_integer_if_comparison(
-    condition: &OldConditionTerm,
-) -> Option<OldConditionTerm> {
+    condition: BooleanOperandView<'_>,
+) -> Option<StoredConditionTerm> {
     map_integer_comparison(condition, |term| {
         let mut arm = selected_closed_integer_arm(term.root())?;
         while let Some(selected) = selected_closed_integer_arm(arm) {
@@ -894,31 +859,15 @@ pub(in crate::kernel) fn closed_integer_if_comparison(
 }
 
 pub(super) fn map_integer_comparison(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     reduce: impl Fn(&SharedIntegerTerm) -> Option<SharedIntegerTerm>,
-) -> Option<OldConditionTerm> {
-    let integer_comparison_condition!(left, right) = condition else {
-        return None;
-    };
-    let (left_result, right_result) = (reduce(left), reduce(right));
+) -> Option<StoredConditionTerm> {
+    let (operator, [left, right]) = written_integer_comparison(condition)?;
+    let (left_result, right_result) = (reduce(&left), reduce(&right));
     if left_result.is_none() && right_result.is_none() {
         return None;
     }
-    let left = left_result.unwrap_or_else(|| left.clone());
-    let right = right_result.unwrap_or_else(|| right.clone());
-    Some(match condition {
-        OldConditionTerm::IntegerLessThan(..) => OldConditionTerm::IntegerLessThan(left, right),
-        OldConditionTerm::IntegerLessEqual(..) => OldConditionTerm::IntegerLessEqual(left, right),
-        OldConditionTerm::IntegerGreaterThan(..) => {
-            OldConditionTerm::IntegerGreaterThan(left, right)
-        }
-        OldConditionTerm::IntegerGreaterEqual(..) => {
-            OldConditionTerm::IntegerGreaterEqual(left, right)
-        }
-        OldConditionTerm::IntegerEqual(..) => OldConditionTerm::IntegerEqual(left, right),
-        OldConditionTerm::IntegerNotEqual(..) => OldConditionTerm::IntegerNotEqual(left, right),
-        _ => unreachable!(),
-    })
+    Some(operator.written(left_result.unwrap_or(left), right_result.unwrap_or(right)))
 }
 
 fn select_closed_algebraic_arm(mut term: &AlgebraicTerm) -> &AlgebraicTerm {
@@ -1446,30 +1395,18 @@ fn collect_machine_affine_atoms(
 /// by that constant, which decides equality and, because `Integer` has no
 /// overflow, order as well. Atoms are interned terms, keyed by their shared
 /// identity. The walk visits each node of the goal once.
-pub(super) fn integer_affine_comparison(condition: &OldConditionTerm) -> Option<bool> {
+pub(super) fn integer_affine_comparison(
+    operator: IntegerComparisonOperator,
+    operands: [&SharedIntegerTerm; 2],
+) -> Option<bool> {
     use num_traits::Zero;
-    let (left, right) = match condition {
-        OldConditionTerm::IntegerEqual(left, right)
-        | OldConditionTerm::IntegerNotEqual(left, right)
-        | OldConditionTerm::IntegerLessThan(left, right)
-        | OldConditionTerm::IntegerLessEqual(left, right)
-        | OldConditionTerm::IntegerGreaterThan(left, right)
-        | OldConditionTerm::IntegerGreaterEqual(left, right) => (left, right),
-        _ => return None,
-    };
+    let [left, right] = operands;
     let (atoms, difference) = integer_affine_difference(left, right);
     if atoms.values().any(|coefficient| !coefficient.is_zero()) {
         return None;
     }
     let zero = num_bigint::BigInt::zero();
-    Some(match condition {
-        OldConditionTerm::IntegerEqual(..) => difference == zero,
-        OldConditionTerm::IntegerNotEqual(..) => difference != zero,
-        OldConditionTerm::IntegerLessThan(..) => difference < zero,
-        OldConditionTerm::IntegerLessEqual(..) => difference <= zero,
-        OldConditionTerm::IntegerGreaterThan(..) => difference > zero,
-        _ => difference >= zero,
-    })
+    Some(operator.accepts_order(difference.cmp(&zero)))
 }
 
 fn integer_product_identity(term: &IntegerTerm) -> Option<&SharedIntegerTerm> {
@@ -1492,7 +1429,7 @@ fn integer_product_identity(term: &IntegerTerm) -> Option<&SharedIntegerTerm> {
 
 /// One written distributivity step, with opaque operands. This never
 /// expands a polynomial or chooses a rewrite location.
-pub(super) fn integer_distribution_step(condition: &OldConditionTerm) -> bool {
+pub(super) fn integer_distribution_step([left, right]: [&SharedIntegerTerm; 2]) -> bool {
     fn product(a: &SharedIntegerTerm, b: &SharedIntegerTerm) -> SharedIntegerTerm {
         IntegerTerm::Multiply(a.clone(), b.clone()).into()
     }
@@ -1522,26 +1459,20 @@ pub(super) fn integer_distribution_step(condition: &OldConditionTerm) -> bool {
         }
         false
     }
-    matches!(condition, OldConditionTerm::IntegerEqual(a,b) if direction(a,b) || direction(b,a))
+    direction(left, right) || direction(right, left)
 }
 
 /// Explicit `normalize` also distributes constant Integer coefficients.
 /// `known` continues to use `integer_affine_comparison`: adding this rule to
 /// explicit normalization does not expand its computational leaf. Calls,
 /// reads, folds, and products of two symbolic values remain opaque.
-pub(super) fn integer_linear_comparison(condition: &OldConditionTerm) -> Option<bool> {
+pub(super) fn integer_linear_comparison(
+    operator: IntegerComparisonOperator,
+    [left, right]: [&SharedIntegerTerm; 2],
+) -> Option<bool> {
     use num_bigint::BigInt;
     use num_traits::Zero;
     use std::collections::{BTreeMap, HashMap, HashSet};
-    let (left, right) = match condition {
-        OldConditionTerm::IntegerEqual(left, right)
-        | OldConditionTerm::IntegerNotEqual(left, right)
-        | OldConditionTerm::IntegerLessThan(left, right)
-        | OldConditionTerm::IntegerLessEqual(left, right)
-        | OldConditionTerm::IntegerGreaterThan(left, right)
-        | OldConditionTerm::IntegerGreaterEqual(left, right) => (left, right),
-        _ => return None,
-    };
     // Intrinsic widening and literal observations have cached value readings.
     // Use the same fact-independent atoms as affine planning; no surrounding
     // context or machine operation identity is imported by this computation.
@@ -1692,20 +1623,16 @@ pub(super) fn integer_linear_comparison(condition: &OldConditionTerm) -> Option<
         return None;
     }
     let zero = BigInt::zero();
-    Some(match condition {
-        OldConditionTerm::IntegerEqual(..) => constant == zero,
-        OldConditionTerm::IntegerNotEqual(..) => constant != zero,
-        OldConditionTerm::IntegerLessThan(..) => constant < zero,
-        OldConditionTerm::IntegerLessEqual(..) => constant <= zero,
-        OldConditionTerm::IntegerGreaterThan(..) => constant > zero,
-        _ => constant >= zero,
-    })
+    Some(operator.accepts_order(constant.cmp(&zero)))
 }
 
 /// Check an exact type range or one intrinsic quotient/shift/remainder bound.
 /// Only the two operands' fixed bound shapes select observations; no facts,
 /// operand history, or nested operations are searched.
-pub(super) fn integer_operation_bound_comparison(condition: &OldConditionTerm) -> Option<bool> {
+pub(super) fn integer_operation_bound_comparison(
+    operator: IntegerComparisonOperator,
+    operands: [&SharedIntegerTerm; 2],
+) -> Option<bool> {
     fn scaled(term: &SharedIntegerTerm) -> Option<&SharedMachineIntegerTerm> {
         match term.as_ref() {
             IntegerTerm::Machine(value) => Some(value),
@@ -1725,9 +1652,9 @@ pub(super) fn integer_operation_bound_comparison(condition: &OldConditionTerm) -
             _ => None,
         })
     }
-    let (left, right) = match condition {
-        OldConditionTerm::IntegerLessThan(value, bound)
-        | OldConditionTerm::IntegerGreaterThan(bound, value) => {
+    use IntegerComparisonOperator as Op;
+    let (left, right) = match (operator, operands) {
+        (Op::LessThan, [value, bound]) | (Op::GreaterThan, [bound, value]) => {
             if let (IntegerTerm::Machine(value), IntegerTerm::Constant(bound)) =
                 (value.as_ref(), bound.as_ref())
                 && positive_literal_remainder_divisor(value.ty(), value.operand_view()).as_ref()
@@ -1737,8 +1664,7 @@ pub(super) fn integer_operation_bound_comparison(condition: &OldConditionTerm) -
             }
             return None;
         }
-        OldConditionTerm::IntegerLessEqual(left, right) => (left, right),
-        OldConditionTerm::IntegerGreaterEqual(left, right) => (right, left),
+        (Op::LessEqual, [left, right]) | (Op::GreaterEqual, [right, left]) => (left, right),
         _ => return None,
     };
     // A rewrite may leave the old count's zero addend in a retained sum.
@@ -1781,7 +1707,10 @@ pub(super) fn integer_operation_bound_comparison(condition: &OldConditionTerm) -
             };
             if expected.is_none() {
                 expected = Some(super::super::integer_arithmetic::integer_affine_claim(
-                    &Proposition::condition_is(condition.clone(), true),
+                    &Proposition::condition_is(
+                        operator.written(operands[0].clone(), operands[1].clone()),
+                        true,
+                    ),
                 )?);
             }
             if super::super::integer_arithmetic::integer_affine_claim(&bound).as_ref()
@@ -2150,7 +2079,7 @@ mod tests {
             |count| IntegerTerm::Add(IntegerTerm::constant_i64(count).into(), n.clone().into());
         let upper = |value: IntegerTerm| {
             Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     value.into(),
                     IntegerTerm::constant_i64(i64::from(i32::MAX)).into(),
                 ),
@@ -2159,7 +2088,7 @@ mod tests {
         };
         let lower = |value: IntegerTerm| {
             Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::constant_i64(i64::from(i32::MIN)).into(),
                     value.into(),
                 ),
@@ -2240,19 +2169,27 @@ mod tests {
                     IntegerTerm::multiply(IntegerTerm::Constant(a + b), x),
                     IntegerTerm::multiply(IntegerTerm::Constant(a.clone()), y),
                 );
-                let condition =
-                    OldConditionTerm::IntegerEqual(left.clone().into(), right.clone().into());
-                assert_eq!(integer_linear_comparison(&condition), Some(true));
+                let condition: [SharedIntegerTerm; 2] = [left.clone().into(), right.clone().into()];
+                assert_eq!(
+                    integer_linear_comparison(
+                        IntegerComparisonOperator::Equal,
+                        condition.each_ref()
+                    ),
+                    Some(true)
+                );
                 for x in &samples {
                     for y in &samples {
                         assert_eq!(evaluate(&left, x, y), evaluate(&right, x, y));
                     }
                 }
-                let wrong = OldConditionTerm::IntegerEqual(
+                let wrong: [SharedIntegerTerm; 2] = [
                     left.into(),
                     IntegerTerm::add(right, IntegerTerm::constant_i64(1)).into(),
+                ];
+                assert_eq!(
+                    integer_linear_comparison(IntegerComparisonOperator::Equal, wrong.each_ref()),
+                    Some(false)
                 );
-                assert_eq!(integer_linear_comparison(&wrong), Some(false));
             }
         }
     }

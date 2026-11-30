@@ -844,8 +844,6 @@ impl Printer<'_> {
             };
             return Some(negate(name, polarity));
         }
-        let written = view.native();
-        let condition = written.as_ref();
         let comparison = |operator: &str, polarity: bool| -> &'static str {
             match (operator, polarity) {
                 ("==", true) | ("!=", false) => "==",
@@ -856,6 +854,21 @@ impl Printer<'_> {
                 _ => ">",
             }
         };
+        if let Some((operator, [a, b])) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+        {
+            let operator = crate::surface::ComparisonOperator::from(operator).symbol();
+            let left = self.integer(&a, depth)?;
+            let right = self.integer(&b, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, SHIFT),
+                comparison(operator, polarity),
+                operand(right, SHIFT)
+            )));
+        }
+        let written = view.native();
+        let condition = written.as_ref();
         match condition {
             OldConditionTerm::PointerEqual(left, right) => {
                 if self.source_mode()
@@ -959,24 +972,7 @@ impl Printer<'_> {
                     operand(right, SHIFT)
                 )));
             }
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                let operator = match condition {
-                    OldConditionTerm::IntegerEqual(..) => "==",
-                    OldConditionTerm::IntegerNotEqual(..) => "!=",
-                    OldConditionTerm::IntegerLessThan(..) => "<",
-                    OldConditionTerm::IntegerLessEqual(..) => "<=",
-                    OldConditionTerm::IntegerGreaterThan(..) => ">",
-                    _ => ">=",
-                };
-                let left = self.integer(a, depth)?;
-                let right = self.integer(b, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, SHIFT),
-                    comparison(operator, polarity),
-                    operand(right, SHIFT)
-                )));
-            }
+
             OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
                 if !self.source_mode() {
                     return None;

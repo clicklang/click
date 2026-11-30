@@ -41,7 +41,7 @@ fn exact_rewrite_keeps_cold_and_growing_shared_goals() {
                             )
                         };
                         Proposition::condition_is(
-                            OldConditionTerm::IntegerEqual(
+                            crate::kernel::IntegerComparisonOperator::Equal.written(
                                 value.into(),
                                 IntegerTerm::Variable(Variable(1006302)).into(),
                             ),

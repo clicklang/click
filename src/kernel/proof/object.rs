@@ -3045,8 +3045,7 @@ mod tests {
         use crate::instrumentation::measure_deterministic_work;
         use crate::kernel::{
             AlgebraicBitvectorMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicType,
-            AlgebraicValue, IntegerTerm, MachineIntegerType, OldConditionTerm, ProgramValue,
-            VerificationSession,
+            AlgebraicValue, IntegerTerm, MachineIntegerType, ProgramValue, VerificationSession,
         };
         let _session = VerificationSession::enter();
         let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
@@ -3054,10 +3053,8 @@ mod tests {
         let zero = IntegerTerm::constant_i64(0);
         let conditional = |binder, body| {
             observe(OldMachineTerm::If {
-                condition: OldConditionTerm::integer_equal(
-                    observe(OldMachineTerm::Variable(guard)),
-                    zero.clone(),
-                ),
+                condition: crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observe(OldMachineTerm::Variable(guard)), zero.clone()),
                 then_term: Box::new(OldMachineTerm::AlgebraicMatch {
                     scrutinee: Box::new(AlgebraicTerm {
                         algebraic_type: AlgebraicType::parameter("Payload".into()),
@@ -3077,7 +3074,8 @@ mod tests {
         };
         let equality = |right| {
             Proposition::condition_is(
-                OldConditionTerm::integer_equal(conditional(12, 12), right),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(conditional(12, 12), right),
                 true,
             )
         };
@@ -3096,7 +3094,7 @@ mod tests {
             for n in 0..size {
                 for left in [guard, Variable(1_000 + n)] {
                     facts = facts.with_fact(Proposition::condition_is(
-                        OldConditionTerm::integer_less_than(
+                        crate::kernel::IntegerComparisonOperator::LessThan.condition(
                             observe(OldMachineTerm::Variable(left)),
                             observe(OldMachineTerm::Variable(Variable(2_000 + n))),
                         ),
@@ -3122,9 +3120,7 @@ mod tests {
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn checked_product_bounds_use_exact_citations_as_fact_sets_grow() {
         use crate::instrumentation::measure_deterministic_work;
-        use crate::kernel::{
-            IntegerTerm, MachineIntegerType, OldConditionTerm, VerificationSession,
-        };
+        use crate::kernel::{IntegerTerm, MachineIntegerType, VerificationSession};
         let _session = VerificationSession::enter();
         let observe = |value| {
             IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(value))
@@ -3133,7 +3129,7 @@ mod tests {
         let x = Variable(10);
         let y = Variable(11);
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_greater_equal(
+            crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(
                 IntegerTerm::multiply(observe(x), observe(y)),
                 IntegerTerm::constant_i64(i64::from(i32::MIN)),
             ),
@@ -3148,10 +3144,8 @@ mod tests {
                 // Grow the orders mentioning x as well as the unrelated fact set.
                 for lhs in [x, Variable(1_000 + n)] {
                     facts = facts.with_fact(Proposition::condition_is(
-                        OldConditionTerm::integer_less_than(
-                            observe(lhs),
-                            observe(Variable(2_000 + n)),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessThan
+                            .condition(observe(lhs), observe(Variable(2_000 + n))),
                         true,
                     ));
                 }
@@ -3640,14 +3634,14 @@ mod tests {
             )
         };
         let fold_fact = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::var(Variable(50)).into(),
                 fold(Variable(51), Variable(52)).into(),
             ),
             true,
         );
         let fold_goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::var(Variable(50)).into(),
                 fold(Variable(61), Variable(62)).into(),
             ),

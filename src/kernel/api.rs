@@ -7162,14 +7162,15 @@ pub fn prove_integer_range_fold_empty(
             start,
         ),
         IntegerRangeFoldIndex::Integer { start, end } => {
-            OldConditionTerm::integer_less_equal(end.as_ref().clone(), start.as_ref().clone())
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(end.as_ref().clone(), start.as_ref().clone())
         }
     };
     let fold = IntegerTerm::range_fold(index, initial.clone(), accumulator, item, body);
     implication(
         [Proposition::condition_is(guard, true)],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(fold.into(), initial.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(fold.into(), initial.into()),
             true,
         ),
     )
@@ -7265,8 +7266,8 @@ pub fn prove_integer_range_fold_append(
         }
         IntegerRangeFoldIndex::Integer { start, end } => {
             let increment = IntegerTerm::add(end.as_ref().clone(), IntegerTerm::constant_i64(1));
-            let guard =
-                OldConditionTerm::integer_less_equal(start.as_ref().clone(), end.as_ref().clone());
+            let guard = crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(start.as_ref().clone(), end.as_ref().clone());
             let extended = IntegerRangeFoldIndex::Integer {
                 start: start.clone(),
                 end: increment.into(),
@@ -7295,7 +7296,8 @@ pub fn prove_integer_range_fold_append(
     Some(implication(
         [guard],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(extended_fold.into(), stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(extended_fold.into(), stepped.into()),
             true,
         ),
     ))
@@ -7523,7 +7525,8 @@ pub(crate) fn integer_range_fold_predecessor_guard(
             &end,
         ),
         IntegerRangeFoldIndex::Integer { start, end } => {
-            OldConditionTerm::integer_less_equal(start.as_ref().clone(), end.as_ref().clone())
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(start.as_ref().clone(), end.as_ref().clone())
         }
     })
 }
@@ -7644,7 +7647,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
         body.clone(),
     );
     let whole_is_fold = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(whole.clone().into(), fold.clone().into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(whole.clone().into(), fold.clone().into()),
         true,
     );
     let Some(prior) = prior else {
@@ -7658,7 +7662,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
                 Box::new(guard.as_ref().clone()),
             )],
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(whole.into(), initial.into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(whole.into(), initial.into()),
                 true,
             ),
         ));
@@ -7695,7 +7700,8 @@ pub fn prove_integer_range_fold_over_equal_terms(
     let prior_fold =
         IntegerTerm::range_fold(predecessor_index, initial, accumulator, item, body.clone());
     let prior_is_fold = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(prior.clone().into(), prior_fold.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(prior.clone().into(), prior_fold.into()),
         true,
     );
     let stepped = crate::kernel::reasoning::instantiate_integer_range_fold_step(
@@ -7718,7 +7724,7 @@ pub fn prove_integer_range_fold_over_equal_terms(
             Box::new(guard.as_ref().clone()),
         )],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(whole.into(), stepped.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(whole.into(), stepped.into()),
             true,
         ),
     ))
@@ -8613,7 +8619,8 @@ fn prove_uint32_integer_division_bridge(
         false,
     );
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(divisor.clone(), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
     let (machine, exact) = if remainder {
@@ -8628,7 +8635,8 @@ fn prove_uint32_integer_division_bridge(
         )
     };
     let conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observe(machine).into(), exact.into()),
         true,
     );
     implication([native_nonzero, integer_nonzero], conclusion)
@@ -8731,7 +8739,7 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
             Proposition::condition_is(high_bound, true),
         ],
         Proposition::condition_is(
-            OldConditionTerm::integer_equal(observe(packed)?, exact),
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observe(packed)?, exact),
             true,
         ),
     ))
@@ -8873,7 +8881,8 @@ pub fn prove_uint64_integer_bridge(
         false,
     );
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(b.clone(), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(b.clone(), IntegerTerm::constant_i64(0)),
         true,
     );
     let (machine, exact) = if name == "click::integer::uint64_divide_to_integer" {
@@ -8898,7 +8907,8 @@ pub fn prove_uint64_integer_bridge(
         )
     };
     let conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observe(machine).into(), exact.into()),
         true,
     );
     Some(implication([native_nonzero, integer_nonzero], conclusion))
@@ -8915,7 +8925,8 @@ pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineT
     let native_defined =
         Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right);
     let integer_nonzero = Proposition::condition_is(
-        OldConditionTerm::integer_not_equal(observe(right.clone()), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .condition(observe(right.clone()), IntegerTerm::constant_i64(0)),
         true,
     );
     let exact = IntegerTerm::truncating_remainder(observe(left.clone()), observe(right.clone()));
@@ -8923,7 +8934,8 @@ pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineT
     implication(
         [native_defined, integer_nonzero],
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(observe(machine).into(), exact.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(observe(machine).into(), exact.into()),
             true,
         ),
     )

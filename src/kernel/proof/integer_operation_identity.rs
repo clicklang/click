@@ -92,10 +92,16 @@ mod tests {
     use num_bigint::BigInt;
 
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_less_equal(a, b), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(a, b),
+            true,
+        )
     }
     fn equal(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_equal(a, b), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(a, b),
+            true,
+        )
     }
 
     fn operation(
@@ -207,10 +213,8 @@ mod tests {
                 ],
                 vec![
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            IntegerTerm::constant(min.clone()),
-                            value.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(IntegerTerm::constant(min.clone()), value.clone()),
                         false,
                     ),
                     premises[1].clone(),

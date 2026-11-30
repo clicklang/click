@@ -33,8 +33,8 @@ fn growing_prefixes(unresolved: bool, cancel: bool) {
                     ),
                     true,
                 );
-                let goal =
-                    OldConditionTerm::integer_equal(observe(root.clone()), observe(other.clone()));
+                let goal = crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observe(root.clone()), observe(other.clone()));
                 assert_eq!(
                     context.decide_boolean_operand(goal.producer_view()),
                     if unresolved { None } else { Some(true) }

@@ -826,7 +826,7 @@ fn checked_narrowing_identity_readings(
     let observed = IntegerTerm::from_machine(*destination, converted.clone())?;
     let original = IntegerTerm::from_machine(source_type, operand.clone())?;
     let mut identities = vec![Proposition::condition_is(
-        OldConditionTerm::integer_equal(observed, original),
+        crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
         true,
     )];
     if source_type.format().bits() <= 32 {
@@ -4522,10 +4522,18 @@ fn checked_max_minus_comparison(
     let left = left_read.or_else(|| left.observe(view.format))?;
     let right = right_read.or_else(|| right.observe(view.format))?;
     match view.relation {
-        R::LessThan => Some(OldConditionTerm::integer_less_than(left, right)),
-        R::LessEqual => Some(OldConditionTerm::integer_less_equal(left, right)),
-        R::GreaterThan => Some(OldConditionTerm::integer_greater_than(left, right)),
-        R::GreaterEqual => Some(OldConditionTerm::integer_greater_equal(left, right)),
+        R::LessThan => {
+            Some(crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right))
+        }
+        R::LessEqual => {
+            Some(crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right))
+        }
+        R::GreaterThan => {
+            Some(crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right))
+        }
+        R::GreaterEqual => {
+            Some(crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right))
+        }
         _ => None,
     }
 }
@@ -4740,7 +4748,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 _ => unreachable!(),
             };
             let integer = IntegerTerm::from_machine(ty, bits).expect("typed wide integer");
-            let is_zero = OldConditionTerm::integer_equal(integer, IntegerTerm::constant(0.into()));
+            let is_zero = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(integer, IntegerTerm::constant(0.into()));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,

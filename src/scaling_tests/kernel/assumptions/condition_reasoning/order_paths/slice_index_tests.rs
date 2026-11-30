@@ -349,7 +349,7 @@ fn shared_wide_order_walks_scale_with_selected_chain() {
             let mut parent = PureFactContext::new();
             for i in 0..unrelated {
                 parent = parent.assume_condition_field(
-                    OldConditionTerm::integer_less_than(
+                    crate::kernel::IntegerComparisonOperator::LessThan.condition(
                         observe(&operand(999300 + i)),
                         IntegerTerm::constant(99.into()),
                     ),
@@ -359,13 +359,16 @@ fn shared_wide_order_walks_scale_with_selected_chain() {
             let mut context = parent.clone();
             for pair in terms.windows(2) {
                 context = context.assume_condition_field(
-                    OldConditionTerm::integer_less_than(observe(&pair[0]), observe(&pair[1])),
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observe(&pair[0]), observe(&pair[1])),
                     true,
                 );
             }
             let last = terms.last().unwrap();
-            let goal = OldConditionTerm::integer_less_than(observe(&terms[0]), observe(last));
-            let reverse = OldConditionTerm::integer_less_equal(observe(last), observe(&terms[0]));
+            let goal = crate::kernel::IntegerComparisonOperator::LessThan
+                .condition(observe(&terms[0]), observe(last));
+            let reverse = crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(observe(last), observe(&terms[0]));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(context.decide_wide_order_chain(goal.old_form()), Some(true));
                 assert_eq!(
@@ -586,7 +589,7 @@ fn shared_successor_transport_uses_ordinary_dispatch_without_export() {
             .unwrap(),
     )
     .unwrap();
-    let query = OldConditionTerm::integer_less_equal(
+    let query = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
         IntegerTerm::Machine(shared.clone()),
         IntegerTerm::from_machine(MachineIntegerType::Int32, y).unwrap(),
     );
@@ -633,11 +636,13 @@ fn range_membership_retains_shared_order_path_sources() {
                 let parent = facts.clone();
                 facts = facts
                     .assume_condition_field(
-                        OldConditionTerm::integer_less_than(observe(x.clone()), middle.clone()),
+                        crate::kernel::IntegerComparisonOperator::LessThan
+                            .condition(observe(x.clone()), middle.clone()),
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::integer_less_equal(middle, observe(y.clone())),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(middle, observe(y.clone())),
                         true,
                     );
                 assert!(

@@ -242,10 +242,12 @@ impl PureFactContext {
         ];
         let operands = results.each_ref().map(ComparisonOperand::operand_view);
         if view.relation == Relation::NotEqual {
-            return Some(OldConditionTerm::integer_not_equal(
-                operands[0].observe(view.format)?,
-                operands[1].observe(view.format)?,
-            ));
+            return Some(
+                crate::kernel::IntegerComparisonOperator::NotEqual.condition(
+                    operands[0].observe(view.format)?,
+                    operands[1].observe(view.format)?,
+                ),
+            );
         }
         Some(condition_for_operand_views(view.format, relation, operands))
     }
@@ -439,7 +441,7 @@ mod tests {
             Op::Divide,
             [cast_n, literal(Ty::Int32, 2)],
         );
-        let query = OldConditionTerm::integer_not_equal(
+        let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
             View::Shared(&left).observe(Ty::Int32).unwrap(),
             View::Shared(&right).observe(Ty::Int32).unwrap(),
         );
@@ -478,7 +480,7 @@ mod tests {
             .each_ref()
             .map(|root| View::Shared(root).observe(Ty::Int32).unwrap());
         let [left, right] = observed;
-        let query = OldConditionTerm::integer_not_equal(left, right);
+        let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             context.decide_by_sign_cast_division(query.old_form()),

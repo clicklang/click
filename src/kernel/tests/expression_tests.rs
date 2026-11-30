@@ -3912,7 +3912,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
             crate::kernel::eval::checked_narrowing_identity(&int32(value.clone()), &checked),
             vec![
                 Proposition::condition_is(
-                    OldConditionTerm::integer_equal(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(
                         IntegerTerm::from_machine(
                             crate::kernel::MachineIntegerType::Int8,
                             checked_term(&checked),

@@ -1569,7 +1569,7 @@ mod shared_antecedent_tests {
         truth: bool,
     ) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                 observed(format, root),
                 IntegerTerm::constant(endpoint.into()),
             ),
@@ -1647,15 +1647,25 @@ mod retained_cycle_tests {
 
     fn cycle(left: IntegerTerm, right: IntegerTerm, strict: bool, mirrored: bool) -> Proposition {
         let first = Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(left.clone(), right.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(left.clone(), right.clone()),
             true,
         );
         let second = if strict && mirrored {
-            Proposition::condition_is(OldConditionTerm::integer_less_equal(left, right), false)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+                false,
+            )
         } else if strict {
-            Proposition::condition_is(OldConditionTerm::integer_less_than(right, left), true)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(right, left),
+                true,
+            )
         } else {
-            Proposition::condition_is(OldConditionTerm::integer_less_equal(right, left), true)
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessEqual.condition(right, left),
+                true,
+            )
         };
         Proposition::And(Box::new(first), Box::new(second))
     }

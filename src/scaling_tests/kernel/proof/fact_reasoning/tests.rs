@@ -169,8 +169,10 @@ fn integer_affine_equality_work_is_linear_in_the_sum() {
         };
         let forward: SharedIntegerTerm = sum(&mut (0..size)).into();
         let backward: SharedIntegerTerm = sum(&mut (0..size).rev()).into();
-        let goal =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(forward, backward), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(forward, backward),
+            true,
+        );
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| normalizes_context_free(&goal));
         assert!(proved);
@@ -197,8 +199,10 @@ fn integer_affine_comparison_work_is_linear_in_a_shared_term_dag() {
         let side: SharedIntegerTerm = term.into();
         let successor: SharedIntegerTerm =
             IntegerTerm::add(side.as_ref().clone(), IntegerTerm::constant_i64(1)).into();
-        let goal =
-            Proposition::condition_is(OldConditionTerm::IntegerGreaterThan(successor, side), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::GreaterThan.written(successor, side),
+            true,
+        );
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| normalizes_context_free(&goal));
         assert!(proved);
@@ -226,7 +230,7 @@ fn integer_coefficient_normalization_work_scales_with_selected_terms() {
             );
         }
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::multiply(IntegerTerm::constant_i64(7), sum).into(),
                 distributed.into(),
             ),
@@ -255,7 +259,10 @@ fn integer_coefficient_normalization_visits_shared_nodes_once() {
         let left = IntegerTerm::Multiply(IntegerTerm::constant_i64(3).into(), value.clone()).into();
         let right =
             IntegerTerm::Add(value.clone(), IntegerTerm::Add(value.clone(), value).into()).into();
-        let goal = Proposition::condition_is(OldConditionTerm::IntegerEqual(left, right), true);
+        let goal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(left, right),
+            true,
+        );
         let (proved, work) =
             crate::instrumentation::measure_deterministic_work(|| normalizes_context_free(&goal));
         assert!(proved);

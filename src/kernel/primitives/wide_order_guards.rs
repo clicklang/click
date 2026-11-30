@@ -227,11 +227,11 @@ mod tests {
                 )
                 .unwrap();
                 let observed = match relation {
-                    R::LessThan => C::integer_less_than(
+                    R::LessThan => crate::kernel::IntegerComparisonOperator::LessThan.condition(
                         IntegerTerm::Machine(a.clone()),
                         IntegerTerm::Machine(b.clone()),
                     ),
-                    _ => C::integer_less_equal(
+                    _ => crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(a.clone()),
                         IntegerTerm::Machine(b.clone()),
                     ),

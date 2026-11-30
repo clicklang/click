@@ -433,17 +433,15 @@ fn leading_domain_recognition_retains_shared_arithmetic() {
                 IntegerTerm::Add(left, right)
             };
             let upper = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     exact.clone().into(),
                     IntegerTerm::constant(i32::MAX.into()).into(),
                 ),
                 true,
             );
             let lower = Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(
-                    exact.into(),
-                    IntegerTerm::constant(i32::MIN.into()).into(),
-                ),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .written(exact.into(), IntegerTerm::constant(i32::MIN.into()).into()),
                 true,
             );
             assert!(!is_leading_add_definedness_guard(&upper));

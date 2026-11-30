@@ -295,7 +295,8 @@ fn shared_wide_endpoint_queries_reuse_growing_prefixes() {
                     [root, one.clone()],
                 );
                 context = context.assume_condition_field(
-                    OldConditionTerm::integer_equal(observe(root.clone()), observe(base.clone())),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(observe(root.clone()), observe(base.clone())),
                     true,
                 );
                 let endpoints = context

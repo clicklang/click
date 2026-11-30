@@ -2918,7 +2918,7 @@ mod native_observation_guard_tests {
             }
             _ => unreachable!(),
         };
-        let observed = OldConditionTerm::integer_equal(
+        let observed = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::from_machine(ty, value).unwrap(),
             IntegerTerm::constant_i64(0),
         );
@@ -2944,9 +2944,9 @@ mod native_observation_guard_tests {
             let OldConditionTerm::IntegerEqual(left, right) = observed.old_form() else {
                 unreachable!()
             };
-            let not_equal =
-                OldConditionTerm::integer_not_equal(left.as_ref().clone(), right.as_ref().clone());
-            let other = OldConditionTerm::integer_equal(
+            let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(left.as_ref().clone(), right.as_ref().clone());
+            let other = crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(912_802))).unwrap(),
                 IntegerTerm::constant_i64(0),
             );
@@ -2997,8 +2997,9 @@ mod native_observation_guard_tests {
             };
             let a = observed(product);
             let b = observed(variable(984003));
-            let goal = OldConditionTerm::integer_equal(a.clone(), b.clone());
-            let opposite = OldConditionTerm::integer_not_equal(a, b);
+            let goal =
+                crate::kernel::IntegerComparisonOperator::Equal.condition(a.clone(), b.clone());
+            let opposite = crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b);
             let source = OldConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,

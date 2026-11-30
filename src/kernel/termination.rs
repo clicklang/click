@@ -2632,7 +2632,8 @@ pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Pr
                 crate::kernel::StoredConditionTerm::constant(true)
             }
             RankingMeasureValue::Integer(term) => {
-                OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), term.clone())
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(IntegerTerm::constant_i64(0), term.clone())
             }
         },
         true,
@@ -2676,7 +2677,8 @@ pub(super) fn ranking_decrease_proposition(
                 )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
-                OldConditionTerm::integer_less_than(post.clone(), pre.clone())
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -2703,7 +2705,7 @@ pub(super) fn ranking_tie_proposition(
                 OldConditionTerm::int64_equal(post.clone(), pre.clone())
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
-                OldConditionTerm::integer_equal(post.clone(), pre.clone())
+                crate::kernel::IntegerComparisonOperator::Equal.condition(post.clone(), pre.clone())
             }
             _ => return Err(mixed_ranking_carrier_message(component)),
         },
@@ -5665,7 +5667,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[0].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     observed_word(OldMachineTerm::constant(0)),
                     observed_word(post.clone())
                 ),
@@ -5676,10 +5678,8 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessThan(
-                    observed_word(post.clone()),
-                    observed_word(value.clone())
-                ),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post.clone()), observed_word(value.clone())),
                 true,
             ),
             "the decrease member is the retained comparison against the iteration entry"
@@ -5739,7 +5739,7 @@ mod ranking_member_tests {
         assert_eq!(
             obligations[1].proposition(),
             &Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     observed_word(OldMachineTerm::constant(0)),
                     observed_word(post_inner.clone())
                 ),
@@ -5756,7 +5756,8 @@ mod ranking_member_tests {
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::IntegerLessThan(observed_word(post_inner), observed_word(inner)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .written(observed_word(post_inner), observed_word(inner)),
                 true,
             )),
         );

@@ -215,7 +215,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     condition_source_0.written_numeric_condition() =>
             {
                 Proposition::condition_is(
-                    OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .written(left.clone(), right.clone()),
                     true,
                 )
             }
@@ -2255,7 +2256,7 @@ mod retained_match_policy_tests {
             )));
         }
         assert!(!is_word32_equality(&Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Variable(crate::kernel::Variable(991989)).into(),
                 crate::kernel::IntegerTerm::constant_i64(1).into()
             ),

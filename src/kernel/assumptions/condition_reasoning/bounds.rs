@@ -1114,7 +1114,7 @@ mod shared_bound_tests {
                 true,
             );
         for (limit, expected) in [(4, true), (3, false)] {
-            let query = OldConditionTerm::integer_less_than(
+            let query = crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 IntegerTerm::Machine(operand.clone()),
                 IntegerTerm::constant(limit.into()),
             );
@@ -1153,9 +1153,9 @@ mod shared_bound_tests {
             let b = IntegerTerm::Machine(base.clone());
             let t = IntegerTerm::Machine(term.clone());
             let query = if op == Op::Add {
-                OldConditionTerm::integer_less_than(b.clone(), t)
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(b.clone(), t)
             } else {
-                OldConditionTerm::integer_less_than(t, b.clone())
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(t, b.clone())
             };
             let parent = PureFactContext::new();
             assert_eq!(
@@ -1262,14 +1262,10 @@ mod shared_bound_tests {
         let x = OldMachineTerm::Variable(Variable(994103));
         let y = OldMachineTerm::Variable(Variable(994104));
         let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
-        let first = OldConditionTerm::integer_less_equal(
-            observe(x.clone()),
-            IntegerTerm::Machine(operand.clone()),
-        );
-        let second = OldConditionTerm::integer_less_equal(
-            IntegerTerm::Machine(operand.clone()),
-            observe(y.clone()),
-        );
+        let first = crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(observe(x.clone()), IntegerTerm::Machine(operand.clone()));
+        let second = crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::Machine(operand.clone()), observe(y.clone()));
         let parent = PureFactContext::new().assume_condition_field(first, true);
         let facts = parent.clone().assume_condition_field(second, true);
         assert!(facts.has_upper_bound_at_or_below(&x, &y));

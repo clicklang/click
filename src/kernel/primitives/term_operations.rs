@@ -6233,24 +6233,29 @@ mod integer_equality_citation_tests {
         let right: SharedIntegerTerm = IntegerTerm::Variable(Variable(931_012)).into();
         for polarity in [true, false] {
             let source = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(left.clone(), right.clone()),
                 polarity,
             );
             let target = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(right.clone(), left.clone()),
                 polarity,
             );
             assert_eq!(mirrored_equality(&source), Some(target.clone()));
             assert_eq!(mirrored_equality(&target), Some(source.clone()));
             assert!(listed_premise_holds(&target, |fact| fact == &source));
             let wrong_polarity = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(right.clone(), left.clone()),
                 !polarity,
             );
             assert!(!listed_premise_holds(&wrong_polarity, |fact| fact == &source));
         }
-        let ordered =
-            Proposition::condition_is(OldConditionTerm::IntegerLessThan(left, right), true);
+        let ordered = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left, right),
+            true,
+        );
         assert!(mirrored_equality(&ordered).is_none());
     }
 }
@@ -6458,10 +6463,8 @@ mod format_range_premise_tests {
                     .into();
             let at_least = |bound: i64| {
                 holds_by_format_range(&Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
-                        IntegerTerm::constant_i64(bound).into(),
-                        observed.clone(),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(IntegerTerm::constant_i64(bound).into(), observed.clone()),
                     true,
                 ))
             };

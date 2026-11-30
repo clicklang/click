@@ -1175,18 +1175,16 @@ fn apply_program_int128_multiply(
     let mut paths = Vec::new();
     for (guard, equivalent) in [
         (
-            OldConditionTerm::integer_greater_equal(
-                product.clone(),
-                IntegerTerm::constant(min.clone()),
-            ),
-            OldConditionTerm::integer_less_equal(IntegerTerm::constant(min), product.clone()),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(product.clone(), IntegerTerm::constant(min.clone())),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(IntegerTerm::constant(min), product.clone()),
         ),
         (
-            OldConditionTerm::integer_less_equal(
-                product.clone(),
-                IntegerTerm::constant(max.clone()),
-            ),
-            OldConditionTerm::integer_greater_equal(IntegerTerm::constant(max), product.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(product.clone(), IntegerTerm::constant(max.clone())),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(IntegerTerm::constant(max), product.clone()),
         ),
     ] {
         // Product-bound certificates use <= for either endpoint. Consult the
@@ -1238,7 +1236,7 @@ fn apply_program_int128_multiply(
     // representable native product preserves the exact Integer product.
     // Keep this relation explicit, as for guarded quotient/remainder results.
     let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let definition = OldConditionTerm::integer_equal(observed, product);
+    let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
             definition, true,
@@ -1303,12 +1301,24 @@ pub(in crate::kernel) fn wide_integer_comparison_condition(
     let left = IntegerTerm::from_machine(ty, left.clone())?;
     let right = IntegerTerm::from_machine(ty, right.clone())?;
     Some(match operator {
-        ComparisonOperator::Equal => OldConditionTerm::integer_equal(left, right),
-        ComparisonOperator::NotEqual => OldConditionTerm::integer_not_equal(left, right),
-        ComparisonOperator::LessThan => OldConditionTerm::integer_less_than(left, right),
-        ComparisonOperator::LessEqual => OldConditionTerm::integer_less_equal(left, right),
-        ComparisonOperator::GreaterThan => OldConditionTerm::integer_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::integer_greater_equal(left, right),
+        ComparisonOperator::Equal => {
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
+        }
+        ComparisonOperator::NotEqual => {
+            crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right)
+        }
+        ComparisonOperator::LessThan => {
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
+        }
+        ComparisonOperator::LessEqual => {
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right)
+        }
+        ComparisonOperator::GreaterThan => {
+            crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right)
+        }
+        ComparisonOperator::GreaterEqual => {
+            crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
+        }
     })
 }
 
@@ -1323,13 +1333,13 @@ fn decide_wide_integer_equality(
     decide_stored_with_facts(
         assumptions,
         facts,
-        &OldConditionTerm::integer_equal(left.clone(), right.clone()),
+        &crate::kernel::IntegerComparisonOperator::Equal.condition(left.clone(), right.clone()),
     )
     .or_else(|| {
         decide_stored_with_facts(
             assumptions,
             facts,
-            &OldConditionTerm::integer_not_equal(left, right),
+            &crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right),
         )
         .map(|value| !value)
     })
@@ -1357,7 +1367,8 @@ fn apply_program_int128_division_like(
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     let mut paths = Vec::new();
-    let zero = OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(0));
+    let zero = crate::kernel::IntegerComparisonOperator::Equal
+        .condition(right.clone(), IntegerTerm::constant_i64(0));
     match decide_wide_integer_equality(
         assumptions,
         &facts,
@@ -1386,10 +1397,10 @@ fn apply_program_int128_division_like(
         }
     }
     if destination == MachineIntegerType::Int128 {
-        let min =
-            OldConditionTerm::integer_equal(left.clone(), IntegerTerm::constant(i128::MIN.into()));
-        let minus_one =
-            OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(-1));
+        let min = crate::kernel::IntegerComparisonOperator::Equal
+            .condition(left.clone(), IntegerTerm::constant(i128::MIN.into()));
+        let minus_one = crate::kernel::IntegerComparisonOperator::Equal
+            .condition(right.clone(), IntegerTerm::constant_i64(-1));
         let a = decide_wide_integer_equality(
             assumptions,
             &facts,
@@ -1433,30 +1444,25 @@ fn apply_program_int128_division_like(
             // operand simplified the path guard to a single condition.
             let equality_safe = Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::integer_equal(
-                        left.clone(),
-                        IntegerTerm::constant(i128::MIN.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(left.clone(), IntegerTerm::constant(i128::MIN.into())),
                     false,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(-1)),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(right.clone(), IntegerTerm::constant_i64(-1)),
                     false,
                 )),
             );
             let inequality_safe = Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::integer_not_equal(
-                        left.clone(),
-                        IntegerTerm::constant(i128::MIN.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(left.clone(), IntegerTerm::constant(i128::MIN.into())),
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::integer_not_equal(
-                        right.clone(),
-                        IntegerTerm::constant_i64(-1),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(right.clone(), IntegerTerm::constant_i64(-1)),
                     true,
                 )),
             );
@@ -1524,7 +1530,7 @@ fn apply_program_int128_division_like(
         }
     };
     let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let definition = OldConditionTerm::integer_equal(observed, result);
+    let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, result);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
             definition, true,

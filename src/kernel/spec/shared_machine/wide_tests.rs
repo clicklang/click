@@ -51,13 +51,16 @@ fn domain(value: &Proposition) -> Proposition {
             Proposition::condition_is(
                 match native {
                     OldConditionTerm::IntegerEqual(a, b) => {
-                        OldConditionTerm::integer_equal(integer(a), integer(b))
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .condition(integer(a), integer(b))
                     }
                     OldConditionTerm::IntegerLessEqual(a, b) => {
-                        OldConditionTerm::integer_less_equal(integer(a), integer(b))
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(integer(a), integer(b))
                     }
                     OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                        OldConditionTerm::integer_greater_equal(integer(a), integer(b))
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(integer(a), integer(b))
                     }
                     c => c.clone().into(),
                 },

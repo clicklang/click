@@ -1579,11 +1579,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                  right: &crate::kernel::SharedIntegerTerm| {
                     left == right
                         || search_input.facts().contains(&Proposition::condition_is(
-                            OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                            crate::kernel::IntegerComparisonOperator::Equal
+                                .written(left.clone(), right.clone()),
                             true,
                         ))
                         || search_input.facts().contains(&Proposition::condition_is(
-                            OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                            crate::kernel::IntegerComparisonOperator::Equal
+                                .written(right.clone(), left.clone()),
                             true,
                         ))
                 };
@@ -3286,7 +3288,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         condition_source_0.old_condition() =>
                 {
                     Some(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(left.clone(), right.clone()),
                         true,
                     ))
                 }

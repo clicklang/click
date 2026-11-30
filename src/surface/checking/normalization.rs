@@ -1217,7 +1217,8 @@ mod tests {
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, load.clone())
             .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(0).into(), observed.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(0).into(), observed.into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1259,10 +1260,8 @@ mod tests {
             body.clone(),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
-                fold.clone().into(),
-                IntegerTerm::constant_i64(0).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(fold.clone().into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1293,10 +1292,8 @@ mod tests {
         assert_eq!(
             rewritten,
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
-                    expected.into(),
-                    IntegerTerm::constant_i64(0).into()
-                ),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(expected.into(), IntegerTerm::constant_i64(0).into()),
                 true,
             )
         );
@@ -1320,7 +1317,8 @@ mod tests {
             ),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(fold.into(), IntegerTerm::constant_i64(0).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(fold.into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let equality = Proposition::condition_is(
@@ -1376,7 +1374,8 @@ mod tests {
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, second_load)
             .expect("a symbolic int32 load is a mathematical observation");
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(0).into(), observed.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(0).into(), observed.into()),
             true,
         );
         let equality = Proposition::condition_is(

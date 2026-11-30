@@ -66,8 +66,8 @@ fn growing_arithmetic_guards(truth: Option<bool>) {
                     crate::kernel::StoredConditionTerm::variable(Variable(985010 + n)),
                     true,
                 ));
-                let goal =
-                    OldConditionTerm::integer_equal(observe(root.clone()), observe(other.clone()));
+                let goal = crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observe(root.clone()), observe(other.clone()));
                 let path = truth.map_or_else(ExecutionFacts::new, |truth| {
                     ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
                         goal.clone(),

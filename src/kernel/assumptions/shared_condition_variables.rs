@@ -247,7 +247,7 @@ mod tests {
         )
     }
     fn bound(root: KernelTerm, n: i64) -> StoredConditionTerm {
-        OldConditionTerm::integer_less_equal(
+        crate::kernel::IntegerComparisonOperator::LessEqual.condition(
             IntegerTerm::Machine(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             ),

@@ -1038,7 +1038,8 @@ mod tests {
                     body: body.clone(),
                 };
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::integer_equal(fold, IntegerTerm::constant_i64(0)),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(fold, IntegerTerm::constant_i64(0)),
                     true,
                 );
                 let equality =
@@ -1101,7 +1102,8 @@ mod tests {
             assert!(rewrite.refusal().is_none());
         }
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(input, IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(input, IntegerTerm::constant_i64(0)),
             true,
         );
         let equality =
@@ -1109,7 +1111,7 @@ mod tests {
         assert_eq!(
             super::super::rewrite_with_admitted_equality_as_written(&goal, &equality).unwrap(),
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::constant_i64(7).into(),
                     IntegerTerm::constant_i64(0).into()
                 ),

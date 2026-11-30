@@ -343,7 +343,7 @@ fn shared_carrier_cache_preserves_current_registered_load_dependencies() {
     );
     let machine = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
     let proposition = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::Machine(machine.clone()).into(),
             IntegerTerm::constant_i64(0).into(),
         ),

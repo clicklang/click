@@ -63,7 +63,8 @@ fn observe(term: AlgebraicTerm) -> IntegerTerm {
 
 fn nonnegative(term: IntegerTerm) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::integer_greater_equal(term, IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .condition(term, IntegerTerm::constant_i64(0)),
         true,
     )
 }
@@ -170,7 +171,10 @@ mod tests {
         }
     }
     fn eq(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
     fn algebraic_eq(a: AlgebraicTerm, b: AlgebraicTerm) -> Proposition {
         Proposition::Equal(Term::Algebraic(a.into()), Term::Algebraic(b.into()))

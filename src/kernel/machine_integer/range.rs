@@ -4,8 +4,8 @@
 //! holds of every observation with no premise.
 
 use crate::kernel::{
-    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldConditionTerm, OldMachineTerm,
-    Proposition, SharedMachineIntegerTerm,
+    IntegerTerm, MachineIntegerConstant, MachineIntegerType, OldMachineTerm, Proposition,
+    SharedMachineIntegerTerm,
 };
 use num_bigint::BigInt;
 
@@ -24,9 +24,11 @@ pub(crate) fn range_fact(value: &SharedMachineIntegerTerm, upper: bool) -> Propo
     let (min, max) = observation_range(value);
     let observed = IntegerTerm::Machine(value.clone());
     let condition = if upper {
-        OldConditionTerm::integer_less_equal(observed, IntegerTerm::constant(max))
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(observed, IntegerTerm::constant(max))
     } else {
-        OldConditionTerm::integer_less_equal(IntegerTerm::constant(min), observed)
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant(min), observed)
     };
     Proposition::condition_is(condition, true)
 }

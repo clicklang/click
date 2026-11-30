@@ -2090,7 +2090,7 @@ fn shared_carrier_collection_reuses_growing_prefixes_without_exporting() {
                 );
                 let machine = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
                 let proposition = Proposition::condition_is(
-                    OldConditionTerm::IntegerEqual(
+                    crate::kernel::IntegerComparisonOperator::Equal.written(
                         IntegerTerm::Machine(machine.clone()).into(),
                         IntegerTerm::constant_i64(0).into(),
                     ),

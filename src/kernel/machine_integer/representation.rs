@@ -611,7 +611,8 @@ mod mixed_observation_tests {
             assert!(super::super::identity::same_exact_value(&reading, &exact));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(exact, IntegerTerm::constant_i64(0)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(exact, IntegerTerm::constant_i64(0)),
                 true,
             );
             let premises: Vec<_> = bounds

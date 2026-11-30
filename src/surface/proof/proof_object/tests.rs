@@ -532,7 +532,7 @@ fn invariant_bundle_leaf_fixture() -> (Proposition, Proposition) {
         ),
     );
     let fold_equality = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             SharedIntegerTerm::from(fold),
             SharedIntegerTerm::from(IntegerTerm::Variable(Variable(43))),
         ),

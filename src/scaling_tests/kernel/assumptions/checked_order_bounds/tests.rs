@@ -22,7 +22,7 @@ fn signed_wide_shared_prefix_bounds_do_not_materialize_operands() {
                 .unwrap();
                 let observation =
                     SharedMachineIntegerTerm::from_shared(format, term.clone()).unwrap();
-                let condition = OldConditionTerm::integer_less_equal(
+                let condition = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                     IntegerTerm::Machine(observation.clone()),
                     IntegerTerm::constant(7.into()),
                 );
@@ -63,7 +63,7 @@ fn shared_word_prefix_bounds_do_not_materialize_operands() {
                     .unwrap();
                     let observation =
                         SharedMachineIntegerTerm::from_shared(format, term.clone()).unwrap();
-                    let condition = OldConditionTerm::integer_less_equal(
+                    let condition = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(observation.clone()),
                         IntegerTerm::constant(7.into()),
                     );

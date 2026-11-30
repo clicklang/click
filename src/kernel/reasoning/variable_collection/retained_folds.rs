@@ -1199,7 +1199,7 @@ mod tests {
         let conditional = AlgebraicTerm {
             algebraic_type: native.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: OldConditionTerm::integer_equal(
+                condition: crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::var(Variable(999717)),
                     IntegerTerm::constant_i64(0),
                 ),

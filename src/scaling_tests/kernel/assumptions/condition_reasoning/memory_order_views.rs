@@ -26,7 +26,7 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
                     MachineBinaryOp::Multiply,
                     [root.clone(), root.clone()],
                 );
-                let query = OldConditionTerm::integer_less_than(
+                let query = crate::kernel::IntegerComparisonOperator::LessThan.condition(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
                     ),

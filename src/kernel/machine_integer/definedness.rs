@@ -422,17 +422,13 @@ mod shared_query_tests {
                         let (min, max) = range::range(bounds_format);
                         for bound in [
                             Proposition::condition_is(
-                                OldConditionTerm::integer_less_equal(
-                                    exact.clone(),
-                                    IntegerTerm::constant(max),
-                                ),
+                                crate::kernel::IntegerComparisonOperator::LessEqual
+                                    .condition(exact.clone(), IntegerTerm::constant(max)),
                                 true,
                             ),
                             Proposition::condition_is(
-                                OldConditionTerm::integer_greater_equal(
-                                    exact.clone(),
-                                    IntegerTerm::constant(min),
-                                ),
+                                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                    .condition(exact.clone(), IntegerTerm::constant(min)),
                                 true,
                             ),
                         ] {

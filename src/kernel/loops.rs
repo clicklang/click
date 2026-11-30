@@ -8732,7 +8732,7 @@ fn assume_invariant_checks_explained(
     let _iterations = crate::kernel::spec::LoopIterationsScope::enter(iterations.clone());
     let mut head_facts = prefix_facts.persistent_facts();
     head_facts.push(ExecutionPureFact::new(Proposition::condition_is(
-        OldConditionTerm::IntegerLessEqual(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
             IntegerTerm::constant(0.into()).into(),
             iterations.clone().into(),
         ),

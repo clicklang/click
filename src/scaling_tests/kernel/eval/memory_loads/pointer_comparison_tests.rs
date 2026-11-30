@@ -109,7 +109,8 @@ fn structural_read_comparison_forms_scale_with_selected_observations() {
                 );
                 let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
                 Proposition::condition_is(
-                    OldConditionTerm::integer_equal(observed, IntegerTerm::constant_i64(37)),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(observed, IntegerTerm::constant_i64(37)),
                     true,
                 )
             })

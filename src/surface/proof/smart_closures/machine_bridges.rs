@@ -185,15 +185,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         use crate::kernel::IntegerTerm;
         use crate::kernel::machine_integer::range::observation_range;
 
-        let Some((condition, true)) = input
+        let Some((operator, [left, right], true)) = input
             .goal()
-            .and_then(Proposition::written_integer_condition)
+            .and_then(Proposition::written_integer_comparison)
         else {
             return Ok(None);
         };
-        let (left, right) = match condition {
-            OldConditionTerm::IntegerLessEqual(left, right) => (left.as_ref(), right.as_ref()),
-            OldConditionTerm::IntegerGreaterEqual(left, right) => (right.as_ref(), left.as_ref()),
+        let (left, right) = match operator {
+            crate::kernel::IntegerComparisonOperator::LessEqual => (left.as_ref(), right.as_ref()),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual => {
+                (right.as_ref(), left.as_ref())
+            }
             _ => return Ok(None),
         };
         let (upper, a, b, target) = match (left, right) {

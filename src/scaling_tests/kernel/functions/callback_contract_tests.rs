@@ -375,8 +375,10 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
     let equality = OldConditionTerm::equal(variable(70_002), variable(70_003));
     let refuted = OldConditionTerm::signed_less_than(variable(70_005), OldMachineTerm::constant(0));
     let integer = |index| IntegerTerm::Variable(Variable(index));
-    let size_invariant = OldConditionTerm::integer_equal(integer(70_010), integer(70_011));
-    let unrelated_size = OldConditionTerm::integer_equal(integer(70_012), integer(70_013));
+    let size_invariant =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(integer(70_010), integer(70_011));
+    let unrelated_size =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(integer(70_012), integer(70_013));
     let unproved = Proposition::Predicate {
         name: "unproved_refinement_clause".to_string(),
         arguments: vec![],
@@ -412,7 +414,7 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
                 .assume_condition_field(size_invariant.clone(), true);
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
-                    OldConditionTerm::integer_equal(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(
                         integer(72_000 + index as u64),
                         IntegerTerm::Constant(num_bigint::BigInt::from(index)),
                     ),

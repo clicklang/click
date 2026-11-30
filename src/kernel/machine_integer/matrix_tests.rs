@@ -332,23 +332,20 @@ fn in_range_identity_holds_at_every_format() {
             let bounds = |low: BigInt, high: BigInt| {
                 vec![
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            IntegerTerm::constant(low),
-                            value.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(IntegerTerm::constant(low), value.clone()),
                         true,
                     ),
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            value.clone(),
-                            IntegerTerm::constant(high),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(value.clone(), IntegerTerm::constant(high)),
                         true,
                     ),
                 ]
             };
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_equal(observed.clone(), value.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observed.clone(), value.clone()),
                 true,
             );
 
@@ -461,14 +458,13 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
                 bounds,
                 vec![
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            value.clone(),
-                            IntegerTerm::constant(max)
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(value.clone(), IntegerTerm::constant(max)),
                         true,
                     ),
                     Proposition::condition_is(
-                        OldConditionTerm::integer_greater_equal(value, IntegerTerm::constant(min)),
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(value, IntegerTerm::constant(min)),
                         true,
                     ),
                 ],

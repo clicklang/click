@@ -24,7 +24,8 @@ pub(crate) fn prove_integer_truncation_law(
     let one = IntegerTerm::constant_i64(1);
     let condition = |condition| Proposition::condition_is(condition, true);
     let nonzero = Proposition::condition_is(
-        OldConditionTerm::IntegerNotEqual(d.clone().into(), zero.clone().into()),
+        crate::kernel::IntegerComparisonOperator::NotEqual
+            .written(d.clone().into(), zero.clone().into()),
         true,
     );
     let positive = condition(OldConditionTerm::IntegerLessThan(

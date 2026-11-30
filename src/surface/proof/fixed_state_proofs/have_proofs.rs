@@ -1615,7 +1615,8 @@ pub(in crate::surface::proof) fn reverse_kernel_equality(
                 condition_source_0.old_condition() =>
         {
             Some(Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(right.clone(), left.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(right.clone(), left.clone()),
                 true,
             ))
         }

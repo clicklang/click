@@ -6,7 +6,10 @@ use num_bigint::BigInt;
 use num_traits::Zero;
 
 fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
+    Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+        true,
+    )
 }
 
 fn holds(p: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
@@ -34,7 +37,7 @@ fn comparison_holds(
 
 /// Compare the result of a retained fold against the same written operand.
 /// The reduced comparison names a single premise for the exact-fact lookup.
-fn trivial_fold_comparison(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
+fn trivial_fold_comparison(condition: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
     super::computation::map_integer_comparison(condition, |operand| {
         let machine = operand.root().exact_shared_integer_observation()?;
         super::computation::observe_trivial_int32_fold(&machine)
@@ -513,7 +516,8 @@ fn signed_quotient_observation(
         && dividend.observe(ty).as_ref() == Some(n.as_ref())
         && divisor.observe(ty).as_ref() == Some(d.as_ref())
         && comparison_holds(
-            OldConditionTerm::integer_not_equal(d.as_ref().clone(), IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(d.as_ref().clone(), IntegerTerm::constant_i64(0)),
             true,
             available,
         )
@@ -694,6 +698,13 @@ pub(crate) fn known_bridge_leaf(
     crate::instrumentation::record_deterministic_work(1);
     if let Proposition::ConditionIs(condition, truth) = goal {
         let view = condition.producer_view();
+        if *truth
+            && let Some((IntegerComparisonOperator::Equal, [left, right])) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+            && (integer_arm(&left, &right, available) || integer_arm(&right, &left, available))
+        {
+            return true;
+        }
         if let Some([left, right]) = view.equality() {
             return *truth
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
@@ -767,15 +778,14 @@ pub(crate) fn known_bridge_leaf(
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = condition
-                .try_old_form()
-                .and_then(super::closed_integer_if_comparison)
+            if let Some(reduced) =
+                super::closed_integer_if_comparison(condition.operand_view())
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = condition.try_old_form().and_then(trivial_fold_comparison)
+            if let Some(reduced) = trivial_fold_comparison(condition.operand_view())
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
@@ -823,9 +833,7 @@ pub(crate) fn known_bridge_leaf(
             if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
                 condition_source_0.old_condition() =>
         {
-            integer_arm(a, b, available)
-                || integer_arm(b, a, available)
-                || identity(a.as_ref(), b.as_ref(), available)
+            identity(a.as_ref(), b.as_ref(), available)
                 || identity(b.as_ref(), a.as_ref(), available)
                 || signed_quotient_observation(a, b, available)
                 || signed_quotient_observation(b, a, available)
@@ -931,7 +939,10 @@ mod tests {
         known_bridge_leaf(goal, &|p| facts.pure_known_available(p))
     }
     fn equality(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
     fn operation(ty: MachineIntegerType, op: Operation) -> Option<(IntegerTerm, IntegerTerm)> {
         let a = OldMachineTerm::Variable(Variable(995701));
@@ -973,10 +984,8 @@ mod tests {
             let goal = equality(observed.clone(), exact);
             let premises = [
                 Proposition::condition_is(
-                    OldConditionTerm::integer_not_equal(
-                        divisor.clone(),
-                        IntegerTerm::constant_i64(0),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(divisor.clone(), IntegerTerm::constant_i64(0)),
                     true,
                 ),
                 Proposition::signed_division_exclusion(ty, &x, &y),

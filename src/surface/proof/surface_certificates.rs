@@ -4851,17 +4851,15 @@ mod shared_goal_spelling_tests {
                 IntegerTerm::Add(left, right)
             };
             let upper = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     exact.clone().into(),
                     IntegerTerm::constant(i32::MAX.into()).into(),
                 ),
                 true,
             );
             let lower = Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(
-                    exact.into(),
-                    IntegerTerm::constant(i32::MIN.into()).into(),
-                ),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .written(exact.into(), IntegerTerm::constant(i32::MIN.into()).into()),
                 true,
             );
             assert!(spell_signed_goal(&upper, &pairs).is_none());

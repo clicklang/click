@@ -3004,7 +3004,7 @@ fn integer_range_fold_endpoints_are_congruent_under_an_equality() {
     let left = integer_array_fold(&memory, lo.clone(), a.clone(), Variable(113), Variable(114));
     let right = integer_array_fold(&memory, lo, b.clone(), Variable(115), Variable(116));
     let goal = Proposition::condition_is(
-        OldConditionTerm::integer_equal(left.clone(), right.clone()),
+        crate::kernel::IntegerComparisonOperator::Equal.condition(left.clone(), right.clone()),
         true,
     );
 
@@ -3050,7 +3050,10 @@ fn integer_range_fold_endpoint_congruence_normalizes_an_affine_endpoint() {
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new()),
-        &Proposition::condition_is(OldConditionTerm::integer_equal(left, right), true,)
+        &Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+            true,
+        )
     ));
 }
 
@@ -3087,7 +3090,10 @@ fn integer_range_fold_endpoint_congruence_rejects_a_free_binder_occurrence() {
     );
     assert!(!crate::kernel::search::ProofSearch::proves(
         &(assumptions),
-        &Proposition::condition_is(OldConditionTerm::integer_equal(bound.clone(), free), true,)
+        &Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(bound.clone(), free),
+            true,
+        )
     ));
 
     // The same pair with the accumulator bound on both sides is equated, so
@@ -3095,7 +3101,10 @@ fn integer_range_fold_endpoint_congruence_rejects_a_free_binder_occurrence() {
     let also_bound = fold(&b, bound_accumulator);
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
-        &Proposition::condition_is(OldConditionTerm::integer_equal(bound, also_bound), true,)
+        &Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(bound, also_bound),
+            true,
+        )
     ));
 }
 
@@ -3119,7 +3128,7 @@ fn integer_range_fold_endpoint_congruence_requires_one_memory_state() {
     assert!(!crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            OldConditionTerm::integer_equal(left.clone(), across_a_write),
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left.clone(), across_a_write),
             true,
         )
     ));
@@ -3129,7 +3138,10 @@ fn integer_range_fold_endpoint_congruence_requires_one_memory_state() {
     let same_state = integer_array_fold(&before, lo, b, Variable(135), Variable(136));
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
-        &Proposition::condition_is(OldConditionTerm::integer_equal(left, same_state), true,)
+        &Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, same_state),
+            true,
+        )
     ));
 }
 

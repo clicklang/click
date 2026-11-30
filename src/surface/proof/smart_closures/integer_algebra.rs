@@ -874,9 +874,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         while let Proposition::Not(body) = goal {
             goal = body;
         }
-        let Some((crate::kernel::integer_comparison_condition!(a, b), _)) =
-            goal.written_integer_condition()
-        else {
+        let Some((_, operands, _)) = goal.written_integer_comparison() else {
             return Ok(None);
         };
         if input
@@ -888,7 +886,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // Only inspect the written mathematical arithmetic spine; opaque values
         // keep their meaning and domain. Exact additive leaves need no planner;
         // value-preserving widenings first need their explicit known equations.
-        let mut pending = vec![a.clone(), b.clone()];
+        let [a, b] = &operands;
+        let mut pending = Vec::from(operands.clone());
         let mut seen = std::collections::HashSet::new();
         let mut requires_expansion = false;
         while let Some(term) = pending.pop() {

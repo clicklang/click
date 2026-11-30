@@ -15,7 +15,7 @@ fn shared_comparison_growing_prefixes_scale_linearly() {
                     [root, variable(993001 + index)],
                 );
                 let condition = Proposition::condition_is(
-                    OldConditionTerm::integer_less_equal(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(
                             SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
                         ),
@@ -65,7 +65,7 @@ fn comparison_read_prefixes_retain_conversions_without_exports() {
                 );
                 let proposition = |value| {
                     Proposition::condition_is(
-                        OldConditionTerm::integer_less_than(
+                        crate::kernel::IntegerComparisonOperator::LessThan.condition(
                             IntegerTerm::Machine(
                                 SharedMachineIntegerTerm::from_shared(format, value).unwrap(),
                             ),

@@ -15232,14 +15232,18 @@ impl KernelProposition {
         }
     }
 
-    pub(crate) fn written_integer_condition(&self) -> Option<(&OldConditionTerm, bool)> {
-        let Self::ConditionIs(stored, truth) = self else {
+    /// The written operator, ordered operands and asserted polarity of an Integer comparison.
+    pub(crate) fn written_integer_comparison(
+        &self,
+    ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2], bool)> {
+        let Self::ConditionIs(condition, truth) = self else {
             return None;
         };
-        stored
-            .producer_view()
-            .is_integer_comparison()
-            .then(|| (stored.old_form(), *truth))
+        let (operator, operands) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view(),
+            )?;
+        Some((operator, operands, *truth))
     }
 
     /// Selected native condition-payload inspection. This view borrows the

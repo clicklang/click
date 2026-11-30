@@ -4261,8 +4261,10 @@ fn checked_integer_substitution_keeps_the_polarity_of_a_negated_comparison() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(87654004);
     let replacement = IntegerTerm::Variable(Variable(87654005));
-    let comparison =
-        |value| OldConditionTerm::integer_less_than(value, IntegerTerm::constant_i64(7));
+    let comparison = |value| {
+        crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(value, IntegerTerm::constant_i64(7))
+    };
     let stored = StoredConditionTerm::from(comparison(IntegerTerm::Variable(from))).negated();
     for truth in [false, true] {
         let input = Proposition::condition_is(stored.clone(), truth);
@@ -5992,22 +5994,28 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
                 |term: &IntegerTerm| substitute_bitvector_variable_in_integer(term, from, to);
             match condition {
                 OldConditionTerm::IntegerLessThan(_, _) => {
-                    OldConditionTerm::integer_less_than(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(rewrite(left), rewrite(right))
                 }
                 OldConditionTerm::IntegerLessEqual(_, _) => {
-                    OldConditionTerm::integer_less_equal(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(rewrite(left), rewrite(right))
                 }
                 OldConditionTerm::IntegerGreaterThan(_, _) => {
-                    OldConditionTerm::integer_greater_than(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::GreaterThan
+                        .condition(rewrite(left), rewrite(right))
                 }
                 OldConditionTerm::IntegerGreaterEqual(_, _) => {
-                    OldConditionTerm::integer_greater_equal(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .condition(rewrite(left), rewrite(right))
                 }
                 OldConditionTerm::IntegerEqual(_, _) => {
-                    OldConditionTerm::integer_equal(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(rewrite(left), rewrite(right))
                 }
                 OldConditionTerm::IntegerNotEqual(_, _) => {
-                    OldConditionTerm::integer_not_equal(rewrite(left), rewrite(right))
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(rewrite(left), rewrite(right))
                 }
                 _ => unreachable!(),
             }
@@ -8819,7 +8827,8 @@ mod machine_integer_pointer_substitution_tests {
             IntegerTerm::from_machine(crate::kernel::MachineIntegerType::UInt64, bits.clone())
                 .unwrap();
         let proposition = Proposition::condition_is(
-            OldConditionTerm::integer_equal(term, IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(term, IntegerTerm::constant_i64(0)),
             true,
         );
         let rewritten =

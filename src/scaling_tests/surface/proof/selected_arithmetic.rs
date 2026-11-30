@@ -256,7 +256,7 @@ fn retained_machine_rewrite_admission_reads_only_comparison_roots() {
                     .into()
             };
             let proposition = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(side(root), side(leaf)),
+                crate::kernel::IntegerComparisonOperator::Equal.written(side(root), side(leaf)),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();

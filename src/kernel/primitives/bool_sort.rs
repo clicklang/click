@@ -234,7 +234,7 @@ impl super::StoredConditionTerm {
             }
             value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
                 let source = MachineIntegerType::from_program_type(value.program_type())?;
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(source, word.clone())?,
                     IntegerTerm::constant_i64(0),
                 )

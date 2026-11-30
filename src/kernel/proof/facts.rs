@@ -91,13 +91,17 @@ mod constant_truth_tests {
             crate::kernel::IntegerTerm::Variable(Variable(901_001)).into();
         let b: crate::kernel::SharedIntegerTerm =
             crate::kernel::IntegerTerm::Variable(Variable(901_002)).into();
-        let equality =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(a.clone(), b.clone()), true);
+        let equality = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.clone(), b.clone()),
+            true,
+        );
         let root = PureFactStore::from_ordered(std::slice::from_ref(&equality));
         assert!(!root.contradicts(&equality));
         for (left, right) in [(a.clone(), b.clone()), (b, a)] {
-            let disequality =
-                Proposition::condition_is(OldConditionTerm::IntegerNotEqual(left, right), true);
+            let disequality = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::NotEqual.written(left, right),
+                true,
+            );
             let branch = root.with_fact(disequality.clone());
             assert!(branch.contradicts(&equality));
             assert!(branch.contradicts(&disequality));
@@ -3650,21 +3654,21 @@ mod integer_equality_fact_index_tests {
 
     fn equality(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.into(), right.into()),
             true,
         )
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(left.into(), right.into()),
             true,
         )
     }
 
     fn less_than(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessThan(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left.into(), right.into()),
             true,
         )
     }
@@ -4348,10 +4352,8 @@ mod integer_equality_fact_index_tests {
         let source_fact = less_equal(source, IntegerTerm::constant_i64(9));
         let wrong_kind = less_than(required.clone(), IntegerTerm::constant_i64(9));
         let false_fact = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                required.into(),
-                IntegerTerm::constant_i64(9).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(required.into(), IntegerTerm::constant_i64(9).into()),
             false,
         );
         let free_binder = less_equal(
@@ -4994,7 +4996,7 @@ mod integer_witness_freshness_tests {
         let load = Variable((1 << 40) + 7);
         let integer_fact = |variable| {
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     crate::kernel::IntegerTerm::var(variable).into(),
                     crate::kernel::IntegerTerm::constant_i64(0).into(),
                 ),
@@ -5176,7 +5178,7 @@ mod retained_match_root_tests {
             true,
         );
         let common = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Machine(machine).into(),
                 crate::kernel::IntegerTerm::constant_i64(1).into(),
             ),

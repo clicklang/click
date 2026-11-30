@@ -4138,7 +4138,7 @@ fn matched_resource_integer_binding_does_not_capture_free_integer_field() {
         "folding must require the free field equality rather than reducing it to 7 == 7"
     );
     let valid_fold_assumptions = assumptions.assume_proposition(Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::var(binding).into(),
             IntegerTerm::constant_i64(7).into(),
         ),

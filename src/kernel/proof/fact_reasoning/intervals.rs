@@ -314,7 +314,10 @@ mod tests {
         IntegerTerm::constant_i64(n).into()
     }
     fn le(a: SharedIntegerTerm, b: SharedIntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a, b), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(a, b),
+            true,
+        )
     }
     fn observe(value: OldMachineTerm) -> SharedIntegerTerm {
         IntegerTerm::from_machine(MachineIntegerType::Int32, value)
@@ -383,7 +386,10 @@ mod tests {
             } else {
                 (x.clone(), endpoint)
             };
-            let premise = Proposition::condition_is(OldConditionTerm::IntegerLessThan(a, b), true);
+            let premise = Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::LessThan.written(a, b),
+                true,
+            );
             assert!(!reduces_one_operation(&goal, &[premise]));
         }
     }

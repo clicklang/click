@@ -41,10 +41,8 @@ fn selected_conditional_checks_retain_arms_at_every_machine_format() {
             for _ in 0..size {
                 value = join(&guard, &value, &zero);
             }
-            let condition = OldConditionTerm::integer_equal(
-                value.observe().unwrap(),
-                IntegerTerm::constant(1.into()),
-            );
+            let condition = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(value.observe().unwrap(), IntegerTerm::constant(1.into()));
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
@@ -88,7 +86,7 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
             "size={size}, work={lowering_work}"
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let condition = OldConditionTerm::integer_equal(
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.condition(
             value.observe().unwrap(),
             SpecValue::Shared(base).observe().unwrap(),
         );

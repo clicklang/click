@@ -7890,11 +7890,13 @@ impl PureFactContext {
         } else {
             None
         };
-        let closed_if =
-            crate::kernel::proof::fact_reasoning::closed_integer_if_comparison(condition);
+        let closed_if = crate::kernel::proof::fact_reasoning::closed_integer_if_comparison(
+            BooleanOperandView::Native(condition),
+        );
         let mut next = self.assume_condition_once_shared(condition, value, source);
         if let Some(reading) = closed_if {
-            next = next.assume_condition_once(reading, value);
+            let premise = std::sync::Arc::new(Proposition::condition_is(reading.clone(), value));
+            next = next.assume_condition_once_shared(reading.old_form(), value, Some(premise));
         }
         if let Some(reading) = match_order {
             next = next.assume_condition_once(reading, value);
@@ -12234,7 +12236,7 @@ mod integer_observation_tests {
         let make = |n: i64| {
             Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::IntegerNotEqual(
+                    crate::kernel::IntegerComparisonOperator::NotEqual.written(
                         observe(MachineIntegerType::Int32, 850),
                         IntegerTerm::Subtract(constant(n), constant(n + 2147483648)).into(),
                     ),
@@ -12455,7 +12457,7 @@ mod integer_observation_tests {
         let left = add(add(word(1860), word(1861)), word(1862));
         let rearranged = add(word(1861), add(word(1862), word(1860)));
         let source = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(
                 IntegerTerm::from_machine(ty, left).unwrap().into(),
                 observe(ty, 1863),
             ),
@@ -12474,7 +12476,7 @@ mod integer_observation_tests {
     fn observation_exclusion_at_signed_minimum_proves_negation_defined() {
         let x = word(1879);
         let source = Proposition::condition_is(
-            OldConditionTerm::IntegerNotEqual(
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(
                 observe(MachineIntegerType::Int32, 1879),
                 IntegerTerm::Subtract(constant(-2147483647), constant(1)).into(),
             ),
@@ -12512,8 +12514,10 @@ mod integer_observation_tests {
                 .unwrap()
                 .into()
         };
-        let source =
-            Proposition::condition_is(OldConditionTerm::IntegerEqual(sum(1870), sum(1871)), true);
+        let source = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(sum(1870), sum(1871)),
+            true,
+        );
         let facts = PureFactContext::new().assume_proposition(source);
         let goal = Proposition::condition_is(OldConditionTerm::equal(word(1870), word(1871)), true);
         assert!(facts.contains_known(&goal));
@@ -12553,7 +12557,7 @@ mod integer_observation_tests {
                 .into()
         };
         let source = Proposition::condition_is(
-            OldConditionTerm::IntegerNotEqual(
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(
                 observe_sum(word(1880), word(1882)),
                 observe_sum(word(1881), word(1882)),
             ),
@@ -12566,7 +12570,7 @@ mod integer_observation_tests {
         assert!(!facts.contains_assumed_exact(&goal));
         assert!(!PureFactContext::new().contains_known(&goal));
         let impossible = Proposition::condition_is(
-            OldConditionTerm::IntegerNotEqual(
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(
                 observe_sum(word(1880), word(1881)),
                 observe_sum(word(1881), word(1880)),
             ),
@@ -12622,11 +12626,11 @@ mod integer_observation_tests {
     fn observation_aliases_retain_each_supporting_source() {
         let x = observe(MachineIntegerType::UInt32, 1810);
         let first = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(x.clone(), constant(100)),
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(x.clone(), constant(100)),
             true,
         );
         let second = Proposition::condition_is(
-            OldConditionTerm::IntegerGreaterEqual(constant(100), x),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual.written(constant(100), x),
             true,
         );
         let goal = Proposition::condition_is(
@@ -12646,11 +12650,13 @@ mod integer_observation_tests {
             (MachineIntegerType::Int64, SignedDefinedWidth::Int64),
         ] {
             let first = Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterThan(observe(ty, 1815), constant(100)),
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .written(observe(ty, 1815), constant(100)),
                 false,
             );
             let second = Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(constant(100), observe(ty, 1815)),
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .written(constant(100), observe(ty, 1815)),
                 true,
             );
             let parent = PureFactContext::new().assume_proposition(first.clone());
@@ -13196,10 +13202,8 @@ mod integer_observation_tests {
         assert!(
             integer_observations_of_native_comparison(&mirrored).contains(
                 &Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
-                        constant(1),
-                        observe(MachineIntegerType::Int32, 1)
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .written(constant(1), observe(MachineIntegerType::Int32, 1)),
                     true,
                 )
             )
@@ -13248,10 +13252,8 @@ mod integer_observation_tests {
         // Facts other than native comparisons read as nothing.
         assert!(
             integer_observations_of_native_comparison(&Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
-                    constant(1),
-                    observe(MachineIntegerType::Int32, 1)
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(constant(1), observe(MachineIntegerType::Int32, 1)),
                 true,
             ))
             .is_empty()
@@ -13564,7 +13566,7 @@ mod execution_variable_ceiling_tests {
         }
         let observation =
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap();
-        let condition = OldConditionTerm::integer_less_equal(
+        let condition = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
             IntegerTerm::Machine(observation.clone()),
             IntegerTerm::constant_i64(7),
         );
@@ -14403,7 +14405,7 @@ mod shared_load_atom_comparison_tests {
                 let root = product(a, MachineBinaryOp::Multiply);
                 let observed = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
                 let condition = |term| {
-                    OldConditionTerm::integer_less_equal(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(
                             SharedMachineIntegerTerm::from_shared(ty, term).unwrap(),
                         ),
@@ -14515,7 +14517,7 @@ mod shared_load_atom_comparison_tests {
                     KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(990002)),
                 ],
             );
-            OldConditionTerm::integer_less_equal(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                 IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
                 ),

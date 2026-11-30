@@ -60,10 +60,12 @@ pub(super) fn native_domain(value: &Proposition) -> Proposition {
         {
             let condition = match native {
                 OldConditionTerm::IntegerLessEqual(a, b) => {
-                    OldConditionTerm::integer_less_equal(native_integer(a), native_integer(b))
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(native_integer(a), native_integer(b))
                 }
                 OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                    OldConditionTerm::integer_greater_equal(native_integer(a), native_integer(b))
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .condition(native_integer(a), native_integer(b))
                 }
                 _ => return boxed_domain(value),
             };

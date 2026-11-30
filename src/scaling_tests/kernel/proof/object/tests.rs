@@ -623,14 +623,14 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
                 .flat_map(|i| {
                     [
                         Proposition::condition_is(
-                            OldConditionTerm::integer_equal(
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 variable.clone(),
                                 IntegerTerm::var(Variable(883_000 + i)),
                             ),
                             true,
                         ),
                         Proposition::condition_is(
-                            OldConditionTerm::integer_equal(
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 IntegerTerm::var(Variable(884_000 + i)),
                                 IntegerTerm::var(Variable(885_000 + i)),
                             ),
@@ -773,7 +773,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
 
 #[test]
 fn computed_negations_known_work_scales_with_the_goal() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm, VerificationSession};
+    use crate::kernel::{IntegerTerm, VerificationSession};
 
     let mut goal_costs = Vec::new();
     for leaves in [4, 16, 64] {
@@ -782,7 +782,10 @@ fn computed_negations_known_work_scales_with_the_goal() {
             let _session = VerificationSession::enter();
             let variable = IntegerTerm::var(Variable(972_000));
             let equal = |left, right| {
-                Proposition::condition_is(OldConditionTerm::integer_equal(left, right), true)
+                Proposition::condition_is(
+                    crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+                    true,
+                )
             };
             let false_atom = Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(false),
@@ -1156,7 +1159,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
 
 #[test]
 fn known_computation_work_is_linear_in_shared_integer_terms() {
-    use crate::kernel::{IntegerTerm, OldConditionTerm};
+    use crate::kernel::IntegerTerm;
     let mut costs = Vec::new();
     for depth in [16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -1167,7 +1170,8 @@ fn known_computation_work_is_linear_in_shared_integer_terms() {
         let successor = IntegerTerm::add(term.as_ref().clone(), IntegerTerm::constant_i64(1));
         let proof = known_computation_proof(
             Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterThan(successor.into(), term),
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .written(successor.into(), term),
                 true,
             ),
             PureFactStore::default(),
@@ -1655,7 +1659,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     let wide = pointer_projection_source(compare.old_form()).unwrap();
     let goal = Proposition::condition_is(compare, true);
     let exact = Proposition::condition_is(
-        OldConditionTerm::IntegerLessEqual(
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(
             wide.into(),
             crate::kernel::IntegerTerm::constant_i64(i64::from(i32::MAX)).into(),
         ),
