@@ -3163,11 +3163,17 @@ pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposi
 pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
     use crate::kernel::equality_graph::MachineAtom;
     use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    fn numeric_view(
+        claim: &Proposition,
+    ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+        let Proposition::ConditionIs(condition, truth) = claim else {
+            return None;
+        };
+        comparison_view(condition.written_numeric_comparison()?, *truth)
+    }
+
     crate::instrumentation::record_deterministic_work(1);
-    let Some(view) = goal
-        .old_condition()
-        .and_then(|(condition, truth)| comparison_view(condition, *truth))
-    else {
+    let Some(view) = numeric_view(goal) else {
         return false;
     };
     if view.relation != Relation::NotEqual {
@@ -3183,10 +3189,7 @@ pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposit
     else {
         return false;
     };
-    let Some(case) = premise
-        .old_condition()
-        .and_then(|(condition, truth)| comparison_view(condition, *truth))
-    else {
+    let Some(case) = numeric_view(premise) else {
         return false;
     };
     if case.format.format().bits() != view.format.format().bits()
