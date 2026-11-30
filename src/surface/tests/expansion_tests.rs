@@ -29190,7 +29190,7 @@ fn an_unfold_can_refute_a_constructor_before_c_executes() {
             ensures result == x;
             ensures n.model == old(n.model);
         } by {
-            match r.model {
+            match r.model ensuring {} {
                 Tag::A => {
                     unfold(n);
                     close();

@@ -47,7 +47,6 @@ int parent(struct node* node) {
             step_until(function.exit);
         },
     }
-    close();
 }
 ```
 

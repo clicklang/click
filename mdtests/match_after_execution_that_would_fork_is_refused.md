@@ -1,6 +1,7 @@
-# A `match` after execution that would fork is refused
+# A terminal return match refuses a shared continuation
 
-After execution each live arm of a `match` is a separate outcome path, as each arm of a proof `if` or `cases` that forks is. Tactics written after the `match` would then be checked once per arm, so the `match` is refused; the tactics belong in the arms.
+Both constructors remain possible at function exit. Each arm of a bare
+match must finish its return proof, so a closer after the match is refused.
 
 ```c filename=match_after_execution_that_would_fork_is_refused.c
 int read(int* p) { return *p; }
@@ -32,5 +33,5 @@ int read(int* p) {
 ```
 
 ```expect
-fail: the arms of this proof `match` after execution do not rejoin
+fail: a proof `match` without `ensuring` finishes its proof in each arm
 ```
