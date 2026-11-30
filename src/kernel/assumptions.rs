@@ -3758,7 +3758,7 @@ impl PureFactContext {
     fn recompute_content_fingerprint(&mut self) {
         let mut fingerprint = 0;
         for (condition, value) in self.condition_facts.scan_stored_for_upkeep() {
-            fingerprint ^= Self::fingerprint(1, &(condition.old_form(), value));
+            fingerprint ^= Self::fingerprint(1, &(condition, value));
         }
         for fact in self.prop_facts.scan_for_upkeep() {
             fingerprint ^= Self::fingerprint(2, fact);

@@ -332,6 +332,20 @@ exporter and zero requests for stored Boolean call fields through
 deliberately requests written calls still triggers that probe. The
 remaining step 4a exit check is deletion of the variant and its consumers.
 
+[PR 4738](https://github.com/clicklang/click/pull/4738) passed the three
+cutover fixtures and reduced the deletion build to 33 production sites and
+21 additional test sites. A wider diagnostic run selected all 22 tracked
+Markdown fixtures declaring a Boolean function. Eight finished with both
+exporters disabled. Four C++ fixtures first stopped in the execution facts'
+upper-bound lookup, and four heap fixtures first stopped when opening a
+contract. One nightly C++ fixture also failed its separation obligation
+with exports enabled on the earlier baseline.
+
+Checking the bound and contract readers against their stored operands lets
+`shared_heap_one_heap_parent_missing_child_ref.md` finish too. Five of the
+remaining fixtures reach the check for a load-variable definition. All three
+original cutover fixtures still pass with zero call exports.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

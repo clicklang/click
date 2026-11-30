@@ -3360,9 +3360,8 @@ impl OpenedContractEntry {
             // keep the entry producer's form, avoiding extra read-over-write
             // equations being admitted as independent premises.
             let selected = match fact {
-                condition_source_0 @ Proposition::ConditionIs(_, _)
-                    if let Some((crate::kernel::OldConditionTerm::PointerEqual(..), _)) =
-                        condition_source_0.old_condition() =>
+                Proposition::ConditionIs(condition, _)
+                    if condition.producer_view().pointer_values().is_some() =>
                 {
                     contract.explicitly_states(fact)
                 }

@@ -2654,15 +2654,18 @@ fn evaluate_spec_integer_expression_paths_in(
 /// interned states uses their O(1) identity equality; arbitrary memory
 /// contents are never traversed here.
 pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    let Some((
-        OldConditionTerm::Compare {
-            relation: CompareRelation::Equal,
-            left,
-            right,
-            ..
-        },
-        true,
-    )) = proposition.old_condition()
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return false;
+    };
+    if condition.producer_view().comparison().is_none() {
+        return false;
+    }
+    let OldConditionTerm::Compare {
+        relation: CompareRelation::Equal,
+        left,
+        right,
+        ..
+    } = condition.old_form()
     else {
         return false;
     };
