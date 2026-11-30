@@ -359,6 +359,16 @@ in 28 files. Rendering a negated call in a Boolean disequality exercises both
 printers and leaves the legacy output caches empty. The memory-load index
 change moved six fixture failures to the condition-match index rebuild.
 
+[PR 4740](https://github.com/clicklang/click/pull/4740) merged with 29
+direct production references and 21 test-only references. The following
+batch moves exact Boolean replacements, arithmetic selection and selected
+fact matching onto stored operands. Thirteen of the 22 broader fixtures now
+pass with both exporters disabled, including the false claim, the C++ stack
+pop and the shared-heap branch release. The C++ generic-class separation
+fixture still fails at its established baseline obligation.
+The deletion build now reports 21 production sites and 21 additional test
+sites in 22 files. The remaining direct code dependencies are in the kernel.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

@@ -6600,7 +6600,7 @@ impl<'a> TermRewrite<'a> {
 
     /// A call rewrites its arguments. Policies that inspect the whole written
     /// condition still need their citation, exact-match or guard-collection path.
-    fn rewrite_stored_boolean_call(
+    pub(super) fn rewrite_stored_boolean_call(
         &mut self,
         condition: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {

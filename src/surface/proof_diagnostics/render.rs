@@ -3230,6 +3230,19 @@ mod tests {
             render_proposition(&goal),
             "bool(if guard(...) { false } else { true } = guard(...)) is false"
         );
+        let field = StoredConditionTerm::from_root(equation.clone()).unwrap();
+        assert_eq!(
+            crate::surface::diagnostics::condition_kind(field.producer_view()),
+            "Bool equality"
+        );
+        let word = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: field,
+        };
+        assert_eq!(
+            crate::surface::diagnostics::describe_bitvector(&word),
+            "(if guard(<typed Click arguments>) { false } else { true }) == (guard(<typed Click arguments>))"
+        );
         for root in [call, negated, equation] {
             assert!(root.cached_condition_output().is_none());
         }

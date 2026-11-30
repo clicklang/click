@@ -164,6 +164,16 @@ impl PureFactContext {
         })
     }
 
+    fn stored_condition_matches_after_memory_resolution(
+        &self,
+        fact: &StoredConditionTerm,
+        target: &OldConditionTerm,
+    ) -> bool {
+        fact.logical_syntax_match(target).unwrap_or_else(|| {
+            self.condition_matches_after_memory_resolution(fact.old_form(), target)
+        })
+    }
+
     fn condition_matches_after_memory_resolution(
         &self,
         fact: &OldConditionTerm,
@@ -824,7 +834,7 @@ impl SelectedFacts<'_> {
             .stored_explicit_input()
             .any(|(fact, fact_value)| {
                 *fact_value == value
-                    && self.condition_matches_after_memory_resolution(fact.old_form(), condition)
+                    && self.stored_condition_matches_after_memory_resolution(fact, condition)
             })
             || self.prop_facts.scan_explicit_input().any(|proposition| {
                 self.selected_proposition_proves_condition(proposition, condition, value)
@@ -840,7 +850,7 @@ impl SelectedFacts<'_> {
         match proposition {
             Proposition::ConditionIs(fact, fact_value) => {
                 *fact_value == value
-                    && self.condition_matches_after_memory_resolution(fact.old_form(), condition)
+                    && self.stored_condition_matches_after_memory_resolution(fact, condition)
             }
             Proposition::And(left, right) => {
                 self.selected_proposition_proves_condition(left, condition, value)

@@ -2776,15 +2776,9 @@ pub(crate) fn shift_count_mask_requirements(goal: &Proposition) -> Option<Vec<Pr
 /// the original count. This is a view of the goal, with no fact queries.
 pub(crate) fn signed_shift_bound_mask_identity(goal: &Proposition) -> Option<Proposition> {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
-    let (condition, expected) = goal.old_condition()?;
-    if let Some((left, right)) = match (condition, expected) {
-        (OldConditionTerm::IntegerLessEqual(left, right), true)
-        | (OldConditionTerm::IntegerGreaterThan(left, right), false) => Some((left, right)),
-        (OldConditionTerm::IntegerGreaterEqual(left, right), true)
-        | (OldConditionTerm::IntegerLessThan(left, right), false) => Some((right, left)),
-        _ => None,
-    } && let (IntegerTerm::Machine(lhs), IntegerTerm::Machine(rhs)) =
-        (left.as_ref(), right.as_ref())
+    if let Some((left, right)) = integer_less_equal_sides(goal)
+        && let (IntegerTerm::Machine(lhs), IntegerTerm::Machine(rhs)) =
+            (left.as_ref(), right.as_ref())
         && let (
             MachineIntegerType::Int32 | MachineIntegerType::Int64,
             unsigned @ (MachineIntegerType::UInt32 | MachineIntegerType::UInt64),
@@ -2842,14 +2836,7 @@ fn signed_max_shift_bound(
     MachineIntegerType,
     crate::kernel::MachineOperandView<'_>,
 )> {
-    let (condition, expected) = goal.old_condition()?;
-    let (left, right) = match (condition, expected) {
-        (OldConditionTerm::IntegerLessEqual(left, right), true)
-        | (OldConditionTerm::IntegerGreaterThan(left, right), false) => (left, right),
-        (OldConditionTerm::IntegerGreaterEqual(left, right), true)
-        | (OldConditionTerm::IntegerLessThan(left, right), false) => (right, left),
-        _ => return None,
-    };
+    let (left, right) = integer_less_equal_sides(goal)?;
     let (format, count) = signed_max_shift(right)?;
     Some((left, format, count))
 }
@@ -2910,11 +2897,20 @@ pub(crate) fn same_signed_max_shift_bound(premise: &Proposition, goal: &Proposit
 }
 
 fn shifted_max_operand(comparison: &Proposition) -> Option<&crate::kernel::SharedIntegerTerm> {
-    match comparison.old_condition()? {
-        (OldConditionTerm::IntegerLessEqual(_, bound), true)
-        | (OldConditionTerm::IntegerGreaterThan(_, bound), false)
-        | (OldConditionTerm::IntegerGreaterEqual(bound, _), true)
-        | (OldConditionTerm::IntegerLessThan(bound, _), false) => Some(bound),
+    integer_less_equal_sides(comparison).map(|(_, upper)| upper)
+}
+
+fn integer_less_equal_sides(
+    comparison: &Proposition,
+) -> Option<(
+    &crate::kernel::SharedIntegerTerm,
+    &crate::kernel::SharedIntegerTerm,
+)> {
+    match comparison.written_integer_condition()? {
+        (OldConditionTerm::IntegerLessEqual(a, b), true)
+        | (OldConditionTerm::IntegerGreaterThan(a, b), false) => Some((a, b)),
+        (OldConditionTerm::IntegerGreaterEqual(a, b), true)
+        | (OldConditionTerm::IntegerLessThan(a, b), false) => Some((b, a)),
         _ => None,
     }
 }
@@ -3454,7 +3450,8 @@ pub(super) fn bitwise_division_disequality(
 /// Observe a signed native quotient with a positive divisor. Positivity
 /// excludes both zero and the sole signed division overflow pair.
 pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<Proposition> {
-    let (OldConditionTerm::IntegerEqual(left, right), true) = goal.old_condition()? else {
+    let (OldConditionTerm::IntegerEqual(left, right), true) = goal.written_integer_condition()?
+    else {
         return None;
     };
     for (native, exact) in [(left, right), (right, left)] {
@@ -3540,7 +3537,7 @@ fn signed_product_guard_requirements(
     swap: bool,
     signs: SignedProductSigns,
 ) -> Option<Vec<Proposition>> {
-    let (condition, truth) = goal.old_condition()?;
+    let (condition, truth) = goal.written_integer_condition()?;
     let (product, bound, upper) = match (condition, truth) {
         (OldConditionTerm::IntegerLessEqual(a, b), true) if b.as_const().is_some() => (a, b, true),
         (OldConditionTerm::IntegerGreaterEqual(a, b), true) if b.as_const().is_some() => {

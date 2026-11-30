@@ -425,6 +425,20 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
                 !truth
             )
         );
+        let flag = OldConditionTerm::Variable(Variable(93045));
+        let written = StoredConditionTerm::from_native_input(flag.clone());
+        let mut from_flag = TermRewrite::for_condition_operands(
+            BooleanOperandView::Native(&flag),
+            BooleanOperandView::Shared(&replacement),
+        );
+        assert_eq!(
+            from_flag.proposition(&Proposition::condition_is(written, truth)),
+            Proposition::condition_is(
+                StoredConditionTerm::from_root(after.clone()).unwrap(),
+                !truth
+            )
+        );
+        assert!(from_flag.changed);
         let expected = KernelTerm::boolean_equal_raw([replacement.clone(), other.clone()]);
         assert_eq!(
             rewrite(&subject),

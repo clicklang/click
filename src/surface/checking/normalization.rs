@@ -185,6 +185,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             }
             // Surface leaves these predicates undecided, even for reflexive addresses.
             KernelTermNode::Variable(_)
+            | KernelTermNode::Call { .. }
             | KernelTermNode::AddressEqual { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
             | KernelTermNode::BoolOverflow { .. }
@@ -368,21 +369,13 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
                 .or_else(|| right.uint64_as_const())?;
             Some(left == right)
         }
-        OldConditionTerm::Variable(_)
-        // The other formats have no constant folding here.
-        | OldConditionTerm::Compare { .. }
-        | OldConditionTerm::Overflows { .. }
-        | OldConditionTerm::Float32(_)
-        | OldConditionTerm::Float64(_)
-        | OldConditionTerm::AddressOffsetEqual(_, _)
-        | OldConditionTerm::AddressEqual(_, _) => None,
-        // A `Bool` value decides by its shape, as the kernel decides it
-        // with no facts.
-        OldConditionTerm::BoolApplication(_)
-        | OldConditionTerm::BoolIf { .. }
-        | OldConditionTerm::BoolEqual(..) => {
-            crate::kernel::SelectedFacts::from_propositions(&[]).decide_selected_condition(condition)
+        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
+            crate::kernel::SelectedFacts::from_propositions(&[])
+                .decide_selected_condition(condition)
         }
+        // A bare function call has no truth assignment without facts.
+        // Other unsupported scalar predicates and formats remain undecided.
+        _ => None,
     }
 }
 
@@ -395,7 +388,7 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         } => None,
         // Rule C1: a decided `Bool` casts to 1 or 0.
         OldMachineTerm::BoolCast { value, .. } => {
-            Some(u32::from(normalize_native_condition(value.old_form())?))
+            Some(u32::from(normalize_condition_without_assumptions(value)?))
         }
 
         bits32_constant!(value) => Some(constant_u32(*value)),
@@ -506,7 +499,7 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => term.clone(),
         OldMachineTerm::IntegerToMachine { .. } => term.clone(),
         OldMachineTerm::BoolCast { value, .. } => {
-            match normalize_native_condition(value.old_form()) {
+            match normalize_condition_without_assumptions(value) {
                 Some(value) => OldMachineTerm::constant(u32::from(value)),
                 None => term.clone(),
             }
@@ -648,6 +641,22 @@ mod tests {
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn a_call_and_its_numeric_cast_stay_undecided_without_export() {
+        use crate::kernel::{KernelTerm, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::checked_call(KernelType::Bool, "undecided".into(), vec![]);
+        let field = StoredConditionTerm::from_root(root.clone()).unwrap();
+        assert_eq!(normalize_condition_without_assumptions(&field), None);
+        let word = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::Int32,
+            value: field,
+        };
+        assert_eq!(evaluate_bitvector_constant(&word), None);
+        assert_eq!(normalize_bitvector(&word), word);
+        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]

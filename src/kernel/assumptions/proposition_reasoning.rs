@@ -4218,12 +4218,8 @@ impl PureFactContext {
         fact: &crate::kernel::StoredConditionTerm,
         target: &OldConditionTerm,
     ) -> bool {
-        let view = fact.producer_view();
-        if target.is_bool_value_form() {
-            return view.is_bool_value_form()
-                && view.syntax_equal(crate::kernel::BooleanOperandView::Native(target));
-        }
-        !view.is_bool_value_form() && self.condition_matches(fact.old_form(), target)
+        fact.logical_syntax_match(target)
+            .unwrap_or_else(|| self.condition_matches(fact.old_form(), target))
     }
 
     pub(in crate::kernel) fn condition_matches(

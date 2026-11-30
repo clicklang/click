@@ -3210,11 +3210,11 @@ impl<'a> Proof<'a> {
                     }
                     Proposition::ConditionIs(condition, true) => format!(
                         "an internal {} goal with no Click spelling",
-                        condition_kind(condition.old_form())
+                        condition_kind(condition.producer_view())
                     ),
                     Proposition::ConditionIs(condition, false) => format!(
                         "the negation of an internal {} goal with no Click spelling",
-                        condition_kind(condition.old_form())
+                        condition_kind(condition.producer_view())
                     ),
                     _ => format!(
                         "the goal {}",
