@@ -3054,10 +3054,12 @@ mod tests {
         let zero = IntegerTerm::constant_i64(0);
         let conditional = |binder, body| {
             observe(OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::integer_equal(
-                    observe(OldMachineTerm::Variable(guard)),
-                    zero.clone(),
-                )),
+                condition: crate::kernel::StoredConditionTerm::from(
+                    OldConditionTerm::integer_equal(
+                        observe(OldMachineTerm::Variable(guard)),
+                        zero.clone(),
+                    ),
+                ),
                 then_term: Box::new(OldMachineTerm::AlgebraicMatch {
                     scrutinee: Box::new(AlgebraicTerm {
                         algebraic_type: AlgebraicType::parameter("Payload".into()),

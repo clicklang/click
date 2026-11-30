@@ -18,6 +18,26 @@ pub(crate) enum BooleanOperandView<'a> {
     Native(&'a OldConditionTerm),
 }
 
+impl std::fmt::Debug for BooleanOperandView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(call) = self.written_call() {
+            return f.debug_tuple("BoolApplication").field(&call).finish();
+        }
+        if let Some([guard, yes, no]) = self.conditional() {
+            return f
+                .debug_struct("BoolIf")
+                .field("condition", &guard)
+                .field("then_condition", &yes)
+                .field("else_condition", &no)
+                .finish();
+        }
+        if let Some([a, b]) = self.equality() {
+            return f.debug_tuple("BoolEqual").field(&a).field(&b).finish();
+        }
+        self.native().fmt(f)
+    }
+}
+
 impl<'a> BooleanOperandView<'a> {
     /// Reduce a written Boolean tree or a shared DAG in operand order.
     /// A repeated shared subtree contributes its result at each occurrence.
@@ -299,20 +319,13 @@ impl<'a> BooleanOperandView<'a> {
         Proposition::condition_is(self.stored_field(), value)
     }
 
-    fn native_call(self) -> Option<&'a SharedPureApplication> {
-        match self {
-            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call),
-            _ => None,
-        }
-    }
-
     pub(crate) fn call_name(self) -> Option<&'a str> {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => match root.node() {
                 KernelTermNode::Call { name, .. } => Some(name),
                 _ => None,
             },
-            _ => self.native_call().map(|call| call.name()),
+            _ => None,
         }
     }
 
@@ -320,7 +333,7 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
         match self {
             Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
-            _ => self.native_call().cloned(),
+            _ => None,
         }
     }
 
@@ -332,7 +345,7 @@ impl<'a> BooleanOperandView<'a> {
             {
                 Some(root.condition_storage_key().call_identity())
             }
-            _ => self.native_call().map(|call| call.identity()),
+            _ => None,
         }
     }
 
@@ -851,7 +864,6 @@ impl KernelTermImport {
                     self.condition(else_condition),
                 ],
             },
-            Old::BoolApplication(application) => return self.boolean_call(application),
         };
         KernelTerm::intern(KernelType::Bool, node)
     }
@@ -930,7 +942,7 @@ impl KernelTermExport {
                 then_condition: Box::new(Self::condition(&arguments[1])?),
                 else_condition: Box::new(Self::condition(&arguments[2])?),
             },
-            Node::Call { .. } => Old::BoolApplication(Self::written_boolean_call(term)?),
+            Node::Call { .. } => return Err("Boolean calls require a stored operand"),
             _ => return Err("expected Bool kernel node"),
         })
     }
@@ -1330,17 +1342,21 @@ mod tests {
                 then_condition: Box::new(OldConditionTerm::Constant(true)),
                 else_condition: Box::new(OldConditionTerm::Constant(false)),
             },
-            OldConditionTerm::BoolApplication(SharedPureApplication::intern(
-                "predicate".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(961_003)),
-                ))],
-            )),
             OldConditionTerm::IntegerEqual(
                 IntegerTerm::constant_i64(1).into(),
                 IntegerTerm::constant_i64(2).into(),
             ),
-        ] {
+        ]
+        .into_iter()
+        .map(StoredConditionTerm::from_native_input)
+        .chain([StoredConditionTerm::from_written_call(
+            &SharedPureApplication::intern(
+                "predicate".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    OldMachineTerm::Variable(Variable(961_003)),
+                ))],
+            ),
+        )]) {
             for destination in [
                 MachineIntegerType::Int8,
                 MachineIntegerType::Int32,
@@ -1349,7 +1365,10 @@ mod tests {
             ] {
                 let source = PureFunctionArgument::Value(super::super::machine::wrap_exact(
                     destination,
-                    OldMachineTerm::bool_cast_raw(destination, condition.clone()),
+                    OldMachineTerm::BoolCast {
+                        to: destination,
+                        value: condition.clone(),
+                    },
                 ));
                 let term = KernelTermImport::default().argument(&source);
                 assert!(matches!(term.node(), KernelTermNode::BoolCast { .. }));

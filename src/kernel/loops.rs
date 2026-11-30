@@ -3249,7 +3249,7 @@ fn equation_states_nothing(equation: &Proposition) -> bool {
     match equation {
         Proposition::Equal(left, right) => left == right,
         Proposition::ConditionIs(condition, value) => {
-            PureFactContext::decide_intrinsically(condition.old_form()) == Some(*value)
+            PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
         }
         _ => false,
     }

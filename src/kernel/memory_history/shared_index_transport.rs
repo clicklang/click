@@ -685,7 +685,7 @@ mod tests {
     fn framed_index_transport_keeps_opaque_refusals() {
         let _session = VerificationSession::enter();
         let term = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(true)),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
@@ -978,10 +978,12 @@ mod tests {
         let value = retained(
             ty,
             &OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(1007510)),
-                    Address::symbolic(Variable(1007511)),
-                )),
+                condition: crate::kernel::StoredConditionTerm::from(
+                    OldConditionTerm::address_equal(
+                        Address::symbolic(Variable(1007510)),
+                        Address::symbolic(Variable(1007511)),
+                    ),
+                ),
                 then_term: Box::new(OldMachineTerm::constant(1)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             },

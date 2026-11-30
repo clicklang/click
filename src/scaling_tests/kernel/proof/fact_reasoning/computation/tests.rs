@@ -265,7 +265,9 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 },
             };
             body = value(AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::Variable(flag)),
+                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Variable(
+                    flag,
+                )),
                 then_term: Box::new(body),
                 else_term: Box::new(link(end.clone())),
             });

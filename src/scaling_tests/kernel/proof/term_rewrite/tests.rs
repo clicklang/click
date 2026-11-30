@@ -2478,7 +2478,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                 arguments: vec![
                     PureFunctionArgument::Value(ProgramValue::Int32(
                         OldMachineTerm::If {
-                            condition: Box::new(condition.clone()),
+                            condition: crate::kernel::StoredConditionTerm::from(condition.clone()),
                             then_term: Box::new(OldMachineTerm::constant(7)),
                             else_term: Box::new(OldMachineTerm::constant(0)),
                         },

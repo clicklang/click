@@ -644,7 +644,7 @@ fn float_finite_premise(goal: &Proposition, premises: &[Proposition]) -> Option<
     let Proposition::ConditionIs(condition, _) = goal else {
         return None;
     };
-    let (width, expression) = match condition.old_form() {
+    let (width, expression) = match condition.try_old_form()? {
         OldConditionTerm::Float32(FloatCondition::Comparison { left, right, .. })
             if bounded_term_equal(left, right) =>
         {
@@ -696,6 +696,9 @@ fn charge_proposition(proposition: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, _) = proposition else {
         return true;
     };
+    if condition.producer_view().is_bool_value_form() {
+        return true;
+    }
     match condition.old_form() {
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,

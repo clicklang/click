@@ -120,7 +120,7 @@ impl Renderer<'_> {
         } = value
         {
             self.push("if(");
-            self.condition(condition);
+            self.condition_operand(condition.producer_view());
             self.push(", ");
             self.bitvector(then_term);
             self.push(", ");

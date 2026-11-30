@@ -215,8 +215,18 @@ impl super::ProofSearch<PureFactContext> {
         }
 
         let direct = match proposition {
+            Proposition::ConditionIs(condition, value)
+                if condition.producer_view().is_bool_value_form() =>
+            {
+                context.decide_boolean_operand(condition.producer_view()) == Some(*value)
+                    || context.proves_condition_from_facts(
+                        SearchPermission::new(),
+                        condition.producer_view(),
+                        *value,
+                    )
+            }
             Proposition::ConditionIs(condition, value) => {
-                context.decide(condition.old_form()) == Some(*value)
+                context.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     // The memory DAG answers first where it can: a bounded
                     // walk over named derivation edges, ahead of the deep
                     // canonicalization below.
@@ -240,7 +250,7 @@ impl super::ProofSearch<PureFactContext> {
                                 if canonicalize_atomic_loads(left)
                                         == canonicalize_atomic_loads(right)
                         )
-                    || context.proves_condition_from_facts(SearchPermission::new(), condition.old_form(), *value)
+                    || context.proves_condition_from_facts(SearchPermission::new(), condition.producer_view(), *value)
             }
             Proposition::And(left, right) => {
                 crate::kernel::search::ProofSearch::proves(context, left)
@@ -1774,7 +1784,7 @@ impl super::ProofSearch<PureFactContext> {
         crate::kernel::search::record_discovery("proves_not");
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                context.decide(condition.old_form()) == Some(!*value)
+                context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
             }
             Proposition::Not(body) => crate::kernel::search::ProofSearch::proves(context, body),
             _ => {
@@ -2650,11 +2660,17 @@ mod shared_atomic_premise_tests {
     #[test]
     fn connected_selection_and_restriction_keep_the_original_condition_producer() {
         let _session = VerificationSession::enter();
-        let written = OldConditionTerm::bool_application("selected_call", vec![]);
+        let written = OldConditionTerm::Variable(Variable(994868));
         let goal = Proposition::condition_is(StoredConditionTerm::constant(true), true);
         for condition in [
             StoredConditionTerm::from_native_input(written.clone()),
-            StoredConditionTerm::from(written.clone()),
+            StoredConditionTerm::from(written),
+            StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
+                crate::kernel::KernelType::Bool,
+                "selected_call".into(),
+                vec![],
+            ))
+            .unwrap(),
         ] {
             let source = Proposition::condition_is(condition.clone(), false);
             let different =

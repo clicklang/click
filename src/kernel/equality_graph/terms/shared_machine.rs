@@ -597,19 +597,15 @@ mod tests {
 
     #[test]
     fn boolean_call_casts_follow_argument_classes_without_exporting_the_calls() {
-        use crate::kernel::{
-            OldConditionTerm, ProgramValue, PureFunctionArgument, StoredConditionTerm,
-        };
+        use crate::kernel::{ProgramValue, PureFunctionArgument, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let mut classes = TermClasses::default();
         let mut register = |argument: &T| {
             let arguments = vec![PureFunctionArgument::Value(ProgramValue::Int32(
                 argument.clone(),
             ))];
-            let application = crate::kernel::SharedPureApplication::intern(
-                "graph_predicate".into(),
-                arguments.clone(),
-            );
+            let application =
+                crate::kernel::SharedPureApplication::intern("graph_predicate".into(), arguments);
             let root = KernelTermImport::default().boolean_call(&application);
             let to = MachineIntegerType::Int32;
             let cast = T::BoolCast {
@@ -618,10 +614,8 @@ mod tests {
             };
             assert!(root.cached_condition_output().is_none());
             let shared = classes.intern_typed_machine(&cast, W::Bits32);
-            let written = T::bool_cast(
-                to,
-                OldConditionTerm::bool_application("graph_predicate", arguments),
-            );
+            let written =
+                T::bool_cast_stored(to, StoredConditionTerm::from_written_call(&application));
             let native = classes.intern_typed_machine(&written, W::Bits32);
             assert_eq!(shared, native);
             assert!(root.cached_condition_output().is_none());

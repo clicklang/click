@@ -345,7 +345,13 @@ impl Comparison {
                         else_term: be,
                     },
                 ) => {
-                    if !self.condition(ac, bc) {
+                    if ac.producer_view().is_bool_value_form()
+                        || bc.producer_view().is_bool_value_form()
+                        || !ac
+                            .try_old_form()
+                            .zip(bc.try_old_form())
+                            .is_some_and(|(a, b)| self.condition(a, b))
+                    {
                         return false;
                     }
                     pending.extend([

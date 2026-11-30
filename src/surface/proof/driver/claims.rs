@@ -4195,7 +4195,9 @@ pub(super) fn finish_ordered_proof<'a>(
                                         continue;
                                     }
                                     if let Proposition::ConditionIs(condition, value) = proposition
-                                        && assumptions.decide(condition.old_form()) == Some(!*value)
+                                        && assumptions
+                                            .decide_boolean_operand(condition.producer_view())
+                                            == Some(!*value)
                                     {
                                         refuted.push(obligation.clone());
                                         continue;

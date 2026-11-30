@@ -123,18 +123,20 @@ impl KernelTerm {
         Some(value)
     }
 
-    pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
-        // This owned value may outlive its producer. Caching it on the node
-        // itself would make the node own itself.
-        if self.ty() == &KernelType::Bool
+    pub(crate) fn is_compound_boolean(&self) -> bool {
+        self.ty() == &KernelType::Bool
             && matches!(
                 self.node(),
                 KernelTermNode::Call { .. }
                     | KernelTermNode::BoolEqual { .. }
                     | KernelTermNode::BoolIf { .. }
             )
-            && self.cached_condition_output().is_none()
-        {
+    }
+
+    pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
+        // This owned value may outlive its producer. Caching it on the node
+        // itself would make the node own itself.
+        if self.is_compound_boolean() && self.cached_condition_output().is_none() {
             return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: StoredConditionTerm::from_root(self.clone()).expect("logical Bool"),
@@ -164,14 +166,11 @@ impl KernelTerm {
         if let Some(value) = self.0.argument_leaf.get() {
             return Some(value);
         }
+        let condition = KernelTermExport::condition(self).ok()?;
         Some(
             self.0
                 .argument_leaf
                 .get_or_init(|| {
-                    let condition = match self.boolean_call_application() {
-                        Some(call) => OldConditionTerm::BoolApplication(call),
-                        None => BooleanOperandView::Shared(self).native().into_owned(),
-                    };
                     // Integer comparison export constructs a nonconstant
                     // condition directly. Its storage wrapper needs no second
                     // constant-folding constructor.

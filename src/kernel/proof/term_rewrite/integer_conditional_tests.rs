@@ -56,7 +56,7 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
         ];
         for guard in guards {
             let native = IntegerTerm::If {
-                condition: Box::new(guard),
+                condition: guard.into(),
                 then_term: IntegerTerm::Variable(source).into(),
                 else_term: IntegerTerm::constant_i64(7).into(),
             };

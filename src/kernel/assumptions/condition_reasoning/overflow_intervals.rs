@@ -398,7 +398,7 @@ impl PureFactContext {
             let Proposition::ConditionIs(condition, true) = bound else {
                 return false;
             };
-            Self::decide_intrinsically(condition.old_form()) == Some(true)
+            Self::decide_intrinsic_operand(condition.producer_view()) == Some(true)
                 || integer_order_spellings(condition.old_form())
                     .into_iter()
                     .any(|condition| {
@@ -1855,7 +1855,7 @@ mod tests {
 
     fn indicator(variable: u64) -> OldMachineTerm {
         OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::equal(
+            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::equal(
                 OldMachineTerm::Variable(Variable(variable)),
                 OldMachineTerm::constant(0),
             )),
@@ -1930,7 +1930,7 @@ mod tests {
                 true,
             );
         let conditional = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::equal(
+            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::equal(
                 x.clone(),
                 OldMachineTerm::constant(5),
             )),

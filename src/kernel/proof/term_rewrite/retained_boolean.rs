@@ -5,16 +5,45 @@ use super::*;
 use std::cell::RefCell;
 
 impl TermRewrite<'_> {
-    pub(super) fn rewrite_boolean_field(
+    pub(super) fn typed_boolean_replacement(
+        &self,
+        view: BooleanOperandView<'_>,
+    ) -> Option<StoredConditionTerm> {
+        let variable = view.variable()?;
+        if self.scope.program_values.contains_key(variable) {
+            return None;
+        }
+        let TypedProgramValueReplacement::Bitvector(word) = self
+            .typed_variables
+            .as_ref()?
+            .program_values
+            .get(variable)?
+        else {
+            return None;
+        };
+        word.bool_cast_operand().cloned()
+    }
+
+    pub(in crate::kernel::proof) fn rewrite_boolean_field(
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
         let exact = self.condition_exact;
-        if exact.is_none() && self.algebraic.is_none() {
+        let view = field.producer_view();
+        if let Some(result) = self.typed_boolean_replacement(view) {
+            if !self.begin_stored_condition_visit(field) {
+                return Some(StoredConditionTerm::constant(false));
+            }
+            self.changed = true;
+            return Some(result);
+        }
+        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        if !traverse && exact.is_none() && self.algebraic.is_none() {
             return None;
         }
-        let view = field.producer_view();
-        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        if view.call_name().is_some() {
+            return self.rewrite_stored_boolean_call(field);
+        }
         // Pointer substitution has its own ordered, written operand comparison.
         // An exact replacement at any other leaf can retain the producer of
         // the replacement even when the subject itself has native spelling.
@@ -46,53 +75,99 @@ impl TermRewrite<'_> {
         let result = root
             .map_boolean_with_connectives_cached(
                 |term| {
+                    let mut rewrite = rewrite.borrow_mut();
+                    let view = BooleanOperandView::Shared(term);
+                    if matches!(
+                        term.node(),
+                        KernelTermNode::BoolIf { .. } | KernelTermNode::BoolEqual { .. }
+                    ) && (rewrite.logical_conditions.is_some()
+                        || rewrite.cited_conditions.is_some())
+                        && let Some(value) = rewrite.cited_logical_value(&view.stored_field())
+                    {
+                        if !rewrite.begin_condition_visit() {
+                            return Some(KernelTerm::boolean_literal(false));
+                        }
+                        return Some(KernelTerm::boolean_literal(value));
+                    }
                     let (from, to) = exact?;
-                    if term == root || !BooleanOperandView::Shared(term).syntax_equal(from) {
+                    if term == root || !view.syntax_equal(from) {
                         return None;
                     }
-                    let mut rewrite = rewrite.borrow_mut();
                     if !rewrite.begin_condition_visit() {
                         return Some(KernelTerm::boolean_literal(false));
                     }
                     rewrite.changed = true;
-                    Some(match to {
-                        BooleanOperandView::Shared(root) => root.clone(),
-                        BooleanOperandView::Native(written) => {
-                            KernelTermImport::for_exact_field_inputs().condition(written)
-                        }
-                    })
+                    Some(to.stored_field().kernel_operand())
                 },
                 |leaf| {
                     let mut rewrite = rewrite.borrow_mut();
                     if let KernelTermNode::Call { .. } = leaf.node() {
+                        let field = BooleanOperandView::Shared(leaf).stored_field();
+                        return rewrite
+                            .rewrite_stored_boolean_call(&field)
+                            .map(|result| result.kernel_operand())
+                            .ok_or(());
+                    }
+                    if let Some(result) =
+                        rewrite.typed_boolean_replacement(BooleanOperandView::Shared(leaf))
+                    {
                         if !rewrite.begin_condition_visit() {
                             return Err(());
                         }
-                        let call = KernelTermExport::written_boolean_call(leaf).map_err(|_| ())?;
-                        let result = call.map_arguments(|argument| rewrite.argument(argument));
-                        return Ok(KernelTermImport::for_exact_field_inputs().boolean_call(&result));
+                        rewrite.changed = true;
+                        return Ok(result.kernel_operand());
                     }
                     let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
                     let rewritten = rewrite.condition(&written);
                     Ok(KernelTermImport::for_exact_field_inputs().condition(&rewritten))
                 },
                 |term, children| {
-                    if !rewrite.borrow_mut().begin_condition_visit() {
+                    let mut rewrite = rewrite.borrow_mut();
+                    if !rewrite.begin_condition_visit() {
                         return Err(());
                     }
-                    match (term.node(), children) {
+                    if let Some(collected) = &mut rewrite.collected_conditions {
+                        collected.extend(
+                            term.children()
+                                .iter()
+                                .map(BooleanOperandView::Shared)
+                                .filter(|view| {
+                                    view.constant().is_none() && !view.is_bool_value_form()
+                                })
+                                .map(BooleanOperandView::stored_field),
+                        );
+                    }
+                    let raw = rewrite.integer_exact.is_some();
+                    let result = match (term.node(), children) {
+                        (KernelTermNode::BoolIf { .. }, [guard, yes, no]) if raw => {
+                            KernelTerm::boolean_if_raw([guard.clone(), yes.clone(), no.clone()])
+                        }
+                        (KernelTermNode::BoolEqual { .. }, [left, right]) if raw => {
+                            KernelTerm::boolean_equal_raw([left.clone(), right.clone()])
+                        }
                         (KernelTermNode::BoolIf { .. }, [guard, yes, no]) => {
-                            Ok(KernelTerm::boolean_if([
+                            KernelTerm::boolean_if([
                                 common_boolean::folded_shared_machine_condition(guard.clone()),
                                 yes.clone(),
                                 no.clone(),
-                            ]))
+                            ])
                         }
                         (KernelTermNode::BoolEqual { .. }, [left, right]) => {
-                            Ok(KernelTerm::boolean_equal([left.clone(), right.clone()]))
+                            KernelTerm::boolean_equal([left.clone(), right.clone()])
                         }
-                        _ => Err(()),
+                        _ => return Err(()),
+                    };
+                    if (rewrite.logical_conditions.is_some()
+                        || rewrite.cited_conditions.is_some()
+                        || rewrite.conditions.is_some_and(|facts| !facts.is_empty()))
+                        && result != *term
+                        && let Some(value) = rewrite.cited_logical_value(
+                            &BooleanOperandView::Shared(&result).stored_field(),
+                        )
+                    {
+                        return Ok(KernelTerm::boolean_literal(value));
                     }
+                    Ok(result)
                 },
             )
             .ok()?;

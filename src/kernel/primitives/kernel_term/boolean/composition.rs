@@ -146,10 +146,6 @@ mod tests {
             OldConditionTerm::Constant(false),
             OldConditionTerm::Constant(true),
             OldConditionTerm::Variable(Variable(999420)),
-            OldConditionTerm::BoolApplication(SharedPureApplication::intern(
-                "bool_composed".into(),
-                vec![],
-            )),
         ];
         for guard in &values {
             for yes in &values {
@@ -171,6 +167,37 @@ mod tests {
                 );
             }
         }
+        let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
+        let [no, yes, variable] = values
+            .clone()
+            .map(|value| KernelTermImport::default().condition(&value));
+        let roots = [no.clone(), yes.clone(), variable, call.clone()];
+        for guard in &roots {
+            for left in &roots {
+                let pair = [guard.clone(), left.clone()];
+                let expected = if guard == left {
+                    yes.clone()
+                } else {
+                    KernelTerm::boolean_equal_raw(pair.clone())
+                };
+                assert_eq!(KernelTerm::boolean_equal(pair), expected);
+                for right in &roots {
+                    let args = [guard.clone(), left.clone(), right.clone()];
+                    let expected = if guard == &yes {
+                        left.clone()
+                    } else if guard == &no {
+                        right.clone()
+                    } else if left == right {
+                        left.clone()
+                    } else if left == &yes && right == &no {
+                        guard.clone()
+                    } else {
+                        KernelTerm::boolean_if_raw(args.clone())
+                    };
+                    assert_eq!(KernelTerm::boolean_if(args), expected);
+                }
+            }
+        }
         for format in [
             MachineIntegerType::Int8,
             MachineIntegerType::UInt8,
@@ -183,6 +210,10 @@ mod tests {
             MachineIntegerType::Int128,
             MachineIntegerType::UInt128,
         ] {
+            let cast = KernelTerm::boolean_cast(format, call.clone());
+            assert!(
+                matches!(cast.node(), KernelTermNode::BoolCast { operand, .. } if operand == &call)
+            );
             for value in &values {
                 let root =
                     KernelTerm::boolean_cast(format, KernelTermImport::default().condition(value));

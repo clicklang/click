@@ -569,19 +569,17 @@ mod tests {
         let _session = VerificationSession::enter();
         let call = KernelTerm::checked_call(KernelType::Bool, "conflict_call".into(), vec![]);
         let stored = StoredConditionTerm::from_root(call.clone()).unwrap();
-        let native = StoredConditionTerm::from_native_input(OldConditionTerm::bool_application(
-            "conflict_call",
-            vec![],
-        ));
+        let written = crate::kernel::SharedPureApplication::intern("conflict_call".into(), vec![]);
+        let second = StoredConditionTerm::from_written_call(&written);
         let mut index = Contradictions::default();
         index.adjust(&stored, true);
         assert!(!index.is_contradictory());
-        index.adjust(&native, false);
+        index.adjust(&second, false);
         assert!(index.is_contradictory());
         let rebuilt = ContextContradictions(std::sync::Arc::new(std::sync::OnceLock::new()));
         assert!(
             rebuilt
-                .index(|| vec![(&native, false), (&stored, true)])
+                .index(|| vec![(&second, false), (&stored, true)])
                 .is_contradictory()
         );
         assert!(call.cached_condition_output().is_none());

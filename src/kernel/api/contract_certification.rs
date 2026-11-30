@@ -1878,7 +1878,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };
@@ -1955,7 +1955,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };
@@ -1988,7 +1988,7 @@ fn program_function_contract_entry_facts(
         for guard in crate::kernel::admitted_memory_range_span_facts(range) {
             let guard_is_false = match &guard {
                 Proposition::ConditionIs(condition, true) => {
-                    assumptions.decide(condition.old_form()) == Some(false)
+                    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
                 }
                 _ => false,
             };

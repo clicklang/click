@@ -3365,7 +3365,7 @@ fn reject_impossible_range_guards(
     if guards.iter().any(|guard| match guard {
         guard if guard.literal_condition() == Some((false, true)) => true,
         Proposition::ConditionIs(condition, true) => {
-            assumptions.decide(condition.old_form()) == Some(false)
+            assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
         }
         _ => false,
     }) {

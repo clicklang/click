@@ -10723,7 +10723,7 @@ pub(in crate::kernel) fn quantity_condition_holds(
     condition: StoredConditionTerm,
 ) -> bool {
     assumptions.proves_exact(&Proposition::condition_is(condition.clone(), true))
-        || assumptions.decide(condition.old_form()) == Some(true)
+        || assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 fn resource_quantity_at_least(

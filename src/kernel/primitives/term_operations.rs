@@ -588,9 +588,9 @@ impl OldMachineTerm {
                 condition,
                 then_term,
                 else_term,
-            } => match condition.as_ref() {
-                OldConditionTerm::Constant(true) => then_term.as_const(),
-                OldConditionTerm::Constant(false) => else_term.as_const(),
+            } => match condition.producer_view().constant() {
+                Some(true) => then_term.as_const(),
+                Some(false) => else_term.as_const(),
                 _ => None,
             },
             Self::RangeFold { .. } => None,
@@ -1118,13 +1118,18 @@ impl OldMachineTerm {
         }
     }
 
-    pub fn if_then_else(condition: OldConditionTerm, then_term: Self, else_term: Self) -> Self {
-        match condition {
-            OldConditionTerm::Constant(true) => then_term,
-            OldConditionTerm::Constant(false) => else_term,
+    pub fn if_then_else(
+        condition: impl Into<StoredConditionTerm>,
+        then_term: Self,
+        else_term: Self,
+    ) -> Self {
+        let condition = condition.into();
+        match condition.producer_view().constant() {
+            Some(true) => then_term,
+            Some(false) => else_term,
             _ if then_term == else_term => then_term,
-            condition => Self::If {
-                condition: Box::new(condition),
+            None => Self::If {
+                condition,
                 then_term: Box::new(then_term),
                 else_term: Box::new(else_term),
             },
@@ -1233,9 +1238,9 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
             condition,
             then_term,
             else_term,
-        } => match condition.as_ref() {
-            OldConditionTerm::Constant(true) => int64_constant(then_term),
-            OldConditionTerm::Constant(false) => int64_constant(else_term),
+        } => match condition.producer_view().constant() {
+            Some(true) => int64_constant(then_term),
+            Some(false) => int64_constant(else_term),
             _ => None,
         },
         _ => uint64_constant(term).map(|bits| bits as i64),
@@ -1284,9 +1289,9 @@ fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
             condition,
             then_term,
             else_term,
-        } => match condition.as_ref() {
-            OldConditionTerm::Constant(true) => uint64_constant(then_term),
-            OldConditionTerm::Constant(false) => uint64_constant(else_term),
+        } => match condition.producer_view().constant() {
+            Some(true) => uint64_constant(then_term),
+            Some(false) => uint64_constant(else_term),
             _ => None,
         },
         _ => None,
@@ -1327,9 +1332,9 @@ fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
             condition,
             then_term,
             else_term,
-        } => match condition.as_ref() {
-            OldConditionTerm::Constant(true) => float32_bits_as_const(then_term),
-            OldConditionTerm::Constant(false) => float32_bits_as_const(else_term),
+        } => match condition.producer_view().constant() {
+            Some(true) => float32_bits_as_const(then_term),
+            Some(false) => float32_bits_as_const(else_term),
             _ => None,
         },
         _ => None,
@@ -1357,9 +1362,9 @@ fn float64_bits_as_const(term: &OldMachineTerm) -> Option<u64> {
             condition,
             then_term,
             else_term,
-        } => match condition.as_ref() {
-            OldConditionTerm::Constant(true) => float64_bits_as_const(then_term),
-            OldConditionTerm::Constant(false) => float64_bits_as_const(else_term),
+        } => match condition.producer_view().constant() {
+            Some(true) => float64_bits_as_const(then_term),
+            Some(false) => float64_bits_as_const(else_term),
             _ => None,
         },
         _ => None,

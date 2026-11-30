@@ -87,11 +87,7 @@ fn collect_machine_operand_carriers(
                     collect_shared_address_carriers(address, variables);
                 }
                 KernelTermNode::BoolCast { operand, .. } => {
-                    collect_condition_view_carriers(
-                        BooleanOperandView::Shared(operand),
-                        variables,
-                        None,
-                    );
+                    collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
                 }
                 KernelTermNode::Match(matched) => {
                     retained_matches::collect_match_carriers(matched, variables)
@@ -613,14 +609,10 @@ fn collect_stored_condition_carriers(
     variables: &mut CarrierVariables,
 ) {
     let view = condition.operand_view();
-    collect_condition_view_carriers(view, variables, condition.available_written());
+    collect_condition_view_carriers(view, variables);
 }
 
-fn collect_condition_view_carriers(
-    root: BooleanOperandView<'_>,
-    variables: &mut CarrierVariables,
-    cached_root: Option<&OldConditionTerm>,
-) {
+fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut CarrierVariables) {
     if let BooleanOperandView::Native(predicate) = root
         && !root.is_bool_value_form()
     {
@@ -651,14 +643,7 @@ fn collect_condition_view_carriers(
             continue;
         }
         let BooleanOperandView::Shared(term) = view else {
-            if let Some(call) = view.written_call() {
-                collect_call_argument_carriers(&call, variables);
-            } else {
-                collect_predicate_carriers(
-                    view.native_leaf().expect("native predicate"),
-                    variables,
-                );
-            }
+            collect_predicate_carriers(view.native_leaf().expect("native predicate"), variables);
             continue;
         };
         match term.node() {
@@ -726,15 +711,8 @@ fn collect_condition_view_carriers(
             }
             KernelTermNode::Call { arguments, .. } => {
                 let at_root = matches!(root, BooleanOperandView::Shared(root) if term == root);
-                let cached = if at_root {
-                    cached_root
-                } else {
-                    term.cached_condition_output()
-                };
-                if let Some(call) =
-                    cached.and_then(|value| BooleanOperandView::Native(value).written_call())
-                {
-                    collect_call_argument_carriers(&call, variables);
+                if let Some(call) = term.written_boolean_application() {
+                    collect_call_argument_carriers(call, variables);
                 } else {
                     collect_boolean_call_carriers(arguments, at_root, variables);
                 }
@@ -1013,7 +991,7 @@ fn collect_integer_carriers(
             then_term,
             else_term,
         } => {
-            collect_condition_carriers(condition, variables);
+            collect_stored_condition_carriers(condition, variables);
             if variables.exhausted() {
                 return;
             }
@@ -1310,7 +1288,7 @@ fn collect_algebraic_carriers_seen(
             then_term,
             else_term,
         } => {
-            collect_condition_carriers(condition, variables);
+            collect_stored_condition_carriers(condition, variables);
             if variables.exhausted() {
                 return;
             }
@@ -1397,7 +1375,7 @@ fn collect_address_base_carriers(block: &AddressBase, variables: &mut CarrierVar
 }
 
 fn collect_condition_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
-    collect_condition_view_carriers(BooleanOperandView::Native(condition), variables, None);
+    collect_condition_view_carriers(BooleanOperandView::Native(condition), variables);
 }
 
 fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
@@ -1493,7 +1471,7 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             then_term,
             else_term,
         } => {
-            collect_condition_carriers(condition, variables);
+            collect_stored_condition_carriers(condition, variables);
             if variables.exhausted() {
                 return;
             }
@@ -2442,6 +2420,7 @@ pub(crate) struct TermRewrite<'a> {
     /// the first condition is replaced by the second.
     condition_exact: Option<(BooleanOperandView<'a>, BooleanOperandView<'a>)>,
     conditions: Option<&'a HashMap<OldConditionTerm, bool>>,
+    logical_conditions: Option<&'a HashMap<StoredConditionTerm, bool>>,
     cited_conditions: Option<&'a crate::kernel::equality_graph::EqualityGraph>,
     cited_comparison_context: Option<&'a PureFactContext>,
     bounded_uint64_indices: Option<std::collections::HashSet<BoundedIndexKey>>,
@@ -2449,7 +2428,7 @@ pub(crate) struct TermRewrite<'a> {
         Option<HashMap<(u64, u64), Vec<(OldMachineTerm, OldMachineTerm, bool)>>>,
     equality_graph: Option<&'a crate::kernel::equality_graph::EqualityGraph>,
     pointer_context: Option<&'a PureFactContext>,
-    collected_conditions: Option<Vec<OldConditionTerm>>,
+    collected_conditions: Option<Vec<StoredConditionTerm>>,
     integer_cache: HashMap<(u64, u64, bool, bool), IntegerTerm>,
     fold_integer_bridge: KernelTermExport,
     pointer_application_cache: HashMap<(u64, u64, bool, bool), AddressBase>,
@@ -2646,6 +2625,37 @@ impl<'a> TermRewrite<'a> {
             || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get)
     }
 
+    fn rewrite_conditional_guard(
+        &mut self,
+        condition: &StoredConditionTerm,
+        preserve: bool,
+    ) -> StoredConditionTerm {
+        if let Some(guards) = &mut self.collected_conditions {
+            guards.push(condition.clone());
+        }
+        if let Some(field) = self.rewrite_boolean_field(condition).or_else(|| {
+            let root = condition.root()?;
+            self.shared_boolean_operand(root)
+                .and_then(StoredConditionTerm::from_root)
+        }) {
+            if preserve {
+                field
+            } else {
+                BooleanOperandView::Shared(&common_boolean::folded_shared_machine_condition(
+                    field.kernel_operand(),
+                ))
+                .stored_field()
+            }
+        } else {
+            let rewritten = self.condition(condition.old_form());
+            StoredConditionTerm::from_native_input(if preserve {
+                rewritten
+            } else {
+                folded_machine_condition(rewritten)
+            })
+        }
+    }
+
     fn preserves_closed_value_conditional(&self, guard: &OldConditionTerm) -> bool {
         (self.integer_variables.is_some() || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
             && crate::kernel::proof::fact_reasoning::literal_value_if_guard(guard).is_some()
@@ -2755,6 +2765,7 @@ impl<'a> TermRewrite<'a> {
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
             conditions: None,
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -2867,6 +2878,7 @@ impl<'a> TermRewrite<'a> {
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
             conditions: None,
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -3049,6 +3061,7 @@ impl<'a> TermRewrite<'a> {
             bitvector: None,
             integer_exact: None,
             conditions: Some(conditions),
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -3197,6 +3210,7 @@ impl<'a> TermRewrite<'a> {
             pointer_offset_exact: None,
             condition_exact: None,
             conditions: None,
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -3294,6 +3308,7 @@ impl<'a> TermRewrite<'a> {
             pointer_offset_exact: None,
             condition_exact: None,
             conditions: None,
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -3513,6 +3528,7 @@ impl<'a> TermRewrite<'a> {
             pointer_offset_exact: None,
             condition_exact: None,
             conditions: None,
+            logical_conditions: None,
             cited_conditions: None,
             cited_comparison_context: None,
             bounded_uint64_indices: None,
@@ -3624,12 +3640,14 @@ impl<'a> TermRewrite<'a> {
             collected.extend(
                 original_bounds
                     .into_iter()
-                    .flat_map(|bound| bound.conditions),
+                    .flat_map(|bound| bound.conditions)
+                    .map(StoredConditionTerm::from),
             );
             collected.extend(
                 bounds
                     .iter()
-                    .flat_map(|bound| bound.conditions.iter().cloned()),
+                    .flat_map(|bound| bound.conditions.iter().cloned())
+                    .map(StoredConditionTerm::from),
             );
             return None;
         }
@@ -3654,7 +3672,16 @@ impl<'a> TermRewrite<'a> {
             .then_some(carrier)
     }
 
-    pub(crate) fn conditional_guards(proposition: &Proposition) -> Vec<OldConditionTerm> {
+    pub(crate) fn for_decided_guards(
+        native: &'a HashMap<OldConditionTerm, bool>,
+        logical: &'a HashMap<StoredConditionTerm, bool>,
+    ) -> Self {
+        let mut rewrite = Self::for_conditions(native);
+        rewrite.logical_conditions = Some(logical);
+        rewrite
+    }
+
+    pub(crate) fn conditional_guards(proposition: &Proposition) -> Vec<StoredConditionTerm> {
         let empty = HashMap::new();
         let mut walker = TermRewrite::for_conditions(&empty);
         walker.collected_conditions = Some(Vec::new());
@@ -4748,21 +4775,16 @@ impl<'a> TermRewrite<'a> {
             } => {
                 // As a scalar conditional: a rewrite that decides the
                 // condition leaves the arm it selects.
-                if let Some(conditions) = &mut self.collected_conditions {
-                    conditions.push(condition.as_ref().clone());
-                }
                 let preserve = self.integer_exact.is_some()
-                    || self.preserves_closed_value_conditional(condition);
-                let condition = self.condition(condition);
-                let condition = if preserve {
-                    condition
-                } else {
-                    folded_machine_condition(condition)
-                };
+                    || (!condition.producer_view().is_bool_value_form()
+                        && condition
+                            .try_old_form()
+                            .is_some_and(|guard| self.preserves_closed_value_conditional(guard)));
+                let condition = self.rewrite_conditional_guard(condition, preserve);
                 if self.checked_work_exhausted() {
                     return exhausted_algebraic(term);
                 }
-                if !preserve && let OldConditionTerm::Constant(value) = condition {
+                if !preserve && let Some(value) = condition.producer_view().constant() {
                     return self.algebraic(if value { then_term } else { else_term });
                 }
                 let then_term = self.algebraic(then_term);
@@ -4771,7 +4793,7 @@ impl<'a> TermRewrite<'a> {
                     return exhausted_algebraic(term);
                 }
                 AlgebraicTermNode::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 }
@@ -5279,21 +5301,18 @@ impl<'a> TermRewrite<'a> {
                 // As a machine conditional: a rewrite that decides the
                 // condition leaves the arm it selects, and arms the rewrite
                 // made equal decide nothing either.
-                if let Some(conditions) = &mut self.collected_conditions {
-                    conditions.push(condition.as_ref().clone());
-                }
-                let keep_closed = self.preserves_closed_value_conditional(condition);
+                let keep_closed = (self.integer_variables.is_some()
+                    || MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
+                    && !condition.producer_view().is_bool_value_form()
+                    && condition
+                        .try_old_form()
+                        .is_some_and(|guard| self.preserves_closed_value_conditional(guard));
                 let preserve = self.integer_exact.is_some() || keep_closed;
-                let condition = self.condition(condition);
-                let condition = if preserve {
-                    condition
-                } else {
-                    folded_machine_condition(condition)
-                };
+                let condition = self.rewrite_conditional_guard(condition, preserve);
                 if self.checked_work_exhausted() {
                     return exhausted_integer(input());
                 }
-                if !preserve && let OldConditionTerm::Constant(value) = condition {
+                if !preserve && let Some(value) = condition.producer_view().constant() {
                     let result = self.integer_shared(if value { then_term } else { else_term });
                     if self.checked_work_exhausted() {
                         return exhausted_integer(input());
@@ -5308,10 +5327,10 @@ impl<'a> TermRewrite<'a> {
                 // node, and keeping it would leave `if c { y } else { y }`
                 // beside the `y` every producer builds.
                 if !keep_closed && (!preserve || then_term == else_term) {
-                    IntegerTerm::if_then_else(condition, then_term, else_term)
+                    IntegerTerm::if_then_else_stored(condition, then_term, else_term)
                 } else {
                     IntegerTerm::If {
-                        condition: Box::new(condition),
+                        condition,
                         then_term: then_term.into(),
                         else_term: else_term.into(),
                     }
@@ -6602,36 +6621,63 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
-    /// A call rewrites its arguments. Policies that inspect the whole written
-    /// condition still need their citation, exact-match or guard-collection path.
+    fn cited_logical_value(&self, field: &StoredConditionTerm) -> Option<bool> {
+        self.logical_conditions
+            .and_then(|facts| facts.get(field))
+            .copied()
+            .or_else(|| {
+                let facts = self.conditions.filter(|facts| !facts.is_empty())?;
+                let written = field.try_old_form()?;
+                facts
+                    .get(written)
+                    .or_else(|| facts.get(&written.flipped()))
+                    .copied()
+            })
+            .or_else(|| {
+                self.cited_conditions.and_then(|graph| {
+                    [true, false]
+                        .into_iter()
+                        .find(|value| graph.knows_bool_value(field.producer_view(), *value))
+                })
+            })
+    }
+
+    /// A whole-call citation takes precedence over rewriting its arguments.
     pub(super) fn rewrite_stored_boolean_call(
         &mut self,
         condition: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
-        if self.conditions.is_some()
-            || self.cited_conditions.is_some()
-            || self.condition_exact.is_some()
-            || self.collected_conditions.is_some()
-        {
-            return None;
-        }
         let root = condition.root()?;
         if !matches!(root.node(), KernelTermNode::Call { .. }) {
             return None;
         }
-        let call = match condition.available_written() {
-            Some(written) => crate::kernel::BooleanOperandView::Native(written).written_call()?,
-            None => root.boolean_call_application()?,
-        };
+        let call = root.boolean_call_application()?;
         if !self.begin_stored_condition_visit(condition) {
             return Some(StoredConditionTerm::constant(false));
+        }
+        if let Some(value) = self.cited_logical_value(condition) {
+            return Some(StoredConditionTerm::constant(value));
+        }
+        if let Some((from, to)) = self.condition_exact
+            && condition.producer_view().syntax_equal(from)
+        {
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        if let Some(collected) = &mut self.collected_conditions {
+            collected.push(condition.clone());
         }
         let rewritten = call.map_arguments(|argument| self.argument(argument));
         if self.checked_work_exhausted() {
             return Some(StoredConditionTerm::constant(false));
         }
-        StoredConditionTerm::from_root(
+        let result = StoredConditionTerm::from_root(
             KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten),
+        )?;
+        Some(
+            self.cited_logical_value(&result)
+                .map(StoredConditionTerm::constant)
+                .unwrap_or(result),
         )
     }
 
@@ -6674,7 +6720,7 @@ impl<'a> TermRewrite<'a> {
         if let Some(conditions) = &mut self.collected_conditions {
             let view = BooleanOperandView::Native(v);
             if view.variable().is_some() || view.call_name().is_some() {
-                conditions.push(v.clone());
+                conditions.push(v.clone().into());
             } else {
                 conditions.extend(
                     v.bool_children()
@@ -6682,7 +6728,8 @@ impl<'a> TermRewrite<'a> {
                             !matches!(child, OldConditionTerm::Constant(_))
                                 && !child.is_bool_value_form()
                         })
-                        .cloned(),
+                        .cloned()
+                        .map(StoredConditionTerm::from),
                 );
             }
         }
@@ -6829,10 +6876,7 @@ impl<'a> TermRewrite<'a> {
                         OldConditionTerm::bool_equal(left, right)
                     }
                     v => v
-                        .map_bool_value_form(
-                            |_| children.next().expect("one rewrite per child"),
-                            |argument| self.argument(argument),
-                        )
+                        .map_bool_value_form(|_| children.next().expect("one rewrite per child"))
                         .expect("a `Bool` value form maps"),
                 };
                 if self.checked_work_exhausted() {
@@ -6967,10 +7011,13 @@ impl<'a> TermRewrite<'a> {
             if let Some(conditions) = &mut self.collected_conditions {
                 // Planner output: the public guard carrier still owns native
                 // operands. Checking below never constructs this output.
-                conditions.push(OldConditionTerm::signed_add_overflows(
-                    left.structural_value().clone(),
-                    right.structural_value().clone(),
-                ));
+                conditions.push(
+                    OldConditionTerm::signed_add_overflows(
+                        left.structural_value().clone(),
+                        right.structural_value().clone(),
+                    )
+                    .into(),
+                );
             }
             let leaf = |value: &SharedMachineIntegerTerm| {
                 value.operand_view().literal().or_else(|| {
@@ -7040,7 +7087,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(guard) = a.uint64_association_guard(b) {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.push(guard.clone());
+                conditions.push(guard.clone().into());
             }
             // One exact lookup, keyed by the guard the regrouped sum spells.
             if guard == OldConditionTerm::Constant(true)
@@ -7064,7 +7111,7 @@ impl<'a> TermRewrite<'a> {
             conditions.get(&le) == Some(&true) && conditions.get(&lt) == Some(&false)
         });
         if let Some(conditions) = &mut self.collected_conditions {
-            conditions.extend([le, lt]);
+            conditions.extend([le, lt].map(StoredConditionTerm::from));
         }
         proved
     }
@@ -7106,7 +7153,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(guards) = result.uint64_index_order_guards() {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
+                conditions.extend(guards.iter().cloned().map(StoredConditionTerm::from));
             }
             if self.conditions.is_some_and(|conditions| {
                 guards.iter().all(|guard| {
@@ -7123,7 +7170,7 @@ impl<'a> TermRewrite<'a> {
             .or_else(|| result.uint64_remainder_bound_guard())
         {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.push(guard.clone());
+                conditions.push(guard.clone().into());
             }
             if self
                 .conditions
@@ -7137,7 +7184,7 @@ impl<'a> TermRewrite<'a> {
             .or_else(|| result.uint64_partial_restoration_upper_bound_guards())
         {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
+                conditions.extend(guards.iter().cloned().map(StoredConditionTerm::from));
             }
             if self.conditions.is_some_and(|conditions| {
                 guards.iter().all(|guard| {
@@ -7150,7 +7197,7 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(guards) = result.nonnegative_division_bound_guards() {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
+                conditions.extend(guards.iter().cloned().map(StoredConditionTerm::from));
             }
             if self.conditions.is_some_and(|conditions| {
                 guards.iter().all(|guard| {
@@ -7410,8 +7457,8 @@ impl<'a> TermRewrite<'a> {
                     else {
                         return false;
                     };
-                    if KernelTermExport::condition(&arguments[0]).ok().as_ref()
-                        != Some(condition.as_ref())
+                    if !BooleanOperandView::Shared(&arguments[0])
+                        .syntax_equal(condition.producer_view())
                     {
                         return false;
                     }
@@ -7649,19 +7696,13 @@ impl<'a> TermRewrite<'a> {
                 then_term,
                 else_term,
             } => {
-                if let Some(conditions) = &mut self.collected_conditions {
-                    conditions.push(condition.as_ref().clone());
-                }
-                // Binder substitution preserves a retained closed guard. Ordinary
-                // computation can still decide it before walking an unselected arm.
-                let preserve = self.preserves_machine_conditional(condition);
-                let condition = self.condition(condition);
-                let condition = if preserve {
-                    condition
-                } else {
-                    folded_machine_condition(condition)
-                };
-                if !preserve && let OldConditionTerm::Constant(value) = condition {
+                let preserve = self.integer_exact.is_some()
+                    || (!condition.producer_view().is_bool_value_form()
+                        && condition
+                            .try_old_form()
+                            .is_some_and(|guard| self.preserves_machine_conditional(guard)));
+                let condition = self.rewrite_conditional_guard(condition, preserve);
+                if !preserve && let Some(value) = condition.producer_view().constant() {
                     return self.bits(if value { then_term } else { else_term });
                 }
                 let then_term = self.bits(then_term);
@@ -7670,7 +7711,7 @@ impl<'a> TermRewrite<'a> {
                     return OldMachineTerm::if_then_else(condition, then_term, else_term);
                 }
                 OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 }
@@ -7935,13 +7976,13 @@ impl<'a> TermRewrite<'a> {
             // Rule C1: the cast of the rewritten `Bool`, folded when the
             // rewrite decided it. The `Bool` guards its cast's value.
             OldMachineTerm::BoolCast { to, value } => {
-                if let Some(call) = self.rewrite_stored_boolean_call(value) {
-                    return OldMachineTerm::bool_cast_stored(*to, call);
+                if let Some(field) = self.rewrite_boolean_field(value) {
+                    return OldMachineTerm::bool_cast_stored(*to, field);
                 }
                 if let Some(conditions) = &mut self.collected_conditions
                     && !matches!(value.old_form(), OldConditionTerm::Constant(_))
                 {
-                    conditions.push(value.old_form().clone());
+                    conditions.push(value.clone());
                 }
                 let value = self.condition(value.old_form());
                 if self.integer_exact.is_some() {
@@ -7994,7 +8035,7 @@ impl<'a> TermRewrite<'a> {
         };
         if let Some((guards, replacement)) = result.guarded_remainder_rewrite() {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
+                conditions.extend(guards.iter().cloned().map(StoredConditionTerm::from));
             }
             if self.conditions.is_some_and(|conditions| {
                 guards.iter().all(|guard| {
@@ -8189,7 +8230,7 @@ mod tests {
             accumulator: Variable(52),
             item: variable,
             body: Box::new(OldMachineTerm::If {
-                condition: Box::new(condition),
+                condition: crate::kernel::StoredConditionTerm::from(condition),
                 then_term: Box::new(OldMachineTerm::constant(7)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             }),
@@ -8768,12 +8809,14 @@ mod tests {
                     arguments,
                 };
                 right = OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(Variable(20_000 + index))),
-                        right: Box::new(OldMachineTerm::constant(0)),
-                    }),
+                    condition: crate::kernel::StoredConditionTerm::from(
+                        OldConditionTerm::Compare {
+                            format: MachineIntegerType::Int32,
+                            relation: CompareRelation::Equal,
+                            left: Box::new(OldMachineTerm::Variable(Variable(20_000 + index))),
+                            right: Box::new(OldMachineTerm::constant(0)),
+                        },
+                    ),
                     then_term: Box::new(fanout),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
@@ -9223,10 +9266,11 @@ mod tests {
         let written = PureFunctionArgument::Value(ProgramValue::UInt32(
             OldMachineTerm::read_named(point, address.clone(), LoadKind::UInt32),
         ));
-        call.retain_old_condition_output(OldConditionTerm::BoolApplication(
-            SharedPureApplication::intern("same_reads".into(), vec![written.clone(), written]),
-        ));
-        assert_eq!(pointers(call), [address.clone(), address.clone()]);
+        let application =
+            SharedPureApplication::intern("same_reads".into(), vec![written.clone(), written]);
+        let field = StoredConditionTerm::from_written_call(&application).kernel_operand();
+        assert_eq!(pointers(field), [address.clone(), address.clone()]);
+        assert_eq!(pointers(call), [address.clone()]);
         assert_eq!(pointers(nested), [address.clone(), address]);
     }
 

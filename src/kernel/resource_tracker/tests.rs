@@ -1544,27 +1544,28 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
             LoadKind::Int32,
         )
     };
-    let source = OldConditionTerm::BoolIf {
-        condition: Box::new(OldConditionTerm::Compare {
+    let source = OldConditionTerm::Compare {
+        format: MachineIntegerType::Int32,
+        relation: CompareRelation::Equal,
+        left: Box::new(OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: crate::kernel::MachineBinaryOp::Add,
-                left: Box::new(read("global:g")),
-                right: Box::new(read("global:h")),
-            }),
-            right: Box::new(OldMachineTerm::constant(0)),
+            op: crate::kernel::MachineBinaryOp::Add,
+            left: Box::new(read("global:g")),
+            right: Box::new(read("global:h")),
         }),
-        then_condition: Box::new(OldConditionTerm::bool_application(
-            "opaque_dependency",
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
-                "local:f:i",
-            )))],
-        )),
-        else_condition: Box::new(OldConditionTerm::Constant(false)),
+        right: Box::new(OldMachineTerm::constant(0)),
     };
-    let root = KernelTermImport::default().condition(&source);
+    let application = crate::kernel::SharedPureApplication::intern(
+        "opaque_dependency".into(),
+        vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+            "local:f:i",
+        )))],
+    );
+    let root = crate::kernel::KernelTerm::boolean_if_raw([
+        KernelTermImport::default().condition(&source),
+        StoredConditionTerm::from_written_call(&application).kernel_operand(),
+        crate::kernel::KernelTerm::boolean_literal(false),
+    ]);
     let mut native = Vec::new();
     collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut native);
     let fact =

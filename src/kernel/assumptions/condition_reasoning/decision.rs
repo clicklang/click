@@ -340,6 +340,16 @@ impl PureFactContext {
         {
             return Some(value);
         }
+        self.memoized_condition_decision(ConditionDecisionKey::Written(condition.clone()), || {
+            self.decide_inner(condition)
+        })
+    }
+
+    fn memoized_condition_decision(
+        &self,
+        condition: ConditionDecisionKey,
+        read: impl FnOnce() -> Option<bool>,
+    ) -> Option<bool> {
         // Resolve the memo identity from an enclosing scope, or establish
         // one when this is the outermost decision. Nested decisions on other
         // fact sets (intrinsic decisions on fresh empty sets) run unmemoized.
@@ -353,31 +363,23 @@ impl PureFactContext {
             .map(|scope| scope.id)
             .or_else(|| ambient_assumptions_memo_id(self));
         let Some(memo_id) = memo_id else {
-            let _decision_guard = ConditionDecisionGuard::enter(condition)?;
-            return self.decide_inner(condition);
+            let _decision_guard = ConditionDecisionGuard::enter_key(&condition)?;
+            return read();
         };
-        let key = (memo_id, condition.clone());
+        let key = (memo_id, condition);
         if let Some(hit) = DECIDE_MEMO.with(|memo| memo.borrow().get(&key).copied()) {
             return hit;
         }
-        self.decide_uncached(&key, condition)
-    }
-
-    fn decide_uncached(
-        &self,
-        key: &(u64, OldConditionTerm),
-        condition: &OldConditionTerm,
-    ) -> Option<bool> {
-        let _decision_guard = ConditionDecisionGuard::enter(condition)?;
+        let _decision_guard = ConditionDecisionGuard::enter_key(&key.1)?;
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
-        let result = self.decide_inner(condition);
+        let result = read();
         if result.is_some() || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before {
             DECIDE_MEMO.with(|memo| {
                 let mut memo = memo.borrow_mut();
                 if memo.len() >= DECIDE_MEMO_LIMIT {
                     memo.clear();
                 }
-                memo.insert(key.clone(), result);
+                memo.insert(key, result);
             });
         }
         result
@@ -465,7 +467,9 @@ impl PureFactContext {
                     return Some(value);
                 }
             }
-            if let Some(value) = self.decide_by_bool_equation_partners(condition) {
+            if let Some(value) =
+                self.decide_by_bool_equation_partners(BooleanOperandView::Native(condition))
+            {
                 return Some(value);
             }
         }
@@ -1014,64 +1018,103 @@ impl PureFactContext {
                 return Some(value);
             }
         }
-        let decide = |operand: &OldConditionTerm| match operand {
-            OldConditionTerm::Constant(value) => Some(*value),
-            operand => self.decide(operand),
-        };
-        match condition {
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => match decide(condition) {
-                Some(true) => decide(then_condition),
-                Some(false) => decide(else_condition),
+        self.decide_bool_parts(BooleanOperandView::Native(condition))
+    }
+
+    fn decide_bool_parts(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+        let structural = if let Some([guard, yes, no]) = view.conditional() {
+            match self.decide_boolean_operand(guard) {
+                Some(true) => self.decide_boolean_operand(yes),
+                Some(false) => self.decide_boolean_operand(no),
                 None => {
-                    let then_value = decide(then_condition)?;
-                    (decide(else_condition)? == then_value).then_some(then_value)
+                    let yes = self.decide_boolean_operand(yes)?;
+                    (self.decide_boolean_operand(no)? == yes).then_some(yes)
                 }
-            },
-            OldConditionTerm::BoolEqual(left, right) => Some(decide(left)? == decide(right)?),
-            _ => None,
-        }
-        .or_else(|| self.decide_by_bool_equation_partners(condition))
+            }
+        } else if let Some([left, right]) = view.equality() {
+            Some(self.decide_boolean_operand(left)? == self.decide_boolean_operand(right)?)
+        } else {
+            None
+        };
+        structural.or_else(|| self.decide_by_bool_equation_partners(view))
     }
 
     /// Rule L-Eq read through a `Bool` equality fact: when `a == b` has
     /// truth `t` and `b` is decided, `a` is `b`'s truth if `t` and its
     /// negation otherwise. One lookup of the operand's partners.
-    fn decide_by_bool_equation_partners(&self, condition: &OldConditionTerm) -> Option<bool> {
-        use crate::kernel::BooleanOperandView;
-        let query = BooleanOperandView::Native(condition);
+    fn decide_by_bool_equation_partners(&self, query: BooleanOperandView<'_>) -> Option<bool> {
         let partners = self
             .bool_equation_partners
             .get_by(|key| query.cmp_written(key.view()))?;
         partners.iter().find_map(|(partner, equal)| {
-            let view = partner.view();
-            let truth = if let Some(value) = view.constant() {
-                value
-            } else {
-                match view {
-                    BooleanOperandView::Native(written) => self.decide(written)?,
-                    BooleanOperandView::Shared(root) => self.decide(
-                        &crate::kernel::KernelTermExport::condition(root)
-                            .expect("written equality operand"),
-                    )?,
-                }
-            };
+            let truth = self.decide_boolean_operand(partner.view())?;
             Some(truth == *equal)
         })
     }
 
+    pub(crate) fn decide_boolean_operand(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+        if let Some(value) = view.constant() {
+            return Some(value);
+        }
+        let BooleanOperandView::Shared(root) = view else {
+            return self.decide(view.native_leaf()?);
+        };
+        if !view.is_bool_value_form() {
+            return self.decide(&view.native());
+        }
+        let result = crate::instrumentation::with_decision_fuel(
+            crate::instrumentation::DECISION_FUEL_LIMIT,
+            || {
+                if solve_reasoning_interrupted() {
+                    return None;
+                }
+                self.memoized_condition_decision(
+                    ConditionDecisionKey::SharedBoolean(root.id()),
+                    || {
+                        let field = view.stored_field();
+                        if let Some(value) = self.condition_facts.stored_value(&field) {
+                            return Some(value);
+                        }
+                        if let Some(value) = [true, false]
+                            .into_iter()
+                            .find(|v| self.equality_graph.knows_bool_value(view, *v))
+                        {
+                            return Some(value);
+                        }
+                        self.decide_bool_parts(view)
+                    },
+                )
+            },
+        );
+        if let Some(value) = result
+            && implicit_consulted_premises_capturing()
+        {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(view.stored_field(), value),
+            );
+        }
+        result
+    }
+
     pub(in crate::kernel) fn decide_intrinsically(condition: &OldConditionTerm) -> Option<bool> {
+        Self::intrinsic_context().decide(condition)
+    }
+
+    pub(in crate::kernel) fn decide_intrinsic_operand(
+        operand: BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        Self::intrinsic_context().decide_boolean_operand(operand)
+    }
+
+    pub(super) fn intrinsic_context() -> std::rc::Rc<Self> {
         // Drop the thread-local borrow before deciding: compound guards can
         // ask another intrinsic question recursively.
-        let context = INTRINSIC_CONTEXT.with(|slot| {
+        INTRINSIC_CONTEXT.with(|slot| {
             slot.borrow_mut()
                 .get_or_insert_with(|| std::rc::Rc::new(Self::new()))
                 .clone()
-        });
-        context.decide(condition)
+        })
     }
 
     /// A byte read compared with a constant, decided by the constant its
@@ -1254,7 +1297,7 @@ impl PureFactContext {
             .and_then(|facts| facts.iter().next())
             .filter(|(fact, fact_value)| {
                 crate::instrumentation::record_deterministic_work(1);
-                **fact_value == value && self.condition_matches(fact.0.old_form(), &condition)
+                **fact_value == value && self.stored_condition_matches(&fact.0, BooleanOperandView::Native(&condition))
             })
             .map(|(fact, fact_value)| Proposition::condition_is(fact.0.clone(), *fact_value))
             .or_else(|| {
@@ -1265,7 +1308,7 @@ impl PureFactContext {
                 variables.iter().find_map(|variable| {
                     crate::instrumentation::record_deterministic_work(1);
                     let (fact, fact_value) = self.singleton_condition_variable(*variable)?;
-                    (fact_value == value && self.condition_matches(fact.old_form(), &condition))
+                    (fact_value == value && self.stored_condition_matches(fact, BooleanOperandView::Native(&condition)))
                         .then(|| Proposition::condition_is(fact.clone(), fact_value))
                 })
             });
@@ -1443,7 +1486,7 @@ impl PureFactContext {
                 let Proposition::ConditionIs(condition, true) = bound else {
                     return false;
                 };
-                Self::decide_intrinsically(condition.old_form()) == Some(true)
+                Self::decide_intrinsic_operand(condition.producer_view()) == Some(true)
                     || integer_order_spellings(condition.old_form())
                         .into_iter()
                         .any(|condition| {
@@ -2333,11 +2376,11 @@ impl PureFactContext {
                 condition,
                 then_term,
                 else_term,
-            } => match self.decide(condition) {
+            } => match self.decide_boolean_operand(condition.producer_view()) {
                 Some(true) => self.simplify_bitvector_under_assumptions(then_term),
                 Some(false) => self.simplify_bitvector_under_assumptions(else_term),
                 None => OldMachineTerm::if_then_else(
-                    condition.as_ref().clone(),
+                    condition.clone(),
                     self.simplify_bitvector_under_assumptions(then_term),
                     self.simplify_bitvector_under_assumptions(else_term),
                 ),
@@ -2367,10 +2410,12 @@ impl PureFactContext {
                 )
             }
             // Rule C1: a decided `Bool` casts to 1 or 0.
-            OldMachineTerm::BoolCast { value, .. } => match self.decide(value.old_form()) {
-                Some(value) => OldMachineTerm::constant(u32::from(value)),
-                None => term.clone(),
-            },
+            OldMachineTerm::BoolCast { value, .. } => {
+                match self.decide_boolean_operand(value.producer_view()) {
+                    Some(value) => OldMachineTerm::constant(u32::from(value)),
+                    None => term.clone(),
+                }
+            }
             OldMachineTerm::ClickFunctionApplication { .. }
             | OldMachineTerm::PureApplicationCount(_)
             | OldMachineTerm::AlgebraicMatch { .. }

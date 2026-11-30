@@ -79,7 +79,7 @@ pub enum IntegerTerm {
     /// `OldMachineTerm::If`. Built by [`IntegerTerm::if_then_else`], so a
     /// constant condition or equal branches never stand.
     If {
-        condition: Box<OldConditionTerm>,
+        condition: crate::kernel::StoredConditionTerm,
         then_term: SharedIntegerTerm,
         else_term: SharedIntegerTerm,
     },
@@ -1623,7 +1623,7 @@ pub(super) enum IntegerShallowKey {
         scrutinee: Box<AlgebraicTerm>,
         arms: Vec<AlgebraicIntegerMatchArm>,
     },
-    If(Box<OldConditionTerm>, u64, u64),
+    If(crate::kernel::StoredConditionTerm, u64, u64),
     RangeFold(IntegerRangeIdentity, u64, Variable, Variable, u64),
 }
 
@@ -2182,18 +2182,30 @@ impl IntegerTerm {
         then_term: Self,
         else_term: Self,
     ) -> Self {
+        Self::if_then_else_stored(
+            crate::kernel::StoredConditionTerm::from_native_input(condition),
+            then_term,
+            else_term,
+        )
+    }
+
+    pub(crate) fn if_then_else_stored(
+        condition: crate::kernel::StoredConditionTerm,
+        then_term: Self,
+        else_term: Self,
+    ) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        match condition {
-            OldConditionTerm::Constant(true) => then_term,
-            OldConditionTerm::Constant(false) => else_term,
-            condition => {
+        match condition.producer_view().constant() {
+            Some(true) => then_term,
+            Some(false) => else_term,
+            None => {
                 let then_term = SharedIntegerTerm::intern(then_term);
                 let else_term = SharedIntegerTerm::intern(else_term);
                 if then_term == else_term {
                     return then_term.as_ref().clone();
                 }
                 Self::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term,
                     else_term,
                 }
@@ -2750,7 +2762,7 @@ mod tests {
             next_id: 0,
         };
         let child: SharedIntegerTerm = IntegerTerm::If {
-            condition: Box::new(OldConditionTerm::Variable(Variable(790_100))),
+            condition: OldConditionTerm::Variable(Variable(790_100)).into(),
             then_term: IntegerTerm::constant_i64(31).into(),
             else_term: IntegerTerm::constant_i64(32).into(),
         }

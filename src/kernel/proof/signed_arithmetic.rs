@@ -876,11 +876,14 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
         },
         _ => return None,
     };
-    if !matches!(condition.old_form(), OldConditionTerm::Compare { .. })
+    if condition.producer_view().is_bool_value_form() {
+        return None;
+    }
+    let condition = condition.try_old_form()?;
+    if !matches!(condition, OldConditionTerm::Compare { .. })
         && let Some(view) =
             crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                condition.old_form(),
-                value,
+                condition, value,
             )
     {
         use crate::kernel::machine_integer::Relation as R;
@@ -945,10 +948,8 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
             constant,
         });
     }
-    let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-        condition.old_form(),
-    );
-    let condition = widened.as_ref().unwrap_or(condition.old_form());
+    let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition);
+    let condition = widened.as_ref().unwrap_or(condition);
     let (relation, left, right, strict) = match (condition, value) {
         (
             OldConditionTerm::Compare {

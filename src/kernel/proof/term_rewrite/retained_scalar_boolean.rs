@@ -4,6 +4,14 @@ use super::*;
 impl TermRewrite<'_> {
     pub(super) fn shared_boolean_scalar_leaf(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
         if let KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) = root.node() {
+            if let Some(replacement) =
+                self.typed_boolean_replacement(BooleanOperandView::Shared(root))
+                && replacement
+                    .try_old_form()
+                    .is_none_or(|value| !scalar_boolean_profile(value))
+            {
+                return None;
+            }
             let native = match root.node() {
                 KernelTermNode::BoolLiteral(value) => OldConditionTerm::Constant(*value),
                 KernelTermNode::Variable(variable) => OldConditionTerm::Variable(*variable),
@@ -328,7 +336,7 @@ mod tests {
                 right: Box::new(zero.clone()),
             };
             let conditional = IntegerTerm::If {
-                condition: Box::new(predicate.clone()),
+                condition: StoredConditionTerm::from_native_input(predicate.clone()),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: IntegerTerm::constant_i64(4).into(),
             };
@@ -414,7 +422,7 @@ mod tests {
         ];
         for (predicate, folds) in predicates {
             let input = IntegerTerm::If {
-                condition: Box::new(predicate.clone()),
+                condition: StoredConditionTerm::from_native_input(predicate.clone()),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: large.clone().into(),
             };
@@ -479,14 +487,17 @@ mod tests {
         let mut rewrite = TermRewrite::for_conditions(&facts);
         assert!(rewrite.shared_boolean_operand(&root).is_none());
         assert!(rewrite.refusal().is_none());
-        for unsupported in [
-            OldConditionTerm::bool_application("unsupported_scalar_application", Vec::new()),
-            OldConditionTerm::AddressEqual(
+        for root in [
+            KernelTerm::checked_call(
+                KernelType::Bool,
+                "unsupported_scalar_application".into(),
+                Vec::new(),
+            ),
+            KernelTermImport::for_exact_field_inputs().condition(&OldConditionTerm::AddressEqual(
                 Box::new(Address::symbolic(Variable(998182))),
                 Box::new(Address::null()),
-            ),
+            )),
         ] {
-            let root = KernelTermImport::for_exact_field_inputs().condition(&unsupported);
             let mut rewrite = TermRewrite::empty();
             assert!(rewrite.shared_boolean_operand(&root).is_none());
             assert!(rewrite.refusal().is_none());
@@ -494,9 +505,9 @@ mod tests {
             let atom = KernelTerm::variable(KernelType::Bool, Variable(998183));
             let program = BTreeMap::from([(
                 Variable(998183),
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
-                    unsupported,
+                    StoredConditionTerm::from_root(root.clone()).unwrap(),
                 )),
             )]);
             let integer = BTreeMap::new();

@@ -698,7 +698,7 @@ impl KernelTermImport {
                 else_term,
             } => KernelTermNode::MachineIf {
                 arguments: [
-                    self.condition(condition),
+                    self.stored_condition(condition),
                     self.machine_arithmetic(result, then_term)?,
                     self.machine_arithmetic(result, else_term)?,
                 ],
@@ -867,7 +867,7 @@ impl KernelTermImport {
                 else_term,
             } => Node::MachineIf {
                 arguments: [
-                    self.condition(condition),
+                    self.stored_condition(condition),
                     self.machine(result, then_term),
                     self.machine(result, else_term),
                 ],
@@ -971,7 +971,8 @@ impl KernelTermExport {
                 }
             }
             Node::MachineIf { arguments } => Old::If {
-                condition: Box::new(Self::condition(&arguments[0])?),
+                condition: StoredConditionTerm::from_root(arguments[0].clone())
+                    .ok_or("machine conditional guard")?,
                 then_term: Box::new(Self::machine(&arguments[1])?),
                 else_term: Box::new(Self::machine(&arguments[2])?),
             },
@@ -994,7 +995,11 @@ impl KernelTermExport {
             Node::BoolCast {
                 destination,
                 operand,
-            } => Old::bool_cast_raw(*destination, Self::condition(operand)?),
+            } => Old::BoolCast {
+                to: *destination,
+                value: StoredConditionTerm::from_root(operand.clone())
+                    .ok_or("Boolean cast operand")?,
+            },
             Node::IntegerToMachine {
                 destination,
                 operand,

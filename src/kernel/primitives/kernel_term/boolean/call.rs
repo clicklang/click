@@ -156,8 +156,6 @@ mod tests {
     use super::*;
     #[test]
     fn nested_boolean_call_keys_match_native_order_and_preserve_word_width() {
-        use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
-        use std::hash::{DefaultHasher, Hash, Hasher};
         let _session = crate::kernel::VerificationSession::enter();
         let inner = KernelTerm::checked_call(KernelType::Bool, "key_inner".into(), vec![]);
         let outer = KernelTerm::checked_call(
@@ -166,35 +164,30 @@ mod tests {
             vec![inner.clone(), inner.clone()],
         );
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
-        let native = |width| {
-            let word = PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
-                width,
-                OldConditionTerm::BoolApplication(application.clone()),
-            )));
-            OldConditionTerm::bool_application("key_outer", vec![word.clone(), word])
+        let described = |width| {
+            let word =
+                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    width,
+                    StoredConditionTerm::from_written_call(&application),
+                )));
+            SharedPureApplication::intern("key_outer".into(), vec![word.clone(), word])
         };
-        let written = native(MachineIntegerType::UInt8);
-        let wide = native(MachineIntegerType::UInt32);
-        let key = outer.condition_storage_key();
-        fn hash(value: &impl Hash) -> u64 {
-            let mut hash = DefaultHasher::new();
-            value.hash(&mut hash);
-            hash.finish()
-        }
+        let written = described(MachineIntegerType::UInt8);
+        let wide = described(MachineIntegerType::UInt32);
+        let retained = StoredConditionTerm::from_root(outer.clone()).unwrap();
         assert_eq!(
-            hash(&AtomicConditionKey::Call(key.call_identity())),
-            hash(&written)
+            outer.condition_storage_key().call_identity(),
+            written.identity()
         );
-        assert_eq!(hash(&key), hash(&ConditionStorageKey::native(&written)));
-        for other in [&wide, &written, &OldConditionTerm::Constant(false)] {
-            assert_eq!(
-                key.cmp(&ConditionStorageKey::native(other)),
-                written.cmp(other)
-            );
-        }
+        assert_eq!(retained, StoredConditionTerm::from_written_call(&written));
+        assert_eq!(
+            retained.cmp(&StoredConditionTerm::from_written_call(&wide)),
+            written.cmp(&wide)
+        );
         assert_ne!(wide, written);
         assert!(
-            BooleanOperandView::Shared(&outer).syntax_equal(BooleanOperandView::Native(&written))
+            BooleanOperandView::Shared(&outer)
+                .syntax_equal(StoredConditionTerm::from_written_call(&written).producer_view())
         );
         for root in [&inner, &outer] {
             assert!(root.cached_condition_output().is_none());
@@ -203,10 +196,7 @@ mod tests {
                 Some(MachineLeaf::BooleanApplication(_))
             ));
         }
-        assert_eq!(
-            OldConditionTerm::BoolApplication(outer.boolean_call_application().unwrap()),
-            written
-        );
+        assert_eq!(outer.boolean_call_application().unwrap(), written);
     }
 
     #[test]
@@ -235,10 +225,22 @@ mod tests {
             assert_eq!(*to, MachineIntegerType::UInt8);
             assert_eq!(value.root(), Some(&guard));
             assert!(guard.cached_condition_output().is_none());
-            assert_eq!(
-                value.old_form(),
-                &KernelTermExport::condition(&guard).unwrap()
+            assert!(
+                value
+                    .producer_view()
+                    .syntax_equal(BooleanOperandView::Shared(&guard))
             );
+            assert!(KernelTermExport::condition(&guard).is_err());
+            assert!(Term::Condition(value.clone()).old_condition().is_none());
+            for truth in [true, false] {
+                let proposition = Proposition::condition_is(value.clone(), truth);
+                assert!(proposition.old_condition().is_none());
+                let Proposition::ConditionIs(field, actual) = proposition else {
+                    unreachable!()
+                };
+                assert_eq!(actual, truth);
+                assert_eq!(field.root(), Some(&guard));
+            }
         }
     }
 
@@ -271,14 +273,14 @@ mod tests {
         });
         let written = roots
             .each_ref()
-            .map(|root| KernelTermExport::condition(root).unwrap());
+            .map(|root| KernelTermExport::written_boolean_call(root).unwrap());
         for (left, expected) in roots.iter().zip(&written) {
             for (right, other) in roots.iter().zip(&written) {
                 let a = BooleanOperandView::Shared(left);
                 let b = BooleanOperandView::Shared(right);
                 assert_eq!(a.cmp_written(b), expected.cmp(other));
                 assert_eq!(
-                    a.cmp_written(BooleanOperandView::Native(other)),
+                    a.cmp_written(StoredConditionTerm::from_written_call(other).producer_view()),
                     expected.cmp(other)
                 );
             }
@@ -411,12 +413,10 @@ mod tests {
             .each_ref()
             .map(|application| KernelTermImport::default().boolean_call(application));
         assert_ne!(roots[0], roots[1]);
-        let facts = [(
-            OldConditionTerm::BoolApplication(applications[0].clone()),
+        let facts = crate::kernel::ConditionFacts::default().with_inserted(
+            StoredConditionTerm::from_written_call(&applications[0]),
             false,
-        )]
-        .into_iter()
-        .collect::<crate::kernel::ConditionFacts>();
+        );
         let exact_roots = applications.each_ref().map(|application| {
             KernelTermImport::for_exact_field_inputs().boolean_call(application)
         });
@@ -427,23 +427,17 @@ mod tests {
                 root.written_boolean_application().unwrap().payload_id(),
                 application.payload_id()
             );
-            let exported = KernelTermExport::condition(root).unwrap();
-            let reimported = KernelTermImport::for_exact_field_inputs().condition(&exported);
+            let exported = KernelTermExport::written_boolean_call(root).unwrap();
+            let reimported = KernelTermImport::for_exact_field_inputs().boolean_call(&exported);
             assert_eq!(&reimported, root);
-            let guarded = OldMachineTerm::If {
-                condition: Box::new(exported),
-                then_term: Box::new(OldMachineTerm::constant(1)),
-                else_term: Box::new(OldMachineTerm::constant(0)),
-            };
-            let OldMachineTerm::If { condition, .. } = crate::kernel::canonical_term(&guarded)
-            else {
-                panic!("expected a guarded word")
-            };
-            assert_eq!(
-                &KernelTermImport::for_exact_field_inputs().condition(&condition),
-                root
-            );
-
+            let arms = [1, 0].map(|value| {
+                KernelTermImport::default()
+                    .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(value))
+            });
+            let [yes, no] = arms;
+            let guarded =
+                KernelTerm::machine_if_shared(MachineIntegerType::Int32, [root.clone(), yes, no]);
+            assert_eq!(&guarded.children()[0], root);
             assert!(root.0.machine_leaf.0.get().is_none());
             assert!(root.cached_condition_output().is_none());
         }
@@ -472,16 +466,11 @@ mod tests {
             assert_eq!(facts.stored_value(&query), Some(false));
             assert!(root.cached_condition_output().is_none());
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(root).unwrap()),
-                format!(
-                    "{:?}",
-                    OldConditionTerm::BoolApplication(application.clone())
-                )
+                format!("{:?}", query),
+                format!("BoolApplication({application:?})")
             );
-            assert!(std::ptr::eq(
-                root.old_boolean_argument().unwrap(),
-                root.old_boolean_argument().unwrap()
-            ));
+            assert!(root.old_boolean_argument().is_none());
+            assert!(root.cached_condition_output().is_none());
         }
         assert!(
             BooleanOperandView::Shared(&roots[0])

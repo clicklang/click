@@ -1798,7 +1798,7 @@ fn collect_integer_node_reads(
             then_term,
             else_term,
         } => {
-            collect_condition_operand_reads(BooleanOperandView::Native(condition), reads);
+            collect_condition_operand_reads(condition.producer_view(), reads);
             collect_shared_integer_reads(then_term, reads, seen);
             collect_shared_integer_reads(else_term, reads, seen);
         }
@@ -1871,7 +1871,7 @@ fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>)
             then_term,
             else_term,
         } => {
-            collect_condition_operand_reads(BooleanOperandView::Native(condition), reads);
+            collect_condition_operand_reads(condition.producer_view(), reads);
             collect_bitvector_reads(then_term, reads);
             collect_bitvector_reads(else_term, reads);
         }

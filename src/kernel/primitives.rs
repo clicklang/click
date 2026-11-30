@@ -1114,7 +1114,7 @@ pub enum OldMachineTerm {
         operand: Box<OldMachineTerm>,
     },
     If {
-        condition: Box<OldConditionTerm>,
+        condition: StoredConditionTerm,
         then_term: Box<OldMachineTerm>,
         else_term: Box<OldMachineTerm>,
     },
@@ -1481,15 +1481,6 @@ pub enum OldConditionTerm {
     IntegerGreaterEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerNotEqual(SharedIntegerTerm, SharedIntegerTerm),
-    /// Click `Bool`, the logical sort (`design/machine-integers.md`, Stage
-    /// 5): conditions are its terms, `Constant` and `Variable` above its
-    /// literals and binders. The four forms below are its values that are
-    /// not comparisons. They follow every other variant, so the derived
-    /// order of the conditions before them is unchanged.
-    ///
-    /// The application of a `-> Bool` pure function. Rule L-Unfold relates
-    /// it to the function's body with a Boolean equality.
-    BoolApplication(SharedPureApplication),
     /// `if condition { then } else { else }` over `Bool`. Rule L-If reads
     /// it as the case split ([`OldConditionTerm::open_bool_if`]), opened only
     /// on demand: by a decision of the conditional itself or by a proof
@@ -1797,7 +1788,6 @@ impl OldConditionTerm {
             Self::IntegerNotEqual(left, right) => {
                 I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
-            Self::BoolApplication(application) => I::BoolApplication(application.id()),
             Self::BoolIf {
                 condition,
                 then_condition,
@@ -5173,7 +5163,7 @@ pub enum AlgebraicTermNode {
     /// A conditional algebraic value, built by [`AlgebraicTerm::if_then_else`]
     /// so that a constant condition or equal branches never stand.
     If {
-        condition: Box<OldConditionTerm>,
+        condition: StoredConditionTerm,
         then_term: Box<AlgebraicTerm>,
         else_term: Box<AlgebraicTerm>,
     },
@@ -5320,11 +5310,11 @@ pub enum PureFunctionArgument {
 /// `if condition { 1 } else { 0 }`, so a rewrite that decides it leaves the
 /// constant it decided.
 pub(crate) fn rewrite_condition_through_bits(
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
     rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     let carrier = OldMachineTerm::If {
-        condition: Box::new(condition.clone()),
+        condition: condition.clone(),
         then_term: Box::new(OldMachineTerm::constant(1)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -5336,10 +5326,10 @@ pub(crate) fn rewrite_condition_through_bits(
         } if *then_term == OldMachineTerm::constant(1)
             && *else_term == OldMachineTerm::constant(0) =>
         {
-            *condition
+            condition
         }
-        bits32_constant!(1) => OldConditionTerm::Constant(true),
-        bits32_constant!(0) => OldConditionTerm::Constant(false),
+        bits32_constant!(1) => StoredConditionTerm::constant(true),
+        bits32_constant!(0) => StoredConditionTerm::constant(false),
         _ => condition.clone(),
     }
 }
@@ -5490,18 +5480,19 @@ impl AlgebraicTerm {
     /// `if condition { then_term } else { else_term }`: one branch when the
     /// condition is a constant or both branches are the same term.
     pub(crate) fn if_then_else(
-        condition: OldConditionTerm,
+        condition: impl Into<StoredConditionTerm>,
         then_term: AlgebraicTerm,
         else_term: AlgebraicTerm,
     ) -> AlgebraicTerm {
-        match condition {
-            OldConditionTerm::Constant(true) => then_term,
-            OldConditionTerm::Constant(false) => else_term,
+        let condition = condition.into();
+        match condition.producer_view().constant() {
+            Some(true) => then_term,
+            Some(false) => else_term,
             _ if then_term == else_term => then_term,
-            condition => AlgebraicTerm {
+            None => AlgebraicTerm {
                 algebraic_type: then_term.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },
@@ -14868,7 +14859,7 @@ impl Term {
     /// carriers; structural consumers name the compatibility reading explicitly.
     pub(crate) fn old_condition(&self) -> Option<&OldConditionTerm> {
         match self {
-            Self::Condition(value) => Some(value.old_form()),
+            Self::Condition(value) => value.try_old_form(),
             _ => None,
         }
     }
@@ -15278,7 +15269,7 @@ impl KernelProposition {
 
     pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
         match self {
-            Self::ConditionIs(condition, truth) => Some((condition.old_form(), truth)),
+            Self::ConditionIs(condition, truth) => Some((condition.try_old_form()?, truth)),
             _ => None,
         }
     }

@@ -163,7 +163,7 @@ impl TermRewrite<'_> {
             if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
                 let condition = KernelTermExport::condition(&arguments[0]).ok()?;
                 if let Some(collected) = &mut self.collected_conditions {
-                    collected.push(condition.clone());
+                    collected.push(condition.clone().into());
                 }
                 let original = condition;
                 let preserve = self.preserves_machine_conditional(&original);
@@ -436,8 +436,13 @@ impl TermRewrite<'_> {
             shared_narrowed_cast_identity(original, original_source, source)?;
         let (bounds, carrier) = shared_narrowed_cast_identity(rewritten, rewritten_source, source)?;
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(original_bounds.into_iter().flatten());
-            collected.extend(bounds.into_iter().flatten());
+            collected.extend(
+                original_bounds
+                    .into_iter()
+                    .flatten()
+                    .map(StoredConditionTerm::from),
+            );
+            collected.extend(bounds.into_iter().flatten().map(StoredConditionTerm::from));
             return None;
         }
         self.conditions?;
@@ -460,7 +465,7 @@ impl TermRewrite<'_> {
             return value;
         };
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(guards.iter().cloned());
+            collected.extend(guards.iter().cloned().map(StoredConditionTerm::from));
         }
         if self.conditions.is_some() && guards.iter().all(|guard| self.shared_guard_holds(guard)) {
             replacement
@@ -1514,7 +1519,7 @@ mod tests {
                     let Proposition::ConditionIs(condition, true) = normalized else {
                         unreachable!()
                     };
-                    facts.decide(condition.old_form())
+                    facts.decide_boolean_operand(condition.producer_view())
                 },
                 expected,
                 "{left:?} == {right:?}"

@@ -76,10 +76,12 @@ fn algebraic_conditional_prefixes_import_and_export_linearly() {
             source = AlgebraicTerm {
                 algebraic_type: leaf.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: Box::new(OldConditionTerm::integer_equal(
-                        IntegerTerm::var(Variable(999723)),
-                        IntegerTerm::constant_i64(0),
-                    )),
+                    condition: crate::kernel::StoredConditionTerm::from(
+                        OldConditionTerm::integer_equal(
+                            IntegerTerm::var(Variable(999723)),
+                            IntegerTerm::constant_i64(0),
+                        ),
+                    ),
                     then_term: Box::new(source),
                     else_term: Box::new(leaf.clone()),
                 },

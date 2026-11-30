@@ -1291,7 +1291,8 @@ pub(crate) fn listed_comparison_fact_is_available(
         }
         let flatten = crate::kernel::spec::single_condition;
         if let (Some((a, av)), Some((b, bv))) = (flatten(fact), flatten(required))
-            && retained_comparison_equivalent(&a.written(), av, &b.written(), bv, true)
+            && let (Some(a), Some(b)) = (a.try_written(), b.try_written())
+            && retained_comparison_equivalent(&a, av, &b, bv, true)
         {
             return true;
         }
@@ -1307,7 +1308,10 @@ pub(crate) fn listed_equality_fact_is_available(
     let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
         return false;
     };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&condition.written())
+    let Some(written) = condition.try_written() else {
+        return false;
+    };
+    crate::kernel::machine_integer::comparison::structural_comparison_view(&written)
         .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
@@ -1570,7 +1574,19 @@ fn polarity_equivalent_by(
     else {
         return false;
     };
-    let (left_condition, right_condition) = (left_condition.written(), right_condition.written());
+    match (
+        left_condition.logical_operand(),
+        right_condition.logical_operand(),
+    ) {
+        (Some(left), Some(right)) => return left_value == right_value && left.syntax_equal(right),
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    let (Some(left_condition), Some(right_condition)) =
+        (left_condition.try_written(), right_condition.try_written())
+    else {
+        return false;
+    };
     if left_condition == right_condition && left_value == right_value {
         return true;
     }
@@ -4658,7 +4674,7 @@ mod annotated_address_condition_tests {
         Proposition::condition_is(
             OldConditionTerm::equal(
                 OldMachineTerm::If {
-                    condition: Box::new(condition),
+                    condition: crate::kernel::StoredConditionTerm::from(condition),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },
@@ -4934,12 +4950,12 @@ pub(crate) fn holds_by_lookup_or_decision(
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            context.decide(condition.old_form()) == Some(*value)
+            context.decide_boolean_operand(condition.producer_view()) == Some(*value)
         }
         Proposition::Not(body) => matches!(
             body.as_ref(),
             Proposition::ConditionIs(condition, value)
-                if context.decide(condition.old_form()) == Some(!*value)
+                if context.decide_boolean_operand(condition.producer_view()) == Some(!*value)
         ),
         _ => false,
     }

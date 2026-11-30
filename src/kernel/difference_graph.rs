@@ -1906,7 +1906,10 @@ impl DifferenceGraph {
                     then_term,
                     else_term,
                 },
-            ) => match self.decide(condition) {
+            ) => match condition
+                .try_old_form()
+                .and_then(|guard| self.decide(guard))
+            {
                 Some(true) => self.term_interval(domain, then_term),
                 Some(false) => self.term_interval(domain, else_term),
                 None => {

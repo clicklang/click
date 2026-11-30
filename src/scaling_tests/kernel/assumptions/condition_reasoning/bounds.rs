@@ -267,7 +267,10 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             assert!(facts.is_empty());
             assert!(!context.proposition_proves_condition(
                 &source,
-                &OldConditionTerm::signed_less_than(OldMachineTerm::Variable(var), 7u32.into()),
+                crate::kernel::BooleanOperandView::Native(&OldConditionTerm::signed_less_than(
+                    OldMachineTerm::Variable(var),
+                    7u32.into()
+                )),
                 true,
             ));
         });

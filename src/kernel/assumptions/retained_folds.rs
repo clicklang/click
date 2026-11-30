@@ -395,7 +395,7 @@ mod tests {
                 accumulator: Variable(991512),
                 item: Variable(991513),
                 body: IntegerTerm::If {
-                    condition: Box::new(OldConditionTerm::Compare {
+                    condition: OldConditionTerm::Compare {
                         format,
                         relation: CompareRelation::LessThan,
                         left: Box::new(OldMachineTerm::read_named(
@@ -404,7 +404,8 @@ mod tests {
                             LoadKind::Int32,
                         )),
                         right: Box::new(OldMachineTerm::constant(0)),
-                    }),
+                    }
+                    .into(),
                     then_term: IntegerTerm::constant_i64(1).into(),
                     else_term: IntegerTerm::constant_i64(2).into(),
                 }

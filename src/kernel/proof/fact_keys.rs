@@ -662,9 +662,7 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         crate::kernel::integer_comparison_condition!(_, _) => {
             unreachable!("integer conditions use the exact proposition index")
         }
-        OldConditionTerm::BoolApplication(_)
-        | OldConditionTerm::BoolIf { .. }
-        | OldConditionTerm::BoolEqual(..) => {
+        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
             unreachable!("`Bool` values use the exact proposition index")
         }
     }
@@ -2044,8 +2042,8 @@ fn alpha_integer_node(
             then_term,
             else_term,
         } => AlphaIntegerNode::If {
-            condition: Box::new(alpha_condition_key_with_bindings::<false>(
-                condition,
+            condition: Box::new(alpha_condition_view_key::<false>(
+                condition.producer_view(),
                 bindings,
                 next_binder,
             )?),
@@ -2795,8 +2793,8 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
             then_term,
             else_term,
         } => AlphaBitvectorKey::If {
-            condition: Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                condition,
+            condition: Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                condition.producer_view(),
                 bindings,
                 next_binder,
             )?),

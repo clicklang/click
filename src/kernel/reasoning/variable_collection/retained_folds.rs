@@ -1196,10 +1196,12 @@ mod tests {
         let conditional = AlgebraicTerm {
             algebraic_type: native.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: Box::new(OldConditionTerm::integer_equal(
-                    IntegerTerm::var(Variable(999717)),
-                    IntegerTerm::constant_i64(0),
-                )),
+                condition: crate::kernel::StoredConditionTerm::from(
+                    OldConditionTerm::integer_equal(
+                        IntegerTerm::var(Variable(999717)),
+                        IntegerTerm::constant_i64(0),
+                    ),
+                ),
                 then_term: Box::new(native.clone()),
                 else_term: Box::new(KernelMatch::test_scrutinee(vec![
                     AlgebraicValueType::Integer,
@@ -1294,7 +1296,7 @@ mod tests {
         );
         let common =
             KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
-        let native = OldConditionTerm::BoolApplication(application);
+        let written = &application.arguments()[0];
         let checked_variables = |view| {
             let mut capture = BTreeSet::new();
             collect_condition_capture_variables(view, &mut capture, &mut SeenTerms::default());
@@ -1309,9 +1311,24 @@ mod tests {
             let scope = collect_condition_scope_summary(view, &mut Default::default());
             (capture, integers, machines, scope.max)
         };
+        let mut capture = BTreeSet::new();
+        collect_capture_variables_in_pure_argument(
+            written,
+            &mut capture,
+            &mut SeenTerms::default(),
+        );
+        let mut integers = BTreeSet::new();
+        let mut machines = BTreeSet::new();
+        collect_binder_variables_in_pure_argument(
+            written,
+            &mut integers,
+            &mut machines,
+            &mut SeenTerms::default(),
+        );
+        let scope = collect_scope_summary_in_argument(written, &mut Default::default());
         assert_eq!(
             checked_variables(V::Shared(&common)),
-            checked_variables(V::Native(&native))
+            (capture, integers, machines, scope.max)
         );
         assert!(common.cached_condition_output().is_none());
         struct Restore(bool);
@@ -1328,7 +1345,14 @@ mod tests {
             let deferred = collect_stored_condition_index_variables(&stored, &mut from_stored);
             assert_eq!(
                 deferred,
-                collect_condition_index_variables(&native, &mut from_native)
+                with_deferred_condition_states(|| {
+                    if connection {
+                        collect_application_connection_variables(
+                            application.arguments(),
+                            &mut from_native,
+                        );
+                    }
+                })
             );
             assert_eq!(from_stored, from_native);
             assert!(common.cached_condition_output().is_none());
@@ -1341,7 +1365,9 @@ mod tests {
             ] {
                 let mut expected = BTreeSet::new();
                 let mut actual = BTreeSet::new();
-                collect_boolean_variables(V::Native(&native), mode, &mut expected);
+                if mode != FoldVariableRead::ExpressionFree || connection {
+                    collect_argument(written, mode, &mut expected, &mut SeenTerms::default());
+                }
                 collect_boolean_variables(V::Shared(&common), mode, &mut actual);
                 assert_eq!(actual, expected, "mode={mode:?} connection={connection}");
             }
@@ -1436,18 +1462,6 @@ mod tests {
                 )),
             ),
             comparison.clone(),
-            OldConditionTerm::BoolIf {
-                condition: Box::new(OldConditionTerm::Variable(Variable(970_003))),
-                then_condition: Box::new(comparison),
-                else_condition: Box::new(OldConditionTerm::BoolApplication(
-                    SharedPureApplication::intern(
-                        "boolean_dependency_call".into(),
-                        vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                            OldMachineTerm::Variable(Variable(970_004)),
-                        ))],
-                    ),
-                )),
-            },
         ] {
             let root = KernelTermImport::default().condition(&source);
             for mode in [
@@ -1463,6 +1477,38 @@ mod tests {
                 collect_boolean_variables(V::Shared(&root), mode, &mut common);
                 assert_eq!(common, native, "{mode:?}");
             }
+        }
+        let argument = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+            Variable(970_004),
+        )));
+        let call =
+            SharedPureApplication::intern("boolean_dependency_call".into(), vec![argument.clone()]);
+        let binder = OldConditionTerm::Variable(Variable(970_003));
+        let root = KernelTerm::boolean_if_raw([
+            KernelTermImport::default().condition(&binder),
+            KernelTermImport::default().condition(&comparison),
+            StoredConditionTerm::from_written_call(&call).kernel_operand(),
+        ]);
+        for mode in [
+            FoldVariableRead::IntegerFree,
+            FoldVariableRead::ExpressionFree,
+            FoldVariableRead::MachineCapture,
+            FoldVariableRead::IntegerBinders,
+            FoldVariableRead::MachineBinders,
+        ] {
+            let mut expected = BTreeSet::new();
+            // The native Integer-free reader stops at the outer Boolean conditional.
+            if mode != FoldVariableRead::IntegerFree {
+                for child in [&binder, &comparison] {
+                    collect_boolean_variables(V::Native(child), mode, &mut expected);
+                }
+                if mode != FoldVariableRead::ExpressionFree || collecting_connection_variables() {
+                    collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
+                }
+            }
+            let mut actual = BTreeSet::new();
+            collect_boolean_variables(V::Shared(&root), mode, &mut actual);
+            assert_eq!(actual, expected, "{mode:?}");
         }
     }
 
@@ -1499,7 +1545,7 @@ mod tests {
                 accumulator: Variable(64),
                 item: Variable(65),
                 body: IntegerTerm::If {
-                    condition: Box::new(condition),
+                    condition: condition.into(),
                     then_term: IntegerTerm::constant_i64(0).into(),
                     else_term: IntegerTerm::constant_i64(1).into(),
                 }
@@ -1587,9 +1633,7 @@ mod tests {
             accumulator: Variable(11),
             item: Variable(12),
             body: IntegerTerm::If {
-                condition: Box::new(OldConditionTerm::BoolApplication(
-                    SharedPureApplication::intern("guard".into(), vec![value(31), integer(32)]),
-                )),
+                condition: OldConditionTerm::Constant(true).into(),
                 then_term: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "result".into(),
                     vec![value(33), integer(34)],
@@ -1599,7 +1643,17 @@ mod tests {
             }
             .into(),
         };
-        let common = KernelFold::import_integer(&mut KernelTermImport::default(), &source).unwrap();
+        let mut common =
+            KernelFold::import_integer(&mut KernelTermImport::default(), &source).unwrap();
+        let guard = SharedPureApplication::intern("guard".into(), vec![value(31), integer(32)]);
+        let KernelTermNode::IntegerIf { arguments } = common.arguments[3].node() else {
+            panic!("expected raw conditional")
+        };
+        common.arguments[3] = KernelTerm::integer_if_raw([
+            StoredConditionTerm::from_written_call(&guard).kernel_operand(),
+            arguments[1].clone(),
+            arguments[2].clone(),
+        ]);
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -1617,11 +1671,15 @@ mod tests {
             ] {
                 let mut actual = BTreeSet::new();
                 collect_fold_variables(&common, mode, &mut actual);
-                assert_eq!(
-                    actual,
-                    native_variables(&source, mode),
-                    "mode={mode:?}, connection={connection}"
-                );
+                let mut expected = native_variables(&source, mode);
+                if mode != FoldVariableRead::IntegerFree
+                    && (mode != FoldVariableRead::ExpressionFree || connection)
+                {
+                    for arg in guard.arguments() {
+                        collect_argument(arg, mode, &mut expected, &mut SeenTerms::default());
+                    }
+                }
+                assert_eq!(actual, expected, "mode={mode:?}, connection={connection}");
                 if mode == FoldVariableRead::ExpressionFree {
                     assert_eq!(actual.contains(&Variable(31)), connection);
                     assert!(actual.contains(&Variable(33)));
@@ -1824,14 +1882,14 @@ mod mixed_argument_tests {
                 pointer,
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+            PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
-                OldConditionTerm::bool_application(
-                    "bool_variables",
+                StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
+                    "bool_variables".into(),
                     vec![PureFunctionArgument::Integer(
                         IntegerTerm::Variable(Variable(1008513)).into(),
                     )],
-                ),
+                )),
             ))),
         ];
         for connection in [false, true] {

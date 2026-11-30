@@ -176,7 +176,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     if search_input
                         .facts()
                         .assumptions()
-                        .decide(condition.old_form())
+                        .decide_boolean_operand(condition.producer_view())
                         .is_some_and(|decided| decided != *value) =>
                 {
                     return true;

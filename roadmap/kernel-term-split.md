@@ -398,6 +398,19 @@ all three proofs reach the conditional-guard rewriter. The standard-library
 theorem check reaches the same proposition rewriter during binder renaming. The first full kernel and surface run with
 the variant removed passes 7,643 of 7,658 tests.
 
+On the deletion branch, moving guard collection and decision onto the stored
+operand clears the variadic-contract and untyped-pointer fixtures. The
+contract-refusal fixture also passes once the signed arithmetic classifier
+checks for a comparison before requesting one. These changes take the
+Boolean-function corpus from 18 to 21 passes out of 22. The generic-class
+separation fixture has the same failure on the control build.
+
+Include conditionals returning a machine value, an Integer, or an algebraic
+value in the round-trip check. Each used to export its guard to construct the
+compatibility value. The cutover tests borrow or export the conditional and
+check that its guard is still the original call, then verify the rebuilt
+operands. Each route reaches a distinct output constructor.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record

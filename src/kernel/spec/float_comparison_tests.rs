@@ -18,7 +18,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
         ),
     ] {
         let selected_zero = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(true)),
             then_term: Box::new(zero.clone()),
             else_term: Box::new(nan.clone()),
         };
@@ -79,7 +79,7 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x8000000000000000),
         };
         let selection = OldMachineTerm::If {
-            condition: Box::new(OldConditionTerm::Constant(true)),
+            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(true)),
             then_term: Box::new(zero),
             else_term: Box::new(OldMachineTerm::Variable(Variable(10993749))),
         };

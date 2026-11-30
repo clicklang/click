@@ -7135,7 +7135,8 @@ fn evaluate_resource_count_paths(
                             let within = Proposition::condition_is(condition.clone(), true);
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&within)
-                                && bounded.decide(condition.old_form()) != Some(true)
+                                && bounded.decide_boolean_operand(condition.producer_view())
+                                    != Some(true)
                             {
                                 obligations.push(
                                     ProofObligation::verification_condition(within)
@@ -9250,7 +9251,7 @@ fn refuted_narrowing_error(obligations: &[ProofObligation]) -> Option<RuntimeErr
         let Proposition::ConditionIs(condition, true) = obligation.proposition() else {
             continue;
         };
-        if PureFactContext::decide_intrinsically(condition.old_form()) != Some(false) {
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             continue;
         }
         let comparison = match condition.old_form() {
@@ -11059,21 +11060,28 @@ impl SingleCondition {
         }
     }
 
-    /// Borrow the producer's written condition when one is already available.
-    pub(super) fn written(&self) -> std::borrow::Cow<'_, OldConditionTerm> {
+    pub(super) fn logical_operand(&self) -> Option<crate::kernel::BooleanOperandView<'_>> {
+        let Self::Stored(field) = self else {
+            return None;
+        };
+        let operand = field.producer_view();
+        operand.is_bool_value_form().then_some(operand)
+    }
+
+    pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {
         use std::borrow::Cow;
-        match self {
+        Some(match self {
             Self::Stored(condition) => match condition.root().map(KernelTerm::node) {
                 Some(KernelTermNode::Variable(variable)) => {
                     Cow::Owned(OldConditionTerm::Variable(*variable))
                 }
-                _ => Cow::Borrowed(condition.old_form()),
+                _ => Cow::Borrowed(condition.try_old_form()?),
             },
             Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
                 Box::new(left.old_form().clone()),
                 Box::new(right.old_form().clone()),
             )),
-        }
+        })
     }
 }
 
@@ -11118,7 +11126,8 @@ pub(super) fn proposition_as_stored_single_condition(
 pub(super) fn proposition_as_single_condition(
     proposition: &Proposition,
 ) -> Option<(OldConditionTerm, bool)> {
-    single_condition(proposition).map(|(leaf, truth)| (leaf.written().into_owned(), truth))
+    let (leaf, truth) = single_condition(proposition)?;
+    Some((leaf.try_written()?.into_owned(), truth))
 }
 
 /// The truth value a lowered specification condition establishes on its own,
@@ -11164,7 +11173,7 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
         else {
             return None;
         };
-        return PureFactContext::decide_intrinsically(resolved.old_form())
+        return PureFactContext::decide_intrinsic_operand(resolved.producer_view())
             .map(|value| value == truth);
     }
     if solve_builtin_prop(proposition) {
@@ -11175,7 +11184,7 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            PureFactContext::decide_intrinsically(condition.old_form())
+            PureFactContext::decide_intrinsic_operand(condition.producer_view())
                 .map(|decided| decided == *value)
         }
         _ => None,

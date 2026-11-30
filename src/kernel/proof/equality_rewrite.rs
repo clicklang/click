@@ -1733,7 +1733,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             Proposition::Equal(a, b) => Proposition::Equal(rewrite.term(a), rewrite.term(b)),
             Proposition::ConditionIs(c, expected) => {
                 let condition = rewrite
-                    .rewrite_stored_boolean_call(c)
+                    .rewrite_boolean_field(c)
                     .unwrap_or_else(|| rewrite.condition(c.old_form()).into());
                 Proposition::condition_is(condition, *expected)
             }
@@ -4315,7 +4315,9 @@ mod tests {
                 )),
             ),
             OldMachineTerm::If {
-                condition: Box::new(OldConditionTerm::Constant(true)),
+                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(
+                    true,
+                )),
                 then_term: Box::new(OldMachineTerm::int64_constant(1)),
                 else_term: Box::new(OldMachineTerm::int64_constant(2)),
             },

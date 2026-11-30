@@ -664,7 +664,7 @@ impl<'a> MachineOperandView<'a> {
                 then_term,
                 else_term,
             }) => Some((
-                BooleanOperandView::Native(condition),
+                condition.producer_view(),
                 [Self::Old(then_term), Self::Old(else_term)],
             )),
             _ => None,

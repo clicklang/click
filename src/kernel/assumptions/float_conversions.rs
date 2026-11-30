@@ -344,7 +344,9 @@ mod tests {
             ),
             (
                 OldMachineTerm::If {
-                    condition: Box::new(OldConditionTerm::Variable(Variable(999987))),
+                    condition: crate::kernel::StoredConditionTerm::from(
+                        OldConditionTerm::Variable(Variable(999987)),
+                    ),
                     then_term: Box::new(variable.clone()),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },

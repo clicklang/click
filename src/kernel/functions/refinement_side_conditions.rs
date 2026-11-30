@@ -155,11 +155,11 @@ pub(super) fn refinement_route_proves(
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.decide(condition.old_form()) == Some(*value)
+            assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
         }
         Proposition::Not(body) => match body.as_ref() {
             Proposition::ConditionIs(condition, value) => {
-                assumptions.decide(condition.old_form()) == Some(!*value)
+                assumptions.decide_boolean_operand(condition.producer_view()) == Some(!*value)
             }
             _ => false,
         },

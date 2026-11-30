@@ -1792,7 +1792,7 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth)?;
+                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
                 let then_term = self.bitvector(then_term, hint, depth)?;
                 let else_term = self.bitvector(else_term, hint, depth)?;
                 // Parenthesized wherever it is an operand, for the reader.
@@ -3128,7 +3128,7 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth + 1)?;
+                let condition = self.condition_operand(condition.producer_view(), true, depth + 1)?;
                 let then_term = self.algebraic(then_term, depth + 1)?;
                 let else_term = self.algebraic(else_term, depth + 1)?;
                 Some(spelled(
@@ -3262,7 +3262,7 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition(condition, true, depth)?;
+                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
                 let then_term = self.integer(then_term, depth)?;
                 let else_term = self.integer(else_term, depth)?;
                 // Parenthesized wherever it is an operand, as a machine
