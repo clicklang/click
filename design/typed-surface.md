@@ -413,6 +413,10 @@ follow from its arguments in the scope lowering types them in and not in
 the declared scope. Lowering
 builds the application (`native_function_application`) as the Syntax
 lowering does.
+A native operand's cast, `(T) e` of a native `e`, elaborates to
+`SurfaceTerm::Cast` under the cast's integer rule (`cast_to_spec`, shared
+with the Syntax lowering). Elaboration makes the decision lowering made
+from typing: a byte-view cast lowering refuses stays `Untyped`.
 A native operand that is a C expression the front end resolved, such as a
 constant, a qualified C name or a multidimensional array element, other
 than a name, elaborates to `SurfaceTerm::Program`, which lowering reads as

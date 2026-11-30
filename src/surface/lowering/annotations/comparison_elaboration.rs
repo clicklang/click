@@ -428,6 +428,16 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reads a field: the read the front end
             // resolved.
             SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
+            // As the Syntax lowering casts a native operand.
+            SurfaceTerm::Cast {
+                operand,
+                target_type,
+                integer_mode,
+            } => Ok(super::cast_to_spec(
+                self.lower_surface_native(operand, environment)?,
+                *target_type,
+                *integer_mode,
+            )),
             // As the Syntax lowering reads a resolved C expression.
             SurfaceTerm::Program { expression } => {
                 self.lower_program_expression_to_spec(expression, environment)
@@ -631,6 +641,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::Program { .. }
+            | SurfaceTerm::Cast { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
             | SurfaceTerm::Negate {
@@ -933,6 +944,33 @@ impl Elaborator<'_> {
                 arguments,
             };
         }
+        // A cast of a native operand, unless lowering refuses it as a byte
+        // view of an operand that is no scalar object pointer.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered:
+                ProgramExpression::Cast {
+                    target_type,
+                    pointee_struct,
+                    integer_mode,
+                    ..
+                },
+        } = &term
+            && !self.refuses_byte_view_cast(
+                operand,
+                *target_type,
+                pointee_struct,
+                *integer_mode,
+                typing,
+            )
+            && let Some(operand) = self.native_operand(operand, typing)
+        {
+            return SurfaceTerm::Cast {
+                operand: Box::new(operand),
+                target_type: *target_type,
+                integer_mode: *integer_mode,
+            };
+        }
         // A C expression the front end resolved is read as it resolved it,
         // once lowering would not refuse it as an untyped pointer access.
         if let Some(expression) = self.resolved_program_expression(&term, typing) {
@@ -1208,6 +1246,32 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an
+    /// operand that is not a 64-bit integer, states a pointee, and is no
+    /// scalar object pointer.
+    fn refuses_byte_view_cast(
+        &self,
+        operand: &SyntaxTerm,
+        target_type: ProgramType,
+        pointee_struct: &Option<String>,
+        integer_mode: crate::kernel::IntegerCastMode,
+        typing: &TypingEnvironment<'_>,
+    ) -> bool {
+        target_type == ProgramType::UInt8Pointer
+            && pointee_struct.is_none()
+            && integer_mode != crate::kernel::IntegerCastMode::PointerCoercion
+            && !matches!(
+                self.contract_expression_click_type(operand, typing),
+                Some(ClickType::Program(
+                    InterfaceType::Int64(_) | InterfaceType::UInt64(_)
+                ))
+            )
+            && self.pointee_less_operand(operand, typing).is_none()
+            && !self
+                .contract_pointer_element_type(operand, typing)
+                .is_some_and(|element| !element.is_pointer() && element.byte_width() > 0)
     }
 
     /// The C expression the front end resolved `term` to, where lowering

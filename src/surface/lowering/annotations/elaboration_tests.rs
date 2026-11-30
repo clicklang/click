@@ -807,3 +807,41 @@ fn a_resolved_c_constant_is_read_as_the_front_end_resolved_it() {
         }
     );
 }
+
+#[test]
+fn a_cast_of_a_native_operand_casts_its_typed_operand() {
+    // `(int64)x == y` for `int32` `x`: the cast of the typed name.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32), ("y", ProgramType::Int64)],
+    };
+    let cast = SyntaxTerm::CUnary {
+        operand: Box::new(c_variable("x")),
+        lowered: ProgramExpression::Cast {
+            expression: Box::new(ProgramExpression::Variable("x".into())),
+            target_type: ProgramType::Int64,
+            integer_mode: Default::default(),
+            pointee_struct: None,
+            pointee_struct_size: None,
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        },
+    };
+    let Ok(SurfaceProposition::Comparison { left, .. }) =
+        declared.elaborate_comparison(cast, ComparisonOperator::Equal, c_variable("y"))
+    else {
+        panic!("a native comparison elaborates to a comparison");
+    };
+    assert_eq!(
+        left,
+        SurfaceTerm::Cast {
+            operand: Box::new(SurfaceTerm::Name {
+                name: "x".into(),
+                ty: LeafType::Program(ProgramType::Int32),
+            }),
+            target_type: ProgramType::Int64,
+            integer_mode: Default::default(),
+        }
+    );
+}
