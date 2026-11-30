@@ -233,6 +233,42 @@ mod tests {
     }
 
     #[test]
+    fn integer_comparisons_select_word_atoms_without_exporting_the_predicate() {
+        let _session = VerificationSession::enter();
+        let variable = Variable(1005410);
+        let observed = IntegerTerm::from_machine(
+            MachineIntegerType::Int32,
+            OldMachineTerm::Variable(variable),
+        )
+        .unwrap();
+        for operator in [
+            IntegerComparisonOperator::Equal,
+            IntegerComparisonOperator::NotEqual,
+            IntegerComparisonOperator::LessThan,
+        ] {
+            let comparison =
+                operator.written(observed.clone().into(), IntegerTerm::constant_i64(7).into());
+            let mut index_atoms = BTreeSet::new();
+            collect_equality_atoms(&comparison, &mut index_atoms);
+            let key = BitvectorEqualityAtomKey::Variable(variable);
+            assert_eq!(
+                index_atoms.contains(&key),
+                operator == IntegerComparisonOperator::Equal
+            );
+            let mut query_atoms = BTreeSet::new();
+            collect_condition_bitvector_atoms(comparison.producer_view(), &mut query_atoms);
+            assert!(query_atoms.contains(&key));
+            assert!(
+                comparison
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn retained_float_conversion_preserves_opaque_atom_policy() {
         let _session = VerificationSession::enter();
         let native = OldMachineTerm::opaque_conversion(

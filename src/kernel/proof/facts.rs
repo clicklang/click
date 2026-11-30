@@ -2622,6 +2622,30 @@ fn index_bitvector_equality_fact(
     let Proposition::ConditionIs(stored, true) = fact.as_ref() else {
         return index;
     };
+    let mut atoms = BTreeSet::new();
+    collect_equality_atoms(stored, &mut atoms);
+    for key in atoms {
+        let mut bucket = index.get(&key).cloned().unwrap_or_default();
+        bucket.push(fact.clone());
+        index = index.with_inserted(key, bucket);
+    }
+    index
+}
+
+fn collect_equality_atoms(
+    stored: &crate::kernel::StoredConditionTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+) {
+    if let Some((operator, operands)) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(
+            stored.producer_view(),
+        )
+    {
+        if operator == IntegerComparisonOperator::Equal {
+            collect_integer_comparison_atoms(operands.each_ref(), atoms);
+        }
+        return;
+    }
     // Only these predicates contribute to the equality-atom index. Inspect
     // the shared shape before asking for the selected operand spelling.
     let condition = if let Some(written) = stored.available_written() {
@@ -2633,18 +2657,14 @@ fn index_bitvector_equality_fact(
             KernelTermNode::BoolCompare {
                 relation: CompareRelation::Equal,
                 ..
-            } | KernelTermNode::IntegerCompare {
-                operator: IntegerComparisonOperator::Equal,
-                ..
             } | KernelTermNode::PointerEqual(_)
                 | KernelTermNode::AddressEqual { .. }
                 | KernelTermNode::AddressOffsetEqual { .. }
         ) {
-            return index;
+            return;
         }
         stored.old_form()
     };
-    let mut atoms = BTreeSet::new();
     match condition {
         // Narrow equality has the atoms of its canonical int32 widening.
         OldConditionTerm::Compare {
@@ -2657,8 +2677,8 @@ fn index_bitvector_equality_fact(
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
         ) || format.format().bits() < 32 =>
         {
-            collect_bitvector_atoms(left, &mut atoms);
-            collect_bitvector_atoms(right, &mut atoms);
+            collect_bitvector_atoms(left, atoms);
+            collect_bitvector_atoms(right, atoms);
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let (
@@ -2666,24 +2686,16 @@ fn index_bitvector_equality_fact(
                 OffsetView::Int32Scaled { index: right, .. },
             ) = (left.view(), right.view())
             else {
-                return index;
+                return;
             };
-            selected_atoms::collect(&left, &mut atoms);
-            selected_atoms::collect(&right, &mut atoms);
+            selected_atoms::collect(&left, atoms);
+            selected_atoms::collect(&right, atoms);
         }
-        OldConditionTerm::AddressEqual(..)
-        | OldConditionTerm::PointerEqual(..)
-        | OldConditionTerm::IntegerEqual(..) => {
-            collect_written_predicate_atoms(condition, &mut atoms);
+        OldConditionTerm::AddressEqual(..) | OldConditionTerm::PointerEqual(..) => {
+            collect_written_predicate_atoms(condition, atoms);
         }
-        _ => return index,
+        _ => {}
     }
-    for key in atoms {
-        let mut bucket = index.get(&key).cloned().unwrap_or_default();
-        bucket.push(fact.clone());
-        index = index.with_inserted(key, bucket);
-    }
-    index
 }
 
 /// Whether a proposition is only a C definedness guard: a conjunction of
@@ -2838,12 +2850,14 @@ fn collect_proposition_algebraic_terms(
             collect_algebraic_term_roots(right, terms);
         }
         Proposition::ConditionIs(stored, _)
-            if let Some(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            }) = stored.written_numeric_comparison() =>
+            if matches!(
+                stored.producer_view().comparison(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    _
+                ))
+            ) && let OldConditionTerm::Compare { left, right, .. } = stored.old_form() =>
         {
             for value in [left.as_ref(), right.as_ref()] {
                 if let OldMachineTerm::AlgebraicMatch { scrutinee, .. } = value {
@@ -2852,8 +2866,10 @@ fn collect_proposition_algebraic_terms(
             }
         }
         Proposition::ConditionIs(stored, _)
-            if let Some(OldConditionTerm::IntegerEqual(left, right)) =
-                stored.written_numeric_comparison() =>
+            if let Some((IntegerComparisonOperator::Equal, [left, right])) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(
+                    stored.producer_view(),
+                ) =>
         {
             for value in [left.as_ref(), right.as_ref()] {
                 if let crate::kernel::IntegerTerm::AlgebraicMatch { scrutinee, .. } = value {
@@ -3030,10 +3046,24 @@ fn collect_condition_bitvector_atoms(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
     condition.for_each_dependency_leaf(|leaf| {
-        if let Some(written) = leaf.written_predicate_field() {
+        if let Some((_, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+        {
+            collect_integer_comparison_atoms(operands.each_ref(), atoms);
+        } else if let Some(written) = leaf.written_predicate_field() {
             collect_written_predicate_atoms(&written, atoms);
         }
     });
+}
+
+fn collect_integer_comparison_atoms(
+    operands: [&SharedIntegerTerm; 2],
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+) {
+    let mut visited = BTreeSet::new();
+    for operand in operands {
+        collect_integer_bitvector_atoms(operand, atoms, &mut visited);
+    }
 }
 
 fn collect_written_predicate_atoms(
@@ -3069,9 +3099,7 @@ fn collect_written_predicate_atoms(
             collect_bitvector_atoms(right, atoms);
         }
         crate::kernel::integer_comparison_condition!(left, right) => {
-            let mut visited = BTreeSet::new();
-            collect_integer_bitvector_atoms(left, atoms, &mut visited);
-            collect_integer_bitvector_atoms(right, atoms, &mut visited);
+            collect_integer_comparison_atoms([left, right], atoms);
         }
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
             float_condition.for_each_bitvector_term(|term| collect_bitvector_atoms(term, atoms));
