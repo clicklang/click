@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::binary_node;
+use crate::kernel::machine_integer::comparison::integer_comparison_operands;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{binary_term, unary_term};
@@ -2691,15 +2692,12 @@ impl OldConditionTerm {
                 relation,
                 CompareRelation::LessThan | CompareRelation::GreaterThan
             )),
-            Self::IntegerLessEqual(left, right)
-            | Self::IntegerGreaterEqual(left, right)
-            | Self::IntegerEqual(left, right) => (left == right).then_some(true),
-            Self::IntegerLessThan(left, right)
-            | Self::IntegerGreaterThan(left, right)
-            | Self::IntegerNotEqual(left, right) => (left == right).then_some(false),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            _ => None,
+            _ => {
+                let (operator, [left, right]) = integer_comparison_operands(self)?;
+                (left == right).then(|| operator.accepts_order(std::cmp::Ordering::Equal))
+            }
         }
     }
 
@@ -3032,7 +3030,7 @@ impl AddressOffset {
     /// exact, so its byte offset is the index times the stride with no
     /// wrap of its own. A shared pointer base may precede them; other
     /// nested sums are refused.
-    pub(crate) fn uint64_association_guard(&self, other: &Self) -> Option<OldConditionTerm> {
+    pub(crate) fn uint64_association_guard(&self, other: &Self) -> Option<StoredConditionTerm> {
         fn scalar(offset: &AddressOffset, width: i64) -> Option<SharedMachineIntegerTerm> {
             match offset.view() {
                 OffsetView::Int64Scaled {
@@ -3099,14 +3097,16 @@ impl AddressOffset {
                     IntegerTerm::from_machine(MachineIntegerType::UInt64, term.clone())
                         .map(SharedIntegerTerm::from)
                 };
-                return Some(OldConditionTerm::IntegerLessEqual(
-                    IntegerTerm::Add(
-                        integer(left.structural_value())?,
-                        integer(right.structural_value())?,
-                    )
-                    .into(),
-                    IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
-                ));
+                return Some(
+                    IntegerComparisonOperator::LessEqual.written_lookup(
+                        &IntegerTerm::Add(
+                            integer(left.structural_value())?,
+                            integer(right.structural_value())?,
+                        )
+                        .into(),
+                        &IntegerTerm::Constant(num_bigint::BigInt::from(u64::MAX)).into(),
+                    ),
+                );
             }
         }
         None
@@ -3357,33 +3357,33 @@ impl OldConditionTerm {
     /// Recognizes the alignment shape in either operand order and with any
     /// constant spelling of the mask and the zero.
     pub(crate) fn as_pointer_alignment(&self) -> Option<(&Address, u64)> {
-        let masked = match self {
-            Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                return word64_alignment(left, right);
-            }
-            Self::IntegerEqual(left, right) => {
-                let word = if right.as_const().is_some_and(|n| n == &0.into()) {
-                    left
-                } else if left.as_const().is_some_and(|n| n == &0.into()) {
-                    right
-                } else {
-                    return None;
-                };
-                let IntegerTerm::Machine(word) = word.as_ref() else {
-                    return None;
-                };
-                if word.ty().format().bits() != 64 {
-                    return None;
-                }
-                word.operand_view()
-            }
-            _ => return None,
+        if let Self::Compare {
+            format: MachineIntegerType::Int64,
+            relation: CompareRelation::Equal,
+            left,
+            right,
+        } = self
+        {
+            return word64_alignment(left, right);
+        }
+        let (IntegerComparisonOperator::Equal, [left, right]) = integer_comparison_operands(self)?
+        else {
+            return None;
         };
+        let word = if right.as_const().is_some_and(|n| n == &0.into()) {
+            left
+        } else if left.as_const().is_some_and(|n| n == &0.into()) {
+            right
+        } else {
+            return None;
+        };
+        let IntegerTerm::Machine(word) = word.as_ref() else {
+            return None;
+        };
+        if word.ty().format().bits() != 64 {
+            return None;
+        }
+        let masked = word.operand_view();
         written_alignment(masked)
     }
 
@@ -6198,7 +6198,7 @@ mod integer_equality_citation_tests {
     fn listed_integer_constant_arithmetic_is_available_without_facts() {
         let zero: SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
         let sum: SharedIntegerTerm = IntegerTerm::Add(zero.clone(), zero.clone()).into();
-        let equality = OldConditionTerm::IntegerEqual(zero.clone(), sum);
+        let equality = IntegerComparisonOperator::Equal.written(zero.clone(), sum);
         assert!(listed_premise_holds(
             &Proposition::condition_is(equality.clone(), true),
             |_| false
@@ -6207,7 +6207,7 @@ mod integer_equality_citation_tests {
             &Proposition::condition_is(equality, false),
             |_| false
         ));
-        let symbolic = OldConditionTerm::IntegerEqual(
+        let symbolic = IntegerComparisonOperator::Equal.written(
             zero.clone(),
             IntegerTerm::Variable(Variable(931_001)).into(),
         );
@@ -6215,7 +6215,7 @@ mod integer_equality_citation_tests {
             &Proposition::condition_is(symbolic, true),
             |_| false
         ));
-        let undefined = OldConditionTerm::IntegerEqual(
+        let undefined = IntegerComparisonOperator::Equal.written(
             IntegerTerm::truncating_quotient(
                 IntegerTerm::constant_i64(1),
                 IntegerTerm::constant_i64(0),

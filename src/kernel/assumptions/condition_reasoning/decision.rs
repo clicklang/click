@@ -1,6 +1,9 @@
 use super::*;
 
-use crate::kernel::{CompareRelation, MachineIntegerType, WrittenPointerEquality};
+use crate::kernel::machine_integer::comparison::integer_comparison_operands;
+use crate::kernel::{
+    CompareRelation, IntegerComparisonOperator, MachineIntegerType, WrittenPointerEquality,
+};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
 impl PureFactContext {
@@ -466,9 +469,13 @@ impl PureFactContext {
         // Ordinary arithmetic range bounds can use the same bounded interval
         // calculation as execution. A nonoverflow result proves each bound;
         // an overflow result alone does not select which bound failed.
+        let integer_comparison = integer_comparison_operands(condition);
         if matches!(
-            condition,
-            OldConditionTerm::IntegerLessEqual(..) | OldConditionTerm::IntegerGreaterEqual(..)
+            integer_comparison,
+            Some((
+                IntegerComparisonOperator::LessEqual | IntegerComparisonOperator::GreaterEqual,
+                _
+            ))
         ) && let Some(query) =
             crate::kernel::machine_integer::definedness::overflow_query_of_integer_bound(
                 &Proposition::condition_is(condition.clone(), true),
@@ -710,7 +717,7 @@ impl PureFactContext {
                 // endpoints are. The helper matches two `RangeFold` nodes
                 // before it consults anything, so every other Integer
                 // equality pays one enum test.
-                if let OldConditionTerm::IntegerEqual(left, right) = condition
+                if let Some((IntegerComparisonOperator::Equal, [left, right])) = integer_comparison
                     && super::super::super::reasoning::integer_range_fold_terms_alpha_equivalent(
                         left, right, self,
                     )
@@ -1532,11 +1539,9 @@ impl PureFactContext {
                     return false;
                 };
                 Self::decide_intrinsic_operand(condition.producer_view()) == Some(true)
-                    || integer_order_spellings(condition.old_form())
-                        .into_iter()
-                        .any(|condition| {
-                            self.contains_known(&Proposition::condition_is(condition, true))
-                        })
+                    || integer_order_spellings(condition).any(|condition| {
+                        self.contains_known(&Proposition::condition_is(condition, true))
+                    })
             })
         });
         let value = if from_bounds { false } else { direct? };
@@ -2290,6 +2295,9 @@ impl PureFactContext {
         if let Some(read) = self.shared_word_checking_form(condition) {
             return read;
         }
+        if let Some((operator, [left, right])) = integer_comparison_operands(condition) {
+            return StoredConditionTerm::integer_comparison(operator, left.clone(), right.clone());
+        }
         match condition {
             OldConditionTerm::AlgebraicEqual(left, right) => {
                 if let Some(value) = self.decide_algebraic_equality(left, right) {
@@ -2340,33 +2348,6 @@ impl PureFactContext {
             }
             OldConditionTerm::AddressEqual(left, right) => {
                 OldConditionTerm::address_equal(left.as_ref().clone(), right.as_ref().clone())
-            }
-            // Integer arithmetic has no memory loads; assumption-driven
-            // simplification is intentionally limited to its local exact
-            // constructors until the checked arithmetic planner lands.
-            OldConditionTerm::IntegerLessThan(left, right) => {
-                crate::kernel::IntegerComparisonOperator::LessThan
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
-            }
-            OldConditionTerm::IntegerLessEqual(left, right) => {
-                crate::kernel::IntegerComparisonOperator::LessEqual
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
-            }
-            OldConditionTerm::IntegerGreaterThan(left, right) => {
-                crate::kernel::IntegerComparisonOperator::GreaterThan
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
-            }
-            OldConditionTerm::IntegerGreaterEqual(left, right) => {
-                crate::kernel::IntegerComparisonOperator::GreaterEqual
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
-            }
-            OldConditionTerm::IntegerEqual(left, right) => {
-                crate::kernel::IntegerComparisonOperator::Equal
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
-            }
-            OldConditionTerm::IntegerNotEqual(left, right) => {
-                crate::kernel::IntegerComparisonOperator::NotEqual
-                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             condition => {
                 let (op, left, right) = condition

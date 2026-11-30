@@ -683,7 +683,7 @@ fn modular_equality_reduces_at_every_width() {
     for ty in FORMATS {
         let (a, b) = (value(ty, 172_051), value(ty, 172_052));
         let difference = IntegerTerm::subtract(observe(ty, a.clone()), observe(ty, b.clone()));
-        let condition = OldConditionTerm::IntegerEqual(
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.written(
             difference.into(),
             IntegerTerm::constant(BigInt::zero()).into(),
         );
@@ -695,7 +695,7 @@ fn modular_equality_reduces_at_every_width() {
                 candidate.format().bits() == ty.format().bits() && !candidate.format().is_signed()
             })
             .unwrap();
-        let wrapped = modular::wrapped_equality_at(modulus, &condition, true);
+        let wrapped = modular::wrapped_equality_at(modulus, condition.producer_view(), true);
         // 128 bits has no ring operations. A narrow format's are native
         // operations of its own width, which reduce modulo it.
         if in_gaps(OPERATION_GAPS, ty) {
@@ -737,7 +737,7 @@ fn modular_equality_reduces_at_every_width() {
     // to_integer(b) == 256` over bytes is the 8-bit `a + b == 0`, and says
     // nothing modulo 2^16, whose observations are of another width.
     let byte = |variable| observe(Ty::UInt8, value(Ty::UInt8, variable));
-    let wide_sum = OldConditionTerm::IntegerEqual(
+    let wide_sum = crate::kernel::IntegerComparisonOperator::Equal.written(
         IntegerTerm::add(byte(172_054), byte(172_055)).into(),
         IntegerTerm::constant(BigInt::from(256)).into(),
     );
@@ -757,14 +757,15 @@ fn modular_equality_reduces_at_every_width() {
         .unwrap()
         .0;
         assert_eq!(
-            modular::wrapped_equality_at(modulus, &wide_sum, true).map(native_spelling),
+            modular::wrapped_equality_at(modulus, wide_sum.producer_view(), true)
+                .map(native_spelling),
             Some(expected),
             "{modulus:?}"
         );
     }
     for modulus in [Ty::UInt16, Ty::Int16] {
         assert_eq!(
-            modular::wrapped_equality_at(modulus, &wide_sum, true),
+            modular::wrapped_equality_at(modulus, wide_sum.producer_view(), true),
             None,
             "{modulus:?}"
         );
@@ -776,7 +777,11 @@ fn modular_equality_reduces_at_every_width() {
     );
     assert_eq!(
         modular::wrapped_equality_of_integer_equality(&condition, true),
-        modular::wrapped_equality_at(Ty::UInt32, &condition, true)
+        modular::wrapped_equality_at(
+            Ty::UInt32,
+            crate::kernel::BooleanOperandView::Native(&condition),
+            true
+        )
     );
     assert!(modular::wrapped_equality_of_integer_equality(&condition, true).is_some());
 }

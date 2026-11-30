@@ -7008,13 +7008,10 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(guard) = a.uint64_association_guard(b) {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.push(guard.clone().into());
+                conditions.push(guard.clone());
             }
             // One exact lookup, keyed by the guard the regrouped sum spells.
-            if self
-                .conditions
-                .is_some_and(|conditions| conditions.get(&guard) == Some(&true))
-            {
+            if self.exact_guard_value(&guard) == Some(true) {
                 return true;
             }
         }

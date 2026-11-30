@@ -7,8 +7,8 @@
 
 use super::{Operation, comparison, range, representation};
 use crate::kernel::{
-    CompareRelation, IntegerTerm, KernelTerm, MachineIntegerType, MachineOperandView,
-    OldConditionTerm, OldMachineTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
+    MachineIntegerType, MachineOperandView, OldConditionTerm, OldMachineTerm, SharedIntegerTerm,
 };
 use num_bigint::BigInt;
 
@@ -69,6 +69,18 @@ impl Residue {
     }
 }
 
+fn equality_operands(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<[SharedIntegerTerm; 2]> {
+    let (operator, operands) = comparison::written_integer_comparison(condition)?;
+    matches!(
+        (operator, value),
+        (IntegerComparisonOperator::Equal, true) | (IntegerComparisonOperator::NotEqual, false)
+    )
+    .then_some(operands)
+}
+
 /// Reference spelling of the old 32-bit admission consequence, retained for
 /// differential tests. Admission now registers the residue relation directly
 /// in the graph; explicit equality rewriting still uses `wrapped_equality_at`.
@@ -77,7 +89,11 @@ pub(crate) fn wrapped_equality_of_integer_equality(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<OldConditionTerm> {
-    wrapped_equality_at(MachineIntegerType::UInt32, condition, value)
+    wrapped_equality_at(
+        MachineIntegerType::UInt32,
+        BooleanOperandView::Native(condition),
+        value,
+    )
 }
 
 /// The word equality modulo `2^w` that an Integer equality implies, where
@@ -89,14 +105,10 @@ pub(crate) fn wrapped_equality_of_integer_equality(
 /// width.
 pub(crate) fn wrapped_equality_at(
     modulus: MachineIntegerType,
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<OldConditionTerm> {
-    let ((OldConditionTerm::IntegerEqual(left, right), true)
-    | (OldConditionTerm::IntegerNotEqual(left, right), false)) = (condition, value)
-    else {
-        return None;
-    };
+    let [left, right] = equality_operands(condition, value)?;
     // The operations reduce modulo their format's width; a 128-bit format
     // has none.
     let width = modulus.format().bits();
@@ -152,8 +164,8 @@ pub(crate) fn wrapped_equality_at(
         walk(term, modulus, width, &reduce, nodes, observed)
     };
     let (mut nodes, mut observed) = (0, false);
-    let left = word(left, &mut nodes, &mut observed)?;
-    let right = word(right, &mut nodes, &mut observed)?;
+    let left = word(&left, &mut nodes, &mut observed)?;
+    let right = word(&right, &mut nodes, &mut observed)?;
     let wrapped = comparison::condition_for_operand_views(
         modulus,
         CompareRelation::Equal,
@@ -165,8 +177,7 @@ pub(crate) fn wrapped_equality_at(
 /// Whether the bounded 32-bit residue projection applies. Admission records
 /// that consequence in the graph from the original Integer equality.
 pub(crate) fn has_word_equality_projection(condition: &OldConditionTerm, value: bool) -> bool {
-    let ((OldConditionTerm::IntegerEqual(left, right), true)
-    | (OldConditionTerm::IntegerNotEqual(left, right), false)) = (condition, value)
+    let Some([left, right]) = equality_operands(BooleanOperandView::Native(condition), value)
     else {
         return false;
     };
@@ -255,21 +266,20 @@ mod tests {
                                 (expression.clone(), IntegerTerm::constant_i64(-1))
                             };
                             for truth in [false, true] {
-                                let condition = if truth {
-                                    OldConditionTerm::IntegerEqual(
-                                        left.clone().into(),
-                                        right.clone().into(),
-                                    )
+                                let operator = if truth {
+                                    IntegerComparisonOperator::Equal
                                 } else {
-                                    OldConditionTerm::IntegerNotEqual(
-                                        left.clone().into(),
-                                        right.clone().into(),
-                                    )
+                                    IntegerComparisonOperator::NotEqual
                                 };
+                                let condition =
+                                    operator.written(left.clone().into(), right.clone().into());
                                 let before = KernelTermExport::machine_export_count();
-                                let actual = wrapped_equality_at(ty, &condition, truth);
+                                let actual =
+                                    wrapped_equality_at(ty, condition.producer_view(), truth);
                                 assert_eq!(KernelTermExport::machine_export_count(), before);
-                                let expected = native_reference(ty, &condition, truth);
+                                let written = operator
+                                    .written_condition(left.clone().into(), right.clone().into());
+                                let expected = native_reference(ty, &written, truth);
                                 assert_eq!(
                                     actual.map(boxed),
                                     expected.map(StoredConditionTerm::from_native_input),
@@ -288,35 +298,31 @@ mod tests {
         let _session = VerificationSession::enter();
         use MachineIntegerType as T;
         let source = shared(T::Int32, 3);
-        let condition = OldConditionTerm::IntegerEqual(
-            source.clone().into(),
-            IntegerTerm::constant_i64(0).into(),
-        );
+        let condition = IntegerComparisonOperator::Equal
+            .written(source.clone().into(), IntegerTerm::constant_i64(0).into());
         let before = KernelTermExport::machine_export_count();
-        assert!(wrapped_equality_at(T::UInt32, &condition, false).is_none());
+        assert!(wrapped_equality_at(T::UInt32, condition.producer_view(), false).is_none());
         for ty in [T::UInt8, T::UInt16, T::UInt64, T::UInt128, T::Int128] {
-            assert!(wrapped_equality_at(ty, &condition, true).is_none());
+            assert!(wrapped_equality_at(ty, condition.producer_view(), true).is_none());
         }
-        let constants = OldConditionTerm::IntegerEqual(
+        let constants = IntegerComparisonOperator::Equal.written(
             IntegerTerm::constant_i64(1).into(),
             IntegerTerm::constant_i64(2).into(),
         );
-        assert!(wrapped_equality_at(T::UInt32, &constants, true).is_none());
+        assert!(wrapped_equality_at(T::UInt32, constants.producer_view(), true).is_none());
         let mut term = source;
         // 62 negations + observation + right constant = 64 outer nodes.
         for _ in 0..62 {
             term = IntegerTerm::Negate(term.into());
         }
-        let at_limit = OldConditionTerm::IntegerEqual(
-            term.clone().into(),
-            IntegerTerm::constant_i64(0).into(),
-        );
-        assert!(wrapped_equality_at(T::UInt32, &at_limit, true).is_some());
-        let over_limit = OldConditionTerm::IntegerEqual(
+        let at_limit = IntegerComparisonOperator::Equal
+            .written(term.clone().into(), IntegerTerm::constant_i64(0).into());
+        assert!(wrapped_equality_at(T::UInt32, at_limit.producer_view(), true).is_some());
+        let over_limit = IntegerComparisonOperator::Equal.written(
             IntegerTerm::Negate(term.into()).into(),
             IntegerTerm::constant_i64(0).into(),
         );
-        assert!(wrapped_equality_at(T::UInt32, &over_limit, true).is_none());
+        assert!(wrapped_equality_at(T::UInt32, over_limit.producer_view(), true).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
