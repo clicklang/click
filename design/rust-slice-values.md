@@ -1006,9 +1006,19 @@ construct.
      (`tests/fixtures/rust-verification/str-bytes`): the length is the
      string's, an index into the view is in bounds under `0 < s.len()`, and
      without it the index is refused. Limits, shared with every call's slice
-     result: `s.as_bytes().len()` is refused ("an unnamed compiler local
-     requires storage with no supported identity"; so is `whole(bytes).len()`
-     for a crate `fn`), and `result == click::rust::str::as_bytes(s)[0]` for
+     result: `s.as_bytes().len()` was refused ("an unnamed compiler local
+     requires storage with no supported identity"; so was `whole(bytes).len()`
+     for a crate `fn`). rustc keeps a slice result a method is called on in
+     place in a compiler local the source does not name, which had no
+     binding. Fixed: such a local is bound as the split_at pair's tuple is
+     (`LocalBindingId::tuple_temporary`, `rust/lowering.rs`), a temporary
+     the recorded-state names skip, so its value raises as the call's
+     result, `at(statement(0).region(6).exit,
+     statement(0).call(str::as_bytes, 0).result).len()`, never as
+     `s.as_bytes()` or `whole(bytes)`, which lower to another term. Test:
+     `charon_methods_on_a_call_slice_result_read_the_result`
+     (`tests/fixtures/rust-verification/call-slice-methods`); its audits
+     report no failures. Also, `result == click::rust::str::as_bytes(s)[0]` for
      `let bytes = s.as_bytes(); bytes[0]` was not proved (the 3c-i element
      read limit, fixed in `slice-reads-b`; it is proved now). Its expansion
      raised the byte view as `s.as_bytes()`, which does not lower for a
@@ -1118,9 +1128,7 @@ construct.
 - **Known limits from step 3c.** A proof's logical read through a returned
   slice at a recorded point, `have at(statement(0).exit, view[0]) ==
   bytes[0];`, is not proved: it waits on the memory-named/point-named read
-  migration, not on slices. A method called directly on a call's slice
-  result, `s.as_bytes().len()` or `whole(bytes).len()`, is refused ("an
-  unnamed compiler local requires storage with no supported identity").
+  migration, not on slices.
 - **Tuple parameters holding slices** (step 4a): `p.0` of `p: (&[u8],
   &[u8])`. Deferred until a program needs it.
 - **Layout facts.** When to state rustc's two-word layout for a program

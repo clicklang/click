@@ -1270,11 +1270,17 @@ fn lower_function(
                     } else if let Some(&ordinal) = mir.borrowed_scalars.get(&local.name) {
                         LocalBindingId::temporary(owner.clone(), ordinal)
                     } else if matches!(local.name, MirLocalId::Compiler(_))
-                        && matches!(local.value_type, Type::Tuple { .. })
+                        && matches!(
+                            local.value_type,
+                            Type::Tuple { .. } | Type::ByteSlice { .. } | Type::ScalarSlice { .. }
+                        )
                         && !mir.spellings.contains_key(&local.name)
                     {
-                        // A tuple the source does not name, as the pair a
-                        // `split_at` returns before it is taken apart.
+                        // A tuple or slice the source does not name, as the
+                        // pair a `split_at` returns before it is taken apart,
+                        // or the slice a call returns to a method called on
+                        // it in place, `s.as_bytes().len()`. Its value raises
+                        // as the call's result, `R.result`.
                         let ordinal = u32::try_from(ordinal).ok()?;
                         LocalBindingId::tuple_temporary(owner.clone(), ordinal)
                     } else {
