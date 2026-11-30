@@ -34,11 +34,35 @@ enum HavocIdentityTask {
     PointerOffset(AddressOffset),
     Bitvector(OldMachineTerm),
     Condition(OldConditionTerm),
+    SharedCondition(KernelTerm),
     FloatCondition {
         condition: FloatCondition,
         is_float64: bool,
     },
     LeaveRegisteredLoad(Variable),
+}
+
+fn write_havoc_call(identity: &mut String, call: &PureApplicationIdentity) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    call.hash(&mut hasher);
+    let _ = write!(identity, "bclick:{:x};", hasher.finish());
+}
+
+fn push_havoc_connective<const N: usize>(
+    identity: &mut String,
+    tasks: &mut Vec<HavocIdentityTask>,
+    tag: &str,
+    children: [HavocIdentityTask; N],
+) {
+    identity.push_str(tag);
+    tasks.push(HavocIdentityTask::Text(")"));
+    for (index, task) in children.into_iter().enumerate().rev() {
+        tasks.push(task);
+        if index != 0 {
+            tasks.push(HavocIdentityTask::Text(","));
+        }
+    }
 }
 
 fn write_havoc_string(identity: &mut String, tag: &str, value: &str) {
@@ -524,7 +548,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     OldMachineTerm::BoolCast { to, value } => {
                         let _ = write!(identity, "tbcast{to:?}(");
                         tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Condition(value.old_form().clone()));
+                        tasks.push(match value.producer_view() {
+                            BooleanOperandView::Native(written) => {
+                                HavocIdentityTask::Condition(written.clone())
+                            }
+                            BooleanOperandView::Shared(root) => {
+                                HavocIdentityTask::SharedCondition(root.clone())
+                            }
+                        });
                     }
                     OldMachineTerm::If {
                         condition,
@@ -616,6 +647,30 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     }
                 }
             }
+            HavocIdentityTask::SharedCondition(root) => {
+                let view = BooleanOperandView::Shared(&root);
+                if let Some(call) = view.call_identity() {
+                    write_havoc_call(&mut identity, &call);
+                } else if let KernelTermNode::BoolIf { arguments } = root.node() {
+                    push_havoc_connective(
+                        &mut identity,
+                        &mut tasks,
+                        "bif(",
+                        arguments.clone().map(HavocIdentityTask::SharedCondition),
+                    );
+                } else if let KernelTermNode::BoolEqual { arguments } = root.node() {
+                    push_havoc_connective(
+                        &mut identity,
+                        &mut tasks,
+                        "beq(",
+                        arguments.clone().map(HavocIdentityTask::SharedCondition),
+                    );
+                } else {
+                    tasks.push(HavocIdentityTask::Condition(view.native().into_owned()));
+                    continue;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+            }
             HavocIdentityTask::Condition(condition) => {
                 crate::instrumentation::record_deterministic_work(1);
                 match condition {
@@ -685,32 +740,32 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Pointer(*left));
                     }
-                    // As a word-valued Click application: by its hash.
-                    OldConditionTerm::BoolApplication(application) => {
-                        use std::hash::{Hash, Hasher};
-                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                        application.hash(&mut hasher);
-                        let _ = write!(identity, "bclick:{:x};", hasher.finish());
-                    }
                     OldConditionTerm::BoolIf {
                         condition,
                         then_condition,
                         else_condition,
                     } => {
-                        identity.push_str("bif(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Condition(*else_condition));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Condition(*then_condition));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Condition(*condition));
+                        push_havoc_connective(
+                            &mut identity,
+                            &mut tasks,
+                            "bif(",
+                            [condition, then_condition, else_condition]
+                                .map(|v| HavocIdentityTask::Condition(*v)),
+                        );
                     }
                     OldConditionTerm::BoolEqual(left, right) => {
-                        identity.push_str("beq(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Condition(*right));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Condition(*left));
+                        push_havoc_connective(
+                            &mut identity,
+                            &mut tasks,
+                            "beq(",
+                            [left, right].map(|v| HavocIdentityTask::Condition(*v)),
+                        );
+                    }
+                    call => {
+                        let id = BooleanOperandView::Native(&call)
+                            .call_identity()
+                            .expect("Boolean call");
+                        write_havoc_call(&mut identity, &id);
                     }
                 }
             }
@@ -722,6 +777,45 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
 #[cfg(test)]
 mod call_havoc_local_retention_tests {
     use super::*;
+
+    #[test]
+    fn havoc_guard_identity_preserves_call_hash_and_connective_order() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let _session = crate::kernel::VerificationSession::enter();
+        let application = SharedPureApplication::intern("havoc_guard".into(), vec![]);
+        let mut hasher = DefaultHasher::new();
+        application.hash(&mut hasher);
+        let expected = format!(
+            "tbcastUInt8(bif(cv91;,beq(bclick:{:x};,ccfalse;),cctrue;))",
+            hasher.finish()
+        );
+        let call = KernelTermImport::default().boolean_call(&application);
+        let guard = KernelTerm::boolean_if_raw([
+            KernelTerm::variable(KernelType::Bool, Variable(91)),
+            KernelTerm::boolean_equal_raw([call.clone(), KernelTerm::boolean_literal(false)]),
+            KernelTerm::boolean_literal(true),
+        ]);
+        let native = OldConditionTerm::BoolIf {
+            condition: Box::new(OldConditionTerm::Variable(Variable(91))),
+            then_condition: Box::new(OldConditionTerm::BoolEqual(
+                Box::new(OldConditionTerm::bool_application("havoc_guard", vec![])),
+                Box::new(OldConditionTerm::Constant(false)),
+            )),
+            else_condition: Box::new(OldConditionTerm::Constant(true)),
+        };
+        for field in [
+            StoredConditionTerm::from_native_input(native),
+            StoredConditionTerm::from_root(guard.clone()).unwrap(),
+        ] {
+            let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field);
+            assert_eq!(
+                write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(word)]),
+                expected
+            );
+        }
+        assert!(call.cached_condition_output().is_none());
+        assert!(guard.cached_condition_output().is_none());
+    }
 
     #[test]
     fn call_havoc_drops_explicitly_written_local_fields_and_keeps_disjoint_cells() {

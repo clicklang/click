@@ -270,14 +270,13 @@ mod tests {
             let mut model =
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Bool)]);
             let variable = model.clone();
-            let call = OldConditionTerm::BoolApplication(SharedPureApplication::intern(
-                "constructor_boolean_field".into(),
-                vec![arg],
-            ));
+            let application =
+                SharedPureApplication::intern("constructor_boolean_field".into(), vec![arg]);
+            let field = StoredConditionTerm::from_written_call(&application);
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(ProgramValue::Bool(
-                    OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, call),
+                    OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field),
                 ))],
             };
             StoredConditionTerm::algebraic_equal(&model, &variable)
@@ -308,9 +307,7 @@ mod tests {
                 else {
                     panic!("expected Boolean field")
                 };
-                let OldConditionTerm::BoolApplication(call) = value.old_form() else {
-                    panic!("expected Boolean call")
-                };
+                let call = value.producer_view().written_call().expect("Boolean call");
                 assert!(matches!(
                     (shared, call.arguments()),
                     (true, [PureFunctionArgument::SharedMachine(_)])

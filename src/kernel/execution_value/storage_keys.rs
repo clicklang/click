@@ -168,21 +168,20 @@ impl ConditionStorageKey {
         identity.clone()
     }
     fn stored(term: &StoredConditionTerm) -> Self {
-        match term.root() {
-            Some(root) if root.cached_condition_output().is_none() => root.condition_storage_key(),
-            _ => Self::native(term.old_form()),
+        match term.producer_view() {
+            BooleanOperandView::Shared(root) => root.condition_storage_key(),
+            BooleanOperandView::Native(written) => Self::native(written),
         }
     }
 
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         term.fold_bool_connectives(
             |term| {
-                Some(Self::new(ConditionShape::Atom(match term {
-                    OldConditionTerm::BoolApplication(call) => {
-                        AtomicConditionKey::Call(call.identity())
-                    }
-                    other => AtomicConditionKey::Written(other.clone()),
-                })))
+                let key = match BooleanOperandView::Native(term).call_identity() {
+                    Some(identity) => AtomicConditionKey::Call(identity),
+                    None => AtomicConditionKey::Written(term.clone()),
+                };
+                Some(Self::new(ConditionShape::Atom(key)))
             },
             |arguments| Self::new(ConditionShape::If(arguments)),
             |arguments| Self::new(ConditionShape::Equal(arguments)),

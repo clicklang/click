@@ -3343,7 +3343,7 @@ fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSe
             }
         }
         Resource::ConditionalMutexGuard(carrier) => {
-            collect_condition_bound_variables(carrier.condition(), variables)
+            collect_stored_condition_bound_variables(&carrier.held, variables)
         }
         Resource::MutexGuard(identity) | Resource::MutexLive(identity) => {
             if identity.epoch.is_none() {
@@ -3756,6 +3756,25 @@ fn collect_condition_bound_variables(
     condition: &OldConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
+    use super::variable_collection::{ConditionInput, visit_checked_condition_inputs};
+    if !condition.is_bool_value_form() {
+        collect_predicate_bound_variables(condition, variables);
+        return;
+    }
+    visit_checked_condition_inputs(BooleanOperandView::Native(condition), |input| match input {
+        ConditionInput::Predicate(predicate) => {
+            collect_predicate_bound_variables(predicate, variables)
+        }
+        ConditionInput::Argument(argument) => {
+            collect_call_argument_bound_variables(argument, variables)
+        }
+    });
+}
+
+fn collect_predicate_bound_variables(
+    condition: &OldConditionTerm,
+    variables: &mut BTreeSet<Variable>,
+) {
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             for pointer in left.pointers().chain(right.pointers()) {
@@ -3791,24 +3810,7 @@ fn collect_condition_bound_variables(
             collect_pointer_offset_bound_variables(&left.offset, variables);
             collect_pointer_offset_bound_variables(&right.offset, variables);
         }
-        OldConditionTerm::BoolApplication(application) => {
-            for argument in application.arguments() {
-                collect_call_argument_bound_variables(argument, variables);
-            }
-        }
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_bound_variables(condition, variables);
-            }
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_bound_variables(left, variables);
-            collect_condition_bound_variables(right, variables);
-        }
+        _ => unreachable!("Boolean value handled by the condition input traversal"),
     }
 }
 

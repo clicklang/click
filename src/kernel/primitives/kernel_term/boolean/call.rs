@@ -508,16 +508,18 @@ mod tests {
                 application.arguments().to_vec(),
             )
         });
-        let stored = applications.each_ref().map(|application| {
-            StoredConditionTerm::from(OldConditionTerm::BoolApplication(application.clone()))
-        });
+        let stored = applications
+            .each_ref()
+            .map(StoredConditionTerm::from_written_call);
         assert_eq!(stored[0], stored[1]);
         for (condition, application) in stored.iter().zip(&applications) {
             let root = condition.root().expect("stored Boolean call");
             assert!(root.cached_condition_output().is_none());
-            let OldConditionTerm::BoolApplication(output) = condition.old_form() else {
-                panic!("expected written Boolean call")
-            };
+            let output = condition
+                .producer_view()
+                .written_call()
+                .expect("written Boolean call");
+            assert!(root.cached_condition_output().is_none());
             assert_eq!(output.payload_id(), application.payload_id());
             let KernelTermNode::Call { arguments, .. } = root.node() else {
                 panic!("expected call")
@@ -528,10 +530,11 @@ mod tests {
             ));
         }
         let nested = applications.each_ref().map(|application| {
-            StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::BoolApplication(application.clone())),
-                Box::new(OldConditionTerm::Constant(false)),
-            ))
+            StoredConditionTerm::from_root(KernelTerm::boolean_equal_raw([
+                KernelTermImport::for_exact_field_inputs().boolean_call(application),
+                KernelTerm::boolean_literal(false),
+            ]))
+            .unwrap()
         });
         assert_eq!(nested[0], nested[1]);
         for (condition, standalone) in nested.iter().zip(&stored) {

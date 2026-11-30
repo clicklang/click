@@ -8561,19 +8561,31 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
-        if result_type == ProgramType::Bool && !budget.machine_result_production_disabled {
-            let mut importer = KernelTermImport::default();
-            let operands = arguments
-                .into_iter()
-                .map(|argument| match argument {
-                    SpecCallArgument::Shared(root) => root,
-                    SpecCallArgument::Native(descriptor) => {
-                        importer.boolean_call_operand(descriptor)
-                    }
-                })
-                .collect();
+        if result_type == ProgramType::Bool {
+            let value = if budget.machine_result_production_disabled {
+                // Keep the native byte result while retaining the Boolean call and its written arguments.
+                let application =
+                    SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
+                ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::from_written_call(&application),
+                ))
+                .into()
+            } else {
+                let mut importer = KernelTermImport::default();
+                let operands = arguments
+                    .into_iter()
+                    .map(|argument| match argument {
+                        SpecCallArgument::Shared(root) => root,
+                        SpecCallArgument::Native(descriptor) => {
+                            importer.boolean_call_operand(descriptor)
+                        }
+                    })
+                    .collect();
+                KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into()
+            };
             results.push(SpecExpressionPath {
-                value: KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into(),
+                value,
                 facts,
                 obligations,
             });
@@ -8689,13 +8701,6 @@ fn evaluate_spec_pure_function_application_paths_in(
                     arguments: call_arguments(arguments),
                 },
             }))
-        } else if result_type == ProgramType::Bool {
-            // A `-> Bool` application is a `Bool` term of the kernel sort
-            // (Stage 5), carried as its cast to `uint8` (rule C1).
-            ProgramValue::Bool(OldMachineTerm::bool_cast(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::bool_application(name, call_arguments(arguments)),
-            ))
         } else {
             program_value_from_bitvector_term(
                 result_type,

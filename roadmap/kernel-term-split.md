@@ -376,6 +376,24 @@ variant leaves 15 production sites and 21 additional test sites across 19
 files. Fourteen of the 22 Boolean-function fixtures passed on the proof-reader
 batch with both exporters disabled, including the pointer-binder fixture.
 
+The proof readers and guard identity code now consume stored Boolean terms.
+The last production caller of the old Boolean call constructor moved to a
+typed call. The deletion probe reports eight direct production references,
+down from fifteen. With both exporters disabled, 18 of the 22 fixtures
+declaring Boolean functions pass. Three stop at the pointer alignment reader,
+and the generic-class separation fixture also fails with the exporters enabled.
+
+For subsequent variants, use the same repeatable batch:
+
+1. Delete the variant on the cutover branch and compile all targets. Record
+   the production and test-only errors separately.
+2. Disable its compatibility exporters on the comparison branch. Group
+   fixture failures by their first caller that requests the old form.
+3. Move one shared operation and its callers together. Check the affected
+   fixtures, including any case with distinct producers that have equal keys.
+4. Repeat the deletion build and fixture run on the batch. Close the numbered
+   step once the actual deletion compiles and the integration gate passes.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

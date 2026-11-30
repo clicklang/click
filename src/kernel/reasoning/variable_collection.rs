@@ -3790,14 +3790,14 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
     }
 }
 
-enum ConditionInput<'a> {
+pub(super) enum ConditionInput<'a> {
     Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
 
 /// Visit each logical node under the checked collection budget. Keep argument
 /// descriptors intact for the capture, binder and scope readers.
-fn visit_checked_condition_inputs(
+pub(super) fn visit_checked_condition_inputs(
     view: BooleanOperandView<'_>,
     mut visit: impl FnMut(ConditionInput<'_>),
 ) -> bool {
