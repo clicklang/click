@@ -171,10 +171,8 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
             count.clone(),
         );
         let nonzero_goal = Proposition::condition_is(
-            OldConditionTerm::IntegerNotEqual(
-                shifted_one.into(),
-                IntegerTerm::constant_i64(0).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .written(shifted_one.into(), IntegerTerm::constant_i64(0).into()),
             true,
         );
         let bound = |d, endpoint: u32| {

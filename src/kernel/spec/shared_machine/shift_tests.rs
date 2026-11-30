@@ -50,9 +50,9 @@ fn native_domain(value: &Proposition) -> Proposition {
             let (a, b, less) = if negated { (b, a, !less) } else { (a, b, less) };
             Proposition::condition_is(
                 if less {
-                    C::integer_less_than(a, b)
+                    crate::kernel::IntegerComparisonOperator::LessThan.condition(a, b)
                 } else {
-                    C::integer_less_equal(a, b)
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(a, b)
                 },
                 true,
             )

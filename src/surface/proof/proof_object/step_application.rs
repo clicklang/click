@@ -1856,19 +1856,26 @@ fn describe_known_goal(goal: &Proposition) -> &'static str {
         Proposition::ForAll { .. } => "a universal proposition",
         Proposition::Exists { .. } => "an existential proposition",
         Proposition::MemoryLoadable { .. } => "a memory-viewability fact",
-        Proposition::ConditionIs(condition, _)
-            if !condition.operand_view().is_integer_comparison() =>
-        {
-            "a condition fact"
-        }
-        Proposition::ConditionIs(condition, _) => match condition.old_form() {
-            OldConditionTerm::IntegerLessThan(..) => "an Integer less-than fact",
-            OldConditionTerm::IntegerLessEqual(..) => "an Integer less-or-equal fact",
-            OldConditionTerm::IntegerGreaterThan(..) => "an Integer greater-than fact",
-            OldConditionTerm::IntegerGreaterEqual(..) => "an Integer greater-or-equal fact",
-            OldConditionTerm::IntegerEqual(..) => "an Integer equality fact",
-            OldConditionTerm::IntegerNotEqual(..) => "an Integer disequality fact",
-            _ => "a condition fact",
+        Proposition::ConditionIs(..) => match goal.written_integer_comparison() {
+            Some((crate::kernel::IntegerComparisonOperator::LessThan, _, _)) => {
+                "an Integer less-than fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::LessEqual, _, _)) => {
+                "an Integer less-or-equal fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::GreaterThan, _, _)) => {
+                "an Integer greater-than fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::GreaterEqual, _, _)) => {
+                "an Integer greater-or-equal fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::Equal, _, _)) => {
+                "an Integer equality fact"
+            }
+            Some((crate::kernel::IntegerComparisonOperator::NotEqual, _, _)) => {
+                "an Integer disequality fact"
+            }
+            None => "a condition fact",
         },
         Proposition::Equal(Term::Integer(_), Term::Integer(_)) => "an Integer equality fact",
         Proposition::Equal(..) => "an equality fact",

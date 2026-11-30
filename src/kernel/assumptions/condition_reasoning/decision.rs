@@ -2319,28 +2319,28 @@ impl PureFactContext {
             // simplification is intentionally limited to its local exact
             // constructors until the checked arithmetic planner lands.
             OldConditionTerm::IntegerLessThan(left, right) => {
-                OldConditionTerm::integer_less_than(left.as_ref().clone(), right.as_ref().clone())
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             OldConditionTerm::IntegerLessEqual(left, right) => {
-                OldConditionTerm::integer_less_equal(left.as_ref().clone(), right.as_ref().clone())
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             OldConditionTerm::IntegerGreaterThan(left, right) => {
-                OldConditionTerm::integer_greater_than(
-                    left.as_ref().clone(),
-                    right.as_ref().clone(),
-                )
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             OldConditionTerm::IntegerGreaterEqual(left, right) => {
-                OldConditionTerm::integer_greater_equal(
-                    left.as_ref().clone(),
-                    right.as_ref().clone(),
-                )
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             OldConditionTerm::IntegerEqual(left, right) => {
-                OldConditionTerm::integer_equal(left.as_ref().clone(), right.as_ref().clone())
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             OldConditionTerm::IntegerNotEqual(left, right) => {
-                OldConditionTerm::integer_not_equal(left.as_ref().clone(), right.as_ref().clone())
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .condition(left.as_ref().clone(), right.as_ref().clone())
             }
             condition => {
                 let (op, left, right) = condition
@@ -2888,29 +2888,23 @@ mod shared_wide_decision_tests {
             )
             .unwrap();
             let observation = || IntegerTerm::Machine(operand.clone());
-            let equal =
-                OldConditionTerm::integer_equal(observation(), IntegerTerm::constant(7.into()));
+            let equal = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observation(), IntegerTerm::constant(7.into()));
             let context = PureFactContext::new().assume_condition_field(equal, true);
             for (query, expected) in [
                 (
-                    OldConditionTerm::integer_less_than(
-                        observation(),
-                        IntegerTerm::constant(8.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observation(), IntegerTerm::constant(8.into())),
                     Some(true),
                 ),
                 (
-                    OldConditionTerm::integer_greater_than(
-                        observation(),
-                        IntegerTerm::constant(8.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::GreaterThan
+                        .condition(observation(), IntegerTerm::constant(8.into())),
                     Some(false),
                 ),
                 (
-                    OldConditionTerm::integer_not_equal(
-                        observation(),
-                        IntegerTerm::constant(7.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::NotEqual
+                        .condition(observation(), IntegerTerm::constant(7.into())),
                     Some(false),
                 ),
             ] {
@@ -2920,30 +2914,24 @@ mod shared_wide_decision_tests {
                 );
             }
             let ranged = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::integer_less_equal(
-                    observation(),
-                    IntegerTerm::constant(10.into()),
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(observation(), IntegerTerm::constant(10.into())),
                 true,
             );
             if format == MachineIntegerType::Int64 {
                 assert_eq!(
                     ranged.decide_wide_constant_comparison(
-                        OldConditionTerm::integer_equal(
-                            observation(),
-                            IntegerTerm::constant(11.into())
-                        )
-                        .old_form()
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .condition(observation(), IntegerTerm::constant(11.into()))
+                            .old_form()
                     ),
                     Some(false)
                 );
                 assert_eq!(
                     ranged.decide_wide_constant_comparison(
-                        OldConditionTerm::integer_equal(
-                            observation(),
-                            IntegerTerm::constant(9.into())
-                        )
-                        .old_form()
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .condition(observation(), IntegerTerm::constant(9.into()))
+                            .old_form()
                     ),
                     None
                 );
@@ -3336,7 +3324,8 @@ mod shared_order_pipeline_tests {
         let observed = |root| {
             IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(format, root).unwrap())
         };
-        let query = OldConditionTerm::integer_less_than(observed(sum), observed(x));
+        let query = crate::kernel::IntegerComparisonOperator::LessThan
+            .condition(observed(sum), observed(x));
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(query.producer_view()),
@@ -3407,7 +3396,7 @@ mod shared_equality_dispatch_tests {
                     context.decide_boolean_operand(condition.producer_view()),
                     Some(true)
                 );
-                let not_equal = OldConditionTerm::integer_not_equal(
+                let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(ty, masked.clone()).unwrap(),
                     ),
@@ -3514,25 +3503,29 @@ mod shared_equality_dispatch_tests {
                     ),
                     6 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::integer_less_equal(observe(&product), observe(&z)),
+                            crate::kernel::IntegerComparisonOperator::LessEqual
+                                .condition(observe(&product), observe(&z)),
                             true,
                         ));
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::integer_greater_equal(observe(&product), observe(&z)),
+                            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                .condition(observe(&product), observe(&z)),
                             true,
                         ));
                         (product.clone(), z.clone(), Some(true))
                     }
                     7 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::integer_less_than(observe(&product), observe(&z)),
+                            crate::kernel::IntegerComparisonOperator::LessThan
+                                .condition(observe(&product), observe(&z)),
                             true,
                         ));
                         (product.clone(), z.clone(), Some(false))
                     }
                     8 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::integer_equal(observe(&x), observe(&y)),
+                            crate::kernel::IntegerComparisonOperator::Equal
+                                .condition(observe(&x), observe(&y)),
                             true,
                         ));
                         (
@@ -3543,7 +3536,8 @@ mod shared_equality_dispatch_tests {
                     }
                     9 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::integer_less_equal(observe(&product), observe(&z)),
+                            crate::kernel::IntegerComparisonOperator::LessEqual
+                                .condition(observe(&product), observe(&z)),
                             false,
                         ));
                         (product.clone(), z.clone(), Some(false))
@@ -3596,9 +3590,11 @@ mod shared_equality_dispatch_tests {
                     }
                     14 | 15 => {
                         let bound = if case == 14 {
-                            OldConditionTerm::integer_less_equal(observe(&product), observe(&z))
+                            crate::kernel::IntegerComparisonOperator::LessEqual
+                                .condition(observe(&product), observe(&z))
                         } else {
-                            OldConditionTerm::integer_greater_equal(observe(&product), observe(&z))
+                            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                .condition(observe(&product), observe(&z))
                         };
                         sources.push(Proposition::condition_is(bound, true));
                         (product.clone(), z.clone(), None)
@@ -3608,7 +3604,8 @@ mod shared_equality_dispatch_tests {
                 // Both signedness readings retain observed order sources in
                 // the cached graph. Opposite bounds imply equality; a strict
                 // bound refutes it. One non-strict bound alone stays unknown.
-                let goal = OldConditionTerm::integer_equal(observe(&left), observe(&right));
+                let goal = crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observe(&left), observe(&right));
                 let exports = KernelTermExport::machine_export_count();
                 let context = sources
                     .iter()
@@ -3669,8 +3666,8 @@ mod shared_equality_dispatch_tests {
                 let observed = |root| {
                     IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
                 };
-                let goal =
-                    OldConditionTerm::integer_equal(observed(product.clone()), observed(z.clone()));
+                let goal = crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observed(product.clone()), observed(z.clone()));
                 let empty = PureFactContext::new();
                 let branch = empty.clone().assume_proposition(source.clone());
                 let exports = KernelTermExport::machine_export_count();
@@ -3780,15 +3777,17 @@ mod shared_singleton_bound_evidence_tests {
         let x = OldMachineTerm::Variable(Variable(994003));
         let named = IntegerTerm::from_machine(format, x.clone()).unwrap();
         let lower = Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(product.clone(), named.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(product.clone(), named.clone()),
             true,
         );
         let upper = Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(named, product.clone()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(named, product.clone()),
             true,
         );
         let pin = Proposition::condition_is(
-            OldConditionTerm::integer_equal(product, IntegerTerm::constant_i64(7)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(product, IntegerTerm::constant_i64(7)),
             true,
         );
         let exports = KernelTermExport::machine_export_count();
@@ -3883,7 +3882,8 @@ mod wide_observation_tag_regression {
             Proposition::condition_is(OldConditionTerm::uint64_equal(x.clone(), tagged), true);
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_proposition(source.clone());
-        let goal = OldConditionTerm::integer_equal(observed(&x), observed(&next));
+        let goal = crate::kernel::IntegerComparisonOperator::Equal
+            .condition(observed(&x), observed(&next));
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
             branch.decide_boolean_operand(goal.producer_view()),
@@ -3891,7 +3891,9 @@ mod wide_observation_tag_regression {
         );
         assert_eq!(
             branch.decide_boolean_operand(
-                OldConditionTerm::integer_not_equal(observed(&x), observed(&next)).producer_view()
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .condition(observed(&x), observed(&next))
+                    .producer_view()
             ),
             Some(true)
         );

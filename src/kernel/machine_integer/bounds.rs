@@ -104,23 +104,23 @@ pub(crate) fn operation_bound(
             let scaled =
                 IntegerTerm::Multiply(IntegerTerm::constant(divisor).into(), observed.into());
             match (upper, signed && division == Division::Quotient) {
-                (true, _) => OldConditionTerm::integer_less_equal(
+                (true, _) => crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                     operand,
                     IntegerTerm::Add(scaled.into(), IntegerTerm::constant(slack).into()),
                 ),
-                (false, false) => OldConditionTerm::integer_less_equal(scaled, operand),
-                (false, true) => OldConditionTerm::integer_less_equal(
+                (false, false) => {
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(scaled, operand)
+                }
+                (false, true) => crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                     IntegerTerm::Add(scaled.into(), IntegerTerm::constant(-slack).into()),
                     operand,
                 ),
             }
         }
-        Division::Remainder if upper => {
-            OldConditionTerm::integer_less_equal(observed, IntegerTerm::constant(slack))
-        }
-        Division::Remainder if signed => {
-            OldConditionTerm::integer_less_equal(IntegerTerm::constant(-slack), observed)
-        }
+        Division::Remainder if upper => crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(observed, IntegerTerm::constant(slack)),
+        Division::Remainder if signed => crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant(-slack), observed),
         Division::Remainder => return None,
     };
     Some(Proposition::condition_is(condition, true))
@@ -137,7 +137,10 @@ mod tests {
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_less_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+            true,
+        )
     }
 
     fn scaled(divisor: i64, value: &SharedMachineIntegerTerm) -> IntegerTerm {

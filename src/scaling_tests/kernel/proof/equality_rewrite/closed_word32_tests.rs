@@ -21,7 +21,7 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
                 );
             }
             let goal = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
                     )
@@ -47,7 +47,7 @@ fn newly_closed_word32_rewrite_visits_each_shared_node_once() {
             assert_eq!(
                 result.proposition(),
                 &Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         IntegerTerm::constant_i64(1).into(),
                         IntegerTerm::constant_i64(5).into(),
                     ),
@@ -103,7 +103,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
                 ],
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(
+                crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
                     )
@@ -119,7 +119,7 @@ fn newly_closed_word32_rewrite_ignores_unrelated_facts() {
             assert_eq!(
                 result.proposition(),
                 &Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         IntegerTerm::constant_i64(3).into(),
                         IntegerTerm::constant_i64(5).into(),
                     ),

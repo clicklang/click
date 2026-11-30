@@ -1131,10 +1131,12 @@ impl PureFactContext {
                         term.clone(),
                         OldMachineTerm::constant(value as i32 as u32),
                     ),
-                    MachineOperandView::Shared(_) => OldConditionTerm::integer_equal(
-                        IntegerTerm::Machine(term.retain(MachineIntegerType::Int32)),
-                        IntegerTerm::constant(value.into()),
-                    ),
+                    MachineOperandView::Shared(_) => {
+                        crate::kernel::IntegerComparisonOperator::Equal.condition(
+                            IntegerTerm::Machine(term.retain(MachineIntegerType::Int32)),
+                            IntegerTerm::constant(value.into()),
+                        )
+                    }
                 },
                 false,
             )
@@ -1379,7 +1381,7 @@ mod tests {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::Machine(operand.clone()),
                     IntegerTerm::constant(i32::MIN.into()),
                 ),
@@ -2796,17 +2798,13 @@ mod shared_overflow_query_tests {
             let bounded = parent
                 .clone()
                 .assume_condition_field(
-                    OldConditionTerm::integer_less_equal(
-                        observe(),
-                        IntegerTerm::constant(10.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(observe(), IntegerTerm::constant(10.into())),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::integer_greater_equal(
-                        observe(),
-                        IntegerTerm::constant(0.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .condition(observe(), IntegerTerm::constant(0.into())),
                     true,
                 );
             for operation in [Operation::Add, Operation::Multiply] {

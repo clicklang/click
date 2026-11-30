@@ -11,7 +11,7 @@ fn shared_wide_constant_capture_scales_with_dag_and_selected_sources() {
                 |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
             let mut root = variable(998771);
             let source = Proposition::condition_is(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::Machine(
                         SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap(),
                     ),

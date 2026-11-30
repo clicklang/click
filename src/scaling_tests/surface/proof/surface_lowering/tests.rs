@@ -47,7 +47,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
                     right: SyntaxTerm::IntegerLiteral((index + 1).to_string()),
                 };
                 let fact = Proposition::condition_is(
-                    OldConditionTerm::IntegerLessEqual(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         crate::kernel::IntegerTerm::constant_i64(index + 1).into(),
                         crate::kernel::IntegerTerm::var(Variable(988_000 + index as u64)).into(),
                     ),

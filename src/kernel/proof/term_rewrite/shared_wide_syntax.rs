@@ -339,8 +339,8 @@ mod tests {
             IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(format, cleared).unwrap());
         let exports = KernelTermExport::machine_export_count();
         for (value, expected) in [(0, true), (1, false)] {
-            let goal =
-                OldConditionTerm::integer_equal(observed.clone(), IntegerTerm::constant_i64(value));
+            let goal = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed.clone(), IntegerTerm::constant_i64(value));
             assert_eq!(
                 PureFactContext::new().decide_boolean_operand(goal.producer_view()),
                 Some(expected)

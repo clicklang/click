@@ -1030,11 +1030,12 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
         let x = IntegerTerm::var(Variable(9_103_000 + 2 * size as u64));
         let y = IntegerTerm::var(Variable(9_103_001 + 2 * size as u64));
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(x.clone().into(), y.clone().into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(x.clone().into(), y.clone().into()),
             true,
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::multiply(x.clone(), x.clone()).into(),
                 y.clone().into(),
             ),

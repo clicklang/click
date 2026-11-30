@@ -4355,14 +4355,13 @@ fn forall_integer_instantiation_keeps_the_exact_guard_and_a_wide_argument() {
     let binder = Variable(600);
     let bound = IntegerTerm::var(binder);
     let premise = Proposition::condition_is(
-        OldConditionTerm::IntegerGreaterEqual(
-            bound.clone().into(),
-            IntegerTerm::constant_i64(0).into(),
-        ),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .written(bound.clone().into(), IntegerTerm::constant_i64(0).into()),
         true,
     );
     let conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(bound.clone().into(), bound.clone().into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(bound.clone().into(), bound.clone().into()),
         true,
     );
     let quantified = crate::kernel::quantifiers::test_forall(
@@ -4374,14 +4373,13 @@ fn forall_integer_instantiation_keeps_the_exact_guard_and_a_wide_argument() {
     let wide = IntegerTerm::parse_constant("340282366920938463463374607431768211457")
         .expect("wide integer constant");
     let instantiated_premise = Proposition::condition_is(
-        OldConditionTerm::IntegerGreaterEqual(
-            wide.clone().into(),
-            IntegerTerm::constant_i64(0).into(),
-        ),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .written(wide.clone().into(), IntegerTerm::constant_i64(0).into()),
         true,
     );
     let instantiated_conclusion = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(wide.clone().into(), wide.clone().into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(wide.clone().into(), wide.clone().into()),
         true,
     );
     let argument = InstanceArgument::Integer(wide);
@@ -4408,10 +4406,8 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
     let binder = Variable(610);
     let bound = IntegerTerm::var(binder);
     let guard = Proposition::condition_is(
-        OldConditionTerm::IntegerGreaterEqual(
-            bound.clone().into(),
-            IntegerTerm::constant_i64(0).into(),
-        ),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .written(bound.clone().into(), IntegerTerm::constant_i64(0).into()),
         true,
     );
     let quantified = crate::kernel::quantifiers::test_forall(
@@ -4421,14 +4417,15 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
         Proposition::Implies(
             Box::new(guard),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(bound.clone().into(), bound.into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(bound.clone().into(), bound.into()),
                 true,
             )),
         ),
     );
     let value = InstanceArgument::Integer(IntegerTerm::var(Variable(612)));
     let changed = Proposition::condition_is(
-        OldConditionTerm::IntegerGreaterEqual(
+        crate::kernel::IntegerComparisonOperator::GreaterEqual.written(
             IntegerTerm::var(Variable(612)).into(),
             IntegerTerm::constant_i64(1).into(),
         ),
@@ -4479,7 +4476,7 @@ fn forall_integer_instantiation_renames_nested_forall_and_exists_once() {
             repeated,
             Sort::Integer,
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::var(outer).into(),
                     IntegerTerm::var(repeated).into(),
                 ),
@@ -4543,7 +4540,7 @@ fn forall_integer_instantiation_supports_nested_machine_sorts_and_refuses_unsupp
             Variable(631),
             Sort::ProgramInt32,
             Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::var(binder).into(),
                     IntegerTerm::constant_i64(0).into(),
                 ),
@@ -4641,7 +4638,7 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
 fn nested_integer_forall(depth: usize, capture: bool) -> Proposition {
     let outer = Variable(700);
     let mut body = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(
+        crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::var(outer).into(),
             IntegerTerm::constant_i64(0).into(),
         ),
@@ -6966,17 +6963,15 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
     assert_eq!(
         integer_nonzero.as_ref(),
         &Proposition::condition_is(
-            OldConditionTerm::integer_not_equal(
-                observe(right.clone()),
-                IntegerTerm::constant_i64(0)
-            ),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(observe(right.clone()), IntegerTerm::constant_i64(0)),
             true
         )
     );
     assert_eq!(
         conclusion.as_ref(),
         &Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 observe(binary_node!(
                     Int32,
                     Remainder,

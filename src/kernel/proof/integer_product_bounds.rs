@@ -108,7 +108,7 @@ mod tests {
 
     fn le(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(left.into(), right.into()),
             true,
         )
     }

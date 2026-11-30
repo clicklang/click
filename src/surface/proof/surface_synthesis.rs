@@ -3823,18 +3823,9 @@ fn raise_integer_comparison(
             SyntaxProposition::Not(Box::new(comparison))
         });
     }
-    use crate::kernel::IntegerComparisonOperator as Op;
-    let operator = match operator {
-        Op::Equal => ComparisonOperator::Equal,
-        Op::NotEqual => ComparisonOperator::NotEqual,
-        Op::LessThan => ComparisonOperator::LessThan,
-        Op::LessEqual => ComparisonOperator::LessEqual,
-        Op::GreaterThan => ComparisonOperator::GreaterThan,
-        Op::GreaterEqual => ComparisonOperator::GreaterEqual,
-    };
     integer_observation_comparison(
         &operands[0],
-        operator,
+        operator.into(),
         &operands[1],
         value,
         parameter_binding,

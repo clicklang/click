@@ -6531,10 +6531,8 @@ fn transport_framed_atomic_condition(
         let left = transport_framed_index(&left, after, assumptions)?;
         let right = transport_framed_index(&right, after, assumptions)?;
         return Some(if view.negated {
-            OldConditionTerm::integer_not_equal(
-                IntegerTerm::Machine(left),
-                IntegerTerm::Machine(right),
-            )
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(IntegerTerm::Machine(left), IntegerTerm::Machine(right))
         } else {
             condition_for_operand_views(
                 view.format,

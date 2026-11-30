@@ -5742,7 +5742,7 @@ pub(crate) mod load_variable_fact_census {
             true,
         );
         let integer = Proposition::condition_is(
-            OldConditionTerm::integer_less_than(
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 crate::kernel::IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
                     OldMachineTerm::Variable(variable),
@@ -11370,7 +11370,8 @@ mod structural_read_connective_tests {
         );
         let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, read).unwrap();
         let leaf = Proposition::condition_is(
-            OldConditionTerm::integer_equal(observed, IntegerTerm::constant_i64(37)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed, IntegerTerm::constant_i64(37)),
             true,
         );
         let expected = comparison_form(&leaf).expect("stored value comparison");

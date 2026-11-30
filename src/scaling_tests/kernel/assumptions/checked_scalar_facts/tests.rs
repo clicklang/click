@@ -100,14 +100,15 @@ fn shared_scalar_premise_selection_keeps_written_truth() {
         x,
     ));
     let source = Proposition::condition_is(
-        OldConditionTerm::IntegerNotEqual(
+        crate::kernel::IntegerComparisonOperator::NotEqual.written(
             observed.clone().into(),
             IntegerTerm::constant(7.into()).into(),
         ),
         false,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::IntegerEqual(observed.into(), IntegerTerm::constant(7.into()).into()),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(observed.into(), IntegerTerm::constant(7.into()).into()),
         true,
     );
     let facts = PureFactContext::new().assume_proposition(source);

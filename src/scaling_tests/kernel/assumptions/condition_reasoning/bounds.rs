@@ -33,14 +33,10 @@ fn shared_bound_consumers_preserve_dag_operands() {
                         [root.clone(), root.clone()],
                     );
                     let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-                    let first = OldConditionTerm::integer_less_equal(
-                        observe(x.clone()),
-                        IntegerTerm::Machine(operand.clone()),
-                    );
-                    let second = OldConditionTerm::integer_less_equal(
-                        IntegerTerm::Machine(operand.clone()),
-                        observe(y.clone()),
-                    );
+                    let first = crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(observe(x.clone()), IntegerTerm::Machine(operand.clone()));
+                    let second = crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(IntegerTerm::Machine(operand.clone()), observe(y.clone()));
                     facts = facts
                         .assume_condition_field(first, true)
                         .assume_condition_field(second, true);
@@ -98,7 +94,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         [root.clone(), root.clone()],
                     );
                     let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
-                    let query = OldConditionTerm::integer_less_equal(
+                    let query = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(operand.clone()),
                         IntegerTerm::from_machine(ty, right.clone()).unwrap(),
                     );
@@ -113,7 +109,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                     let child = facts
                         .clone()
                         .assume_condition_field(
-                            OldConditionTerm::integer_equal(
+                            crate::kernel::IntegerComparisonOperator::Equal.condition(
                                 IntegerTerm::Machine(operand.clone()),
                                 IntegerTerm::from_machine(ty, alias.clone()).unwrap(),
                             ),
@@ -194,7 +190,7 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
                 )
                 .unwrap();
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::integer_less_than(
+                    crate::kernel::IntegerComparisonOperator::LessThan.condition(
                         IntegerTerm::Machine(last),
                         IntegerTerm::Machine(next.clone()),
                     ),

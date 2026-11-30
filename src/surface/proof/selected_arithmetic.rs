@@ -571,12 +571,13 @@ mod tests {
                 equality, false
             )));
             assert!(!is_rewrite_equality(&Proposition::condition_is(
-                OldConditionTerm::IntegerNotEqual(side(995450), side(995451)),
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .written(side(995450), side(995451)),
                 true
             )));
         }
         assert!(!is_rewrite_equality(&Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::Variable(Variable(995452)).into(),
                 IntegerTerm::Variable(Variable(995453)).into()
             ),

@@ -917,7 +917,7 @@ mod tests {
             IntegerTerm, MachineIntegerType, OldConditionTerm, OldMachineTerm, Variable,
         };
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(
                     MachineIntegerType::Int32,
                     OldMachineTerm::Variable(Variable(981_701)),

@@ -6103,7 +6103,8 @@ mod shared_domain_evidence_tests {
                     x.clone(),
                     one.clone(),
                     vec![Proposition::condition_is(
-                        OldConditionTerm::integer_greater_than(max.clone(), x.clone()),
+                        crate::kernel::IntegerComparisonOperator::GreaterThan
+                            .condition(max.clone(), x.clone()),
                         true,
                     )],
                 ),
@@ -6112,7 +6113,8 @@ mod shared_domain_evidence_tests {
                     one.clone(),
                     x.clone(),
                     vec![Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(max.clone(), x.clone()),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(max.clone(), x.clone()),
                         false,
                     )],
                 ),
@@ -6133,14 +6135,13 @@ mod shared_domain_evidence_tests {
                         y.clone(),
                         vec![
                             Proposition::condition_is(
-                                OldConditionTerm::integer_greater_equal(
-                                    y.clone(),
-                                    IntegerTerm::constant((0).into()),
-                                ),
+                                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                    .condition(y.clone(), IntegerTerm::constant((0).into())),
                                 true,
                             ),
                             Proposition::condition_is(
-                                OldConditionTerm::integer_less_than(observe(&headroom), x.clone()),
+                                crate::kernel::IntegerComparisonOperator::LessThan
+                                    .condition(observe(&headroom), x.clone()),
                                 false,
                             ),
                         ],
@@ -6152,14 +6153,13 @@ mod shared_domain_evidence_tests {
                     y.clone(),
                     vec![
                         Proposition::condition_is(
-                            OldConditionTerm::integer_greater_equal(
-                                y.clone(),
-                                IntegerTerm::constant((0).into()),
-                            ),
+                            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                .condition(y.clone(), IntegerTerm::constant((0).into())),
                             true,
                         ),
                         Proposition::condition_is(
-                            OldConditionTerm::integer_greater_equal(x.clone(), y.clone()),
+                            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                .condition(x.clone(), y.clone()),
                             true,
                         ),
                     ],
@@ -6324,16 +6324,19 @@ mod shared_wide_order_evidence_tests {
                             native(987002),
                         )
                     } else {
-                        OldConditionTerm::integer_less_equal(observe(&a), observe(&b))
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(observe(&a), observe(&b))
                     },
                     true,
                 );
                 let second = Proposition::condition_is(
-                    OldConditionTerm::integer_less_equal(observe(&c), observe(&b)),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(observe(&c), observe(&b)),
                     false,
                 );
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::integer_less_than(observe(&a), observe(&c)),
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observe(&a), observe(&c)),
                     true,
                 );
                 let exports = KernelTermExport::machine_export_count();
@@ -6379,7 +6382,8 @@ mod shared_wide_order_evidence_tests {
                 | AtomicPropositionDerivationEvidence::SignedOrderPath(path) = &mut forged
                 {
                     path[0].premise = Proposition::condition_is(
-                        OldConditionTerm::integer_less_than(observe(&a), observe(&b)),
+                        crate::kernel::IntegerComparisonOperator::LessThan
+                            .condition(observe(&a), observe(&b)),
                         true,
                     );
                 }
@@ -6408,7 +6412,8 @@ mod shared_wide_order_evidence_tests {
             [variable(987121), variable(987122)],
         );
         let source = Proposition::condition_is(
-            OldConditionTerm::integer_greater_equal(observe(variable(987120)), observe(bound)),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(observe(variable(987120)), observe(bound)),
             true,
         );
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&source));
@@ -6439,17 +6444,16 @@ mod shared_wide_order_evidence_tests {
         let observed =
             IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap());
         let source = Proposition::condition_is(
-            OldConditionTerm::integer_less_equal(observed.clone(), IntegerTerm::constant_i64(5)),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(observed.clone(), IntegerTerm::constant_i64(5)),
             true,
         );
         let context = SelectedFacts::from_propositions(std::slice::from_ref(&source));
         let exports = KernelTermExport::machine_export_count();
         for (limit, expected) in [(7, true), (5, false), (4, false)] {
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(
-                    observed.clone(),
-                    IntegerTerm::constant_i64(limit),
-                ),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observed.clone(), IntegerTerm::constant_i64(limit)),
                 true,
             );
             let tail = OldMachineTerm::constant(limit as u32);
@@ -6511,11 +6515,13 @@ mod shared_wide_order_evidence_tests {
                 true,
             );
             let second = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(observe(&named), observe(&b)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observe(&named), observe(&b)),
                 true,
             );
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(observe(&a), observe(&b)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observe(&a), observe(&b)),
                 true,
             );
             let exports = KernelTermExport::machine_export_count();
@@ -6535,7 +6541,8 @@ mod shared_wide_order_evidence_tests {
             );
             let different = crate::kernel::eval::canonical_term(&different);
             let unrelated = Proposition::condition_is(
-                OldConditionTerm::integer_less_than(observe(&different), observe(&b)),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observe(&different), observe(&b)),
                 true,
             );
             let branch = SelectedFacts::from_propositions(&[first, unrelated]);
@@ -6571,15 +6578,11 @@ mod retained_individual_order_tests {
         let upper = OldMachineTerm::constant(100);
         for truth in [false, true] {
             let condition = if truth {
-                OldConditionTerm::integer_less_than(
-                    observed(value.clone()),
-                    IntegerTerm::constant_i64(100),
-                )
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observed(value.clone()), IntegerTerm::constant_i64(100))
             } else {
-                OldConditionTerm::integer_greater_equal(
-                    observed(value.clone()),
-                    IntegerTerm::constant_i64(100),
-                )
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+                    .condition(observed(value.clone()), IntegerTerm::constant_i64(100))
             };
             let source = Proposition::condition_is(condition, truth);
             let parent = PureFactContext::new();

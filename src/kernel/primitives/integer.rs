@@ -2073,13 +2073,17 @@ impl IntegerComparisonOperator {
 
     fn compare_literals(self, left: &BigInt, right: &BigInt) -> bool {
         charge_binary_bits(left, right);
+        self.accepts_order(left.cmp(right))
+    }
+
+    pub(in crate::kernel) fn accepts_order(self, order: std::cmp::Ordering) -> bool {
         match self {
-            Self::LessThan => left < right,
-            Self::LessEqual => left <= right,
-            Self::GreaterThan => left > right,
-            Self::GreaterEqual => left >= right,
-            Self::Equal => left == right,
-            Self::NotEqual => left != right,
+            Self::LessThan => order.is_lt(),
+            Self::LessEqual => order.is_le(),
+            Self::GreaterThan => order.is_gt(),
+            Self::GreaterEqual => order.is_ge(),
+            Self::Equal => order.is_eq(),
+            Self::NotEqual => !order.is_eq(),
         }
     }
 }
@@ -2472,85 +2476,40 @@ fn fmt_integer_shared(
     fmt_integer_term(term.as_ref(), formatter, seen)
 }
 
-impl StoredConditionTerm {
-    fn from_integer_comparison(
-        operator: IntegerComparisonOperator,
-        left: IntegerTerm,
-        right: IntegerTerm,
-    ) -> Self {
+impl IntegerComparisonOperator {
+    pub(crate) fn condition(self, left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
         if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
-            return Self::constant(operator.compare_literals(a, b));
+            return StoredConditionTerm::constant(self.compare_literals(a, b));
         }
-        operator.written_condition(left.into(), right.into()).into()
+        self.written(left.into(), right.into())
     }
 
+    /// Keep the comparison spelling, including when both operands are literals.
+    pub(crate) fn written(
+        self,
+        left: SharedIntegerTerm,
+        right: SharedIntegerTerm,
+    ) -> StoredConditionTerm {
+        let root =
+            KernelTerm::integer_comparison(self, [left.0, right.0]).expect("Integer operands");
+        StoredConditionTerm::from_root(root).expect("Integer comparison")
+    }
+}
+
+impl StoredConditionTerm {
     pub(crate) fn integer_comparison(
         operator: IntegerComparisonOperator,
         left: SharedIntegerTerm,
         right: SharedIntegerTerm,
     ) -> Self {
-        let arguments = [left.0, right.0];
         if let [
             KernelTermNode::IntegerLiteral(a),
             KernelTermNode::IntegerLiteral(b),
-        ] = arguments.each_ref().map(KernelTerm::node)
+        ] = [left.root().node(), right.root().node()]
         {
             return Self::constant(operator.compare_literals(a, b));
         }
-        let root = KernelTerm::integer_comparison(operator, arguments).expect("Integer operands");
-        Self::from_root(root).expect("Integer comparison")
-    }
-}
-
-impl OldConditionTerm {
-    pub(crate) fn integer_less_than(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(
-            IntegerComparisonOperator::LessThan,
-            left,
-            right,
-        )
-    }
-
-    pub(crate) fn integer_less_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(
-            IntegerComparisonOperator::LessEqual,
-            left,
-            right,
-        )
-    }
-
-    pub(crate) fn integer_greater_than(
-        left: IntegerTerm,
-        right: IntegerTerm,
-    ) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(
-            IntegerComparisonOperator::GreaterThan,
-            left,
-            right,
-        )
-    }
-
-    pub(crate) fn integer_greater_equal(
-        left: IntegerTerm,
-        right: IntegerTerm,
-    ) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(
-            IntegerComparisonOperator::GreaterEqual,
-            left,
-            right,
-        )
-    }
-
-    pub(crate) fn integer_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(IntegerComparisonOperator::Equal, left, right)
-    }
-
-    pub(crate) fn integer_not_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
-        StoredConditionTerm::from_integer_comparison(
-            IntegerComparisonOperator::NotEqual,
-            left,
-            right,
-        )
+        operator.written(left, right)
     }
 }
 
@@ -3082,7 +3041,7 @@ mod tests {
         ));
         let replacement = SharedIntegerTerm::from(IntegerTerm::constant_i64(7));
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(
                 SharedIntegerTerm::from(IntegerTerm::constant_i64(0)),
                 SharedIntegerTerm::from(IntegerTerm::Add(
                     application.clone(),
@@ -3442,15 +3401,15 @@ mod tests {
     #[test]
     fn comparison_constructors_fold_only_root_constants() {
         assert_eq!(
-            OldConditionTerm::integer_less_than(
-                IntegerTerm::constant_i64(2),
-                IntegerTerm::constant_i64(3)
-            ),
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .condition(IntegerTerm::constant_i64(2), IntegerTerm::constant_i64(3)),
             StoredConditionTerm::constant(true)
         );
         let x = IntegerTerm::var(Variable(17));
         assert!(matches!(
-            OldConditionTerm::integer_equal(x.clone(), x).try_old_form(),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(x.clone(), x)
+                .try_old_form(),
             Some(OldConditionTerm::IntegerEqual(_, _))
         ));
     }
@@ -3557,7 +3516,8 @@ mod tests {
                 IntegerTerm::TruncatingQuotient(x.clone(), y.clone())
             };
             let proposition = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(term.into(), IntegerTerm::constant_i64(99).into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(term.into(), IntegerTerm::constant_i64(99).into()),
                 true,
             );
             let first = crate::kernel::substitute_integer_term_in_proposition(

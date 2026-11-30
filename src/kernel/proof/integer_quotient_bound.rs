@@ -79,7 +79,10 @@ mod tests {
         IntegerTerm::var(Variable(n))
     }
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+            true,
+        )
     }
     fn case(bound: IntegerTerm, d: IntegerTerm, lower: bool) -> (Vec<Proposition>, Proposition) {
         let n = v(198001);

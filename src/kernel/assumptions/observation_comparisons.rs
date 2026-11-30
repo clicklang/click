@@ -817,7 +817,7 @@ mod compound_observation_lookup_tests {
             ],
         );
         let retained = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-        let shared = OldConditionTerm::integer_not_equal(
+        let shared = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
             IntegerTerm::Machine(retained.clone()),
             IntegerTerm::constant_i64(-1),
         );

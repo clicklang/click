@@ -3021,9 +3021,11 @@ mod tests {
         };
         for strict in [false, true] {
             let condition = if strict {
-                OldConditionTerm::integer_less_than(observe(&lower), observe(&cursor))
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observe(&lower), observe(&cursor))
             } else {
-                OldConditionTerm::integer_less_equal(observe(&lower), observe(&cursor))
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(observe(&lower), observe(&cursor))
             };
             let facts = PureFactContext::new().assume_condition_field(condition, true);
             let base = Address::symbolic(Variable(991425));

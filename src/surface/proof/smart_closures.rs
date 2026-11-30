@@ -1336,7 +1336,8 @@ fn operation_identities(observations: Vec<crate::kernel::IntegerTerm>) -> Vec<Op
             {
                 let value = value.as_ref().clone();
                 let identity = Proposition::condition_is(
-                    OldConditionTerm::integer_equal(observed.clone(), value.clone()),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(observed.clone(), value.clone()),
                     true,
                 );
                 identities.push((observed, value, identity));
@@ -1383,7 +1384,8 @@ fn operation_identities(observations: Vec<crate::kernel::IntegerTerm>) -> Vec<Op
             }
         }
         let identity = Proposition::condition_is(
-            OldConditionTerm::integer_equal(observed.clone(), value.clone()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(observed.clone(), value.clone()),
             true,
         );
         identities.push((observed, value, identity));
@@ -2804,29 +2806,12 @@ impl<'a> Proof<'a> {
         proposition: &Proposition,
         written: &[SyntaxTerm],
     ) -> Option<SyntaxProposition> {
-        let Proposition::ConditionIs(condition, truth) = proposition else {
-            return None;
-        };
-        let (left, operator, right) = match (condition.written_numeric_comparison()?, truth) {
-            (OldConditionTerm::IntegerLessEqual(left, right), true) => {
-                (left, ComparisonOperator::LessEqual, right)
-            }
-            (OldConditionTerm::IntegerLessThan(left, right), true) => {
-                (left, ComparisonOperator::LessThan, right)
-            }
-            (OldConditionTerm::IntegerGreaterEqual(left, right), true) => {
-                (left, ComparisonOperator::GreaterEqual, right)
-            }
-            (OldConditionTerm::IntegerGreaterThan(left, right), true) => {
-                (left, ComparisonOperator::GreaterThan, right)
-            }
-            (OldConditionTerm::IntegerEqual(left, right), true) => {
-                (left, ComparisonOperator::Equal, right)
-            }
-            (OldConditionTerm::IntegerEqual(left, right), false) => {
-                (left, ComparisonOperator::NotEqual, right)
-            }
-            _ => return None,
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let (operator, [left, right], truth) = proposition.written_integer_comparison()?;
+        let operator = match (operator, truth) {
+            (Op::Equal, false) => ComparisonOperator::NotEqual,
+            (Op::NotEqual, _) | (_, false) => return None,
+            (operator, true) => operator.into(),
         };
         Some(SyntaxProposition::Comparison {
             left: self.spell_integer_observation(left.as_ref(), written)?,
@@ -2938,15 +2923,15 @@ impl<'a> Proof<'a> {
                     .into_iter()
                     .next()
                     .unwrap_or(lowered);
-            let Some((OldConditionTerm::IntegerLessEqual(value, _), true)) =
-                lowered.old_condition()
+            let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [value, _], true)) =
+                lowered.written_integer_comparison()
             else {
                 continue;
             };
             if value.as_ref() == term {
                 return Some(expression.clone());
             }
-            observed.push((expression, value.clone()));
+            observed.push((expression, value));
         }
         // Only on a miss, and only a widening of a narrow value, is read
         // through: the observation the planner reads a native narrow
@@ -3064,14 +3049,14 @@ impl<'a> Proof<'a> {
                 }
                 _ => continue,
             };
-            let Some((crate::kernel::OldConditionTerm::IntegerLessEqual(left, right), true)) =
-                bound.old_condition()
+            let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) =
+                bound.written_integer_comparison()
             else {
                 return None;
             };
             let operands = operands.get_or_insert_with(|| with_operation_operands(written));
-            let left = self.spell_integer_observation(left, operands)?;
-            let right = self.spell_integer_observation(right, operands)?;
+            let left = self.spell_integer_observation(&left, operands)?;
+            let right = self.spell_integer_observation(&right, operands)?;
             bounds.push((
                 source,
                 value,
@@ -5621,7 +5606,7 @@ mod synthesized_literal_tests {
         };
         let bound = |amount| {
             Proposition::condition_is(
-                OldConditionTerm::integer_less_than(
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(
                     observe(OldMachineTerm::Variable(index)),
                     observe(OldMachineTerm::add_at(
                         MachineIntegerType::Int32,

@@ -154,7 +154,7 @@ fn integer_existential_scopes_definedness_with_its_witness() {
         contains(
             body,
             &Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::var(**var).into(),
                     IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                         MachineIntegerType::Int32,
@@ -209,7 +209,7 @@ fn from_machine_keeps_signed_and_unsigned_values_distinct() {
 fn bitvector_substitution_reaches_machine_integer_proposition() {
     let variable = Variable(47);
     let proposition = Proposition::condition_is(
-        OldConditionTerm::integer_equal(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 OldMachineTerm::Variable(variable),
@@ -1081,14 +1081,16 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
         assert!(paths[0].obligations.iter().any(|obligation| {
             *obligation.proposition()
                 == Proposition::condition_is(
-                    OldConditionTerm::integer_greater_equal(value.clone(), lower.clone()),
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .condition(value.clone(), lower.clone()),
                     true,
                 )
         }));
         assert!(paths[0].obligations.iter().any(|obligation| {
             *obligation.proposition()
                 == Proposition::condition_is(
-                    OldConditionTerm::integer_less_equal(value.clone(), upper.clone()),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(value.clone(), upper.clone()),
                     true,
                 )
         }));

@@ -42,7 +42,7 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                     right = zero.clone();
                 }
                 let condition = |root| {
-                    OldConditionTerm::integer_less_equal(
+                    crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                         IntegerTerm::Machine(
                             SharedMachineIntegerTerm::from_shared(ty, root).unwrap(),
                         ),

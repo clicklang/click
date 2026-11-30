@@ -1266,6 +1266,15 @@ mod tests {
                 .into_iter()
                 .collect::<crate::kernel::ConditionFacts>();
             let query = StoredConditionTerm::from_root(term.clone()).unwrap();
+            for truth in [false, true] {
+                let claim = crate::kernel::Proposition::condition_is(query.clone(), truth);
+                let (actual, operands, polarity) = claim.written_integer_comparison().unwrap();
+                assert_eq!((actual, polarity), (operator, truth));
+                assert_eq!(
+                    operands.map(|operand| operand.root().clone()),
+                    term.children()
+                );
+            }
             assert_eq!(facts.stored_value(&query), Some(false));
             assert!(term.cached_condition_output().is_none());
             let stored = StoredConditionTerm::from(source.clone());

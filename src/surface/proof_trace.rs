@@ -1683,7 +1683,7 @@ mod tests {
         use crate::kernel::{IntegerTerm, MachineIntegerType, Variable};
         let fact = TraceFact {
             kernel: Proposition::condition_is(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt32,
                         OldMachineTerm::Variable(Variable(981_702)),

@@ -1352,7 +1352,7 @@ mod tests {
         let comparison_type = ReadType::Integer(comparison);
         let operand = |bits| OldMachineTerm::machine_integer_cast(format, comparison, bits);
         let condition = match bytes {
-            16 => OldConditionTerm::integer_equal(
+            16 => crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::from_machine(format, after_read.clone()).unwrap(),
                 IntegerTerm::from_machine(format, before_read.clone()).unwrap(),
             ),

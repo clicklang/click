@@ -3663,7 +3663,7 @@ fn evaluate_integer_binary_paths_in(
                 IntegerBinaryOperation::TruncatingQuotient
                     | IntegerBinaryOperation::TruncatingRemainder
             ) {
-                let nonzero = OldConditionTerm::integer_not_equal(
+                let nonzero = crate::kernel::IntegerComparisonOperator::NotEqual.condition(
                     right_path.value.clone().into_native_compat(),
                     IntegerTerm::constant_i64(0),
                 );
@@ -3904,7 +3904,7 @@ fn evaluate_spec_algebraic_call_in(
                 && let Some(SpecCallArgument::Native(PureFunctionArgument::Integer(value))) =
                     arguments.first()
             {
-                let nonnegative = OldConditionTerm::integer_greater_equal(
+                let nonnegative = crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(
                     value.as_ref().clone(),
                     crate::kernel::IntegerTerm::Constant(0.into()),
                 );
@@ -7291,17 +7291,13 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     }
                 } else {
                     let lower_bound = Proposition::condition_is(
-                        OldConditionTerm::integer_greater_equal(
-                            path.value.clone().into_native_compat(),
-                            lower.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::GreaterEqual
+                            .condition(path.value.clone().into_native_compat(), lower.clone()),
                         true,
                     );
                     let upper_bound = Proposition::condition_is(
-                        OldConditionTerm::integer_less_equal(
-                            path.value.clone().into_native_compat(),
-                            upper.clone(),
-                        ),
+                        crate::kernel::IntegerComparisonOperator::LessEqual
+                            .condition(path.value.clone().into_native_compat(), upper.clone()),
                         true,
                     );
                     retain_required_integer_obligation(&mut obligations, assumptions, lower_bound);

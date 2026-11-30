@@ -146,7 +146,10 @@ mod tests {
     use num_bigint::BigInt;
 
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_less_equal(a, b), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(a, b),
+            true,
+        )
     }
     fn inputs(source: Ty, destination: Ty) -> (Vec<Proposition>, Proposition) {
         let value = OldMachineTerm::Variable(Variable(168_001));
@@ -159,7 +162,10 @@ mod tests {
                 le(IntegerTerm::constant(lo), original.clone()),
                 le(original.clone(), IntegerTerm::constant(hi)),
             ],
-            Proposition::condition_is(OldConditionTerm::integer_equal(observed, original), true),
+            Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
+                true,
+            ),
         )
     }
 
@@ -207,7 +213,8 @@ mod tests {
                     unreachable!()
                 };
                 let reversed = Proposition::condition_is(
-                    OldConditionTerm::integer_equal(b.as_ref().clone(), a.as_ref().clone()),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(b.as_ref().clone(), a.as_ref().clone()),
                     true,
                 );
                 assert!(check_rule(vec![0, 1], &reversed, &premises).is_ok());
@@ -231,7 +238,8 @@ mod tests {
             let original = IntegerTerm::from_machine(intermediate, widened).unwrap();
             let observed = IntegerTerm::from_machine(destination, narrowed).unwrap();
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_equal(observed.clone(), original.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(observed.clone(), original.clone()),
                 true,
             );
             let premises = vec![
@@ -255,7 +263,7 @@ mod tests {
                 continue;
             }
             let wrong_goal = Proposition::condition_is(
-                OldConditionTerm::integer_equal(observed, underlying),
+                crate::kernel::IntegerComparisonOperator::Equal.condition(observed, underlying),
                 true,
             );
             assert!(check_rule(vec![0, 1], &wrong_goal, &premises).is_err());
@@ -269,7 +277,7 @@ mod tests {
         let original = IntegerTerm::from_machine(Ty::UInt32, variable).unwrap();
         let observed = IntegerTerm::from_machine(Ty::UInt16, widened).unwrap();
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(observed, original.clone()),
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original.clone()),
             true,
         );
         let premises = vec![
@@ -294,7 +302,8 @@ mod tests {
                 );
                 let observed = IntegerTerm::from_machine(destination, narrowed).unwrap();
                 Proposition::condition_is(
-                    OldConditionTerm::integer_equal(observed, original.clone()),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(observed, original.clone()),
                     true,
                 )
             };
@@ -376,10 +385,8 @@ mod tests {
             ],
             vec![
                 Proposition::condition_is(
-                    OldConditionTerm::integer_less_equal(
-                        IntegerTerm::constant(lo),
-                        original.clone(),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(IntegerTerm::constant(lo), original.clone()),
                     false,
                 ),
                 premises[1].clone(),
@@ -438,7 +445,7 @@ mod tests {
                 },
             ));
             let goal = Proposition::condition_is(
-                OldConditionTerm::integer_equal(cast, original.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal.condition(cast, original.clone()),
                 true,
             );
             assert!(check_rule(vec![0, 1], &goal, &premises).is_err());

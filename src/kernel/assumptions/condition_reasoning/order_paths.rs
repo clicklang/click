@@ -3271,7 +3271,7 @@ mod slice_index_tests {
                 .unwrap(),
         )
         .unwrap();
-        let shared = OldConditionTerm::integer_less_than(
+        let shared = crate::kernel::IntegerComparisonOperator::LessThan.condition(
             IntegerTerm::Machine(operand),
             IntegerTerm::constant(22.into()),
         );
@@ -3363,7 +3363,7 @@ mod slice_index_tests {
                                 .unwrap(),
                         )
                         .unwrap();
-                        let shared = OldConditionTerm::integer_less_than(
+                        let shared = crate::kernel::IntegerComparisonOperator::LessThan.condition(
                             IntegerTerm::Machine(operand.clone()),
                             IntegerTerm::constant(limit.into()),
                         );
@@ -3406,28 +3406,36 @@ mod slice_index_tests {
             let observe = |term: &SharedMachineIntegerTerm| IntegerTerm::Machine(term.clone());
             let facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::integer_less_than(observe(&a), observe(&b)),
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observe(&a), observe(&b)),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::integer_less_equal(observe(&b), observe(&c)),
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(observe(&b), observe(&c)),
                     true,
                 );
             assert_eq!(
                 facts.decide_wide_order_chain(
-                    OldConditionTerm::integer_less_than(observe(&a), observe(&c)).old_form()
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observe(&a), observe(&c))
+                        .old_form()
                 ),
                 Some(true)
             );
             assert_eq!(
                 facts.decide_wide_order_chain(
-                    OldConditionTerm::integer_less_equal(observe(&c), observe(&a)).old_form()
+                    crate::kernel::IntegerComparisonOperator::LessEqual
+                        .condition(observe(&c), observe(&a))
+                        .old_form()
                 ),
                 Some(false)
             );
             assert_eq!(
                 facts.decide_wide_order_chain(
-                    OldConditionTerm::integer_less_than(observe(&b), observe(&c)).old_form()
+                    crate::kernel::IntegerComparisonOperator::LessThan
+                        .condition(observe(&b), observe(&c))
+                        .old_form()
                 ),
                 None
             );
@@ -3435,7 +3443,8 @@ mod slice_index_tests {
             assert!(!b.has_boxed_operand());
             assert!(!c.has_boxed_operand());
             let ranged = facts.assume_condition_field(
-                OldConditionTerm::integer_less_equal(observe(&c), IntegerTerm::constant(10.into())),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .condition(observe(&c), IntegerTerm::constant(10.into())),
                 true,
             );
             if ty == MachineIntegerType::UInt64 {
@@ -3445,21 +3454,17 @@ mod slice_index_tests {
                 );
                 assert_eq!(
                     ranged.decide_uint64_constant_order_bounds(
-                        OldConditionTerm::integer_less_than(
-                            observe(&c),
-                            IntegerTerm::constant(11.into())
-                        )
-                        .old_form()
+                        crate::kernel::IntegerComparisonOperator::LessThan
+                            .condition(observe(&c), IntegerTerm::constant(11.into()))
+                            .old_form()
                     ),
                     Some(true)
                 );
                 assert_eq!(
                     ranged.decide_uint64_constant_order_bounds(
-                        OldConditionTerm::integer_greater_than(
-                            observe(&c),
-                            IntegerTerm::constant(11.into())
-                        )
-                        .old_form()
+                        crate::kernel::IntegerComparisonOperator::GreaterThan
+                            .condition(observe(&c), IntegerTerm::constant(11.into()))
+                            .old_form()
                     ),
                     Some(false)
                 );
@@ -4098,11 +4103,21 @@ mod memory_order_view_tests {
         };
         let (left, right) = (observe(left), observe(right));
         match relation {
-            CompareRelation::LessThan => OldConditionTerm::integer_less_than(left, right),
-            CompareRelation::LessEqual => OldConditionTerm::integer_less_equal(left, right),
-            CompareRelation::GreaterThan => OldConditionTerm::integer_greater_than(left, right),
-            CompareRelation::GreaterEqual => OldConditionTerm::integer_greater_equal(left, right),
-            CompareRelation::Equal => OldConditionTerm::integer_equal(left, right),
+            CompareRelation::LessThan => {
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
+            }
+            CompareRelation::LessEqual => {
+                crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right)
+            }
+            CompareRelation::GreaterThan => {
+                crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right)
+            }
+            CompareRelation::GreaterEqual => {
+                crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
+            }
+            CompareRelation::Equal => {
+                crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
+            }
         }
     }
 

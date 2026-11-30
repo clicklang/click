@@ -244,17 +244,15 @@ mod tests {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
         let alias = SharedMachineIntegerTerm::from_shared(ty, var(995872)).unwrap();
         let source = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 IntegerTerm::Machine(operand.clone()),
                 IntegerTerm::Machine(alias.clone()),
             ),
             true,
         );
         let literal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
-                IntegerTerm::Machine(alias),
-                IntegerTerm::constant(7.into()),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(IntegerTerm::Machine(alias), IntegerTerm::constant(7.into())),
             true,
         );
         let parent = PureFactContext::new().assume_proposition(source.clone());

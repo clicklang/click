@@ -17,8 +17,10 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
-        OldConditionTerm::integer_greater_equal(product.clone(), IntegerTerm::constant(min)),
-        OldConditionTerm::integer_less_equal(product.clone(), IntegerTerm::constant(max)),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .condition(product.clone(), IntegerTerm::constant(min)),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(product.clone(), IntegerTerm::constant(max)),
     ];
     let native = crate::kernel::program_expression::multiply(
         ProgramExpression::Value(left),

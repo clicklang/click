@@ -121,7 +121,10 @@ mod tests {
     use crate::kernel::Variable;
 
     fn le(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerLessEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(a.into(), b.into()),
+            true,
+        )
     }
     fn inputs(ends: [i64; 4]) -> (Vec<Proposition>, IntegerTerm, IntegerTerm) {
         let a = IntegerTerm::var(Variable(181_001));

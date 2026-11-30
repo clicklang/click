@@ -4442,10 +4442,8 @@ mod integer_alpha_scaling_tests {
                 Variable(binder),
                 Sort::Integer,
                 Proposition::condition_is(
-                    OldConditionTerm::IntegerGreaterEqual(
-                        applied.into(),
-                        IntegerTerm::constant_i64(0).into(),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .written(applied.into(), IntegerTerm::constant_i64(0).into()),
                     true,
                 ),
             )
@@ -4823,7 +4821,8 @@ mod memory_state_alpha_tests {
 
     fn equality(term: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(IntegerTerm::constant_i64(9).into(), term.into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(IntegerTerm::constant_i64(9).into(), term.into()),
             true,
         )
     }

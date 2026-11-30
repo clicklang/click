@@ -353,7 +353,8 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
     };
     let condition = |term| {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(term, IntegerTerm::constant_i64(4294967295).into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(term, IntegerTerm::constant_i64(4294967295).into()),
             true,
         )
     };
@@ -812,14 +813,12 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
             ))
         };
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
-                application(index.clone()),
-                application(replacement.clone()),
-            ),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(application(index.clone()), application(replacement.clone())),
             true,
         );
         let expected = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 application(replacement.clone()),
                 application(replacement.clone()),
             ),
@@ -846,7 +845,12 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
 fn checked_integer_rewrite_is_exact_and_ignores_unrelated_facts() {
     let x: SharedIntegerTerm = IntegerTerm::var(Variable(187_001)).into();
     let y: SharedIntegerTerm = IntegerTerm::var(Variable(187_002)).into();
-    let eq = |a, b| Proposition::condition_is(OldConditionTerm::IntegerEqual(a, b), true);
+    let eq = |a, b| {
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a, b),
+            true,
+        )
+    };
     let cited = eq(x.clone(), y.clone());
     let goal = eq(
         IntegerTerm::TruncatingQuotient(x.clone(), IntegerTerm::constant_i64(2).into()).into(),
@@ -916,8 +920,10 @@ fn integer_observation_rewrite_work_tracks_selected_comparison_leaves() {
             .unwrap()
             .into();
     let target: SharedIntegerTerm = IntegerTerm::var(Variable(74_202)).into();
-    let cited =
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(source, target.clone()), true);
+    let cited = Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::Equal.written(source, target.clone()),
+        true,
+    );
     let leaf = Proposition::condition_is(
         observed_old_condition(
             MachineIntegerType::UInt64,
@@ -1105,7 +1111,8 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
         let observe = |word| IntegerTerm::from_machine(ty, word).unwrap();
         let difference = IntegerTerm::subtract(observe(n.clone()), observe(r.clone()));
         let bound = Proposition::condition_is(
-            OldConditionTerm::integer_less_than(difference.clone(), observe(n.clone())),
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .condition(difference.clone(), observe(n.clone())),
             true,
         );
         let range = Proposition::condition_is(

@@ -312,7 +312,8 @@ fn exact_rewrites_keep_opaque_conditional_observation_identity() {
         assert_eq!(current, source);
     }
     let goal = Proposition::condition_is(
-        OldConditionTerm::integer_less_equal(IntegerTerm::constant(1.into()), source),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant(1.into()), source),
         true,
     );
     let unrelated = Proposition::condition_is(

@@ -2292,7 +2292,7 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                 ],
             };
             let goal = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     matched.into(),
                     crate::kernel::IntegerTerm::constant_i64(1).into(),
                 ),

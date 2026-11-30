@@ -32,7 +32,7 @@ fn wide_guards_retain_growing_shared_prefixes_without_export() {
                     SharedMachineIntegerTerm::from_shared(T::UInt64, root.clone()).unwrap();
                 let difference_operand =
                     SharedMachineIntegerTerm::from_shared(T::UInt64, difference).unwrap();
-                let query = C::integer_less_equal(
+                let query = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                     IntegerTerm::Machine(difference_operand.clone()),
                     IntegerTerm::Machine(root_operand.clone()),
                 );

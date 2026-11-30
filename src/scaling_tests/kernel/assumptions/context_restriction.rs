@@ -446,7 +446,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
             .into();
             let source = Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::IntegerNotEqual(
+                    crate::kernel::IntegerComparisonOperator::NotEqual.written(
                         I::from_machine(
                             MachineIntegerType::Int32,
                             OldMachineTerm::Variable(Variable(880000)),

@@ -145,7 +145,7 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
         )
     };
     let proposition = Proposition::condition_is(
-        OldConditionTerm::integer_equal(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(
             observe(OldMachineTerm::uint64_remainder(
                 n.clone(),
                 OldMachineTerm::uint64_constant(5),
@@ -155,7 +155,8 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
         true,
     );
     let expected = Proposition::condition_is(
-        OldConditionTerm::integer_equal(observe(n), IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(observe(n), IntegerTerm::constant_i64(0)),
         true,
     );
     let exports = KernelTermExport::machine_export_count();

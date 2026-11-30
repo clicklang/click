@@ -135,7 +135,7 @@ pub(crate) fn structural_integer_comparison_view(
     })
 }
 
-fn integer_comparison_operands(
+pub(in crate::kernel) fn integer_comparison_operands(
     condition: &OldConditionTerm,
 ) -> Option<(IntegerComparisonOperator, [&SharedIntegerTerm; 2])> {
     use IntegerComparisonOperator as Op;
@@ -868,11 +868,15 @@ fn condition_for_operand_views_in(
         }
     });
     match relation {
-        R::Equal => OldConditionTerm::integer_equal(left, right),
-        R::LessThan => OldConditionTerm::integer_less_than(left, right),
-        R::LessEqual => OldConditionTerm::integer_less_equal(left, right),
-        R::GreaterThan => OldConditionTerm::integer_greater_than(left, right),
-        R::GreaterEqual => OldConditionTerm::integer_greater_equal(left, right),
+        R::Equal => crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+        R::LessThan => crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right),
+        R::LessEqual => crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+        R::GreaterThan => {
+            crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right)
+        }
+        R::GreaterEqual => {
+            crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
+        }
     }
     .into()
 }
@@ -1092,7 +1096,7 @@ impl NativeComparisonView<'_> {
         let condition = self.integer_condition();
         if let OldConditionTerm::IntegerNotEqual(left, right) = condition {
             crate::kernel::Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(left, right),
+                crate::kernel::IntegerComparisonOperator::Equal.written(left, right),
                 false,
             )
         } else {
@@ -1765,7 +1769,7 @@ pub(crate) fn integer_observations_of_native_comparison(
                         })
                         .contains(&Proposition::condition_is(native, native_truth))
             }) {
-                let candidate = operator.written_condition(first.clone(), second.clone());
+                let candidate = operator.written(first.clone(), second.clone());
                 lifted.push(Proposition::condition_is(candidate, truth));
                 break;
             }

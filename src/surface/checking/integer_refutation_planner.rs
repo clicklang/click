@@ -455,18 +455,24 @@ mod tests {
     }
 
     fn le(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_less_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right),
+            true,
+        )
     }
 
     fn lt(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerLessThan(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left.into(), right.into()),
             true,
         )
     }
 
     fn eq(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::integer_equal(left, right), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
+            true,
+        )
     }
 
     fn c(value: i64) -> IntegerTerm {
@@ -482,7 +488,7 @@ mod tests {
 
     fn ne(left: IntegerTerm, right: IntegerTerm) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::IntegerNotEqual(left.into(), right.into()),
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(left.into(), right.into()),
             true,
         )
     }

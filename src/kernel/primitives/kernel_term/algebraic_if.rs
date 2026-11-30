@@ -36,7 +36,7 @@ mod tests {
         let left = KernelMatch::test_scrutinee(vec![]);
         let mut right = left.clone();
         right.node = AlgebraicTermNode::Variable(Variable(999721));
-        let guard = OldConditionTerm::integer_equal(
+        let guard = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::var(Variable(999722)),
             IntegerTerm::constant_i64(0),
         );

@@ -2254,6 +2254,19 @@ impl Renderer<'_> {
             self.push(&name);
             return;
         }
+        if let Some((operator, [a, b])) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+        {
+            let symbol = crate::surface::ComparisonOperator::from(operator).symbol();
+            self.push("integer-condition(");
+            self.integer_shared(&a);
+            self.push(" ");
+            self.push(if symbol == "==" { "=" } else { symbol });
+            self.push(" ");
+            self.integer_shared(&b);
+            self.push(")");
+            return;
+        }
         let written = view.native();
         let c = written.as_ref();
         // Definedness of a partial machine operation is the condition a
@@ -2270,20 +2283,6 @@ impl Renderer<'_> {
             return;
         }
         match c {
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                self.push("integer-condition(");
-                self.integer_shared(a);
-                self.push(match c {
-                    OldConditionTerm::IntegerLessThan(..) => " < ",
-                    OldConditionTerm::IntegerLessEqual(..) => " <= ",
-                    OldConditionTerm::IntegerGreaterThan(..) => " > ",
-                    OldConditionTerm::IntegerGreaterEqual(..) => " >= ",
-                    OldConditionTerm::IntegerEqual(..) => " = ",
-                    _ => " != ",
-                });
-                self.integer_shared(b);
-                self.push(")");
-            }
             OldConditionTerm::AlgebraicEqual(a, b) => {
                 self.algebraic(a);
                 self.push(" = ");
@@ -3474,8 +3473,10 @@ mod tests {
     fn integer_comparison_keeps_operands_and_operator() {
         let left = SharedIntegerTerm::from(IntegerTerm::from(11));
         let right = SharedIntegerTerm::from(IntegerTerm::from(19));
-        let proposition =
-            Proposition::condition_is(OldConditionTerm::IntegerLessThan(left, right), true);
+        let proposition = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left, right),
+            true,
+        );
         let rendered = render_proposition(&proposition);
         assert!(rendered.contains("integer-condition"));
         assert!(rendered.contains("<"));

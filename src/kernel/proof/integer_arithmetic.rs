@@ -204,32 +204,31 @@ fn integer_disequality(
             proposition,
         );
     let reading = readings.first().unwrap_or(proposition);
-    let (left, right) = match reading {
-        condition_source @ Proposition::ConditionIs(_, _)
-            if let Some(
-                (OldConditionTerm::IntegerEqual(left, right), false)
-                | (OldConditionTerm::IntegerNotEqual(left, right), true),
-            ) = condition_source.written_integer_condition() =>
-        {
-            (left, right)
+    let [left, right] = match reading {
+        Proposition::Not(body) => {
+            let (IntegerComparisonOperator::Equal, operands, true) =
+                body.written_integer_comparison()?
+            else {
+                return None;
+            };
+            operands
         }
-        Proposition::Not(body) => match body.as_ref() {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                    condition_source_0.written_integer_condition() =>
-            {
-                (left, right)
-            }
-            _ => return None,
-        },
-        _ => return None,
+        _ => written_integer_disequality(reading)?,
     };
     // The written constant may be literal arithmetic, such as INT_MIN spelled
     // `-2147483647 - 1`. Read its value from this selected premise; do not rely
     // on admission having filed a folded native copy of the disequality.
     match (left.as_ref(), right.as_ref()) {
-        (IntegerTerm::Machine(value), _) => Some((value.clone(), literal_integer_value(right)?)),
-        (_, IntegerTerm::Machine(value)) => Some((value.clone(), literal_integer_value(left)?)),
+        (IntegerTerm::Machine(value), _) => Some((value.clone(), literal_integer_value(&right)?)),
+        (_, IntegerTerm::Machine(value)) => Some((value.clone(), literal_integer_value(&left)?)),
+        _ => None,
+    }
+}
+
+fn written_integer_disequality(claim: &Proposition) -> Option<[SharedIntegerTerm; 2]> {
+    match claim.written_integer_comparison()? {
+        (IntegerComparisonOperator::NotEqual, operands, true)
+        | (IntegerComparisonOperator::Equal, operands, false) => Some(operands),
         _ => None,
     }
 }
@@ -276,28 +275,12 @@ pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<Integ
     };
     let mut differences = Vec::with_capacity(readings.len());
     for reading in &readings {
-        let (left, right) = match reading {
-            condition_source @ Proposition::ConditionIs(_, _)
-                if let Some(
-                    (OldConditionTerm::IntegerNotEqual(left, right), true)
-                    | (OldConditionTerm::IntegerEqual(left, right), false),
-                ) = condition_source.written_integer_condition() =>
-            {
-                (left, right)
-            }
-            _ => continue,
+        let Some(operands) = written_integer_disequality(reading) else {
+            continue;
         };
-        if let Some(difference) =
-            affine_difference([left, right], |operand, weight, terms, constant| {
-                collect_retained_affine_operand(
-                    operand.root(),
-                    weight,
-                    terms,
-                    constant,
-                    &mut context,
-                )
-            })
-            && !difference.terms.is_empty()
+        if let Some(difference) = affine_difference(operands, |operand, weight, terms, constant| {
+            collect_retained_affine_operand(operand.root(), weight, terms, constant, &mut context)
+        }) && !difference.terms.is_empty()
             && !differences.contains(&difference)
         {
             differences.push(difference);
@@ -314,9 +297,11 @@ pub(crate) fn excluded_type_bound(premise: &Proposition) -> Option<Proposition> 
     let (min, max) = value.ty().format().bounds();
     let observed = IntegerTerm::Machine(value);
     let condition = if constant == min {
-        OldConditionTerm::integer_less_equal(IntegerTerm::constant(min + BigInt::one()), observed)
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant(min + BigInt::one()), observed)
     } else if constant == max {
-        OldConditionTerm::integer_less_equal(observed, IntegerTerm::constant(max - BigInt::one()))
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(observed, IntegerTerm::constant(max - BigInt::one()))
     } else {
         return None;
     };
@@ -851,14 +836,7 @@ pub(crate) fn literal_integer_comparison_value(
     ) {
         return None;
     }
-    Some(match operator {
-        IntegerComparisonOperator::Equal => left == right,
-        IntegerComparisonOperator::NotEqual => left != right,
-        IntegerComparisonOperator::LessThan => left < right,
-        IntegerComparisonOperator::LessEqual => left <= right,
-        IntegerComparisonOperator::GreaterThan => left > right,
-        IntegerComparisonOperator::GreaterEqual => left >= right,
-    })
+    Some(operator.accepts_order(left.cmp(right)))
 }
 
 /// Evaluate only the explicit arithmetic DAG, once per node and under the
@@ -987,10 +965,10 @@ mod tests {
         for _ in 0..64 {
             expression = IntegerTerm::add(expression.clone(), expression.clone());
         }
-        let goal = proposition(OldConditionTerm::integer_less_equal(
-            expression,
-            IntegerTerm::constant_i64(0),
-        ));
+        let goal = proposition(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(expression, IntegerTerm::constant_i64(0)),
+        );
         instrumentation::with_tactic_work_limits(
             TacticWorkLimits {
                 simple: 16,
@@ -1170,7 +1148,7 @@ mod tests {
         let left = crate::kernel::SharedIntegerTerm::from(variable(995480));
         let right = crate::kernel::SharedIntegerTerm::from(variable(995481));
         let equality = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.clone(), right.clone()),
             true,
         );
         let unequal = OldConditionTerm::IntegerNotEqual(left, right);
@@ -1204,7 +1182,7 @@ mod tests {
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        proposition(OldConditionTerm::integer_less_equal(left, right))
+        proposition(crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right))
     }
 
     #[test]
@@ -1214,7 +1192,7 @@ mod tests {
             |ty| SharedMachineIntegerTerm::intern(ty, OldMachineTerm::Variable(Variable(97301)));
         let differs = |ty, constant: i64| {
             Proposition::condition_is(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::Machine(value(ty)),
                     IntegerTerm::constant_i64(constant),
                 ),
@@ -1255,7 +1233,8 @@ mod tests {
             }
             let [left, right] = sides;
             let premise = Proposition::condition_is(
-                OldConditionTerm::IntegerNotEqual(left.into(), right.into()),
+                crate::kernel::IntegerComparisonOperator::NotEqual
+                    .written(left.into(), right.into()),
                 true,
             );
             assert_eq!(
@@ -1268,7 +1247,7 @@ mod tests {
         }
         // An equality is no disequality.
         let equal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 observed(MachineIntegerType::UInt64),
                 IntegerTerm::constant_i64(0),
             ),

@@ -3186,15 +3186,18 @@ mod tests {
             let source: SharedIntegerTerm =
                 IntegerTerm::from_machine(ty, word.clone()).unwrap().into();
             let cited = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), target.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), target.clone()),
                 true,
             );
             let integer_leaf = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), bound.clone()),
                 true,
             );
             let expected_integer_leaf = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(target.clone(), bound.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(target.clone(), bound.clone()),
                 true,
             );
             for operation in 0..3 {
@@ -3285,7 +3288,8 @@ mod tests {
                 .unwrap()
                 .into();
             let cited = Proposition::condition_is(
-                OldConditionTerm::IntegerEqual(source.clone(), target.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(source.clone(), target.clone()),
                 true,
             );
             for goal_ty in [Int32, UInt32, Int64, UInt64] {
@@ -3303,14 +3307,16 @@ mod tests {
                 );
                 let goal = Proposition::And(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(source.clone(), bound.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(source.clone(), bound.clone()),
                         true,
                     )),
                     Box::new(native.clone()),
                 );
                 let expected = Proposition::And(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(target.clone(), bound.clone()),
+                        crate::kernel::IntegerComparisonOperator::Equal
+                            .written(target.clone(), bound.clone()),
                         true,
                     )),
                     Box::new(native),
@@ -3395,7 +3401,7 @@ mod tests {
         };
         let cited = integer_equality(observed(ty), IntegerTerm::constant_i64(-1));
         let goal = Proposition::condition_is(
-            OldConditionTerm::integer_equal(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(
                 observed(MachineIntegerType::UInt32),
                 IntegerTerm::constant_i64(4294967295),
             ),
@@ -3421,7 +3427,10 @@ mod tests {
     }
 
     fn integer_equality(a: IntegerTerm, b: IntegerTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::IntegerEqual(a.into(), b.into()), true)
+        Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.into(), b.into()),
+            true,
+        )
     }
 
     #[test]
@@ -3764,7 +3773,8 @@ mod tests {
             IntegerTerm::multiply(IntegerTerm::constant_i64(255), observed),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(value.clone().into(), rhs.into()),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), rhs.into()),
             true,
         );
         let cited = equality(index, OldMachineTerm::constant(16));
@@ -3772,10 +3782,8 @@ mod tests {
         let mut rewrite = facts.check_equality_rewrite(&goal, &cited).unwrap();
         let raw = rewrite.proposition().clone();
         let folded = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                value.clone().into(),
-                IntegerTerm::constant_i64(4081).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         assert_ne!(
@@ -3783,21 +3791,18 @@ mod tests {
             "substitution retains constant-expression structure"
         );
         let wrong_bound = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                value.clone().into(),
-                IntegerTerm::constant_i64(4082).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value.clone().into(), IntegerTerm::constant_i64(4082).into()),
             true,
         );
         let wrong_atom = Proposition::condition_is(
-            OldConditionTerm::IntegerLessEqual(
-                other.into(),
-                IntegerTerm::constant_i64(4081).into(),
-            ),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(other.into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         let wrong_relation = Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(value.into(), IntegerTerm::constant_i64(4081).into()),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(value.into(), IntegerTerm::constant_i64(4081).into()),
             true,
         );
         for forged in [wrong_bound, wrong_atom, wrong_relation] {
@@ -3938,7 +3943,7 @@ mod tests {
                         true,
                     )),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::IntegerEqual(
+                        crate::kernel::IntegerComparisonOperator::Equal.written(
                             IntegerTerm::from_machine(MachineIntegerType::Int32, value)
                                 .unwrap()
                                 .into(),

@@ -21,8 +21,10 @@ fn product_and_bounds(
     );
     let (min, max) = MachineIntegerType::Int128.format().bounds();
     let bounds = [
-        OldConditionTerm::integer_greater_equal(product.clone(), IntegerTerm::constant(min)),
-        OldConditionTerm::integer_less_equal(product.clone(), IntegerTerm::constant(max)),
+        crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .condition(product.clone(), IntegerTerm::constant(min)),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(product.clone(), IntegerTerm::constant(max)),
     ];
     (product, bounds)
 }
@@ -174,8 +176,10 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         .unwrap();
         let (product, _) =
             product_and_bounds(MachineIntegerType::Int128, MachineIntegerType::Int128);
-        let definition =
-            Proposition::condition_is(OldConditionTerm::integer_equal(observed, product), true);
+        let definition = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product),
+            true,
+        );
         assert!(
             normal
                 .facts

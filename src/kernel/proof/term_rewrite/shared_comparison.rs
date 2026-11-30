@@ -1490,7 +1490,7 @@ mod tests {
             );
         }
         let proposition = Proposition::condition_is(
-            OldConditionTerm::integer_less_than(
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(
                 IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap()),
                 IntegerTerm::constant_i64(0),
             ),
@@ -1594,7 +1594,7 @@ mod tests {
         assert_eq!(carriers.program_values, BTreeSet::from([a, c]));
         assert_eq!(carriers.integer, BTreeSet::from([a]));
         assert!(carriers.algebraic.is_empty());
-        let condition = OldConditionTerm::integer_equal(
+        let condition = crate::kernel::IntegerComparisonOperator::Equal.condition(
             IntegerTerm::Machine(observed(left.clone())),
             IntegerTerm::Machine(observed(right)),
         );
@@ -1604,7 +1604,8 @@ mod tests {
             None
         );
         let child = parent.clone().assume_condition_field(
-            OldConditionTerm::integer_equal(IntegerTerm::Variable(a), IntegerTerm::Variable(b)),
+            crate::kernel::IntegerComparisonOperator::Equal
+                .condition(IntegerTerm::Variable(a), IntegerTerm::Variable(b)),
             true,
         );
         assert_eq!(

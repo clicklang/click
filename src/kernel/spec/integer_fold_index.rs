@@ -25,14 +25,13 @@ impl IntegerFoldIndexResult {
                     Sort::Integer,
                     Proposition::And(
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::integer_greater_equal(
-                                item.clone(),
-                                start.as_ref().clone(),
-                            ),
+                            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                                .condition(item.clone(), start.as_ref().clone()),
                             true,
                         )),
                         Box::new(Proposition::condition_is(
-                            OldConditionTerm::integer_less_than(item, end.as_ref().clone()),
+                            crate::kernel::IntegerComparisonOperator::LessThan
+                                .condition(item, end.as_ref().clone()),
                             true,
                         )),
                     ),

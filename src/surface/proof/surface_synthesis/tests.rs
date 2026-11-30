@@ -716,7 +716,7 @@ fn qualified_static_read_spellings_retain_entry_and_current_epochs() {
     );
     let resolve = crate::kernel::resolve_load_variables_from_registry;
     let shared = Proposition::condition_is(
-        OldConditionTerm::integer_equal(
+        crate::kernel::IntegerComparisonOperator::Equal.condition(
             crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, current).unwrap(),
             crate::kernel::IntegerTerm::add(
                 crate::kernel::IntegerTerm::from_machine(
@@ -5420,7 +5420,8 @@ fn range_fold_surface_separates_integer_and_machine_binder_ids() {
         .into(),
     };
     let proposition = Proposition::condition_is(
-        OldConditionTerm::integer_equal(fold, IntegerTerm::constant_i64(0)),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(fold, IntegerTerm::constant_i64(0)),
         true,
     );
     let spelled =
@@ -5664,7 +5665,8 @@ fn typed_word_reads_round_trip_their_observation_without_a_sign_cast() {
         );
         let value = IntegerTerm::from_machine(format, read).unwrap();
         let goal = Proposition::condition_is(
-            OldConditionTerm::IntegerLessThan(value.into(), IntegerTerm::constant_i64(1).into()),
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .written(value.into(), IntegerTerm::constant_i64(1).into()),
             true,
         );
         let spelled =
@@ -9022,8 +9024,9 @@ fn mixed_format_integer_comparisons_of_bitwise_values_round_trip() {
                 other_format.value_from_term(OldMachineTerm::Variable(Variable(999709))),
             );
             for condition in [
-                OldConditionTerm::integer_less_than(left.clone(), right.clone()),
-                OldConditionTerm::integer_equal(left, right),
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(left.clone(), right.clone()),
+                crate::kernel::IntegerComparisonOperator::Equal.condition(left, right),
             ] {
                 for truth in [true, false] {
                     let original = Proposition::condition_is(condition.clone(), truth);

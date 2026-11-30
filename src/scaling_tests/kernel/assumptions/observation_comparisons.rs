@@ -110,8 +110,12 @@ fn observed_call_condition(
     );
     let right = IntegerTerm::from_machine(format, bound.clone()).unwrap();
     match relation {
-        CompareRelation::Equal => OldConditionTerm::integer_equal(left, right),
-        CompareRelation::LessThan => OldConditionTerm::integer_less_than(left, right),
+        CompareRelation::Equal => {
+            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
+        }
+        CompareRelation::LessThan => {
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
+        }
         _ => unreachable!(),
     }
 }

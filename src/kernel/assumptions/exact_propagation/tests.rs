@@ -369,10 +369,8 @@ fn exact_propagation_uses_only_intrinsic_literal_and_reflexive_truths() {
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(7),
         ),
-        OldConditionTerm::integer_less_equal(
-            IntegerTerm::constant_i64(0),
-            IntegerTerm::constant_i64(7),
-        ),
+        crate::kernel::IntegerComparisonOperator::LessEqual
+            .condition(IntegerTerm::constant_i64(0), IntegerTerm::constant_i64(7)),
     ] {
         assert!(
             context(vec![implies(
@@ -396,14 +394,15 @@ fn exact_propagation_matches_native_observation_guards_at_both_polarities() {
     use crate::kernel::*;
     let x = OldMachineTerm::Variable(Variable(782_020));
     let observed = IntegerTerm::from_machine(MachineIntegerType::Int32, x.clone()).unwrap();
-    let integer =
-        OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), observed.clone());
+    let integer = crate::kernel::IntegerComparisonOperator::LessEqual
+        .condition(IntegerTerm::constant_i64(0), observed.clone());
     let native = OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone());
     let result = atom("result");
     for (integer, native) in [
         (integer, native),
         (
-            OldConditionTerm::integer_greater_equal(observed, IntegerTerm::constant_i64(0)),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(observed, IntegerTerm::constant_i64(0)),
             OldConditionTerm::signed_greater_equal(x, OldMachineTerm::constant(0)),
         ),
     ] {
@@ -439,7 +438,7 @@ fn exact_propagation_matches_value_preserving_observation_conversions() {
     let y = OldMachineTerm::Variable(Variable(782_031));
     let widened = OldMachineTerm::machine_integer_cast(M::Int32, M::Int64, x.clone());
     let guard = Proposition::condition_is(
-        OldConditionTerm::integer_less_than(
+        crate::kernel::IntegerComparisonOperator::LessThan.condition(
             IntegerTerm::from_machine(M::Int64, widened).unwrap(),
             IntegerTerm::from_machine(M::Int32, y.clone()).unwrap(),
         ),
@@ -453,7 +452,7 @@ fn exact_propagation_matches_value_preserving_observation_conversions() {
     assert!(context(vec![implies(guard, result.clone()), fact.clone()]).contains_known(&result));
     let wrapping = OldMachineTerm::machine_integer_cast(M::Int32, M::UInt64, x);
     let different = Proposition::condition_is(
-        OldConditionTerm::integer_less_than(
+        crate::kernel::IntegerComparisonOperator::LessThan.condition(
             IntegerTerm::from_machine(M::UInt64, wrapping).unwrap(),
             IntegerTerm::from_machine(M::Int32, y).unwrap(),
         ),
@@ -477,7 +476,7 @@ fn exact_propagation_matches_retained_and_native_arithmetic_operands() {
     let retained =
         IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(M::Int32, subtract).unwrap());
     let guard = Proposition::condition_is(
-        OldConditionTerm::integer_less_than(
+        crate::kernel::IntegerComparisonOperator::LessThan.condition(
             IntegerTerm::from_machine(M::Int32, variable(782040)).unwrap(),
             retained,
         ),

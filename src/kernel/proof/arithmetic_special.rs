@@ -2824,18 +2824,6 @@ fn signed_shift_bound_mask_identity_view(
 
 /// Read the positive signed maximum shifted at either signedness of the
 /// same width. In range, sign extension and zero extension give the same word.
-fn signed_max_shift_bound(
-    goal: &Proposition,
-) -> Option<(
-    &crate::kernel::SharedIntegerTerm,
-    MachineIntegerType,
-    crate::kernel::MachineOperandView<'_>,
-)> {
-    let (left, right) = integer_less_equal_sides(goal)?;
-    let (format, count) = signed_max_shift(right)?;
-    Some((left, format, count))
-}
-
 fn signed_max_shift(
     bound: &crate::kernel::SharedIntegerTerm,
 ) -> Option<(MachineIntegerType, crate::kernel::MachineOperandView<'_>)> {
@@ -2876,11 +2864,16 @@ pub(super) fn signed_max_shift_identity_count_bound(
 }
 
 pub(crate) fn same_signed_max_shift_bound(premise: &Proposition, goal: &Proposition) -> bool {
-    let Some((left, format, count)) = signed_max_shift_bound(goal) else {
+    let Some((left, right)) = integer_less_equal_sides(goal) else {
         return false;
     };
-    let Some((premise_left, premise_format, premise_count)) = signed_max_shift_bound(premise)
-    else {
+    let Some((premise_left, premise_right)) = integer_less_equal_sides(premise) else {
+        return false;
+    };
+    let Some((format, count)) = signed_max_shift(&right) else {
+        return false;
+    };
+    let Some((premise_format, premise_count)) = signed_max_shift(&premise_right) else {
         return false;
     };
     left.value_read() == premise_left.value_read()
@@ -2891,21 +2884,20 @@ pub(crate) fn same_signed_max_shift_bound(premise: &Proposition, goal: &Proposit
             .is_some_and(|(a, b)| a == b)
 }
 
-fn shifted_max_operand(comparison: &Proposition) -> Option<&crate::kernel::SharedIntegerTerm> {
+fn shifted_max_operand(comparison: &Proposition) -> Option<crate::kernel::SharedIntegerTerm> {
     integer_less_equal_sides(comparison).map(|(_, upper)| upper)
 }
 
 fn integer_less_equal_sides(
     comparison: &Proposition,
 ) -> Option<(
-    &crate::kernel::SharedIntegerTerm,
-    &crate::kernel::SharedIntegerTerm,
+    crate::kernel::SharedIntegerTerm,
+    crate::kernel::SharedIntegerTerm,
 )> {
-    match comparison.written_integer_condition()? {
-        (OldConditionTerm::IntegerLessEqual(a, b), true)
-        | (OldConditionTerm::IntegerGreaterThan(a, b), false) => Some((a, b)),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true)
-        | (OldConditionTerm::IntegerLessThan(a, b), false) => Some((b, a)),
+    use crate::kernel::IntegerComparisonOperator as Op;
+    match comparison.written_integer_comparison()? {
+        (Op::LessEqual, [a, b], true) | (Op::GreaterThan, [a, b], false) => Some((a, b)),
+        (Op::GreaterEqual, [a, b], true) | (Op::LessThan, [a, b], false) => Some((b, a)),
         _ => None,
     }
 }
@@ -2921,7 +2913,7 @@ pub(crate) fn signed_max_shift_bound_identity(
     let to = shifted_max_operand(premise)?;
     (from.value_read() != to.value_read()).then(|| {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(from.clone(), to.clone()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.clone()),
             true,
         )
     })
@@ -2936,7 +2928,7 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     };
 
     let from = shifted_max_operand(goal)?;
-    let (unsigned, count) = signed_max_shift(from)?;
+    let (unsigned, count) = signed_max_shift(&from)?;
     let signed = match unsigned {
         MachineIntegerType::UInt32 => MachineIntegerType::Int32,
         MachineIntegerType::UInt64 => MachineIntegerType::Int64,
@@ -2955,14 +2947,15 @@ pub(crate) fn signed_max_shift_signed_identity(goal: &Proposition) -> Option<Pro
     let to = IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(signed, signed_shift)?);
     (from.value_read() != &to).then(|| {
         Proposition::condition_is(
-            OldConditionTerm::IntegerEqual(from.clone(), to.into()),
+            crate::kernel::IntegerComparisonOperator::Equal.written(from.clone(), to.into()),
             true,
         )
     })
 }
 
 pub(crate) fn signed_max_shift_count_bound(goal: &Proposition) -> Option<Proposition> {
-    let (_, format, count) = signed_max_shift_bound(goal)?;
+    let right = shifted_max_operand(goal)?;
+    let (format, count) = signed_max_shift(&right)?;
     shift_count_upper_bound(format, count)
 }
 
@@ -3448,11 +3441,12 @@ pub(super) fn bitwise_division_disequality(
 /// Observe a signed native quotient with a positive divisor. Positivity
 /// excludes both zero and the sole signed division overflow pair.
 pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<Proposition> {
-    let (OldConditionTerm::IntegerEqual(left, right), true) = goal.written_integer_condition()?
+    let (crate::kernel::IntegerComparisonOperator::Equal, [left, right], true) =
+        goal.written_integer_comparison()?
     else {
         return None;
     };
-    for (native, exact) in [(left, right), (right, left)] {
+    for (native, exact) in [(&left, &right), (&right, &left)] {
         let IntegerTerm::Machine(native) = native.as_ref() else {
             continue;
         };
@@ -3477,10 +3471,8 @@ pub(crate) fn signed_quotient_bridge_requirement(goal: &Proposition) -> Option<P
             && observe(divisor).value_read() == b.value_read()
         {
             return Some(Proposition::condition_is(
-                OldConditionTerm::integer_greater_than(
-                    b.as_ref().clone(),
-                    IntegerTerm::constant_i64(0),
-                ),
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .condition(b.as_ref().clone(), IntegerTerm::constant_i64(0)),
                 true,
             ));
         }
@@ -3535,16 +3527,15 @@ fn signed_product_guard_requirements(
     swap: bool,
     signs: SignedProductSigns,
 ) -> Option<Vec<Proposition>> {
-    let (condition, truth) = goal.written_integer_condition()?;
-    let (product, bound, upper) = match (condition, truth) {
-        (OldConditionTerm::IntegerLessEqual(a, b), true) if b.as_const().is_some() => (a, b, true),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true) if b.as_const().is_some() => {
-            (a, b, false)
-        }
-        (OldConditionTerm::IntegerLessEqual(a, b), true) if a.as_const().is_some() => (b, a, false),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true) if a.as_const().is_some() => {
-            (b, a, true)
-        }
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let (operator, [a, b], true) = goal.written_integer_comparison()? else {
+        return None;
+    };
+    let (product, bound, upper) = match operator {
+        Op::LessEqual if b.as_const().is_some() => (a, b, true),
+        Op::GreaterEqual if b.as_const().is_some() => (a, b, false),
+        Op::LessEqual if a.as_const().is_some() => (b, a, false),
+        Op::GreaterEqual if a.as_const().is_some() => (b, a, true),
         _ => return None,
     };
     let IntegerTerm::Multiply(a, b) = product.as_ref() else {
@@ -3568,28 +3559,32 @@ fn signed_product_guard_requirements(
     let zero = || IntegerTerm::constant_i64(0);
     let y_sign = match signs {
         PositiveRight | Nonnegative | NonpositiveLeft => {
-            OldConditionTerm::integer_greater_than(b.as_ref().clone(), zero())
+            crate::kernel::IntegerComparisonOperator::GreaterThan
+                .condition(b.as_ref().clone(), zero())
         }
         NegativeRight | BothNegativeStrictDivisor => {
-            OldConditionTerm::integer_less_than(b.as_ref().clone(), IntegerTerm::constant_i64(-1))
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .condition(b.as_ref().clone(), IntegerTerm::constant_i64(-1))
         }
-        BothNegative => OldConditionTerm::integer_less_than(b.as_ref().clone(), zero()),
+        BothNegative => {
+            crate::kernel::IntegerComparisonOperator::LessThan.condition(b.as_ref().clone(), zero())
+        }
     };
     let mut premises = vec![Proposition::condition_is(y_sign, true)];
     let x_sign = match signs {
         PositiveRight => None,
-        Nonnegative | NegativeRight => Some(OldConditionTerm::integer_greater_equal(
-            a.as_ref().clone(),
-            zero(),
-        )),
-        NonpositiveLeft => Some(OldConditionTerm::integer_less_equal(
-            a.as_ref().clone(),
-            zero(),
-        )),
-        BothNegative | BothNegativeStrictDivisor => Some(OldConditionTerm::integer_less_than(
-            a.as_ref().clone(),
-            zero(),
-        )),
+        Nonnegative | NegativeRight => Some(
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(a.as_ref().clone(), zero()),
+        ),
+        NonpositiveLeft => Some(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(a.as_ref().clone(), zero()),
+        ),
+        BothNegative | BothNegativeStrictDivisor => Some(
+            crate::kernel::IntegerComparisonOperator::LessThan
+                .condition(a.as_ref().clone(), zero()),
+        ),
     };
     if let Some(x_sign) = x_sign {
         premises.push(Proposition::condition_is(x_sign, true));
@@ -3612,10 +3607,14 @@ fn signed_product_guard_requirements(
         let observe = |value| IntegerTerm::from_machine(width, value);
         let (x, quotient) = (observe(x)?, observe(quotient)?);
         let rejected_branch = match signs {
-            PositiveRight if upper => OldConditionTerm::integer_greater_than(x, quotient),
-            Nonnegative | NegativeRight => OldConditionTerm::integer_greater_than(x, quotient),
+            PositiveRight if upper => {
+                crate::kernel::IntegerComparisonOperator::GreaterThan.condition(x, quotient)
+            }
+            Nonnegative | NegativeRight => {
+                crate::kernel::IntegerComparisonOperator::GreaterThan.condition(x, quotient)
+            }
             PositiveRight | NonpositiveLeft | BothNegative | BothNegativeStrictDivisor => {
-                OldConditionTerm::integer_less_than(x, quotient)
+                crate::kernel::IntegerComparisonOperator::LessThan.condition(x, quotient)
             }
         };
         premises.push(Proposition::condition_is(rejected_branch, false));

@@ -492,7 +492,7 @@ mod tests {
             };
             let left = observe(&x);
             let right = observe(&bound);
-            let condition = OldConditionTerm::integer_less_equal(
+            let condition = crate::kernel::IntegerComparisonOperator::LessEqual.condition(
                 IntegerTerm::Machine(left.clone()),
                 IntegerTerm::Machine(right.clone()),
             );

@@ -40,9 +40,12 @@ fn guards(
 ) {
     let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
     let b = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(RIGHT)).unwrap();
-    let zero = OldConditionTerm::integer_equal(b.clone(), IntegerTerm::constant_i64(0));
-    let min = OldConditionTerm::integer_equal(a, IntegerTerm::constant(i128::MIN.into()));
-    let minus_one = OldConditionTerm::integer_equal(b, IntegerTerm::constant_i64(-1));
+    let zero = crate::kernel::IntegerComparisonOperator::Equal
+        .condition(b.clone(), IntegerTerm::constant_i64(0));
+    let min = crate::kernel::IntegerComparisonOperator::Equal
+        .condition(a, IntegerTerm::constant(i128::MIN.into()));
+    let minus_one =
+        crate::kernel::IntegerComparisonOperator::Equal.condition(b, IntegerTerm::constant_i64(-1));
     let safe = Proposition::Or(
         Box::new(Proposition::condition_is(min.clone(), false)),
         Box::new(Proposition::condition_is(minus_one.clone(), false)),
@@ -215,7 +218,7 @@ fn wide_division_symbolic_paths_keep_native_guards_and_certified_observation() {
                     | (true, IntegerTerm::TruncatingRemainder(_, _))
             ));
             let equation = Proposition::condition_is(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     IntegerTerm::from_machine(ty, term.clone()).unwrap(),
                     result.as_ref().clone(),
                 ),
@@ -391,14 +394,17 @@ fn wide_division_unknown_guards_cannot_produce_an_unconditional_theorem() {
 fn inequality_guards(ty: MachineIntegerType) -> (StoredConditionTerm, Proposition) {
     let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
     let b = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(RIGHT)).unwrap();
-    let nonzero = OldConditionTerm::integer_not_equal(b.clone(), IntegerTerm::constant_i64(0));
+    let nonzero = crate::kernel::IntegerComparisonOperator::NotEqual
+        .condition(b.clone(), IntegerTerm::constant_i64(0));
     let safe = Proposition::Or(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::integer_not_equal(a, IntegerTerm::constant(i128::MIN.into())),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(a, IntegerTerm::constant(i128::MIN.into())),
             true,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::integer_not_equal(b, IntegerTerm::constant_i64(-1)),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(b, IntegerTerm::constant_i64(-1)),
             true,
         )),
     );
@@ -574,7 +580,8 @@ fn promoted_division_safe_guard(ty: MachineIntegerType) -> Proposition {
             .unwrap();
     Proposition::Or(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::integer_not_equal(dividend, IntegerTerm::constant(i128::MIN.into())),
+            crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(dividend, IntegerTerm::constant(i128::MIN.into())),
             true,
         )),
         Box::new(Proposition::condition_is(
@@ -628,10 +635,8 @@ fn wide_promoted_divisors_keep_native_guards_and_overflow_disjunctions() {
             let overflow = nonzero
                 .assume_condition_field(native_divisor_equal(ty, -1), true)
                 .assume_condition_field(
-                    OldConditionTerm::integer_equal(
-                        dividend,
-                        IntegerTerm::constant(i128::MIN.into()),
-                    ),
+                    crate::kernel::IntegerComparisonOperator::Equal
+                        .condition(dividend, IntegerTerm::constant(i128::MIN.into())),
                     true,
                 );
             let output = evaluate(&overflow);

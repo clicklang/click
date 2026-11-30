@@ -14,7 +14,7 @@ fn an_index_sum_offset_reads_only_the_cited_premise_and_its_own_terms() {
         let mut premises = vec![cited.clone()];
         premises.extend((0..size).map(|id| {
             Proposition::condition_is(
-                OldConditionTerm::integer_equal(
+                crate::kernel::IntegerComparisonOperator::Equal.condition(
                     observed(993_000 + id),
                     IntegerTerm::add(observed(994_000 + id), observed(995_000 + id)),
                 ),

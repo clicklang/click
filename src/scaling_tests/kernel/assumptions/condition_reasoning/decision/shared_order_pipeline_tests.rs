@@ -65,10 +65,8 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                     ),
                     true,
                 );
-                let query = OldConditionTerm::integer_less_than(
-                    observed(root.clone()),
-                    observed(right.clone()),
-                );
+                let query = crate::kernel::IntegerComparisonOperator::LessThan
+                    .condition(observed(root.clone()), observed(right.clone()));
                 assert_eq!(
                     context.decide_boolean_operand(query.producer_view()),
                     if unresolved { None } else { Some(false) }
