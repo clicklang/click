@@ -86,26 +86,31 @@ pub(crate) fn written_integer_comparison(
             if let Some(native) = root.cached_condition_output() {
                 return written_integer_comparison(B::Native(native));
             }
-            let KernelTermNode::IntegerCompare {
-                operator,
-                arguments,
-            } = root.node()
-            else {
-                return None;
-            };
-            Some((
-                *operator,
-                arguments
-                    .each_ref()
-                    .map(|root| match root.written_argument() {
-                        Some(crate::kernel::PureFunctionArgument::Integer(integer)) => {
-                            integer.clone()
-                        }
-                        _ => SharedIntegerTerm::from_root(root.clone()),
-                    }),
-            ))
+            integer_comparison_field(root)
         }
     }
+}
+
+/// A nested Boolean field takes its operator from its own node.
+pub(in crate::kernel) fn integer_comparison_field(
+    root: &KernelTerm,
+) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2])> {
+    let KernelTermNode::IntegerCompare {
+        operator,
+        arguments,
+    } = root.node()
+    else {
+        return None;
+    };
+    Some((
+        *operator,
+        arguments
+            .each_ref()
+            .map(|root| match root.written_argument() {
+                Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
+                _ => SharedIntegerTerm::from_root(root.clone()),
+            }),
+    ))
 }
 
 pub(crate) fn structural_integer_comparison_view(

@@ -6022,6 +6022,27 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
     if let Some(mirrored) = condition.mirrored_shared_equality() {
         return Some(Proposition::condition_is(mirrored, *value));
     }
+    if let Some((op, [left, right])) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(
+            condition.producer_view(),
+        )
+    {
+        if !matches!(
+            op,
+            IntegerComparisonOperator::Equal | IntegerComparisonOperator::NotEqual
+        ) {
+            return None;
+        }
+        let reversed = op.written(right.clone(), left.clone());
+        // An interned root can already carry a producer-specific spelling.
+        // Keep this lookup's written operands if that root has an output.
+        let reversed = if reversed.available_written().is_some() {
+            StoredConditionTerm::from_native_input(op.written_condition(right, left))
+        } else {
+            reversed
+        };
+        return Some(Proposition::condition_is(reversed, *value));
+    }
     if let Some(root) = condition.root()
         && !matches!(
             root.node(),
@@ -6033,12 +6054,6 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         return None;
     }
     let mirrored = match condition.old_form() {
-        OldConditionTerm::IntegerEqual(left, right) => {
-            OldConditionTerm::IntegerEqual(right.clone(), left.clone())
-        }
-        OldConditionTerm::IntegerNotEqual(left, right) => {
-            OldConditionTerm::IntegerNotEqual(right.clone(), left.clone())
-        }
         OldConditionTerm::AlgebraicEqual(left, right) => {
             OldConditionTerm::AlgebraicEqual(right.clone(), left.clone())
         }

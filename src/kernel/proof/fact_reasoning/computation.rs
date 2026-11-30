@@ -94,7 +94,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             .or_else(|| condition.operand_view().closed_float_predicate_value())
             .or_else(|| {
                 condition_value(condition)
-                    .or_else(|| super::machine_ranges::comparison_value(condition.try_old_form()?))
+                    .or_else(|| super::machine_ranges::comparison_value(condition.producer_view()))
             })
             .map(|value| value == *truth),
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {

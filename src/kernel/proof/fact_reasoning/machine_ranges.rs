@@ -5,7 +5,7 @@
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
     KernelTermNode, MachineBinaryOp, MachineIntegerConstant, MachineIntegerType,
-    MachineOperandView, OldConditionTerm, OldMachineTerm,
+    MachineOperandView, OldMachineTerm,
 };
 use num_traits::ToPrimitive;
 
@@ -61,8 +61,8 @@ impl Range {
 const MAX_VISITS: usize = 512;
 const MAX_DEPTH: usize = 64;
 
-pub(super) fn comparison_value(condition: &OldConditionTerm) -> Option<bool> {
-    Check { left: MAX_VISITS }.condition(condition, MAX_DEPTH)
+pub(super) fn comparison_value(condition: BooleanOperandView<'_>) -> Option<bool> {
+    Check { left: MAX_VISITS }.guard(condition, MAX_DEPTH)
 }
 
 struct Check {
@@ -70,37 +70,6 @@ struct Check {
 }
 
 impl Check {
-    fn condition(&mut self, condition: &OldConditionTerm, depth: usize) -> Option<bool> {
-        use CompareRelation::*;
-        let (relation, left, right, negated) = match condition {
-            OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => {
-                return self.machine_comparison(
-                    *format,
-                    *relation,
-                    [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-                    depth,
-                );
-            }
-            OldConditionTerm::IntegerEqual(left, right) => (Equal, left, right, false),
-            OldConditionTerm::IntegerNotEqual(left, right) => (Equal, left, right, true),
-            OldConditionTerm::IntegerLessThan(left, right) => (LessThan, left, right, false),
-            OldConditionTerm::IntegerLessEqual(left, right) => (LessEqual, left, right, false),
-            OldConditionTerm::IntegerGreaterThan(left, right) => (GreaterThan, left, right, false),
-            OldConditionTerm::IntegerGreaterEqual(left, right) => {
-                (GreaterEqual, left, right, false)
-            }
-            _ => return None,
-        };
-        let left = self.integer(left.as_ref(), depth)?;
-        let right = self.integer(right.as_ref(), depth)?;
-        left.compare(relation, right).map(|value| value != negated)
-    }
-
     fn integer(&mut self, value: &IntegerTerm, depth: usize) -> Option<Range> {
         match value {
             IntegerTerm::Constant(value) if value.bits() <= 128 => {
@@ -139,31 +108,41 @@ impl Check {
         if let Some((ty, relation, operands)) = guard.comparison() {
             return self.machine_comparison(ty, relation, operands, depth);
         }
-        if let BooleanOperandView::Shared(root) = guard {
-            match root.node() {
-                KernelTermNode::BoolLiteral(value) => return Some(*value),
-                KernelTermNode::IntegerCompare {
-                    operator,
-                    arguments: [left, right],
-                } => {
-                    use IntegerComparisonOperator as Op;
-                    let relation = match operator {
-                        Op::LessThan => CompareRelation::LessThan,
-                        Op::LessEqual => CompareRelation::LessEqual,
-                        Op::GreaterThan => CompareRelation::GreaterThan,
-                        Op::GreaterEqual => CompareRelation::GreaterEqual,
-                        Op::Equal | Op::NotEqual => CompareRelation::Equal,
-                    };
-                    let left = self.shared_integer(left, depth)?;
-                    let right = self.shared_integer(right, depth)?;
-                    return left
-                        .compare(relation, right)
-                        .map(|value| value != (*operator == Op::NotEqual));
-                }
-                _ => {}
-            }
+        if let Some(value) = guard.constant() {
+            return Some(value);
         }
-        self.condition(guard.native_leaf()?, depth)
+        let (op, left, right) = if let BooleanOperandView::Shared(root) = guard
+            && let KernelTermNode::IntegerCompare {
+                operator,
+                arguments: [left, right],
+            } = root.node()
+        {
+            (
+                *operator,
+                self.shared_integer(left, depth)?,
+                self.shared_integer(right, depth)?,
+            )
+        } else {
+            let (operator, [left, right]) =
+                crate::kernel::machine_integer::comparison::integer_comparison_operands(
+                    guard.native_leaf()?,
+                )?;
+            (
+                operator,
+                self.integer(left, depth)?,
+                self.integer(right, depth)?,
+            )
+        };
+        use IntegerComparisonOperator as Op;
+        let relation = match op {
+            Op::LessThan => CompareRelation::LessThan,
+            Op::LessEqual => CompareRelation::LessEqual,
+            Op::GreaterThan => CompareRelation::GreaterThan,
+            Op::GreaterEqual => CompareRelation::GreaterEqual,
+            Op::Equal | Op::NotEqual => CompareRelation::Equal,
+        };
+        left.compare(relation, right)
+            .map(|value| value != (op == Op::NotEqual))
     }
 
     fn word(
@@ -261,6 +240,7 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::OldConditionTerm;
 
     #[test]
     fn masked_unsigned_ranges_skip_the_masked_operand() {
@@ -292,10 +272,11 @@ mod tests {
             };
             let goal = equality(7, 1);
             let wrapped = equality(1 << 31, 1 << 31);
-            let (answer, work) =
-                crate::instrumentation::measure_deterministic_work(|| comparison_value(&goal));
+            let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+                comparison_value(BooleanOperandView::Native(&goal))
+            });
             assert_eq!(answer, Some(false));
-            assert_eq!(comparison_value(&wrapped), None);
+            assert_eq!(comparison_value(BooleanOperandView::Native(&wrapped)), None);
             work
         });
         assert_eq!(samples, [samples[0]; 3]);
@@ -329,7 +310,11 @@ mod tests {
                 }),
                 right: Box::new(bound),
             };
-            assert_eq!(comparison_value(&condition), None, "{condition:?}");
+            assert_eq!(
+                comparison_value(BooleanOperandView::Native(&condition)),
+                None,
+                "{condition:?}"
+            );
         }
     }
 }

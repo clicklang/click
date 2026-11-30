@@ -35,7 +35,13 @@ use crate::kernel::MachineOperandView as V;
 #[cfg(test)]
 use crate::kernel::OldMachineTerm;
 use crate::kernel::equality_graph::scalar_evidence_pair;
-use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+use crate::kernel::machine_integer::{
+    Relation,
+    comparison::{
+        NativeComparisonView, comparison_view, native_comparison_from_integer_operands,
+        written_integer_comparison,
+    },
+};
 use crate::kernel::primitives::WrittenConditionKey;
 use crate::kernel::{OldConditionTerm, StoredConditionTerm, Variable};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -139,6 +145,19 @@ impl Contradictions {
             self.adjust_polarity(condition.clone(), value);
             return;
         }
+        if let Some((op, operands)) = written_integer_comparison(condition.producer_view()) {
+            self.adjust_polarity(condition.clone(), value);
+            if let Some(view) =
+                native_comparison_from_integer_operands(op, operands.each_ref(), value)
+            {
+                if matches!(view.relation, Relation::Less | Relation::LessEqual) {
+                    self.adjust_order(view.widened().unwrap_or(view));
+                } else {
+                    self.adjust_equalities(view, true);
+                }
+            }
+            return;
+        }
         let written = condition.old_form();
         // Sorted comparison operands are local index keys. Importing that
         // synthesized spelling could populate another producer's output cache.
@@ -160,10 +179,24 @@ impl Contradictions {
                 true,
             );
         }
-        let observation =
-            crate::kernel::machine_integer::comparison::native_comparison_view(condition, value);
-        let cancel = observation.is_some();
-        let mut comparison = observation.or_else(|| comparison_view(condition, value));
+        if let Some(view) = comparison_view(condition, value) {
+            self.adjust_equalities(view, false);
+        }
+        if condition.true_pointer_offset_sides().is_some()
+            && let Some((left, right)) = scalar_evidence_pair(condition, value)
+        {
+            self.union(
+                &Key::new(left.operand_view()),
+                &Key::new(right.operand_view()),
+            );
+        }
+        if let Some(view) = super::retained_order_bounds::order_view(condition, value) {
+            self.adjust_order(view);
+        }
+    }
+
+    fn adjust_equalities(&mut self, view: NativeComparisonView<'_>, cancel: bool) {
+        let mut comparison = Some(view);
         while let Some(view) = comparison {
             // The old native copy admitted both the written equation and each
             // cancellation. Keep those endpoint classes without filing facts.
@@ -199,17 +232,10 @@ impl Contradictions {
                 });
             }
         }
-        if condition.true_pointer_offset_sides().is_some()
-            && let Some((left, right)) = scalar_evidence_pair(condition, value)
-        {
-            self.union(
-                &Key::new(left.operand_view()),
-                &Key::new(right.operand_view()),
-            );
-        }
-        if let Some(view) = super::retained_order_bounds::order_view(condition, value)
-            && view.format == MachineIntegerType::Int32
-        {
+    }
+
+    fn adjust_order(&mut self, view: NativeComparisonView<'_>) {
+        if view.format == MachineIntegerType::Int32 {
             let [left, right] = view
                 .operands
                 .each_ref()

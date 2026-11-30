@@ -585,6 +585,18 @@ impl ObservationComparisons {
         self.lookup_source(|| Some(key(&comparison_view(condition, truth)?)))
     }
 
+    pub(super) fn integer_source(
+        &self,
+        op: crate::kernel::IntegerComparisonOperator,
+        operands: [&crate::kernel::SharedIntegerTerm; 2],
+        truth: bool,
+    ) -> Option<&Proposition> {
+        self.lookup_source(|| {
+            let view = crate::kernel::machine_integer::comparison::native_comparison_from_integer_operands(op, operands, truth)?;
+            Some(key(&view.cancelled_form()))
+        })
+    }
+
     pub(super) fn literal_source(&self, literal: bool, truth: bool) -> Option<&Proposition> {
         self.lookup_source(|| Some(Key::Truth(literal == truth)))
     }

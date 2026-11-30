@@ -53,7 +53,10 @@
 //! whole offsets in the term classes.
 
 use super::prelude::*;
-use crate::kernel::{CompareRelation, WrittenPointerEquality};
+use crate::kernel::machine_integer::comparison::{
+    integer_comparison_operands, native_comparison_from_integer_operands,
+};
+use crate::kernel::{CompareRelation, IntegerComparisonOperator as Op, WrittenPointerEquality};
 use crate::kernel::{OffsetTree, OffsetView};
 
 mod admitted;
@@ -2316,10 +2319,7 @@ impl EqualityGraph {
         self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
         let changed = state.terms.add_integer_equality(left, right);
         let modular = state.terms.add_modular_integer_equality(left, right);
-        let observation = crate::kernel::machine_integer::comparison::native_comparison_view(
-            &OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
-            true,
-        );
+        let observation = native_comparison_from_integer_operands(Op::Equal, [left, right], true);
         let native = observation
             .as_ref()
             .is_some_and(|view| state.terms.admit_observation_comparison(view));
@@ -2404,9 +2404,6 @@ impl EqualityGraph {
             return self.prepare_pointer_equation(state, pair);
         }
         match condition {
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                self.register_expression_operands(state, [], [], [a.as_ref(), b.as_ref()]);
-            }
             OldConditionTerm::AlgebraicEqual(a, b) => {
                 self.register_expression_operands(state, [], [a.as_ref(), b.as_ref()], []);
             }
@@ -2467,16 +2464,8 @@ impl EqualityGraph {
         {
             self.add_condition(&widened, value);
         }
-        if let OldConditionTerm::IntegerEqual(a, b) = condition
-            && value
-        {
-            self.add_integer_equality(a, b);
-            return true;
-        }
-        if let OldConditionTerm::IntegerNotEqual(a, b) = condition
-            && !value
-        {
-            self.add_integer_equality(a, b);
+        if let Some((op, operands)) = integer_comparison_operands(condition) {
+            self.add_integer_comparison(op, operands, value);
             return true;
         }
         // True equations already enter through the typed equality inputs.
@@ -2502,17 +2491,32 @@ impl EqualityGraph {
         }
         let mut state = self.state.lock().expect("equality graph");
         self.prepare_condition(&mut state, condition);
-        if let Some(view) =
-            crate::kernel::machine_integer::comparison::native_comparison_view(condition, value)
-        {
-            state.terms.admit_observation_comparison(&view);
-        }
         let supported = state.terms.admit_condition(condition, value);
         state.close(Vec::new());
         // Predicate truth is scoped state, not a value equality. Resource
         // indexes apply only admitted equations; unrelated comparisons must
         // not invalidate their checkpoints or lengthen their history walks.
         supported
+    }
+
+    fn add_integer_comparison(
+        &mut self,
+        op: Op,
+        operands: [&crate::kernel::SharedIntegerTerm; 2],
+        value: bool,
+    ) {
+        let [left, right] = operands;
+        if matches!((op, value), (Op::Equal, true) | (Op::NotEqual, false)) {
+            self.add_integer_equality(left, right);
+            return;
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
+        if let Some(view) = native_comparison_from_integer_operands(op, operands, value) {
+            state.terms.admit_observation_comparison(&view);
+        }
+        state.terms.admit_integer_comparison(op, operands, value);
+        state.close(Vec::new());
     }
 
     pub(in crate::kernel) fn knows_int32_add_overflow_views(
@@ -2566,9 +2570,11 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.knows_pointer_equation(pair, value);
         }
+        if let Some((op, operands)) = integer_comparison_operands(condition) {
+            return self.knows_integer_comparison(op, operands, value);
+        }
         if value {
             match condition {
-                OldConditionTerm::IntegerEqual(a, b) => return self.are_integer_equal(a, b),
                 OldConditionTerm::AlgebraicEqual(a, b) => return self.are_algebraic_equal(a, b),
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -2585,16 +2591,29 @@ impl EqualityGraph {
                 _ => {}
             }
         }
-        if let OldConditionTerm::IntegerNotEqual(a, b) = condition
-            && !value
-        {
-            return self.are_integer_equal(a, b);
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.terms.may_know_condition(condition, value) {
+            return false;
+        }
+        self.prepare_condition(&mut state, condition);
+        let known = state.terms.knows_condition(condition, value);
+        state.close(Vec::new());
+        known
+    }
+
+    pub(in crate::kernel) fn knows_integer_comparison(
+        &self,
+        op: Op,
+        operands: [&crate::kernel::SharedIntegerTerm; 2],
+        value: bool,
+    ) -> bool {
+        let [left, right] = operands;
+        if matches!((op, value), (Op::Equal, true) | (Op::NotEqual, false)) {
+            return self.are_integer_equal(left, right);
         }
         // Exact mathematical observations use the same native comparison
         // classes without constructing a boxed native condition.
-        if let Some(view) =
-            crate::kernel::machine_integer::comparison::native_comparison_view(condition, true)
-        {
+        if let Some(view) = native_comparison_from_integer_operands(op, operands, true) {
             let view = if matches!(
                 view.relation,
                 crate::kernel::machine_integer::Relation::Less
@@ -2606,7 +2625,12 @@ impl EqualityGraph {
             };
             let mut state = self.state.lock().expect("equality graph");
             if state.terms.may_know_observation_comparison(&view, value) {
-                self.prepare_condition(&mut state, condition);
+                self.register_expression_operands(
+                    &mut state,
+                    [],
+                    [],
+                    [left.as_ref(), right.as_ref()],
+                );
                 let known = state.terms.knows_observation_comparison(&view, value);
                 state.close(Vec::new());
                 if known {
@@ -2615,11 +2639,11 @@ impl EqualityGraph {
             }
         }
         let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_condition(condition, value) {
+        if !state.terms.may_know_integer_comparison(op, value) {
             return false;
         }
-        self.prepare_condition(&mut state, condition);
-        let known = state.terms.knows_condition(condition, value);
+        self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
+        let known = state.terms.knows_integer_comparison(op, operands, value);
         state.close(Vec::new());
         known
     }
