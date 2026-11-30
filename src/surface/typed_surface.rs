@@ -179,6 +179,17 @@ pub(crate) enum SurfaceTerm {
     Untyped(SyntaxTerm),
 }
 
+/// The value a `let` claimed as a proposition binds.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceLetValue {
+    Integer(SurfaceTerm),
+    /// A native value, at the type the `let` declares when it declares one.
+    Native {
+        term: SurfaceTerm,
+        click_type: Option<super::ClickType>,
+    },
+}
+
 /// An argument of a Click function application, by its parameter's type.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceArgument {
@@ -222,12 +233,19 @@ impl SurfaceTerm {
     }
 }
 
+/// The Syntax a Surface proposition keeps of a construct: borrowed from
+/// the clause as written, or owned when lowering builds the proposition
+/// itself, as an inlined `Prop` body.
+pub(crate) type SyntaxRef<'s> = std::borrow::Cow<'s, super::SyntaxProposition>;
+
 /// A typed Surface proposition.
 ///
-/// Constructs not yet moved to Surface are carried as `Untyped`, a borrow of
-/// the Syntax they were elaborated from, which lowering reads the old way.
-/// The borrow is transitional: once every construct is typed, Surface owns
-/// all of its parts and the lifetime goes away.
+/// Constructs not yet moved to Surface are carried as `Untyped`, the Syntax
+/// they were elaborated from, which lowering reads the old way. That Syntax
+/// is borrowed from a clause as written and owned for a proposition built
+/// during elaboration (`into_owned`). It is transitional: once every
+/// construct is typed, Surface owns all of its parts and the lifetime goes
+/// away.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceProposition<'s> {
     Comparison {
@@ -248,10 +266,18 @@ pub(crate) enum SurfaceProposition<'s> {
         name: super::binders::SurfaceBinder,
         click_type: super::ClickType,
         body: Box<SurfaceProposition<'s>>,
-        syntax: &'s super::SyntaxProposition,
+        syntax: SyntaxRef<'s>,
     },
     /// A written `true` or `false` claimed as a proposition.
     Truth(bool),
+    /// `let name = value in body` claimed as a proposition: the body,
+    /// elaborated with `name` at the value's type, read with `name` bound
+    /// to the value.
+    Let {
+        name: super::binders::SurfaceBinder,
+        value: SurfaceLetValue,
+        body: Box<SurfaceProposition<'static>>,
+    },
     /// `defined(operand)` of a native operand: its operations are defined,
     /// the operand elaborated as a native comparison's operand is.
     Defined {
@@ -266,16 +292,16 @@ pub(crate) enum SurfaceProposition<'s> {
         item: super::binders::SurfaceBinder,
         item_type: super::ProgramType,
         body: Box<SurfaceProposition<'s>>,
-        syntax: &'s super::SyntaxProposition,
+        syntax: SyntaxRef<'s>,
     },
     /// `at(selector, body)`: the body read at the state `selector` names,
     /// elaborated in that point's scope. `syntax` is the form as written.
     At {
         selector: super::ProgramPointSelector,
         body: Box<SurfaceProposition<'s>>,
-        syntax: &'s super::SyntaxProposition,
+        syntax: SyntaxRef<'s>,
     },
-    Untyped(&'s super::SyntaxProposition),
+    Untyped(SyntaxRef<'s>),
 }
 
 /// Whether a binder form states its body for every value or for some value.
@@ -286,6 +312,179 @@ pub(crate) enum Quantifier {
 }
 
 impl<'s> SurfaceProposition<'s> {
+    /// This proposition owning the Syntax it keeps, so it outlives the
+    /// Syntax it was elaborated from: what elaboration gives a proposition
+    /// built while elaborating, as an inlined `Prop` body, which no written
+    /// clause holds. Only such built propositions take this; one elaborated
+    /// from a written clause keeps borrowing it. Iterative, so a long chain
+    /// needs no deep stack.
+    pub(crate) fn into_owned(self) -> SurfaceProposition<'static> {
+        enum Frame<'s> {
+            Visit(SurfaceProposition<'s>),
+            BuildAnd,
+            BuildOr,
+            BuildImplies,
+            BuildNot,
+            BuildQuantified {
+                quantifier: Quantifier,
+                name: super::binders::SurfaceBinder,
+                click_type: super::ClickType,
+                syntax: super::SyntaxProposition,
+            },
+            BuildRange {
+                quantifier: Quantifier,
+                item: super::binders::SurfaceBinder,
+                item_type: super::ProgramType,
+                syntax: super::SyntaxProposition,
+            },
+            BuildAt {
+                selector: super::ProgramPointSelector,
+                syntax: super::SyntaxProposition,
+            },
+        }
+        let owned = |syntax: SyntaxRef<'s>| -> SyntaxRef<'static> {
+            std::borrow::Cow::Owned(syntax.into_owned())
+        };
+        let mut frames = vec![Frame::Visit(self)];
+        let mut built: Vec<SurfaceProposition<'static>> = Vec::new();
+        while let Some(frame) = frames.pop() {
+            match frame {
+                Frame::Visit(SurfaceProposition::And(left, right)) => {
+                    frames.extend([Frame::BuildAnd, Frame::Visit(*right), Frame::Visit(*left)]);
+                }
+                Frame::Visit(SurfaceProposition::Or(left, right)) => {
+                    frames.extend([Frame::BuildOr, Frame::Visit(*right), Frame::Visit(*left)]);
+                }
+                Frame::Visit(SurfaceProposition::Implies(left, right)) => {
+                    frames.extend([
+                        Frame::BuildImplies,
+                        Frame::Visit(*right),
+                        Frame::Visit(*left),
+                    ]);
+                }
+                Frame::Visit(SurfaceProposition::Not(body)) => {
+                    frames.extend([Frame::BuildNot, Frame::Visit(*body)]);
+                }
+                Frame::Visit(SurfaceProposition::Quantified {
+                    quantifier,
+                    name,
+                    click_type,
+                    body,
+                    syntax,
+                }) => frames.extend([
+                    Frame::BuildQuantified {
+                        quantifier,
+                        name,
+                        click_type,
+                        syntax: syntax.into_owned(),
+                    },
+                    Frame::Visit(*body),
+                ]),
+                Frame::Visit(SurfaceProposition::Range {
+                    quantifier,
+                    item,
+                    item_type,
+                    body,
+                    syntax,
+                }) => frames.extend([
+                    Frame::BuildRange {
+                        quantifier,
+                        item,
+                        item_type,
+                        syntax: syntax.into_owned(),
+                    },
+                    Frame::Visit(*body),
+                ]),
+                Frame::Visit(SurfaceProposition::At {
+                    selector,
+                    body,
+                    syntax,
+                }) => frames.extend([
+                    Frame::BuildAt {
+                        selector,
+                        syntax: syntax.into_owned(),
+                    },
+                    Frame::Visit(*body),
+                ]),
+                Frame::Visit(SurfaceProposition::Untyped(syntax)) => {
+                    built.push(SurfaceProposition::Untyped(owned(syntax)));
+                }
+                Frame::Visit(SurfaceProposition::Comparison {
+                    kind,
+                    left,
+                    operator,
+                    right,
+                }) => built.push(SurfaceProposition::Comparison {
+                    kind,
+                    left,
+                    operator,
+                    right,
+                }),
+                Frame::Visit(SurfaceProposition::Truth(value)) => {
+                    built.push(SurfaceProposition::Truth(value));
+                }
+                Frame::Visit(SurfaceProposition::Let { name, value, body }) => {
+                    built.push(SurfaceProposition::Let { name, value, body });
+                }
+                Frame::Visit(SurfaceProposition::Defined { operand }) => {
+                    built.push(SurfaceProposition::Defined { operand });
+                }
+                Frame::BuildNot => {
+                    let body = built.pop().expect("owned negation body");
+                    built.push(SurfaceProposition::Not(Box::new(body)));
+                }
+                Frame::BuildQuantified {
+                    quantifier,
+                    name,
+                    click_type,
+                    syntax,
+                } => {
+                    let body = Box::new(built.pop().expect("owned quantifier body"));
+                    built.push(SurfaceProposition::Quantified {
+                        quantifier,
+                        name,
+                        click_type,
+                        body,
+                        syntax: std::borrow::Cow::Owned(syntax),
+                    });
+                }
+                Frame::BuildRange {
+                    quantifier,
+                    item,
+                    item_type,
+                    syntax,
+                } => {
+                    let body = Box::new(built.pop().expect("owned range body"));
+                    built.push(SurfaceProposition::Range {
+                        quantifier,
+                        item,
+                        item_type,
+                        body,
+                        syntax: std::borrow::Cow::Owned(syntax),
+                    });
+                }
+                Frame::BuildAt { selector, syntax } => {
+                    let body = Box::new(built.pop().expect("owned at body"));
+                    built.push(SurfaceProposition::At {
+                        selector,
+                        body,
+                        syntax: std::borrow::Cow::Owned(syntax),
+                    });
+                }
+                frame => {
+                    let right = Box::new(built.pop().expect("owned right operand"));
+                    let left = Box::new(built.pop().expect("owned left operand"));
+                    built.push(match frame {
+                        Frame::BuildAnd => SurfaceProposition::And(left, right),
+                        Frame::BuildOr => SurfaceProposition::Or(left, right),
+                        _ => SurfaceProposition::Implies(left, right),
+                    });
+                }
+            }
+        }
+        built.pop().expect("an owned proposition has one root")
+    }
+
     /// This proposition with each binder form read as written, as the
     /// connective-only elaboration (`elaborate_proposition`) leaves it.
     /// Iterative, so a long chain needs no deep stack.
@@ -318,7 +517,7 @@ impl<'s> SurfaceProposition<'s> {
                     SurfaceProposition::Quantified { syntax, .. }
                     | SurfaceProposition::Range { syntax, .. }
                     | SurfaceProposition::At { syntax, .. },
-                ) => built.push(SurfaceProposition::Untyped(syntax)),
+                ) => built.push(SurfaceProposition::Untyped(syntax.clone())),
                 Frame::Visit(other) => built.push(other.clone()),
                 Frame::BuildNot => {
                     let body = built.pop().expect("negation body");
@@ -370,7 +569,9 @@ pub(crate) fn elaborate_connectives(
             Frame::Visit(Syntax::Not(body)) => {
                 frames.extend([Frame::BuildNot, Frame::Visit(body)]);
             }
-            Frame::Visit(other) => built.push(SurfaceProposition::Untyped(other)),
+            Frame::Visit(other) => built.push(SurfaceProposition::Untyped(
+                std::borrow::Cow::Borrowed(other),
+            )),
             Frame::BuildNot => {
                 let body = built.pop().expect("elaborated negation body");
                 built.push(SurfaceProposition::Not(Box::new(body)));
@@ -453,4 +654,9 @@ pub(crate) fn print_comparison(
         operator,
         right,
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/surface/typed_surface.rs");
 }

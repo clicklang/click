@@ -49,23 +49,29 @@ impl Elaborator<'_> {
                     pending.push(left);
                 }
                 SurfaceProposition::Not(body) => pending.push(body),
-                SurfaceProposition::Untyped(SyntaxProposition::Comparison {
-                    left,
-                    operator,
-                    right,
-                }) => {
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Comparison {
+                        left,
+                        operator,
+                        right,
+                    },
+                )) => {
                     if let Ok(comparison) =
                         self.elaborate_comparison(left, *operator, right, typing)
                     {
                         *node = comparison;
                     }
                 }
-                SurfaceProposition::Untyped(SyntaxProposition::Value(expression)) => {
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Value(expression),
+                )) => {
                     if let Some(value) = self.elaborate_proposition_value(expression, typing) {
                         *node = value;
                     }
                 }
-                SurfaceProposition::Untyped(SyntaxProposition::Defined { expression }) => {
+                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
+                    SyntaxProposition::Defined { expression },
+                )) => {
                     if let Some(operand) = self.native_operand(expression, typing) {
                         *node = SurfaceProposition::Defined { operand };
                     }
@@ -76,35 +82,67 @@ impl Elaborator<'_> {
         surface
     }
 
-    /// The Surface form of a value claimed as a proposition, where lowering
-    /// reads it without building another proposition: a written `true` or
-    /// `false` is that truth value, and a `bool` value `v` is the comparison
-    /// `v == true`. A value lowering reduces, specializes, binds or reads at
-    /// another state, or whose comparison fails to elaborate, stays
-    /// `Untyped`, so lowering reads it as before.
+    /// The Surface form of a value claimed as a proposition, read as
+    /// lowering reads it (`lower_proposition_value`):
+    /// - a lambda application is its reduction;
+    /// - a written `true` or `false` is that truth value;
+    /// - a call of a non-generic `Prop` function is its body specialized
+    ///   for the arguments;
+    /// - a written proposition is that proposition, elaborated as a clause;
+    /// - a `let` of a `Prop` value is its body with the value substituted,
+    ///   and a `let` of an Integer or native value binds it for its body;
+    /// - a `bool` value `v` is the comparison `v == true`.
+    ///
+    /// Every other value stays `Untyped`, so lowering reads it as before:
+    /// one read at another state, a `let` of an algebraic value, a call of a
+    /// generic `Prop` function, and one whose elaboration fails. A value
+    /// elaboration builds, such as a specialized body, is owned
+    /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition<'static>> {
-        if !matches!(lambdas::reduce_head(expression), Ok(None)) {
-            return None;
+        match lambdas::reduce_head(expression) {
+            Ok(None) => {}
+            Ok(Some(reduced)) => return self.elaborate_proposition_value(&reduced, typing),
+            Err(_) => return None,
         }
         if let Some(value) = crate::surface::bool_literal_value(expression) {
             return Some(SurfaceProposition::Truth(value));
         }
-        let lowered_otherwise = match expression {
-            SyntaxTerm::Call { name, .. } => self
-                .definitions
-                .functions
-                .get(name)
-                .is_some_and(|definition| definition.return_type() == &ClickType::Proposition),
-            SyntaxTerm::Proposition(_) | SyntaxTerm::At { .. } | SyntaxTerm::Let { .. } => true,
-            _ => false,
-        };
-        if lowered_otherwise
-            || self.contract_expression_click_type_in_scope(expression, typing, &mut Vec::new())
-                != Some(ClickType::Program(InterfaceType::Bool))
+        match expression {
+            SyntaxTerm::Call { name, arguments }
+                if self
+                    .definitions
+                    .functions
+                    .get(name)
+                    .is_some_and(|definition| {
+                        definition.return_type() == &ClickType::Proposition
+                    }) =>
+            {
+                let definition = self
+                    .definitions
+                    .functions
+                    .get(name)
+                    .filter(|definition| definition.type_parameters().is_empty())?;
+                let body = lambdas::specialize_call(definition, arguments).ok()??;
+                return self.elaborate_proposition_value(&body, typing);
+            }
+            SyntaxTerm::Proposition(proposition) => {
+                return Some(self.elaborate_clause(proposition, typing).into_owned());
+            }
+            SyntaxTerm::At { .. } => return None,
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } => return self.elaborate_let_value(name, click_type.as_ref(), value, body, typing),
+            _ => {}
+        }
+        if self.contract_expression_click_type_in_scope(expression, typing, &mut Vec::new())
+            != Some(ClickType::Program(InterfaceType::Bool))
         {
             return None;
         }
@@ -118,6 +156,68 @@ impl Elaborator<'_> {
         };
         self.elaborate_comparison(&left, operator, &right, typing)
             .ok()
+    }
+
+    /// The Surface form of `let name = value in body` claimed as a
+    /// proposition, as lowering reads it: a `Prop` value substituted into
+    /// the body; an Integer value, or a native one at a known type, bound
+    /// for the body, which is elaborated with `name` at that type. An
+    /// algebraic value stays `Untyped`.
+    fn elaborate_let_value(
+        &self,
+        name: &crate::surface::binders::SurfaceBinder,
+        click_type: Option<&ClickType>,
+        value: &SyntaxTerm,
+        body: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        if self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+            == Some(ClickType::Proposition)
+        {
+            let substituted = substitute_contract_expression(
+                body,
+                &BTreeMap::from([(name.clone(), value.clone())]),
+            )
+            .ok()?;
+            return self.elaborate_proposition_value(&substituted, typing);
+        }
+        let (bound, declared) = if click_type == Some(&ClickType::Integer)
+            || (click_type.is_none() && self.contract_expression_is_integer(value, typing))
+        {
+            (
+                crate::surface::SurfaceLetValue::Integer(
+                    self.integer_surface_term(value.clone(), typing),
+                ),
+                ClickType::Integer,
+            )
+        } else if matches!(click_type, Some(ClickType::Algebraic(_)))
+            || contract_expression_is_algebraic(
+                value,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+        {
+            return None;
+        } else {
+            let declared = click_type.cloned().or_else(|| {
+                self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+            })?;
+            (
+                crate::surface::SurfaceLetValue::Native {
+                    term: self.native_operand(value, typing)?,
+                    click_type: click_type.cloned(),
+                },
+                declared,
+            )
+        };
+        let body =
+            self.elaborate_proposition_value(body, &typing.with_declared(name.clone(), declared))?;
+        Some(SurfaceProposition::Let {
+            name: name.clone(),
+            value: bound,
+            body: Box::new(body),
+        })
     }
 
     /// The slice type of a comparison operand that reads a program slice,
@@ -341,6 +441,29 @@ impl AnnotationLowerer<'_> {
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
                 SurfaceProposition::Truth(value) => lowered.push(SpecProposition::Truth(*value)),
+                // As the Syntax lowering binds a `let` claimed as a
+                // proposition: the name holds the lowered value in the body.
+                SurfaceProposition::Let { name, value, body } => {
+                    let mut body_environment = environment.clone();
+                    body_environment.values.remove(name);
+                    body_environment.integer_values.remove(name);
+                    body_environment.algebraic_values.remove(name);
+                    body_environment.array_refs.remove(name);
+                    match value {
+                        crate::surface::SurfaceLetValue::Integer(value) => {
+                            let value = self.lower_surface_integer(value, environment)?;
+                            body_environment.integer_values.insert(name.clone(), value);
+                        }
+                        crate::surface::SurfaceLetValue::Native { term, click_type } => {
+                            let value = super::typed_let_program_value(
+                                self.lower_surface_native(term, environment)?,
+                                click_type.as_ref(),
+                            );
+                            body_environment.values.insert(name.clone(), value);
+                        }
+                    }
+                    lowered.push(self.lower_surface_proposition(body, &body_environment)?);
+                }
                 // As the Syntax lowering checks definedness: the operand is
                 // lowered in a context that checks its operations.
                 SurfaceProposition::Defined { operand } => {

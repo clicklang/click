@@ -430,11 +430,22 @@ from typing: a base that is a C value with no fields stays `Untyped`, so
 lowering refuses it as before. A read through a region's parameter or
 result, at another state (`old`, `at`, `exact`), or through `result` stays
 `Untyped` too.
-A value claimed as a proposition elaborates where lowering reads it without
-building another proposition: a written `true` or `false` is
-`SurfaceProposition::Truth`, and a `bool` value `v` the comparison
-`v == true`. A value lowering reduces, specializes as a `Prop` function,
-binds with `let`, or reads at another state stays `Untyped`.
+A value claimed as a proposition elaborates as lowering reads it
+(`elaborate_proposition_value`): a lambda application is its reduction, a
+written `true` or `false` is `SurfaceProposition::Truth`, a call of a
+non-generic `Prop` function is its specialized body, a written proposition
+is that proposition elaborated as a clause, a `let` of a `Prop` value is its
+body with the value substituted, a `let` of an Integer or native value is
+`SurfaceProposition::Let`, binding it for a body elaborated with the name at
+its type, and a `bool` value `v` is the comparison `v == true`. A value read
+at another state, a `let` of an algebraic value, and a call of a generic
+`Prop` function stay `Untyped`.
+
+A Surface proposition keeps the Syntax of its `Untyped` and binder parts as
+a `SyntaxRef`, a `Cow`: borrowed from a clause as written, so elaborating
+written source copies nothing, and owned for a proposition elaboration
+builds, such as a specialized body, which no written clause holds
+(`SurfaceProposition::into_owned`).
 A `defined(e)` proposition whose operand is native, neither an Integer, an
 algebraic value nor a sequence, elaborates to `SurfaceProposition::Defined`
 with `e` elaborated as a native comparison's operand is

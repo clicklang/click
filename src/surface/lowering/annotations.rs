@@ -20,7 +20,7 @@ fn pointee_less_step_refusal(
     }
 }
 
-fn typed_let_program_value(
+pub(super) fn typed_let_program_value(
     value: SpecExpression,
     click_type: Option<&ClickType>,
 ) -> SpecExpression {
