@@ -14015,17 +14015,15 @@ impl UniversalConclusionKey {
         ) {
             return Self::OverflowAdd;
         }
+        if condition.integer_comparison_operator() == Some(IntegerComparisonOperator::Equal) {
+            return Self::IntegerEqual;
+        }
         match condition {
             View::Shared(root) => match root.node() {
-                Node::IntegerCompare {
-                    operator: IntegerComparisonOperator::Equal,
-                    ..
-                } => Self::IntegerEqual,
                 Node::PointerEqual(_) => Self::PointerEqual,
                 Node::AddressOffsetEqual { .. } => Self::OffsetEqual,
                 _ => Self::OtherCondition,
             },
-            View::Native(OldConditionTerm::IntegerEqual(..)) => Self::IntegerEqual,
             View::Native(OldConditionTerm::PointerEqual(..)) => Self::PointerEqual,
             View::Native(OldConditionTerm::AddressOffsetEqual(..)) => Self::OffsetEqual,
             View::Native(_) => Self::OtherCondition,

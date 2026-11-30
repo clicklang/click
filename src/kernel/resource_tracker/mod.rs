@@ -1611,17 +1611,17 @@ fn collect_condition_operand_reads(
                     collect_operand_reads(crate::kernel::MachineOperandView::Shared(index), reads);
                 }
             });
+        } else if let Some((_, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+        {
+            for operand in &operands {
+                collect_integer_reads(operand, reads);
+            }
         } else {
-            // Integer, algebraic and floating-point atoms retain their
-            // selected operand readers. Other diagnostic shapes add no read.
             match leaf.native().as_ref() {
                 OldConditionTerm::AlgebraicEqual(left, right) => {
                     left.for_each_machine_operand(|term| collect_operand_reads(term, reads));
                     right.for_each_machine_operand(|term| collect_operand_reads(term, reads));
-                }
-                crate::kernel::integer_comparison_condition!(left, right) => {
-                    collect_integer_reads(left, reads);
-                    collect_integer_reads(right, reads);
                 }
                 OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
                     float.for_each_bitvector_term(|term| collect_bitvector_reads(term, reads));

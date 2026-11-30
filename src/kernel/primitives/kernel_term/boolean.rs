@@ -521,16 +521,21 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
-    pub(crate) fn is_integer_comparison(self) -> bool {
+    pub(crate) fn integer_comparison_operator(self) -> Option<IntegerComparisonOperator> {
         match self {
-            Self::Shared(root) if matches!(root.node(), KernelTermNode::IntegerCompare { .. }) => {
-                true
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::IntegerCompare { operator, .. } => Some(*operator),
+                _ => None,
+            },
+            Self::Native(condition) => {
+                crate::kernel::machine_integer::comparison::integer_comparison_operands(condition)
+                    .map(|(operator, _)| operator)
             }
-            _ => self
-                .native_leaf()
-                .and_then(crate::kernel::machine_integer::comparison::integer_comparison_operands)
-                .is_some(),
         }
+    }
+
+    pub(crate) fn is_integer_comparison(self) -> bool {
+        self.integer_comparison_operator().is_some()
     }
 
     pub(crate) fn is_bool_value_form(self) -> bool {

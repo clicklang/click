@@ -177,6 +177,39 @@ fn boolean_connective_keys_keep_native_condition_identity_and_order() {
 }
 
 #[test]
+fn integer_condition_storage_keys_preserve_written_order_and_hash() {
+    use crate::kernel::{IntegerComparisonOperator as Op, IntegerTerm, SharedIntegerTerm};
+    let _session = VerificationSession::enter();
+    let left: SharedIntegerTerm = IntegerTerm::Variable(Variable(998672)).into();
+    let right: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
+    let mut cases = Vec::new();
+    for operator in [
+        Op::LessThan,
+        Op::LessEqual,
+        Op::GreaterThan,
+        Op::GreaterEqual,
+        Op::Equal,
+        Op::NotEqual,
+    ] {
+        for (a, b) in [(&left, &right), (&right, &left)] {
+            let root = operator.written(a.clone(), b.clone()).kernel_operand();
+            let key = root.condition_storage_key();
+            assert!(root.cached_condition_output().is_none());
+            let written = operator.written_condition(a.clone(), b.clone());
+            let native_key = storage_keys::ConditionStorageKey::native(&written);
+            assert_eq!(key, native_key);
+            assert_eq!(hash(&key), hash(&native_key));
+            cases.push((key, written));
+        }
+    }
+    for (key, written) in &cases {
+        for (other_key, other_written) in &cases {
+            assert_eq!(key.cmp(other_key), written.cmp(other_written));
+        }
+    }
+}
+
+#[test]
 fn deep_boolean_key_construction_and_drop_use_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(256 << 10)

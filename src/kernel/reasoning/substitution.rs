@@ -3777,6 +3777,11 @@ fn collect_condition_view_bound_variables(
     }
     visit_checked_condition_inputs(view, |input| match input {
         ConditionInput::Variable(_) => {}
+        ConditionInput::IntegerOperands(operands) => {
+            for operand in operands {
+                collect_integer_bound_variables(operand, variables);
+            }
+        }
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }

@@ -1496,9 +1496,14 @@ impl DifferenceGraph {
         }
         // Retained machine observations use Integer comparison syntax, but
         // have the same maintained order graph as native machine conditions.
-        if matches!(condition, C::IntegerLessThan(..) | C::IntegerLessEqual(..))
-            && let Some(view) =
-                crate::kernel::machine_integer::comparison::comparison_view(condition, true)
+        if matches!(
+            crate::kernel::BooleanOperandView::Native(condition).integer_comparison_operator(),
+            Some(
+                crate::kernel::IntegerComparisonOperator::LessThan
+                    | crate::kernel::IntegerComparisonOperator::LessEqual
+            )
+        ) && let Some(view) =
+            crate::kernel::machine_integer::comparison::comparison_view(condition, true)
         {
             return self.decide_shared_order(&view);
         }

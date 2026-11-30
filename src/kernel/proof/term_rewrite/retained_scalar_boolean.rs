@@ -251,28 +251,9 @@ mod tests {
             IntegerComparisonOperator::Equal,
             IntegerComparisonOperator::NotEqual,
         ] {
-            let right = IntegerTerm::constant_i64(3).into();
-            let input = match operator {
-                IntegerComparisonOperator::LessThan => {
-                    OldConditionTerm::IntegerLessThan(left.clone(), right)
-                }
-                IntegerComparisonOperator::LessEqual => {
-                    OldConditionTerm::IntegerLessEqual(left.clone(), right)
-                }
-                IntegerComparisonOperator::GreaterThan => {
-                    OldConditionTerm::IntegerGreaterThan(left.clone(), right)
-                }
-                IntegerComparisonOperator::GreaterEqual => {
-                    OldConditionTerm::IntegerGreaterEqual(left.clone(), right)
-                }
-                IntegerComparisonOperator::Equal => {
-                    OldConditionTerm::IntegerEqual(left.clone(), right)
-                }
-                IntegerComparisonOperator::NotEqual => {
-                    OldConditionTerm::IntegerNotEqual(left.clone(), right)
-                }
-            };
-            let root = KernelTermImport::for_exact_field_inputs().condition(&input);
+            let right: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
+            let input = operator.written_condition(left.clone(), right.clone());
+            let root = operator.written(left.clone(), right).kernel_operand();
             for replacement in [
                 IntegerTerm::constant_i64(2),
                 IntegerTerm::Variable(Variable(998121)),

@@ -875,36 +875,8 @@ mod condition_output_tests {
                     IntegerComparisonOperator::GreaterThan,
                     IntegerComparisonOperator::GreaterEqual,
                 ] {
-                    let native = match operator {
-                        IntegerComparisonOperator::Equal => OldConditionTerm::IntegerEqual(
-                            left.clone().into(),
-                            right.clone().into(),
-                        ),
-                        IntegerComparisonOperator::NotEqual => OldConditionTerm::IntegerNotEqual(
-                            left.clone().into(),
-                            right.clone().into(),
-                        ),
-                        IntegerComparisonOperator::LessThan => OldConditionTerm::IntegerLessThan(
-                            left.clone().into(),
-                            right.clone().into(),
-                        ),
-                        IntegerComparisonOperator::LessEqual => OldConditionTerm::IntegerLessEqual(
-                            left.clone().into(),
-                            right.clone().into(),
-                        ),
-                        IntegerComparisonOperator::GreaterThan => {
-                            OldConditionTerm::IntegerGreaterThan(
-                                left.clone().into(),
-                                right.clone().into(),
-                            )
-                        }
-                        IntegerComparisonOperator::GreaterEqual => {
-                            OldConditionTerm::IntegerGreaterEqual(
-                                left.clone().into(),
-                                right.clone().into(),
-                            )
-                        }
-                    };
+                    let native =
+                        operator.written_condition(left.clone().into(), right.clone().into());
                     let expected = match crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(&native, true) {
                         Some((field, value)) if field.producer_view().constant().is_none() => (field.old_form().clone(), value),
                         _ => (native, true),

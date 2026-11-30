@@ -536,15 +536,17 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     match value {
         OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::AddressOffsetEqual(..)
-        | OldConditionTerm::PointerEqual(..)
-        | crate::kernel::integer_comparison_condition!(_, _) => true,
+        | OldConditionTerm::PointerEqual(..) => true,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             has_exact_guard_operand_import(left) && has_exact_guard_operand_import(right)
         }
         OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
             predicate.has_only_literals_and_variables()
         }
-        _ => BooleanOperandView::Native(value).call_name().is_some(),
+        _ => {
+            let view = BooleanOperandView::Native(value);
+            view.is_integer_comparison() || view.call_name().is_some()
+        }
     }
 }
 
@@ -1320,19 +1322,12 @@ impl StoredConditionTerm {
                 });
                 read(ConditionIdentity::AlgebraicEqual(left, right))
             }
-            KernelTermNode::IntegerCompare {
-                operator,
-                arguments,
-            } => {
-                let [left, right] =
-                    arguments
-                        .each_ref()
-                        .map(|root| match root.written_argument() {
-                            Some(PureFunctionArgument::Integer(value)) => value.clone(),
-                            _ => SharedIntegerTerm::from_root(root.clone()),
-                        });
+            KernelTermNode::IntegerCompare { .. } => {
+                let (operator, [left, right]) =
+                    crate::kernel::machine_integer::comparison::integer_comparison_field(root)
+                        .expect("Integer comparison");
                 read(ConditionIdentity::integer_comparison(
-                    *operator, &left, &right,
+                    operator, &left, &right,
                 ))
             }
             KernelTermNode::BoolCompare {
