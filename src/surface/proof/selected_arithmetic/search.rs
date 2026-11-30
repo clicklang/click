@@ -2081,16 +2081,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 candidate,
             )
             .unwrap_or_else(|| candidate.clone());
+            let Proposition::ConditionIs(field, false) = &query else {
+                continue;
+            };
             if !matches!(
-                &query, condition_source_0 @ Proposition::ConditionIs(
-                    _,
-                    false
-                ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::Int64,
-                        op: OverflowOperation::Add | OverflowOperation::Subtract,
-                        ..
-                    }, _))))
-                || !seen.insert(query.clone())
+                field.producer_view().overflow(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::Int64,
+                    OverflowOperation::Add | OverflowOperation::Subtract,
+                    _
+                ))
+            ) || !seen.insert(query.clone())
             {
                 continue;
             }

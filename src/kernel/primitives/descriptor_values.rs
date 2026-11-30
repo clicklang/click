@@ -1157,9 +1157,24 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(in crate::kernel) fn written_algebraic_sides(
+        &self,
+    ) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
+        if let Some([a, b]) = self.producer_view().written_algebraic_equality() {
+            return Some((a, b));
+        }
+        if !matches!(self.root()?.node(), KernelTermNode::AlgebraicEqual { .. }) {
+            return None;
+        }
+        let OldConditionTerm::AlgebraicEqual(a, b) = self.old_form() else {
+            return None;
+        };
+        Some((a, b))
+    }
+
     /// The written operands needed by machine and mathematical Integer
     /// comparison rules. Testing another kind leaves its output cache alone.
-    pub(in crate::kernel) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
+    pub(crate) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
         let view = self.producer_view();
         (view.comparison().is_some() || view.is_integer_comparison()).then(|| self.old_form())
     }

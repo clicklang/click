@@ -116,13 +116,20 @@ pub(crate) fn collect_boolean_variables(
         FoldVariableRead::ExpressionFree => {
             collect_condition_bitvector_variables(condition, variables)
         }
-        FoldVariableRead::MachineCapture => {
-            collect_condition_capture_variables(condition, variables, &mut seen)
-        }
+        FoldVariableRead::MachineCapture => collect_condition_capture_variables(
+            crate::kernel::BooleanOperandView::Native(condition),
+            variables,
+            &mut seen,
+        ),
         FoldVariableRead::IntegerBinders | FoldVariableRead::MachineBinders => {
             let mut integers = BTreeSet::new();
             let mut machines = BTreeSet::new();
-            collect_condition_binder_variables(condition, &mut integers, &mut machines, &mut seen);
+            collect_condition_binder_variables(
+                crate::kernel::BooleanOperandView::Native(condition),
+                &mut integers,
+                &mut machines,
+                &mut seen,
+            );
             variables.extend(if mode == FoldVariableRead::IntegerBinders {
                 integers
             } else {
@@ -1288,6 +1295,25 @@ mod tests {
         let common =
             KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
         let native = OldConditionTerm::BoolApplication(application);
+        let checked_variables = |view| {
+            let mut capture = BTreeSet::new();
+            collect_condition_capture_variables(view, &mut capture, &mut SeenTerms::default());
+            let mut integers = BTreeSet::new();
+            let mut machines = BTreeSet::new();
+            collect_condition_binder_variables(
+                view,
+                &mut integers,
+                &mut machines,
+                &mut SeenTerms::default(),
+            );
+            let scope = collect_condition_scope_summary(view, &mut Default::default());
+            (capture, integers, machines, scope.max)
+        };
+        assert_eq!(
+            checked_variables(V::Shared(&common)),
+            checked_variables(V::Native(&native))
+        );
+        assert!(common.cached_condition_output().is_none());
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
@@ -1296,6 +1322,16 @@ mod tests {
         }
         for connection in [false, true, false] {
             let _restore = Restore(CONNECTION_VARIABLES.with(|flag| flag.replace(connection)));
+            let stored = StoredConditionTerm::from_root(common.clone()).unwrap();
+            let mut from_stored = BTreeSet::new();
+            let mut from_native = BTreeSet::new();
+            let deferred = collect_stored_condition_index_variables(&stored, &mut from_stored);
+            assert_eq!(
+                deferred,
+                collect_condition_index_variables(&native, &mut from_native)
+            );
+            assert_eq!(from_stored, from_native);
+            assert!(common.cached_condition_output().is_none());
             for mode in [
                 FoldVariableRead::IntegerFree,
                 FoldVariableRead::ExpressionFree,

@@ -369,6 +369,13 @@ fixture still fails at its established baseline obligation.
 The deletion build now reports 21 production sites and 21 additional test
 sites in 22 files. The remaining direct code dependencies are in the kernel.
 
+Variable collection now reads stored call arguments for capture, binder,
+scope and index queries. The memory-load and quantified-scope checks treat
+opaque calls conservatively without requesting a written call. Deleting the
+variant leaves 15 production sites and 21 additional test sites across 19
+files. Fourteen of the 22 Boolean-function fixtures passed on the proof-reader
+batch with both exporters disabled, including the pointer-binder fixture.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

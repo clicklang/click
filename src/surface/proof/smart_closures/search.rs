@@ -1552,8 +1552,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(Proposition::ConditionIs(condition, wanted)) = search_input.goal() else {
             return false;
         };
+        let Some(numeric) = condition.written_numeric_comparison() else {
+            return false;
+        };
         let assumptions = search_input.facts().assumptions();
-        if let OldConditionTerm::IntegerEqual(left, right) = condition.old_form() {
+        if let OldConditionTerm::IntegerEqual(left, right) = numeric {
             if !*wanted {
                 return false;
             }
@@ -1628,7 +1631,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let _scope = crate::kernel::assumptions::PureFactContextIdScope::enter(assumptions);
             return !assumptions.is_inconsistent();
         }
-        let (left, right) = match condition.old_form() {
+        let (left, right) = match numeric {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 relation: CompareRelation::Equal,
@@ -1645,7 +1648,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         if *wanted
             && matches!(
-                condition.old_form(),
+                numeric,
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     relation: CompareRelation::Equal,
@@ -1708,7 +1711,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(Proposition::ConditionIs(condition, wanted)) = search_input.goal() else {
             return false;
         };
-        let (left, right) = match condition.old_form() {
+        let Some(numeric) = condition.written_numeric_comparison() else {
+            return false;
+        };
+        let (left, right) = match numeric {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 relation: CompareRelation::Equal,
@@ -1739,7 +1745,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         !assumptions.is_inconsistent()
             && assumptions
-                .decide(condition.old_form())
+                .decide(numeric)
                 .is_some_and(|known| known != *wanted)
     }
 
