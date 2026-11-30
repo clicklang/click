@@ -86,8 +86,8 @@ impl Elaborator<'_> {
     /// lowering reads it (`lower_proposition_value`):
     /// - a lambda application is its reduction;
     /// - a written `true` or `false` is that truth value;
-    /// - a call of a non-generic `Prop` function is its body specialized
-    ///   for the arguments;
+    /// - a call of a `Prop` function is its body specialized for the
+    ///   arguments, at the definition instantiated for them;
     /// - a written proposition is that proposition, elaborated as a clause;
     /// - a `let` of a `Prop` value is its body with the value substituted,
     ///   and a `let` of an Integer, native or algebraic value binds it for
@@ -96,8 +96,9 @@ impl Elaborator<'_> {
     ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
-    /// Every other value stays `Untyped`, so lowering reads it as before: a
-    /// call of a generic `Prop` function, and one whose elaboration fails. A value
+    /// Every other value stays `Untyped`, so lowering reads it as before:
+    /// one whose elaboration fails, as a generic call whose type arguments
+    /// do not follow from its arguments here. A value
     /// elaboration builds, such as a specialized body, is owned
     /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
@@ -123,12 +124,11 @@ impl Elaborator<'_> {
                         definition.return_type() == &ClickType::Proposition
                     }) =>
             {
+                let definition = self.definitions.functions.get(name)?;
                 let definition = self
-                    .definitions
-                    .functions
-                    .get(name)
-                    .filter(|definition| definition.type_parameters().is_empty())?;
-                let body = lambdas::specialize_call(definition, arguments).ok()??;
+                    .instantiate_click_function_for_call(definition, arguments, typing)
+                    .ok()?;
+                let body = lambdas::specialize_call(&definition, arguments).ok()??;
                 return self.elaborate_proposition_value(&body, typing);
             }
             SyntaxTerm::Proposition(proposition) => {
@@ -1291,7 +1291,7 @@ impl Elaborator<'_> {
         // An application of a Click function that returns a C value, as
         // lowering reads it.
         if let SyntaxTerm::Call { name, arguments } = &term
-            && let Some(definition) = self.plain_native_application(name, arguments)
+            && let Some(definition) = self.plain_native_application(name, arguments, typing)
         {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
@@ -1785,29 +1785,27 @@ impl Elaborator<'_> {
             .collect()
     }
 
-    /// The definition `name(arguments)` applies when lowering reads the
-    /// call as a plain C-valued application: a declared, non-generic
-    /// function returning a C
-    /// value, not a slice operation, taking no callback and not returning
-    /// a proposition, applied to one argument per parameter. Any other call
-    /// stays `Untyped`, so lowering reads or refuses it as before.
+    /// The definition `name(arguments)` applies, instantiated for its
+    /// arguments as lowering instantiates it, when lowering reads the call
+    /// as a plain C-valued application: a declared function returning a C
+    /// value, not a slice operation, taking no callback and not returning a
+    /// proposition, applied to one argument per parameter. Any other call,
+    /// and a generic one whose type arguments do not follow from its
+    /// arguments here, stays `Untyped`, so lowering reads or refuses it as
+    /// before.
     fn plain_native_application(
         &self,
         name: &str,
         arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
     ) -> Option<ClickFunctionDefinition> {
         if integer_conversion_target(name).is_some() {
             return None;
         }
-        // A generic function's type arguments can follow from its arguments
-        // in the scope lowering types them in and not in the declared one,
-        // so its application stays `Untyped` until both agree.
+        let definition = self.definitions.functions.get(name)?;
         let definition = self
-            .definitions
-            .functions
-            .get(name)
-            .filter(|definition| definition.type_parameters().is_empty())?
-            .clone();
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
         (!AnnotationLowerer::is_slice_operation(definition.name())
             && !lambdas::has_function_parameters(&definition)
             && definition.return_type() != &ClickType::Proposition
