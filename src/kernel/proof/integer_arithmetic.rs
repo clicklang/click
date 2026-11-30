@@ -4,8 +4,6 @@ use super::fact_keys::retained_integer_fold_alpha_key;
 pub(crate) use super::integer_affine_atoms::IntegerAffineAtom;
 use super::integer_affine_atoms::{IntegerFoldAtomRecord, intern_integer_fold_key};
 
-#[cfg(test)]
-use crate::kernel::OldConditionTerm;
 use crate::kernel::{
     IntegerComparisonOperator, IntegerTerm, KernelIntegerOperator, KernelTerm, KernelTermNode,
     Proposition, SharedIntegerTerm, StoredConditionTerm,
@@ -1083,10 +1081,9 @@ mod tests {
         let changed_carrier = integer_fold(0, 8, 300, 301, fold_body(300, 301));
 
         for other in [changed_end, changed_body, changed_carrier] {
-            let goal = proposition(OldConditionTerm::IntegerEqual(
-                baseline.clone().into(),
-                other.into(),
-            ));
+            let goal = proposition(
+                IntegerComparisonOperator::Equal.written(baseline.clone().into(), other.into()),
+            );
             assert_eq!(claim(&goal).terms.len(), 2);
         }
     }
@@ -1132,16 +1129,15 @@ mod tests {
         let renamed_before_fold = load_fold(&before, 800, 801);
         let after_fold = load_fold(&after, 800, 801);
 
-        let renamed_goal = proposition(OldConditionTerm::IntegerEqual(
-            before_fold.clone().into(),
-            renamed_before_fold.into(),
-        ));
+        let renamed_goal = proposition(
+            IntegerComparisonOperator::Equal
+                .written(before_fold.clone().into(), renamed_before_fold.into()),
+        );
         assert!(claim(&renamed_goal).terms.is_empty());
 
-        let changed_state_goal = proposition(OldConditionTerm::IntegerEqual(
-            before_fold.into(),
-            after_fold.into(),
-        ));
+        let changed_state_goal = proposition(
+            IntegerComparisonOperator::Equal.written(before_fold.into(), after_fold.into()),
+        );
         assert_eq!(claim(&changed_state_goal).terms.len(), 2);
     }
 
@@ -1153,7 +1149,7 @@ mod tests {
             crate::kernel::IntegerComparisonOperator::Equal.written(left.clone(), right.clone()),
             true,
         );
-        let unequal = OldConditionTerm::IntegerNotEqual(left, right);
+        let unequal = IntegerComparisonOperator::NotEqual.written(left, right);
         let expected = integer_affine_claim(&equality).unwrap();
         for premise in [
             Proposition::condition_is(unequal.clone(), false),
@@ -1174,7 +1170,7 @@ mod tests {
                 crate::kernel::SharedIntegerTerm::from(IntegerTerm::constant_i64(1)),
             );
         }
-        let goal = proposition(OldConditionTerm::IntegerLessEqual(
+        let goal = proposition(IntegerComparisonOperator::LessEqual.written(
             crate::kernel::SharedIntegerTerm::from(expression),
             crate::kernel::SharedIntegerTerm::from(x),
         ));

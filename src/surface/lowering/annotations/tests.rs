@@ -536,8 +536,10 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
 }
 
 #[test]
-fn common_integer_comparisons_keep_operands_and_native_fact_shape() {
-    use crate::kernel::{IntegerTerm, KernelTermNode, OldConditionTerm, SpecIntegerExpression};
+fn common_integer_comparisons_keep_the_written_operator_operands_and_truth() {
+    use crate::kernel::{
+        IntegerComparisonOperator as Op, IntegerTerm, KernelTermNode, SpecIntegerExpression,
+    };
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(999995);
     let bindings = PersistentBinderMap::default().with_inserted(
@@ -556,35 +558,22 @@ fn common_integer_comparisons_keep_operands_and_native_fact_shape() {
     .into();
     let b: crate::kernel::SharedIntegerTerm = IntegerTerm::Variable(variable).into();
     for (operator, expected) in [
-        (
-            ComparisonOperator::Equal,
-            OldConditionTerm::IntegerEqual(a.clone(), b.clone()),
-        ),
-        (
-            ComparisonOperator::NotEqual,
-            OldConditionTerm::IntegerNotEqual(a.clone(), b.clone()),
-        ),
-        (
-            ComparisonOperator::LessThan,
-            OldConditionTerm::IntegerLessThan(a.clone(), b.clone()),
-        ),
-        (
-            ComparisonOperator::LessEqual,
-            OldConditionTerm::IntegerLessEqual(a.clone(), b.clone()),
-        ),
-        (
-            ComparisonOperator::GreaterThan,
-            OldConditionTerm::IntegerGreaterThan(a.clone(), b.clone()),
-        ),
-        (
-            ComparisonOperator::GreaterEqual,
-            OldConditionTerm::IntegerGreaterEqual(a.clone(), b.clone()),
-        ),
+        (ComparisonOperator::Equal, Op::Equal),
+        (ComparisonOperator::NotEqual, Op::NotEqual),
+        (ComparisonOperator::LessThan, Op::LessThan),
+        (ComparisonOperator::LessEqual, Op::LessEqual),
+        (ComparisonOperator::GreaterThan, Op::GreaterThan),
+        (ComparisonOperator::GreaterEqual, Op::GreaterEqual),
     ] {
         let root = lower_surface_integer_comparison(&left, operator, &right, &bindings).unwrap();
-        let KernelTermNode::IntegerCompare { arguments, .. } = root.node() else {
+        let KernelTermNode::IntegerCompare {
+            operator: lowered,
+            arguments,
+        } = root.node()
+        else {
             panic!()
         };
+        assert_eq!(*lowered, expected);
         assert!(matches!(
             arguments[0].node(),
             KernelTermNode::IntegerOperation { .. }
@@ -596,8 +585,10 @@ fn common_integer_comparisons_keep_operands_and_native_fact_shape() {
             right: right.clone(),
         };
         assert_eq!(
-            lower_integer_arithmetic_proposition(&source, &bindings).unwrap(),
-            Proposition::condition_is(expected, true)
+            lower_integer_arithmetic_proposition(&source, &bindings)
+                .unwrap()
+                .written_integer_comparison(),
+            Some((expected, [a.clone(), b.clone()], true))
         );
     }
 }
