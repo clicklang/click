@@ -5518,12 +5518,9 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
             .iter()
             .any(|arm| term_mentions_a_memory_load(&arm.body)),
         OldMachineTerm::IntegerToMachine { .. } => true,
-        OldMachineTerm::BoolCast { value, .. } => match value.available_written() {
-            Some(written) => condition_mentions_a_memory_load(written),
-            None => {
-                shared_condition_mentions_a_memory_load(value.root().expect("shared condition"))
-            }
-        },
+        OldMachineTerm::BoolCast { value, .. } => {
+            guard_mentions_a_memory_load(value.producer_view())
+        }
         term => {
             if let Some((_, left, right)) = term.as_binary() {
                 term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
@@ -5540,26 +5537,33 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
 /// Inspect a shared guard as written at this occurrence. Opaque calls and
 /// algebraic equality conservatively require the canonicalization walk.
 pub(in crate::kernel) fn shared_condition_mentions_a_memory_load(root: &KernelTerm) -> bool {
-    BooleanOperandView::Shared(root)
-        .try_for_each_dependency_leaf(|leaf| {
-            let BooleanOperandView::Shared(root) = leaf else {
-                unreachable!("shared connective children")
-            };
-            let mentions = match root.node() {
-                KernelTermNode::Call { .. } | KernelTermNode::AlgebraicEqual { .. } => true,
-                KernelTermNode::Variable(_)
-                | KernelTermNode::BoolLiteral(_)
-                | KernelTermNode::IntegerCompare { .. } => false,
-                // Only a recognized load-free atom may take the fast path.
-                _ => crate::kernel::KernelTermExport::condition(root)
-                    .map_or(true, |written| condition_mentions_a_memory_load(&written)),
-            };
-            if mentions { Err(()) } else { Ok(()) }
-        })
-        .is_err()
+    guard_mentions_a_memory_load(BooleanOperandView::Shared(root))
 }
 
 fn condition_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
+    guard_mentions_a_memory_load(BooleanOperandView::Native(condition))
+}
+
+fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
+    view.any_dependency_leaf(|leaf| {
+        if leaf.call_name().is_some() {
+            return true;
+        }
+        match leaf {
+            BooleanOperandView::Native(written) => predicate_mentions_a_memory_load(written),
+            BooleanOperandView::Shared(root) => match root.node() {
+                KernelTermNode::AlgebraicEqual { .. } => true,
+                KernelTermNode::Variable(_)
+                | KernelTermNode::BoolLiteral(_)
+                | KernelTermNode::IntegerCompare { .. } => false,
+                _ => crate::kernel::KernelTermExport::condition(root)
+                    .map_or(true, |written| predicate_mentions_a_memory_load(&written)),
+            },
+        }
+    })
+}
+
+fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             left.pointers().chain(right.pointers()).any(|p| {
@@ -5594,17 +5598,7 @@ fn condition_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 || offset_mentions_a_memory_load(&right.offset)
         }
         crate::kernel::integer_comparison_condition!(_, _) => false,
-        OldConditionTerm::BoolApplication(_) => true,
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => [condition, then_condition, else_condition]
-            .into_iter()
-            .any(|condition| condition_mentions_a_memory_load(condition)),
-        OldConditionTerm::BoolEqual(left, right) => {
-            condition_mentions_a_memory_load(left) || condition_mentions_a_memory_load(right)
-        }
+        _ => true,
     }
 }
 

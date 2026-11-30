@@ -51,6 +51,7 @@ impl OldConditionTerm {
     }
 
     /// The application of the `-> Bool` pure function `name`.
+    #[cfg(test)]
     pub(crate) fn bool_application(name: &str, arguments: Vec<PureFunctionArgument>) -> Self {
         Self::BoolApplication(SharedPureApplication::intern(name.to_owned(), arguments))
     }

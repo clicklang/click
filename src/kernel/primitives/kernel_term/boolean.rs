@@ -19,6 +19,46 @@ pub(crate) enum BooleanOperandView<'a> {
 }
 
 impl<'a> BooleanOperandView<'a> {
+    /// Reduce a written Boolean tree or a shared DAG in operand order.
+    /// A repeated shared subtree contributes its result at each occurrence.
+    pub(in crate::kernel) fn fold_connectives<T: Clone>(
+        self,
+        mut leaf: impl FnMut(BooleanOperandView<'_>) -> T,
+        mut conditional: impl FnMut([T; 3]) -> T,
+        mut equal: impl FnMut([T; 2]) -> T,
+    ) -> T {
+        if self.conditional().is_none() && self.equality().is_none() {
+            return leaf(self);
+        }
+        match self {
+            Self::Native(value) => value
+                .fold_bool_connectives(
+                    |child| Some(leaf(BooleanOperandView::Native(child))),
+                    conditional,
+                    equal,
+                )
+                .expect("infallible Boolean fold"),
+            Self::Shared(root) => root
+                .map_children_cached(
+                    |_| None,
+                    KernelTerm::boolean_connective_children,
+                    |child| {
+                        Ok::<_, std::convert::Infallible>(leaf(BooleanOperandView::Shared(child)))
+                    },
+                    |_, children| {
+                        Ok(match children.len() {
+                            3 => {
+                                conditional(children.try_into().ok().expect("conditional operands"))
+                            }
+                            2 => equal(children.try_into().ok().expect("equality operands")),
+                            _ => unreachable!("Boolean connective"),
+                        })
+                    },
+                )
+                .expect("infallible Boolean fold"),
+        }
+    }
+
     /// Visit dependency-bearing Boolean leaves, sharing a common connective
     /// once. Call arguments and native opaque leaves keep the reader's rules.
     pub(crate) fn for_each_dependency_leaf(self, mut visit: impl FnMut(Self)) {
@@ -28,8 +68,36 @@ impl<'a> BooleanOperandView<'a> {
         });
     }
 
+    pub(in crate::kernel) fn any_dependency_leaf(
+        self,
+        mut predicate: impl FnMut(Self) -> bool,
+    ) -> bool {
+        if matches!(self, Self::Native(_))
+            && self.conditional().is_none()
+            && self.equality().is_none()
+        {
+            return predicate(self);
+        }
+        self.try_for_each_dependency_leaf(|leaf| if predicate(leaf) { Err(()) } else { Ok(()) })
+            .is_err()
+    }
+
     pub(crate) fn try_for_each_dependency_leaf<E>(
         self,
+        visit: impl FnMut(Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.try_visit_dependency_leaves(
+            || {
+                crate::instrumentation::record_deterministic_work(1);
+                Ok(())
+            },
+            visit,
+        )
+    }
+
+    pub(in crate::kernel) fn try_visit_dependency_leaves<E>(
+        self,
+        mut enter: impl FnMut() -> Result<(), E>,
         mut visit: impl FnMut(Self) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut pending = vec![self];
@@ -40,7 +108,7 @@ impl<'a> BooleanOperandView<'a> {
             {
                 continue;
             }
-            crate::instrumentation::record_deterministic_work(1);
+            enter()?;
             if let Some(children) = view.conditional() {
                 pending.extend(children.into_iter().rev());
             } else if let Some(children) = view.equality() {
@@ -663,14 +731,14 @@ impl KernelTerm {
         )
     }
 
-    fn map_children_cached<E>(
+    fn map_children_cached<T: Clone, E>(
         &self,
-        mut cached: impl FnMut(&Self) -> Option<Self>,
+        mut cached: impl FnMut(&Self) -> Option<T>,
         children_of: impl Fn(&Self) -> Option<&[Self]>,
-        mut leaf: impl FnMut(&Self) -> Result<Self, E>,
-        mut connective: impl FnMut(&Self, Vec<Self>) -> Result<Self, E>,
-    ) -> Result<Self, E> {
-        let mut rewritten = HashMap::<u64, Self>::new();
+        mut leaf: impl FnMut(&Self) -> Result<T, E>,
+        mut connective: impl FnMut(&Self, Vec<T>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut rewritten = HashMap::<u64, T>::new();
         let mut pending = vec![(self, false)];
         while let Some((term, finish)) = pending.pop() {
             if rewritten.contains_key(&term.id()) {

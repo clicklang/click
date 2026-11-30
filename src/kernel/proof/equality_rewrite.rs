@@ -1732,7 +1732,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
         let rewritten = match goal {
             Proposition::Equal(a, b) => Proposition::Equal(rewrite.term(a), rewrite.term(b)),
             Proposition::ConditionIs(c, expected) => {
-                Proposition::condition_is(rewrite.condition(c.old_form()), *expected)
+                let condition = rewrite
+                    .rewrite_stored_boolean_call(c)
+                    .unwrap_or_else(|| rewrite.condition(c.old_form()).into());
+                Proposition::condition_is(condition, *expected)
             }
             _ => {
                 return Err(AtomicRewriteRefusal::Absent(

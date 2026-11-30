@@ -2637,14 +2637,7 @@ impl OldConditionTerm {
             Self::AddressEqual(left, right) => (left == right).then_some(true),
             // A `Bool` value is two-valued, so it is equivalent to itself.
             Self::BoolEqual(left, right) => (left == right).then_some(true),
-            Self::AlgebraicEqual(_, _)
-            | Self::Constant(_)
-            | Self::Variable(_)
-            | Self::Overflows { .. }
-            | Self::Float32(_)
-            | Self::Float64(_)
-            | Self::BoolApplication(_)
-            | Self::BoolIf { .. } => None,
+            _ => None,
         }
     }
 

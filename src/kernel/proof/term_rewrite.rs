@@ -87,7 +87,11 @@ fn collect_machine_operand_carriers(
                     collect_shared_address_carriers(address, variables);
                 }
                 KernelTermNode::BoolCast { operand, .. } => {
-                    collect_shared_condition_carriers(operand, variables, None);
+                    collect_condition_view_carriers(
+                        BooleanOperandView::Shared(operand),
+                        variables,
+                        None,
+                    );
                 }
                 KernelTermNode::Match(matched) => {
                     retained_matches::collect_match_carriers(matched, variables)
@@ -608,31 +612,56 @@ fn collect_stored_condition_carriers(
     condition: &StoredConditionTerm,
     variables: &mut CarrierVariables,
 ) {
-    let Some(root) = condition.root() else {
-        return collect_condition_carriers(condition.old_form(), variables);
-    };
-    collect_shared_condition_carriers(root, variables, root.cached_condition_output());
+    let view = condition.operand_view();
+    collect_condition_view_carriers(view, variables, condition.available_written());
 }
 
-fn collect_shared_condition_carriers(
-    root: &KernelTerm,
+fn collect_condition_view_carriers(
+    root: BooleanOperandView<'_>,
     variables: &mut CarrierVariables,
     cached_root: Option<&OldConditionTerm>,
 ) {
+    if let BooleanOperandView::Native(predicate) = root
+        && !root.is_bool_value_form()
+    {
+        if variables.visit() {
+            collect_predicate_carriers(predicate, variables);
+        }
+        return;
+    }
     let mut seen = std::collections::HashSet::new();
     let mut pending = vec![root];
-    while let Some(term) = pending.pop() {
-        // Pointer queries return an ordered list of occurrences. Variable and
-        // read queries can reuse a shared Boolean subtree after its first visit.
-        if variables.pointer_terms.is_none() && !seen.insert(term.id()) {
+    while let Some(view) = pending.pop() {
+        // Pointer queries retain repeated occurrences in their written order.
+        if let BooleanOperandView::Shared(term) = view
+            && variables.pointer_terms.is_none()
+            && !seen.insert(term.id())
+        {
             continue;
         }
         if !variables.visit() {
             return;
         }
+        if let Some(children) = view.conditional() {
+            pending.extend(children.into_iter().rev());
+            continue;
+        }
+        if let Some(children) = view.equality() {
+            pending.extend(children.into_iter().rev());
+            continue;
+        }
+        let BooleanOperandView::Shared(term) = view else {
+            if let Some(call) = view.written_call() {
+                collect_call_argument_carriers(&call, variables);
+            } else {
+                collect_predicate_carriers(
+                    view.native_leaf().expect("native predicate"),
+                    variables,
+                );
+            }
+            continue;
+        };
         match term.node() {
-            KernelTermNode::BoolIf { arguments } => pending.extend(arguments.iter().rev()),
-            KernelTermNode::BoolEqual { arguments } => pending.extend(arguments.iter().rev()),
             KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
             KernelTermNode::IntegerCompare { arguments, .. } => {
                 let mut seen = BTreeSet::new();
@@ -696,22 +725,21 @@ fn collect_shared_condition_carriers(
                 }
             }
             KernelTermNode::Call { arguments, .. } => {
-                let at_root = term == root;
+                let at_root = matches!(root, BooleanOperandView::Shared(root) if term == root);
                 let cached = if at_root {
                     cached_root
                 } else {
                     term.cached_condition_output()
                 };
-                if let Some(condition) = cached {
-                    collect_condition_node_carriers(condition, variables);
+                if let Some(call) =
+                    cached.and_then(|value| BooleanOperandView::Native(value).written_call())
+                {
+                    collect_call_argument_carriers(&call, variables);
                 } else {
                     collect_boolean_call_carriers(arguments, at_root, variables);
                 }
             }
-            _ => collect_condition_node_carriers(
-                &BooleanOperandView::Shared(term).native(),
-                variables,
-            ),
+            _ => collect_predicate_carriers(&BooleanOperandView::Shared(term).native(), variables),
         }
     }
 }
@@ -1369,13 +1397,10 @@ fn collect_address_base_carriers(block: &AddressBase, variables: &mut CarrierVar
 }
 
 fn collect_condition_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
-    if !variables.visit() {
-        return;
-    }
-    collect_condition_node_carriers(condition, variables);
+    collect_condition_view_carriers(BooleanOperandView::Native(condition), variables, None);
 }
 
-fn collect_condition_node_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
+fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             collect_complete_pointer_carriers(left.shared(), variables);
@@ -1429,28 +1454,7 @@ fn collect_condition_node_carriers(condition: &OldConditionTerm, variables: &mut
             }
             collect_pointer_carriers(right, variables);
         }
-        OldConditionTerm::BoolApplication(application) => {
-            collect_call_argument_carriers(application, variables);
-        }
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            for condition in [condition, then_condition, else_condition] {
-                collect_condition_carriers(condition, variables);
-                if variables.exhausted() {
-                    return;
-                }
-            }
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            collect_condition_carriers(left, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_condition_carriers(right, variables);
-        }
+        _ => unreachable!("logical value in scalar predicate reader"),
     }
 }
 
@@ -4157,7 +4161,7 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             Proposition::ConditionIs(condition, value) => {
-                if let Some(result) = self.rewrite_exact_boolean_field(condition) {
+                if let Some(result) = self.rewrite_boolean_field(condition) {
                     if self.checked_work_exhausted() {
                         return exhausted_proposition();
                     }
@@ -6600,7 +6604,7 @@ impl<'a> TermRewrite<'a> {
 
     /// A call rewrites its arguments. Policies that inspect the whole written
     /// condition still need their citation, exact-match or guard-collection path.
-    fn rewrite_stored_boolean_call(
+    pub(super) fn rewrite_stored_boolean_call(
         &mut self,
         condition: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
@@ -6668,20 +6672,18 @@ impl<'a> TermRewrite<'a> {
         // a conditional does: a fact about it decides that value. So does a
         // `Bool` conditional's condition.
         if let Some(conditions) = &mut self.collected_conditions {
-            match v {
-                OldConditionTerm::Variable(_) | OldConditionTerm::BoolApplication(_) => {
-                    conditions.push(v.clone())
-                }
-                // Each part of a `Bool` conditional or equality guards it.
-                v if v.is_bool_value_form() => conditions.extend(
+            let view = BooleanOperandView::Native(v);
+            if view.variable().is_some() || view.call_name().is_some() {
+                conditions.push(v.clone());
+            } else {
+                conditions.extend(
                     v.bool_children()
                         .filter(|child| {
                             !matches!(child, OldConditionTerm::Constant(_))
                                 && !child.is_bool_value_form()
                         })
                         .cloned(),
-                ),
-                _ => {}
+                );
             }
         }
         // A `Bool` binder (Stage 5) is renamed with its scope and replaced

@@ -2976,7 +2976,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
         match term {
             Term::Integer(term) => integer_carrier_in_integer(term.old_form(), variable),
             Term::Bitvector32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
-            Term::Condition(condition) => condition_contains(condition.old_form(), variable),
+            Term::Condition(condition) => condition_contains(condition, variable),
             Term::ProgramValue(value) => {
                 integer_carrier_in_program_value(value.old_form(), variable)
             }
@@ -2992,7 +2992,17 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
         }
     }
 
-    fn condition_contains(condition: &OldConditionTerm, variable: Variable) -> bool {
+    fn condition_contains(field: &crate::kernel::StoredConditionTerm, variable: Variable) -> bool {
+        field.producer_view().any_dependency_leaf(|leaf| {
+            // An opaque call argument can carry the variable.
+            leaf.call_name().is_some()
+                || leaf
+                    .written_predicate_field()
+                    .is_some_and(|written| predicate_contains(&written, variable))
+        })
+    }
+
+    fn predicate_contains(condition: &OldConditionTerm, variable: Variable) -> bool {
         match condition {
             OldConditionTerm::PointerEqual(left, right) => {
                 left.pointers()
@@ -3033,12 +3043,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_pointer(left, variable)
                     || integer_carrier_in_pointer(right, variable)
             }
-            // An application's arguments or a read's address may carry
-            // one; keep the scope, as for an opaque payload.
-            OldConditionTerm::BoolApplication(_) => true,
-            OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => condition
-                .bool_children()
-                .any(|child| condition_contains(child, variable)),
+            _ => true,
         }
     }
 
@@ -3050,9 +3055,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             integer_carrier_in_program_value(element.old_form(), variable)
                 || sequence_contains_integer_variable(sequence, variable)
         }
-        Proposition::ConditionIs(condition, _) => {
-            condition_contains(condition.old_form(), variable)
-        }
+        Proposition::ConditionIs(condition, _) => condition_contains(condition, variable),
         Proposition::Predicate { arguments, .. } => {
             arguments.iter().any(|term| term_contains(term, variable))
         }
@@ -8558,19 +8561,31 @@ fn evaluate_spec_pure_function_application_paths_in(
             });
             continue;
         }
-        if result_type == ProgramType::Bool && !budget.machine_result_production_disabled {
-            let mut importer = KernelTermImport::default();
-            let operands = arguments
-                .into_iter()
-                .map(|argument| match argument {
-                    SpecCallArgument::Shared(root) => root,
-                    SpecCallArgument::Native(descriptor) => {
-                        importer.boolean_call_operand(descriptor)
-                    }
-                })
-                .collect();
+        if result_type == ProgramType::Bool {
+            let value = if budget.machine_result_production_disabled {
+                // Keep the native byte result while retaining the Boolean call and its written arguments.
+                let application =
+                    SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
+                ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::from_written_call(&application),
+                ))
+                .into()
+            } else {
+                let mut importer = KernelTermImport::default();
+                let operands = arguments
+                    .into_iter()
+                    .map(|argument| match argument {
+                        SpecCallArgument::Shared(root) => root,
+                        SpecCallArgument::Native(descriptor) => {
+                            importer.boolean_call_operand(descriptor)
+                        }
+                    })
+                    .collect();
+                KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into()
+            };
             results.push(SpecExpressionPath {
-                value: KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into(),
+                value,
                 facts,
                 obligations,
             });
@@ -8686,13 +8701,6 @@ fn evaluate_spec_pure_function_application_paths_in(
                     arguments: call_arguments(arguments),
                 },
             }))
-        } else if result_type == ProgramType::Bool {
-            // A `-> Bool` application is a `Bool` term of the kernel sort
-            // (Stage 5), carried as its cast to `uint8` (rule C1).
-            ProgramValue::Bool(OldMachineTerm::bool_cast(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::bool_application(name, call_arguments(arguments)),
-            ))
         } else {
             program_value_from_bitvector_term(
                 result_type,

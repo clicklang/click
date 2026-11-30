@@ -5,13 +5,23 @@ use super::*;
 use std::cell::RefCell;
 
 impl TermRewrite<'_> {
-    pub(super) fn rewrite_exact_boolean_field(
+    pub(super) fn rewrite_boolean_field(
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
-        let (from, to) = self.condition_exact?;
-        let root = field.root()?;
-        if field.available_written().is_some() || !field.operand_view().is_bool_value_form() {
+        let exact = self.condition_exact;
+        if exact.is_none() && self.algebraic.is_none() {
+            return None;
+        }
+        let view = field.producer_view();
+        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        // Pointer substitution has its own ordered, written operand comparison.
+        // An exact replacement at any other leaf can retain the producer of
+        // the replacement even when the subject itself has native spelling.
+        if !traverse
+            && (field.pointer_equality().is_some()
+                || exact.is_none_or(|(_, to)| !to.is_bool_value_form()))
+        {
             return None;
         }
         if !self.source_variables_reserved {
@@ -19,17 +29,24 @@ impl TermRewrite<'_> {
             collect_stored_condition_carriers(field, &mut variables);
             self.reserve_source_variables(variables);
         }
-        if field.operand_view().syntax_equal(from) {
-            if !self.begin_condition_visit() {
+        if let Some((from, to)) = exact
+            && view.syntax_equal(from)
+        {
+            if !self.begin_stored_condition_visit(field) {
                 return Some(StoredConditionTerm::constant(false));
             }
             self.changed = true;
             return Some(to.stored_field());
         }
+        if !traverse {
+            return None;
+        }
+        let root = field.root()?;
         let rewrite = RefCell::new(self);
         let result = root
             .map_boolean_with_connectives_cached(
                 |term| {
+                    let (from, to) = exact?;
                     if term == root || !BooleanOperandView::Shared(term).syntax_equal(from) {
                         return None;
                     }

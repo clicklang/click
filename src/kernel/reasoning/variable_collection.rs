@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::BooleanOperandView;
 // Staged common fold readers; producers activate after the Surface boundary.
 #[allow(dead_code)]
 mod retained_folds;
@@ -2391,31 +2392,8 @@ pub(in crate::kernel) fn collect_stored_condition_index_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) -> bool {
-    use crate::kernel::BooleanOperandView;
-    let condition_view = condition.producer_view();
-    if !condition_view.is_bool_value_form() || condition.available_written().is_some() {
-        return collect_condition_index_variables(condition.old_form(), variables);
-    }
     with_deferred_condition_states(|| {
-        condition_view.for_each_dependency_leaf(|leaf| match leaf {
-            BooleanOperandView::Native(value) => {
-                collect_condition_bitvector_variables(value, variables)
-            }
-            BooleanOperandView::Shared(root)
-                if matches!(root.node(), KernelTermNode::Call { .. }) =>
-            {
-                if collecting_connection_variables() {
-                    let call = crate::kernel::KernelTermExport::written_boolean_call(root)
-                        .expect("Boolean call");
-                    collect_application_connection_variables(call.arguments(), variables);
-                }
-            }
-            BooleanOperandView::Shared(root) => {
-                let field =
-                    crate::kernel::KernelTermExport::condition(root).expect("Boolean field");
-                collect_condition_bitvector_variables(&field, variables);
-            }
-        });
+        collect_boolean_bitvector_variables(condition.producer_view(), variables)
     })
 }
 
@@ -2463,6 +2441,41 @@ pub(crate) fn collect_condition_bitvector_variables(
     condition: &OldConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
+    collect_boolean_bitvector_variables(
+        crate::kernel::BooleanOperandView::Native(condition),
+        variables,
+    );
+}
+
+fn collect_boolean_bitvector_variables(
+    view: crate::kernel::BooleanOperandView<'_>,
+    variables: &mut BTreeSet<Variable>,
+) {
+    let mut read = |leaf: crate::kernel::BooleanOperandView<'_>| {
+        if leaf.call_name().is_some() {
+            if collecting_connection_variables() {
+                let call = leaf.written_call().expect("Boolean call");
+                collect_application_connection_variables(call.arguments(), variables);
+            }
+        } else if let Some(variable) = leaf.variable() {
+            if collecting_connection_variables() {
+                variables.insert(*variable);
+            }
+        } else if let Some(predicate) = leaf.written_predicate_field() {
+            collect_predicate_bitvector_variables(&predicate, variables);
+        }
+    };
+    if view.is_bool_value_form() {
+        view.for_each_dependency_leaf(read);
+    } else {
+        read(view);
+    }
+}
+
+fn collect_predicate_bitvector_variables(
+    condition: &OldConditionTerm,
+    variables: &mut BTreeSet<Variable>,
+) {
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             for pointer in left.pointers().chain(right.pointers()) {
@@ -2476,12 +2489,6 @@ pub(crate) fn collect_condition_bitvector_variables(
         OldConditionTerm::AlgebraicEqual(left, right) => {
             collect_algebraic_term_bitvector_variables(left, variables);
             collect_algebraic_term_bitvector_variables(right, variables);
-        }
-        OldConditionTerm::Constant(_) => {}
-        OldConditionTerm::Variable(variable) => {
-            if collecting_connection_variables() {
-                variables.insert(*variable);
-            }
         }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_variables(left, variables);
@@ -2503,14 +2510,7 @@ pub(crate) fn collect_condition_bitvector_variables(
             collect_integer_variables(left, variables);
             collect_integer_variables(right, variables);
         }
-        OldConditionTerm::BoolApplication(application) => {
-            collect_application_connection_variables(application.arguments(), variables);
-        }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            for child in condition.bool_children() {
-                collect_condition_bitvector_variables(child, variables);
-            }
-        }
+        _ => unreachable!("expected a scalar predicate"),
     }
 }
 
@@ -3634,14 +3634,18 @@ fn collect_bitvector_capture_variables_seen(
             collect_bitvector_capture_variables_seen(value, variables, integer_seen)
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_capture_variables(value.old_form(), variables, integer_seen)
+            collect_condition_capture_variables(value.producer_view(), variables, integer_seen)
         }
         OldMachineTerm::If {
             condition,
             then_term,
             else_term,
         } => {
-            collect_condition_capture_variables(condition, variables, integer_seen);
+            collect_condition_capture_variables(
+                BooleanOperandView::Native(condition),
+                variables,
+                integer_seen,
+            );
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
             }
@@ -3768,7 +3772,7 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
                     );
                 } else {
                     collect_condition_capture_variables(
-                        condition.old_form(),
+                        condition.producer_view(),
                         variables,
                         &mut integer_seen,
                     );
@@ -3786,14 +3790,67 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
     }
 }
 
+pub(super) enum ConditionInput<'a> {
+    Predicate(&'a OldConditionTerm),
+    Argument(&'a PureFunctionArgument),
+}
+
+/// Visit each logical node under the checked collection budget. Keep argument
+/// descriptors intact for the capture, binder and scope readers.
+pub(super) fn visit_checked_condition_inputs(
+    view: BooleanOperandView<'_>,
+    mut visit: impl FnMut(ConditionInput<'_>),
+) -> bool {
+    let enter = || {
+        if checked_collection_checkpoint() {
+            Err(())
+        } else {
+            Ok(())
+        }
+    };
+    let mut read = |leaf: BooleanOperandView<'_>| {
+        if let Some(call) = leaf.written_call() {
+            for argument in call.arguments() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return Err(());
+                }
+                visit(ConditionInput::Argument(argument));
+            }
+        } else {
+            let written = leaf
+                .written_predicate_field()
+                .unwrap_or_else(|| leaf.native());
+            visit(ConditionInput::Predicate(&written));
+        }
+        Ok(())
+    };
+    if view.is_bool_value_form() {
+        view.try_visit_dependency_leaves(enter, read).is_ok()
+    } else {
+        enter().and_then(|()| read(view)).is_ok()
+    }
+}
+
 fn collect_condition_capture_variables(
+    view: BooleanOperandView<'_>,
+    variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    visit_checked_condition_inputs(view, |input| match input {
+        ConditionInput::Predicate(value) => {
+            collect_predicate_capture_variables(value, variables, integer_seen)
+        }
+        ConditionInput::Argument(value) => {
+            collect_capture_variables_in_pure_argument(value, variables, integer_seen)
+        }
+    });
+}
+
+fn collect_predicate_capture_variables(
     condition: &OldConditionTerm,
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    if checked_collection_checkpoint() {
-        return;
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             for pointer in left.pointers().chain(right.pointers()) {
@@ -3850,22 +3907,7 @@ fn collect_condition_capture_variables(
             }
             collect_shared_integer_bitvector_capture_variables(right, variables, integer_seen);
         }
-        OldConditionTerm::BoolApplication(application) => {
-            for argument in application.arguments() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_capture_variables_in_pure_argument(argument, variables, integer_seen);
-            }
-        }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            for child in condition.bool_children() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_condition_capture_variables(child, variables, integer_seen);
-            }
-        }
+        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 
@@ -4049,7 +4091,11 @@ fn collect_capture_variables_in_algebraic_term(
             then_term,
             else_term,
         } => {
-            collect_condition_capture_variables(condition, variables, integer_seen);
+            collect_condition_capture_variables(
+                BooleanOperandView::Native(condition),
+                variables,
+                integer_seen,
+            );
             collect_capture_variables_in_algebraic_term(then_term, variables, integer_seen);
             collect_capture_variables_in_algebraic_term(else_term, variables, integer_seen);
         }
@@ -4227,7 +4273,11 @@ fn collect_integer_bitvector_capture_variables(
             then_term,
             else_term,
         } => {
-            collect_condition_capture_variables(condition, variables, integer_seen);
+            collect_condition_capture_variables(
+                BooleanOperandView::Native(condition),
+                variables,
+                integer_seen,
+            );
             if crate::instrumentation::checked_collection_exhausted() {
                 return;
             }
@@ -4471,7 +4521,7 @@ impl RetainedIntegerScopeSummaries {
                 // Existing native readers preserve the scope of C pointer
                 // metadata, registered loads and mixed algebraic arguments.
                 _ if term.ty() == &KernelType::Bool => collect_condition_scope_summary(
-                    &KernelTermExport::condition(term).ok()?,
+                    BooleanOperandView::Shared(term),
                     &mut self.native,
                 ),
                 _ => collect_scope_summary_in_argument(
@@ -4652,7 +4702,8 @@ fn collect_integer_scope_summary(
             then_term,
             else_term,
         } => {
-            let mut summary = collect_condition_scope_summary(condition, summaries);
+            let mut summary =
+                collect_condition_scope_summary(BooleanOperandView::Native(condition), summaries);
             summary.merge(collect_integer_scope_summary_shared(then_term, summaries));
             summary.merge(collect_integer_scope_summary_shared(else_term, summaries));
             summary
@@ -4758,14 +4809,15 @@ fn collect_bitvector_scope_summary(
             collect_bitvector_scope_summary(value, summaries)
         }
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_scope_summary(value.old_form(), summaries)
+            collect_condition_scope_summary(value.producer_view(), summaries)
         }
         OldMachineTerm::If {
             condition,
             then_term,
             else_term,
         } => {
-            let mut summary = collect_condition_scope_summary(condition, summaries);
+            let mut summary =
+                collect_condition_scope_summary(BooleanOperandView::Native(condition), summaries);
             if crate::instrumentation::checked_collection_exhausted() {
                 return IntegerScopeSummary::default();
             }
@@ -4905,12 +4957,27 @@ fn collect_pointer_offset_scope_summary(
 }
 
 fn collect_condition_scope_summary(
+    view: BooleanOperandView<'_>,
+    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+) -> IntegerScopeSummary {
+    let mut result = IntegerScopeSummary::default();
+    let complete = visit_checked_condition_inputs(view, |input| {
+        result.merge(match input {
+            ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
+            ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
+        });
+    });
+    if complete {
+        result
+    } else {
+        IntegerScopeSummary::default()
+    }
+}
+
+fn collect_predicate_scope_summary(
     condition: &OldConditionTerm,
     summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
 ) -> IntegerScopeSummary {
-    if checked_collection_checkpoint() {
-        return IntegerScopeSummary::default();
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             let mut summary = IntegerScopeSummary::default();
@@ -4974,26 +5041,7 @@ fn collect_condition_scope_summary(
             summary.merge(collect_integer_scope_summary_shared(right, summaries));
             summary
         }
-        OldConditionTerm::BoolApplication(application) => {
-            let mut summary = IntegerScopeSummary::default();
-            for argument in application.arguments() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_scope_summary_in_argument(argument, summaries));
-            }
-            summary
-        }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            let mut summary = IntegerScopeSummary::default();
-            for child in condition.bool_children() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return IntegerScopeSummary::default();
-                }
-                summary.merge(collect_condition_scope_summary(child, summaries));
-            }
-            summary
-        }
+        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 
@@ -5094,7 +5142,8 @@ fn collect_algebraic_scope_summary(
             then_term,
             else_term,
         } => {
-            let mut summary = collect_condition_scope_summary(condition, summaries);
+            let mut summary =
+                collect_condition_scope_summary(BooleanOperandView::Native(condition), summaries);
             summary.merge(collect_algebraic_scope_summary(then_term, summaries));
             summary.merge(collect_algebraic_scope_summary(else_term, summaries));
             summary
@@ -5227,7 +5276,7 @@ fn collect_integer_binder_variables_seen(
             else_term,
         } => {
             collect_condition_binder_variables(
-                condition,
+                BooleanOperandView::Native(condition),
                 integer_variables,
                 bitvector_variables,
                 integer_seen,
@@ -5423,7 +5472,7 @@ fn collect_bitvector_binder_variables_seen(
             );
         }
         OldMachineTerm::BoolCast { value, .. } => collect_condition_binder_variables(
-            value.old_form(),
+            value.producer_view(),
             integer_variables,
             bitvector_variables,
             integer_seen,
@@ -5434,7 +5483,7 @@ fn collect_bitvector_binder_variables_seen(
             else_term,
         } => {
             collect_condition_binder_variables(
-                condition,
+                BooleanOperandView::Native(condition),
                 integer_variables,
                 bitvector_variables,
                 integer_seen,
@@ -5577,14 +5626,33 @@ fn collect_bitvector_binder_variables_seen(
 }
 
 fn collect_condition_binder_variables(
+    view: BooleanOperandView<'_>,
+    integer_variables: &mut BTreeSet<Variable>,
+    bitvector_variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    visit_checked_condition_inputs(view, |input| match input {
+        ConditionInput::Predicate(value) => collect_predicate_binder_variables(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        ConditionInput::Argument(value) => collect_binder_variables_in_pure_argument(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+    });
+}
+
+fn collect_predicate_binder_variables(
     condition: &OldConditionTerm,
     integer_variables: &mut BTreeSet<Variable>,
     bitvector_variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    if checked_collection_checkpoint() {
-        return;
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             for pointer in left.pointers().chain(right.pointers()) {
@@ -5703,32 +5771,7 @@ fn collect_condition_binder_variables(
             );
         }
         OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        OldConditionTerm::BoolApplication(application) => {
-            for argument in application.arguments() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_binder_variables_in_pure_argument(
-                    argument,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
-        OldConditionTerm::BoolIf { .. } | OldConditionTerm::BoolEqual(..) => {
-            for child in condition.bool_children() {
-                if crate::instrumentation::checked_collection_exhausted() {
-                    return;
-                }
-                collect_condition_binder_variables(
-                    child,
-                    integer_variables,
-                    bitvector_variables,
-                    integer_seen,
-                );
-            }
-        }
+        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 
@@ -5965,7 +6008,7 @@ fn collect_binder_variables_in_algebraic_term(
             else_term,
         } => {
             collect_condition_binder_variables(
-                condition,
+                BooleanOperandView::Native(condition),
                 integer_variables,
                 bitvector_variables,
                 integer_seen,

@@ -2232,7 +2232,33 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
     values[&key(policy, root)]
 }
 
-fn hash_memory_blind_condition<H: std::hash::Hasher>(condition: &OldConditionTerm, hasher: &mut H) {
+fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    fn branch<const N: usize>(children: [u64; N]) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        N.hash(&mut hasher);
+        children.hash(&mut hasher);
+        hasher.finish()
+    }
+    view.fold_connectives(
+        |leaf| {
+            let mut hasher = DefaultHasher::new();
+            if let Some(call) = leaf.call_identity() {
+                // Applications include every argument, including its memory state.
+                1u8.hash(&mut hasher);
+                call.hash(&mut hasher);
+            } else {
+                0u8.hash(&mut hasher);
+                hash_memory_blind_predicate(&leaf.native(), &mut hasher);
+            }
+            hasher.finish()
+        },
+        branch,
+        branch,
+    )
+}
+
+fn hash_memory_blind_predicate<H: std::hash::Hasher>(condition: &OldConditionTerm, hasher: &mut H) {
     std::hash::Hash::hash(&std::mem::discriminant(condition), hasher);
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
@@ -2265,24 +2291,7 @@ fn hash_memory_blind_condition<H: std::hash::Hasher>(condition: &OldConditionTer
             std::hash::Hash::hash(left, hasher);
             std::hash::Hash::hash(right, hasher);
         }
-        // An application's arguments are hashed whole, as a word-valued
-        // Click application's are.
-        OldConditionTerm::BoolApplication(application) => {
-            std::hash::Hash::hash(application, hasher);
-        }
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => {
-            hash_memory_blind_condition(condition, hasher);
-            hash_memory_blind_condition(then_condition, hasher);
-            hash_memory_blind_condition(else_condition, hasher);
-        }
-        OldConditionTerm::BoolEqual(left, right) => {
-            hash_memory_blind_condition(left, hasher);
-            hash_memory_blind_condition(right, hasher);
-        }
+        _ => unreachable!("logical value in scalar predicate fingerprint"),
     }
 }
 
@@ -2311,7 +2320,10 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
         }
         OldMachineTerm::BoolCast { to, value } => {
             std::hash::Hash::hash(to, hasher);
-            hash_memory_blind_condition(value.old_form(), hasher);
+            std::hash::Hash::hash(
+                &memory_blind_condition_fingerprint(value.producer_view()),
+                hasher,
+            );
         }
 
         int32_constant!(value) => std::hash::Hash::hash(&constant_u32(*value), hasher),
@@ -2375,7 +2387,10 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             then_term,
             else_term,
         } => {
-            hash_memory_blind_condition(condition, hasher);
+            std::hash::Hash::hash(
+                &memory_blind_condition_fingerprint(BooleanOperandView::Native(condition)),
+                hasher,
+            );
             hash_memory_blind_bitvector(then_term, hasher);
             hash_memory_blind_bitvector(else_term, hasher);
         }
@@ -14712,6 +14727,39 @@ mod pointer_index_walk_tests {
             let unsigned = machine.ty() == MachineIntegerType::UInt64;
             AddressOffset::int64_scaled(machine, 8, unsigned)
         }
+    }
+
+    #[test]
+    fn memory_blind_guard_fingerprints_preserve_order_and_shared_calls() {
+        use crate::kernel::{KernelTerm, KernelType};
+        let _session = VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "fingerprint_guard".into(), vec![]);
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(1007211));
+        let shared = KernelTerm::boolean_equal_raw([call.clone(), flag.clone()]);
+        let reversed = KernelTerm::boolean_equal_raw([flag, call.clone()]);
+        let written = OldConditionTerm::BoolEqual(
+            Box::new(OldConditionTerm::bool_application(
+                "fingerprint_guard",
+                vec![],
+            )),
+            Box::new(OldConditionTerm::Variable(Variable(1007211))),
+        );
+        let fingerprint = memory_blind_condition_fingerprint(BooleanOperandView::Shared(&shared));
+        assert_eq!(
+            fingerprint,
+            memory_blind_condition_fingerprint(BooleanOperandView::Native(&written))
+        );
+        assert_ne!(
+            fingerprint,
+            memory_blind_condition_fingerprint(BooleanOperandView::Shared(&reversed))
+        );
+        let mut repeated = shared.clone();
+        for _ in 0..32 {
+            repeated = KernelTerm::boolean_equal_raw([repeated.clone(), repeated]);
+        }
+        memory_blind_condition_fingerprint(BooleanOperandView::Shared(&repeated));
+        assert!(shared.cached_condition_output().is_none());
+        assert!(call.cached_condition_output().is_none());
     }
 
     #[test]

@@ -209,14 +209,14 @@ fn integer_disequality(
             if let Some(
                 (OldConditionTerm::IntegerEqual(left, right), false)
                 | (OldConditionTerm::IntegerNotEqual(left, right), true),
-            ) = condition_source.old_condition() =>
+            ) = condition_source.written_integer_condition() =>
         {
             (left, right)
         }
         Proposition::Not(body) => match body.as_ref() {
             condition_source_0 @ Proposition::ConditionIs(_, true)
                 if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
+                    condition_source_0.written_integer_condition() =>
             {
                 (left, right)
             }
@@ -281,7 +281,7 @@ pub(crate) fn integer_disequality_claims(proposition: &Proposition) -> Vec<Integ
                 if let Some(
                     (OldConditionTerm::IntegerNotEqual(left, right), true)
                     | (OldConditionTerm::IntegerEqual(left, right), false),
-                ) = condition_source.old_condition() =>
+                ) = condition_source.written_integer_condition() =>
             {
                 (left, right)
             }

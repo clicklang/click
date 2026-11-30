@@ -109,3 +109,31 @@ fn parameter_comparisons_preserve_each_operands_constructor_schema() {
         );
     }
 }
+
+#[test]
+fn stored_boolean_calls_keep_integer_scope_without_materializing_the_guard() {
+    use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm};
+
+    let _session = VerificationSession::enter();
+    let variable = Variable(10993509);
+    let call = KernelTerm::checked_call(KernelType::Bool, "integer_scope_guard".into(), vec![]);
+    let literal = KernelTerm::boolean_literal(true);
+    let guard = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
+    let field = StoredConditionTerm::from_root(guard.clone()).unwrap();
+    let constant = StoredConditionTerm::from_root(literal).unwrap();
+
+    assert!(proposition_mentions_integer_variable(
+        &Proposition::condition_is(field.clone(), false),
+        variable,
+    ));
+    assert!(proposition_mentions_integer_variable(
+        &Proposition::Equal(Term::Condition(field), Term::Condition(constant.clone())),
+        variable,
+    ));
+    assert!(!proposition_mentions_integer_variable(
+        &Proposition::condition_is(constant, true),
+        variable,
+    ));
+    assert!(guard.cached_condition_output().is_none());
+    assert!(call.cached_condition_output().is_none());
+}
