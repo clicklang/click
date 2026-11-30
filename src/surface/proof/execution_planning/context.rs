@@ -1305,16 +1305,24 @@ mod tests {
             &memory,
         );
         use crate::kernel::{
-            KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, StoredConditionTerm,
+            KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
+            PureFunctionArgument, SharedPureApplication, StoredConditionTerm,
+        };
+        let application = SharedPureApplication::intern(
+            "static_load_argument".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::Variable(variable),
+            ))],
+        );
+        let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+        let KernelTermNode::Call { arguments, .. } = call.node() else {
+            unreachable!()
         };
         let format = MachineIntegerType::Int32;
         let sum = KernelTerm::machine_binary_shared(
             format,
             MachineBinaryOp::Add,
-            [
-                KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
-                KernelTerm::int32_literal(1),
-            ],
+            [arguments[0].clone(), KernelTerm::int32_literal(1)],
         );
         let root = KernelTerm::boolean_comparison_raw(
             format,
