@@ -11145,6 +11145,31 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
     {
         return None;
     }
+    if let Proposition::ConditionIs(condition, expected) = proposition
+        && condition.available_written().is_none()
+        && let Some(KernelTermNode::BoolEqual { arguments }) =
+            condition.root().map(KernelTerm::node)
+        && arguments
+            .iter()
+            .any(|arg| matches!(arg.node(), KernelTermNode::Call { .. }))
+    {
+        let [left, right] = arguments
+            .each_ref()
+            .map(crate::kernel::BooleanOperandView::Shared);
+        // The empty fact context has no truth for the call. An equation
+        // containing it can still be reflexive as written or after a read
+        // in an argument is replaced by the value stored there.
+        if left.syntax_equal(right) {
+            return Some(*expected);
+        }
+        let Proposition::ConditionIs(resolved, truth) =
+            crate::kernel::eval::comparison_form(proposition)?
+        else {
+            return None;
+        };
+        return PureFactContext::decide_intrinsically(resolved.old_form())
+            .map(|value| value == truth);
+    }
     if solve_builtin_prop(proposition) {
         return Some(true);
     }
