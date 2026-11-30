@@ -5386,12 +5386,13 @@ mod machine_quantifier_identity_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            for relation in [
-                CompareRelation::Equal,
-                CompareRelation::LessThan,
-                CompareRelation::LessEqual,
-                CompareRelation::GreaterThan,
-                CompareRelation::GreaterEqual,
+            use IntegerComparisonOperator as Op;
+            for (relation, operator) in [
+                (CompareRelation::Equal, Op::Equal),
+                (CompareRelation::LessThan, Op::LessThan),
+                (CompareRelation::LessEqual, Op::LessEqual),
+                (CompareRelation::GreaterThan, Op::GreaterThan),
+                (CompareRelation::GreaterEqual, Op::GreaterEqual),
             ] {
                 for truth in [false, true] {
                     let native = OldConditionTerm::Compare {
@@ -5408,19 +5409,8 @@ mod machine_quantifier_identity_tests {
                         IntegerTerm::from_machine(format, OldMachineTerm::Variable(Variable(982)))
                             .unwrap()
                             .into();
-                    let shared = match relation {
-                        CompareRelation::Equal => OldConditionTerm::IntegerEqual(left, right),
-                        CompareRelation::LessThan => OldConditionTerm::IntegerLessThan(left, right),
-                        CompareRelation::LessEqual => {
-                            OldConditionTerm::IntegerLessEqual(left, right)
-                        }
-                        CompareRelation::GreaterThan => {
-                            OldConditionTerm::IntegerGreaterThan(left, right)
-                        }
-                        CompareRelation::GreaterEqual => {
-                            OldConditionTerm::IntegerGreaterEqual(left, right)
-                        }
-                    };
+                    let shared = operator.written(left, right);
+                    let native = crate::kernel::StoredConditionTerm::from(native);
                     let quantified = |condition, truth| {
                         crate::kernel::quantifiers::test_forall(
                             crate::kernel::BinderName::written("i"),
