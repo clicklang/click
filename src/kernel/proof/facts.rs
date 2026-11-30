@@ -3028,16 +3028,7 @@ fn collect_condition_bitvector_atoms(
         if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
             return;
         }
-        match leaf {
-            BooleanOperandView::Native(written) => {
-                collect_written_predicate_atoms(written, atoms)
-            }
-            BooleanOperandView::Shared(root) => {
-                // A field reads the argument spelling selected by its enclosing producer.
-                let written = KernelTermExport::condition(root).expect("Boolean atom");
-                collect_written_predicate_atoms(&written, atoms);
-            }
-        }
+        collect_written_predicate_atoms(&leaf.written_field(), atoms);
     });
 }
 
