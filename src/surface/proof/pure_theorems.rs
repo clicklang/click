@@ -3201,87 +3201,46 @@ fn lower_pure_theorem_proposition_opaque(
 /// lowers to that orientation (`canonical_observation_form`), while a kernel
 /// axiom states the order its lemma writes; both name the same fact.
 fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
-    use crate::kernel::OldConditionTerm as Condition;
+    use crate::kernel::{IntegerComparisonOperator as Op, OldConditionTerm as Condition};
     match proposition {
-        Proposition::ConditionIs(condition, value)
-            if let Some(written) = condition.written_numeric_comparison() =>
-        {
-            let oriented = match written {
-                Condition::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::LessThan,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::LessEqual,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::Compare {
-                    format: MachineIntegerType::UInt64,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::UInt64,
-                    relation: CompareRelation::LessThan,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::Compare {
-                    format: MachineIntegerType::UInt64,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => Condition::Compare {
-                    format: MachineIntegerType::UInt64,
-                    relation: CompareRelation::LessEqual,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
-                Condition::IntegerGreaterThan(left, right) => {
-                    Condition::IntegerLessThan(right.clone(), left.clone())
-                }
-                Condition::IntegerGreaterEqual(left, right) => {
-                    Condition::IntegerLessEqual(right.clone(), left.clone())
-                }
+        Proposition::ConditionIs(condition, value) => {
+            if let Some((op, [left, right], truth)) = proposition.written_integer_comparison() {
+                let reversed = match op {
+                    Op::GreaterThan => Op::LessThan,
+                    Op::GreaterEqual => Op::LessEqual,
+                    _ => return proposition.clone(),
+                };
+                return Proposition::condition_is(reversed.written(right, left), truth);
+            }
+            let Some((
+                format @ (MachineIntegerType::Int32
+                | MachineIntegerType::Int64
+                | MachineIntegerType::UInt64),
+                relation,
+                _,
+            )) = proposition.machine_comparison_kind()
+            else {
+                return proposition.clone();
+            };
+            let reversed = match relation {
+                CompareRelation::GreaterThan => CompareRelation::LessThan,
+                CompareRelation::GreaterEqual => CompareRelation::LessEqual,
                 _ => return proposition.clone(),
             };
-            Proposition::condition_is(oriented, *value)
+            let Some(Condition::Compare { left, right, .. }) =
+                condition.written_numeric_comparison()
+            else {
+                return proposition.clone();
+            };
+            Proposition::condition_is(
+                Condition::Compare {
+                    format,
+                    relation: reversed,
+                    left: right.clone(),
+                    right: left.clone(),
+                },
+                *value,
+            )
         }
         Proposition::Not(inner) => Proposition::Not(Box::new(oriented_order_comparisons(inner))),
         Proposition::And(left, right) => Proposition::And(

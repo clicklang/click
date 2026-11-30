@@ -1626,7 +1626,7 @@ impl<'a> Proof<'a> {
 
         // A decided range exposes its empty or append equation over the
         // named function, with ordinary obligations for its guards.
-        let fold_equation = if matches!(&equality, Proposition::ConditionIs(condition, true) if condition.operand_view().is_integer_comparison() && matches!(condition.old_form(), OldConditionTerm::IntegerEqual(_, folded) if matches!(folded.as_ref(), IntegerTerm::RangeFold { .. })))
+        let fold_equation = if matches!(equality.written_integer_comparison(), Some((crate::kernel::IntegerComparisonOperator::Equal, [_, folded], true)) if matches!(folded.as_ref(), IntegerTerm::RangeFold { .. }))
             && !self.goal().is_some_and(|goal| {
                 crate::kernel::proof::propositions_are_alpha_equal(goal, &equality)
             }) {
@@ -2035,8 +2035,8 @@ impl<'a> Proof<'a> {
             if premise == equality {
                 continue;
             }
-            if let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-                (premise).old_condition()
+            if let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+                premise.written_integer_comparison()
                 && left.as_ref() == &prior
                 && matches!(right.as_ref(), IntegerTerm::RangeFold { .. })
             {

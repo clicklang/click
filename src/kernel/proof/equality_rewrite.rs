@@ -272,6 +272,14 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
             };
         }
     }
+    if let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
+        equality.written_integer_comparison()
+    {
+        return Some(Proposition::condition_is(
+            IntegerComparisonOperator::Equal.written(b, a),
+            true,
+        ));
+    }
     let reversed = match equality {
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
             return Some(Proposition::Equal(
@@ -337,12 +345,6 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
                 left: b.clone(),
                 right: a.clone(),
             }
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            OldConditionTerm::IntegerEqual(b.clone(), a.clone())
         }
         _ => return None,
     };
@@ -778,6 +780,34 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
             return false;
         }
     }
+    if let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+        equality.written_integer_comparison()
+    {
+        if left == right {
+            return true;
+        }
+        let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) =
+            (left.as_ref(), right.as_ref())
+        else {
+            return false;
+        };
+        // This is a word equality only when both exact observations use
+        // the same format. Signed and unsigned Integer values differ.
+        let format = left.ty();
+        if format != right.ty() || format.format().bits() != 32 {
+            return false;
+        }
+        let (left, right) = (left.operand_view(), right.operand_view());
+        let sign_cast_of = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            left.cast()
+                .is_some_and(|(encoding, source, destination, child)| {
+                    encoding == MachineCastSpelling::Generic
+                        && is_sign_cast32(source, destination)
+                        && child.retain(format) == right.retain(format)
+                })
+        };
+        return sign_cast_of(left, right) || sign_cast_of(right, left);
+    }
     match equality {
         Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => left == right,
         // σ(x) == x is x == x under rule K6: the same bits.
@@ -806,35 +836,6 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
             )) = condition_source_0.old_condition() =>
         {
             left == right
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            if left == right {
-                return true;
-            }
-            let (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) =
-                (left.as_ref(), right.as_ref())
-            else {
-                return false;
-            };
-            // This is a word equality only when both exact observations use
-            // the same format. Signed and unsigned Integer values differ.
-            let format = left.ty();
-            if format != right.ty() || format.format().bits() != 32 {
-                return false;
-            }
-            let (left, right) = (left.operand_view(), right.operand_view());
-            let sign_cast_of = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
-                left.cast()
-                    .is_some_and(|(encoding, source, destination, child)| {
-                        encoding == MachineCastSpelling::Generic
-                            && is_sign_cast32(source, destination)
-                            && child.retain(format) == right.retain(format)
-                    })
-            };
-            sign_cast_of(left, right) || sign_cast_of(right, left)
         }
         _ => false,
     }
@@ -1486,7 +1487,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ))
         };
     }
-    if let Some((OldConditionTerm::IntegerEqual(left, right), true)) = (equality).old_condition() {
+    if let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+        &equality.written_integer_comparison()
+    {
         let mut rewrite = super::term_rewrite::TermRewrite::for_integer_exact(left, right);
         let rewritten = rewrite.proposition(goal);
         match rewrite.refusal() {
@@ -2720,66 +2723,29 @@ fn rewrite_atomic_proposition_by_exact_equality(
         {
             goal.clone()
         }
+        Proposition::ConditionIs(_, expected)
+            if let Some((operator, operands, _)) = goal.written_integer_comparison() =>
+        {
+            let [a, b] = operands
+                .each_ref()
+                .map(|term| rewrite_integer_observation(term, left, right));
+            Proposition::condition_is(operator.written(a, b), *expected)
+        }
         Proposition::ConditionIs(condition, expected) => {
-            let native = condition.try_old_form().ok_or(
-                "`rewrite` cannot substitute this native equality in the selected condition",
-            )?;
-            let rewritten_condition = if let Some((operator, goal_left, goal_right)) =
-                native.as_bitvector_comparison()
-            {
+            let (operator, goal_left, goal_right) = condition
+                .try_old_form()
+                .and_then(OldConditionTerm::as_bitvector_comparison)
+                .ok_or(
+                    "`rewrite` cannot substitute this native equality in the selected condition",
+                )?;
+            Proposition::condition_is(
                 rebuild_goal_machine_comparison(
                     operator,
                     rewrite_term(goal_left, left, right),
                     rewrite_term(goal_right, left, right),
-                )
-            } else {
-                match native {
-                    // `to_integer(machine)` is represented as an Integer machine
-                    // observation.  Rewrite its selected machine payload through
-                    // the already checked C equality, then let the normal
-                    // Integer constructor fold a constant observation.
-                    OldConditionTerm::IntegerEqual(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerEqual(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    OldConditionTerm::IntegerLessThan(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerLessThan(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    OldConditionTerm::IntegerLessEqual(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerLessEqual(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    OldConditionTerm::IntegerGreaterThan(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerGreaterThan(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    OldConditionTerm::IntegerGreaterEqual(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerGreaterEqual(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    OldConditionTerm::IntegerNotEqual(goal_left, goal_right) => {
-                        OldConditionTerm::IntegerNotEqual(
-                            rewrite_integer_observation(goal_left, left, right),
-                            rewrite_integer_observation(goal_right, left, right),
-                        )
-                    }
-                    _ => {
-                        return Err("`rewrite` cannot substitute this native equality in the selected condition".into());
-                    }
-                }.into()
-            };
-            Proposition::condition_is(rewritten_condition, *expected)
+                ),
+                *expected,
+            )
         }
         Proposition::ResourceSeparate {
             left: goal_left,
@@ -3222,44 +3188,40 @@ mod tests {
                             observed_old_condition(ty, operation, left.clone(), right.clone()),
                             truth,
                         );
-                        let (condition, expected_truth) = match (operation, truth) {
+                        let (operator, a, b, expected_truth) = match (operation, truth) {
                             (0, truth) => (
-                                OldConditionTerm::IntegerEqual(
-                                    expected_left.clone(),
-                                    expected_right.clone(),
-                                ),
+                                IntegerComparisonOperator::Equal,
+                                &expected_left,
+                                &expected_right,
                                 truth,
                             ),
                             (1, true) => (
-                                OldConditionTerm::IntegerLessEqual(
-                                    expected_left.clone(),
-                                    expected_right.clone(),
-                                ),
+                                IntegerComparisonOperator::LessEqual,
+                                &expected_left,
+                                &expected_right,
                                 true,
                             ),
                             (1, false) => (
-                                OldConditionTerm::IntegerLessThan(
-                                    expected_right.clone(),
-                                    expected_left.clone(),
-                                ),
+                                IntegerComparisonOperator::LessThan,
+                                &expected_right,
+                                &expected_left,
                                 true,
                             ),
                             (2, true) => (
-                                OldConditionTerm::IntegerLessThan(
-                                    expected_left.clone(),
-                                    expected_right.clone(),
-                                ),
+                                IntegerComparisonOperator::LessThan,
+                                &expected_left,
+                                &expected_right,
                                 true,
                             ),
                             (2, false) => (
-                                OldConditionTerm::IntegerLessEqual(
-                                    expected_right.clone(),
-                                    expected_left.clone(),
-                                ),
+                                IntegerComparisonOperator::LessEqual,
+                                &expected_right,
+                                &expected_left,
                                 true,
                             ),
                             _ => unreachable!(),
                         };
+                        let condition = operator.written(a.clone(), b.clone());
                         let goal =
                             Proposition::And(Box::new(integer_leaf.clone()), Box::new(native));
                         let expected = Proposition::And(
@@ -3980,27 +3942,26 @@ mod tests {
         let y = OldMachineTerm::Variable(Variable(193_023));
         let cited = equality(x.clone(), y.clone());
         let observe = |value| IntegerTerm::from_machine(MachineIntegerType::UInt32, value).unwrap();
-        let comparisons = [
-            OldConditionTerm::IntegerLessThan
-                as fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm,
-            OldConditionTerm::IntegerLessEqual,
-            OldConditionTerm::IntegerGreaterThan,
-            OldConditionTerm::IntegerGreaterEqual,
-            OldConditionTerm::IntegerNotEqual,
-        ];
-        for make in comparisons {
+        use IntegerComparisonOperator as Op;
+        for operator in [
+            Op::LessThan,
+            Op::LessEqual,
+            Op::GreaterThan,
+            Op::GreaterEqual,
+            Op::NotEqual,
+        ] {
             let term =
                 |value| IntegerTerm::add(observe(value), IntegerTerm::constant_i64(4294967295i64));
             for truth in [false, true] {
                 let goal = Proposition::condition_is(
-                    make(
+                    operator.written(
                         term(x.clone()).into(),
                         IntegerTerm::constant_i64(8589934590i64).into(),
                     ),
                     truth,
                 );
                 let expected = Proposition::condition_is(
-                    make(
+                    operator.written(
                         term(y.clone()).into(),
                         IntegerTerm::constant_i64(8589934590i64).into(),
                     ),

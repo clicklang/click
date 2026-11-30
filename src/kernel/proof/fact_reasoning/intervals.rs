@@ -6,25 +6,17 @@ use std::collections::HashMap;
 
 type Bounds = (i128, i128);
 
-fn parts(p: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm, bool)> {
-    let Proposition::ConditionIs(field, expected) = p else {
-        return None;
-    };
-    let condition = field.written_numeric_comparison()?;
-    // Integer order is total. A negative C safety test is the opposite
-    // directed bound, with the opposite strictness.
-    match (condition, expected) {
-        (OldConditionTerm::IntegerLessEqual(a, b), true)
-        | (OldConditionTerm::IntegerGreaterThan(a, b), false) => Some((a, b, false)),
-        (OldConditionTerm::IntegerLessThan(a, b), true)
-        | (OldConditionTerm::IntegerGreaterEqual(a, b), false) => Some((a, b, true)),
-        (OldConditionTerm::IntegerGreaterEqual(a, b), true)
-        | (OldConditionTerm::IntegerLessThan(a, b), false) => Some((b, a, false)),
-        (OldConditionTerm::IntegerGreaterThan(a, b), true)
-        | (OldConditionTerm::IntegerLessEqual(a, b), false) => Some((b, a, true)),
-        _ => None,
+fn parts(p: &Proposition) -> Option<(SharedIntegerTerm, SharedIntegerTerm, bool)> {
+    use crate::kernel::machine_integer::{Relation, comparison::order_integer_operands};
+    let (operator, operands, truth) = p.written_integer_comparison()?;
+    let (relation, left, right) = order_integer_operands(operator, operands, truth);
+    match relation {
+        Relation::Less => Some((left, right, true)),
+        Relation::LessEqual => Some((left, right, false)),
+        Relation::Equal | Relation::NotEqual => None,
     }
 }
+
 fn readings(p: &Proposition) -> Vec<Proposition> {
     let mut result =
         crate::kernel::machine_integer::comparison::integer_readings_with_promotions(p);
@@ -223,25 +215,12 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
     };
     let mut comparisons = Vec::with_capacity(goals.len());
     for goal in goals {
-        if parts(goal).is_none() {
-            let Proposition::ConditionIs(condition, truth) = goal else {
-                return false;
-            };
-            if !condition
-                .written_numeric_comparison()
-                .and_then(|written| {
-                    crate::kernel::machine_integer::comparison::comparison_view(written, *truth)
-                })
-                .is_some_and(|view| {
-                    matches!(
-                        view.relation,
-                        crate::kernel::machine_integer::Relation::Less
-                            | crate::kernel::machine_integer::Relation::LessEqual
-                    )
-                })
-            {
-                return false;
-            }
+        if parts(goal).is_none()
+            && !goal
+                .machine_comparison_kind()
+                .is_some_and(|(_, relation, _)| relation != CompareRelation::Equal)
+        {
+            return false;
         }
         let goal_readings = readings(goal);
         if !goal_readings.iter().any(|reading| parts(reading).is_some()) {
@@ -270,10 +249,10 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
             } else {
                 continue;
             };
-            let Some(intrinsic) = bounds(term, &HashMap::new()) else {
+            let Some(intrinsic) = bounds(&term, &HashMap::new()) else {
                 continue;
             };
-            let range = selected.entry(term.clone()).or_insert(intrinsic);
+            let range = selected.entry(term).or_insert(intrinsic);
             if lower {
                 range.0 = range.0.max(bound);
             } else {
@@ -290,8 +269,8 @@ pub(super) fn reduces_one_operation(goal: &Proposition, premises: &[Proposition]
                 return false;
             };
             // At most one operation per written endpoint. Children are opaque.
-            let left = operation(a, &selected, premises).or_else(|| bounds(a, &selected));
-            let right = operation(b, &selected, premises).or_else(|| bounds(b, &selected));
+            let left = operation(&a, &selected, premises).or_else(|| bounds(&a, &selected));
+            let right = operation(&b, &selected, premises).or_else(|| bounds(&b, &selected));
             match (left, right) {
                 (Some((_, ah)), Some((bl, _))) => {
                     if strict {

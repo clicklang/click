@@ -6528,21 +6528,16 @@ mod format_range_premise_tests {
                         } else {
                             (observed.clone(), constant)
                         };
-                        let condition = match relation {
-                            CompareRelation::LessThan => {
-                                OldConditionTerm::IntegerLessThan(left, right)
-                            }
-                            CompareRelation::LessEqual => {
-                                OldConditionTerm::IntegerLessEqual(left, right)
-                            }
-                            CompareRelation::GreaterThan => {
-                                OldConditionTerm::IntegerGreaterThan(left, right)
-                            }
+                        let operator = match relation {
+                            CompareRelation::LessThan => IntegerComparisonOperator::LessThan,
+                            CompareRelation::LessEqual => IntegerComparisonOperator::LessEqual,
+                            CompareRelation::GreaterThan => IntegerComparisonOperator::GreaterThan,
                             CompareRelation::GreaterEqual => {
-                                OldConditionTerm::IntegerGreaterEqual(left, right)
+                                IntegerComparisonOperator::GreaterEqual
                             }
-                            _ => unreachable!(),
+                            CompareRelation::Equal => unreachable!(),
                         };
+                        let condition = operator.written(left, right);
                         let at = |value| {
                             let (a, b) = if flipped {
                                 (bound, value)

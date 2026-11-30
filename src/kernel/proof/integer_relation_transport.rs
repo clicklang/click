@@ -1,23 +1,15 @@
 //! One explicit equality transports one whole operand of an Integer relation.
 //! No nonlinear search, recursive substitution, or ambient fact lookup.
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use crate::kernel::{OldConditionTerm, Proposition, SharedIntegerTerm};
-fn relation(proposition: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm, bool)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, b, false))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((a, b, true))
-        }
-        _ => None,
-    }
+use crate::kernel::{IntegerComparisonOperator as Comparison, Proposition, SharedIntegerTerm};
+
+fn relation(proposition: &Proposition) -> Option<([SharedIntegerTerm; 2], Comparison)> {
+    let (operator @ (Comparison::Equal | Comparison::LessEqual), operands, true) =
+        proposition.written_integer_comparison()?
+    else {
+        return None;
+    };
+    Some((operands, operator))
 }
 
 /// Transport one entire operand of an equality or non-strict bound.
@@ -35,25 +27,25 @@ pub(super) fn check(
     if bounds.len() != 2 {
         return Err(invalid());
     }
-    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = (premises
+    let Some((Comparison::Equal, [a, b], true)) = (premises
         .get(bounds[0])
         .ok_or(Error::InvalidPremise(bounds[0]))?)
-    .old_condition() else {
+    .written_integer_comparison() else {
         return Err(invalid());
     };
-    let (lo, hi, equality) = relation(
+    let ([lo, hi], operator) = relation(
         premises
             .get(bounds[1])
             .ok_or(Error::InvalidPremise(bounds[1]))?,
     )
     .ok_or_else(invalid)?;
-    let (new_lo, new_hi, new_equality) = relation(result).ok_or_else(invalid)?;
-    if equality != new_equality {
+    let ([new_lo, new_hi], new_operator) = relation(result).ok_or_else(invalid)?;
+    if operator != new_operator {
         return Err(invalid());
     }
     let equal =
-        |x: &SharedIntegerTerm, y: &SharedIntegerTerm| (x == a && y == b) || (x == b && y == a);
-    if (new_lo == lo && equal(hi, new_hi)) || (new_hi == hi && equal(lo, new_lo)) {
+        |x: &SharedIntegerTerm, y: &SharedIntegerTerm| (x == &a && y == &b) || (x == &b && y == &a);
+    if (new_lo == lo && equal(&hi, &new_hi)) || (new_hi == hi && equal(&lo, &new_lo)) {
         Ok(())
     } else {
         Err(invalid())

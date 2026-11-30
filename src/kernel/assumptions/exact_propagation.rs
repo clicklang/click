@@ -6,7 +6,9 @@
 //! already fired. Thus maintenance is amortized over admitted syntax and
 //! produced facts; queries never traverse clauses or dependency buckets.
 
-use super::{OldConditionTerm, Proposition, PureFactContext};
+#[cfg(test)]
+use super::OldConditionTerm;
+use super::{Proposition, PureFactContext};
 use crate::kernel::SharedIntegerTerm;
 use crate::kernel::proof::PersistentSequence;
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -92,28 +94,68 @@ impl Ord for Literal {
 // Exact observations may include a value-preserving machine conversion.
 // Read only these cached root relations (at most three conversions), retaining
 // shared operands. This does not simplify arithmetic or consult facts.
-fn observation_reading(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
-    let (left, right, rebuild): (
-        &SharedIntegerTerm,
-        &SharedIntegerTerm,
-        fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm,
-    ) = match condition {
-        OldConditionTerm::IntegerEqual(a, b) => (a, b, OldConditionTerm::IntegerEqual),
-        OldConditionTerm::IntegerNotEqual(a, b) => (a, b, OldConditionTerm::IntegerNotEqual),
-        OldConditionTerm::IntegerLessThan(a, b) => (a, b, OldConditionTerm::IntegerLessThan),
-        OldConditionTerm::IntegerLessEqual(a, b) => (a, b, OldConditionTerm::IntegerLessEqual),
-        OldConditionTerm::IntegerGreaterThan(a, b) => (a, b, OldConditionTerm::IntegerGreaterThan),
-        OldConditionTerm::IntegerGreaterEqual(a, b) => {
-            (a, b, OldConditionTerm::IntegerGreaterEqual)
-        }
-        _ => return None,
-    };
+fn observation_reading(operands: [SharedIntegerTerm; 2]) -> [SharedIntegerTerm; 2] {
+    let [left, right] = &operands;
     let a = left.value_read();
     let b = right.value_read();
     if std::ptr::eq(a, left.as_ref()) && std::ptr::eq(b, right.as_ref()) {
-        return None;
+        operands
+    } else {
+        [a.clone().into(), b.clone().into()]
     }
-    Some(rebuild(a.clone().into(), b.clone().into()))
+}
+
+fn comparison_key(stored: &crate::kernel::StoredConditionTerm, truth: bool) -> Option<LiteralKey> {
+    use crate::kernel::machine_integer::{Relation, comparison};
+    let condition = stored.producer_view();
+    let mut view =
+        if let Some((operator, written)) = comparison::written_integer_comparison(condition) {
+            let operands = observation_reading(written);
+            if let Some(view) = comparison::structural_comparison_from_integer_operands(
+                operator,
+                operands.each_ref(),
+                true,
+            ) {
+                view
+            } else {
+                let (relation, left, right) =
+                    comparison::order_integer_operands(operator, operands, truth);
+                let (ordered, mut operands, positive) = match relation {
+                    Relation::Equal => (false, [left, right], true),
+                    Relation::NotEqual => (false, [left, right], false),
+                    Relation::Less => (true, [left, right], true),
+                    Relation::LessEqual => (true, [right, left], false),
+                };
+                if !ordered && operands[1] < operands[0] {
+                    operands.swap(0, 1);
+                }
+                return Some(LiteralKey::IntegerComparison {
+                    ordered,
+                    operands,
+                    positive,
+                });
+            }
+        } else {
+            let view = comparison::structural_boolean_comparison_view(condition)?;
+            comparison::machine_comparison_view(view.format, view.relation, view.operands, true)
+        };
+    let positive = match view.relation {
+        Relation::NotEqual => {
+            view.relation = Relation::Equal;
+            !truth
+        }
+        Relation::LessEqual => {
+            // a <= b is the negative polarity of b < a.
+            view.relation = Relation::Less;
+            view.operands.swap(0, 1);
+            !truth
+        }
+        Relation::Equal | Relation::Less => truth,
+    };
+    Some(LiteralKey::Comparison(
+        super::observation_comparisons::key(&view),
+        positive,
+    ))
 }
 
 fn literal(proposition: &Proposition, mut positive: bool) -> Literal {
@@ -130,61 +172,10 @@ fn literal(proposition: &Proposition, mut positive: bool) -> Literal {
         _ => Proposition::Not(Box::new(body.clone())),
     };
     let identity = match &proposition {
-        Proposition::ConditionIs(stored, truth)
-            if let Some(written) = stored.written_numeric_comparison() =>
-        {
-            use crate::kernel::machine_integer::{Relation, comparison};
-            let reading = observation_reading(written);
-            let condition = reading.as_ref().unwrap_or(written);
-            let view = if matches!(condition, OldConditionTerm::Compare { .. }) {
-                comparison::comparison_view(condition, true)
-            } else {
-                comparison::structural_native_comparison_view(condition, true)
-            };
-            if let Some(mut view) = view {
-                let truth = match view.relation {
-                    Relation::NotEqual => {
-                        view.relation = Relation::Equal;
-                        !*truth
-                    }
-                    Relation::LessEqual => {
-                        // a <= b is the negative polarity of b < a.
-                        view.relation = Relation::Less;
-                        view.operands.swap(0, 1);
-                        !*truth
-                    }
-                    Relation::Equal | Relation::Less => *truth,
-                };
-                LiteralKey::Comparison(super::observation_comparisons::key(&view), truth)
-            } else if let Some((relation, left, right)) =
-                comparison::integer_relation(condition, *truth)
-            {
-                // Use equality or strict order as the positive spelling.
-                // Operand handles retain the exact typed terms and their state.
-                let (ordered, mut operands, positive) = match relation {
-                    Relation::Equal => (false, [left.clone(), right.clone()], true),
-                    Relation::NotEqual => (false, [left.clone(), right.clone()], false),
-                    Relation::Less => (true, [left.clone(), right.clone()], true),
-                    Relation::LessEqual => (true, [right.clone(), left.clone()], false),
-                };
-                if !ordered && operands[1] < operands[0] {
-                    operands.swap(0, 1);
-                }
-                LiteralKey::IntegerComparison {
-                    ordered,
-                    operands,
-                    positive,
-                }
-            } else {
-                LiteralKey::Exact(
-                    reading
-                        .map(|condition| Proposition::condition_is(condition, *truth))
-                        .unwrap_or_else(|| proposition.clone()),
-                )
-            }
-        }
-        _ => LiteralKey::Exact(proposition.clone()),
-    };
+        Proposition::ConditionIs(stored, truth) => comparison_key(stored, *truth),
+        _ => None,
+    }
+    .unwrap_or_else(|| LiteralKey::Exact(proposition.clone()));
     Literal {
         proposition,
         identity,
@@ -196,7 +187,7 @@ fn constant(proposition: &Proposition) -> Option<bool> {
         Proposition::ConditionIs(condition, truth) => {
             let literal = condition.operand_view().constant().or_else(|| {
                 crate::kernel::proof::fact_reasoning::trivial_condition_value(
-                    condition.written_numeric_comparison()?,
+                    condition.producer_view(),
                 )
             })?;
             Some(literal == *truth)

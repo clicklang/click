@@ -1,5 +1,6 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
+use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{OffsetTree, OffsetView};
 
 thread_local! {
@@ -391,14 +392,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         fn has_product(goal: &Proposition) -> bool {
             match goal {
                 Proposition::Not(inner) => has_product(inner),
-                condition_source_0 @ Proposition::ConditionIs(_, _)
-                    if let Some((
-                        OldConditionTerm::IntegerLessEqual(a, b)
-                        | OldConditionTerm::IntegerGreaterEqual(a, b)
-                        | OldConditionTerm::IntegerLessThan(a, b)
-                        | OldConditionTerm::IntegerGreaterThan(a, b),
-                        _,
-                    )) = condition_source_0.old_condition() =>
+                p if let Some((
+                    Op::LessEqual | Op::GreaterEqual | Op::LessThan | Op::GreaterThan,
+                    [a, b],
+                    _,
+                )) = p.written_integer_comparison() =>
                 {
                     matches!(a.as_ref(), IntegerTerm::Multiply(..))
                         || matches!(b.as_ref(), IntegerTerm::Multiply(..))
@@ -1553,14 +1551,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> bool {
         #[cfg(test)]
         crate::kernel::search::record_discovery("scalar_offset_goal_is_refuted");
-        let Some(Proposition::ConditionIs(condition, wanted)) = search_input.goal() else {
-            return false;
-        };
-        let Some(numeric) = condition.written_numeric_comparison() else {
+        let Some(goal @ Proposition::ConditionIs(condition, wanted)) = search_input.goal() else {
             return false;
         };
         let assumptions = search_input.facts().assumptions();
-        if let OldConditionTerm::IntegerEqual(left, right) = numeric {
+        if let Some((Op::Equal, [left, right], _)) = &goal.written_integer_comparison() {
             if !*wanted {
                 return false;
             }
@@ -1596,10 +1591,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // Cancel ordinary Integer terms before asking about a single
             // remaining machine observation. A contract parameter pinned to
             // two cannot satisfy `to_integer(x) + 3 == to_integer(x) + to_integer(parameter)`.
-            let affine_refuted = integer_affine_claim(
-                search_input.goal().expect("an equality goal"),
-            )
-            .is_some_and(|claim| {
+            let affine_refuted = integer_affine_claim(goal).is_some_and(|claim| {
                 if claim.terms.is_empty() {
                     return !claim.constant.is_zero();
                 }
@@ -1640,6 +1632,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let _scope = crate::kernel::assumptions::PureFactContextIdScope::enter(assumptions);
             return !assumptions.is_inconsistent();
         }
+        if goal.machine_comparison_kind().is_none() {
+            return false;
+        }
+        let Some(numeric) = condition.written_numeric_comparison() else {
+            return false;
+        };
         let (left, right) = match numeric {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -2297,8 +2295,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 readings.push(lowered);
             }
             for reading in readings {
-                if let Some((OldConditionTerm::IntegerLessEqual(value, _), true)) =
-                    (reading).old_condition()
+                if let Some((Op::LessEqual, [value, _], true)) =
+                    reading.written_integer_comparison()
                 {
                     sources
                         .entry(value.value_read().clone())
@@ -2459,17 +2457,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // For a narrowing of a previously proved machine sum, cite
             // that exact identity before composing the operand ranges.
             let sum_identity = if matches!(value, IntegerTerm::Machine(_)) {
-                established
-                    .iter()
-                    .find_map(|(kernel, surface)| match kernel.old_condition() {
-                        Some((OldConditionTerm::IntegerEqual(observed, exact), true))
+                established.iter().find_map(|(kernel, surface)| {
+                    match kernel.written_integer_comparison() {
+                        Some((Op::Equal, [observed, exact], true))
                             if observed.as_ref() == value
                                 && matches!(exact.as_ref(), IntegerTerm::Add(..)) =>
                         {
                             Some(surface.clone())
                         }
                         _ => None,
-                    })
+                    }
+                })
             } else {
                 None
             };
@@ -3281,26 +3279,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_disequality_by_refuted_equality");
         /// The equality a kernel disequality denies.
         fn denied(proposition: &Proposition) -> Option<Proposition> {
-            match proposition {
-                condition_source_0 @ Proposition::ConditionIs(_, true)
-                    if let Some((OldConditionTerm::IntegerNotEqual(left, right), _)) =
-                        condition_source_0.old_condition() =>
-                {
-                    Some(Proposition::condition_is(
-                        crate::kernel::IntegerComparisonOperator::Equal
-                            .written(left.clone(), right.clone()),
-                        true,
-                    ))
+            let Proposition::ConditionIs(condition, truth) = proposition else {
+                return None;
+            };
+            match proposition.written_integer_comparison() {
+                Some((Op::NotEqual, [left, right], true)) => Some(Proposition::condition_is(
+                    Op::Equal.written(left, right),
+                    true,
+                )),
+                Some((Op::Equal, _, false)) => {
+                    Some(Proposition::condition_is(condition.clone(), true))
                 }
-                condition_source_0 @ Proposition::ConditionIs(_, false)
-                    if let Some((
-                        condition @ (OldConditionTerm::IntegerEqual(..)
-                        | OldConditionTerm::Compare {
-                            relation: CompareRelation::Equal,
-                            ..
-                        }),
-                        _,
-                    )) = condition_source_0.old_condition() =>
+                None if !*truth
+                    && matches!(
+                        condition.producer_view().comparison(),
+                        Some((_, CompareRelation::Equal, _))
+                    ) =>
                 {
                     Some(Proposition::condition_is(condition.clone(), true))
                 }
@@ -3598,9 +3592,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // connected search; general equality chains must not repeat all its
         // failed planners at every rewritten goal.
         let scalar_match = match search_input.goal() {
-            Some(condition_source_0 @ Proposition::ConditionIs(_, _))
-                if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
+            Some(goal)
+                if let Some((Op::Equal, [left, right], _)) = goal.written_integer_comparison() =>
             {
                 matches!(
                     left.as_ref(),

@@ -15,7 +15,7 @@ use super::special_arithmetic_planner::plan_special_arithmetic;
 use crate::kernel::proof::arithmetic_special::SpecialArithmeticPlan;
 use crate::kernel::proof::integer_arithmetic::{IntegerArithmeticNode, IntegerArithmeticPlan};
 use crate::kernel::proof::signed_arithmetic::SignedArithmeticPlan;
-use crate::kernel::{IntegerTerm, MachineBinaryOp, OldConditionTerm, Proposition};
+use crate::kernel::{IntegerTerm, MachineBinaryOp, Proposition};
 
 /// One arithmetic proof planner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +131,9 @@ pub(in crate::surface) fn machine_observations(
             return None;
         }
         let bound = crate::kernel::machine_integer::bounds::operation_bound(value, false)?;
-        let (OldConditionTerm::IntegerLessEqual(_, input), true) = bound.old_condition()? else {
+        let (crate::kernel::IntegerComparisonOperator::LessEqual, [_, input], true) =
+            bound.written_integer_comparison()?
+        else {
             return None;
         };
         let IntegerTerm::Machine(input) = input.as_ref() else {

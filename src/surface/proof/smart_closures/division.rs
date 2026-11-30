@@ -1,5 +1,6 @@
 //! Retained Integer quotient/remainder proofs from selected scalar bounds.
 use super::*;
+use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{IntegerTerm as I, SharedIntegerTerm};
 
 fn c(n: &BigInt) -> SyntaxTerm {
@@ -318,14 +319,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         fn has_division(p: &Proposition) -> bool {
             match p {
                 Proposition::Not(p) => has_division(p),
-                condition_source_0 @ Proposition::ConditionIs(_, _)
-                    if let Some((
-                        OldConditionTerm::IntegerLessEqual(a, b)
-                        | OldConditionTerm::IntegerGreaterEqual(a, b)
-                        | OldConditionTerm::IntegerLessThan(a, b)
-                        | OldConditionTerm::IntegerGreaterThan(a, b),
-                        _,
-                    )) = condition_source_0.old_condition() =>
+                p if let Some((
+                    Op::LessEqual | Op::GreaterEqual | Op::LessThan | Op::GreaterThan,
+                    [a, b],
+                    _,
+                )) = p.written_integer_comparison() =>
                 {
                     [a, b].iter().any(|x| {
                         matches!(
@@ -380,16 +378,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             let p = input.lower_integer_surface_proposition(&written, "division premise")?;
-            let readings = if matches!(&p, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
-            {
+            let readings = if p.machine_comparison_kind().is_some() {
                 crate::kernel::machine_integer::comparison::integer_readings_with_promotions(&p)
             } else {
                 vec![p]
             };
             for p in readings {
-                if let Some((OldConditionTerm::IntegerLessEqual(a, b), true)) = (p).old_condition()
-                {
-                    sources.push((source.clone(), wa.clone(), wb.clone(), a.clone(), b.clone()));
+                if let Some((Op::LessEqual, [a, b], true)) = p.written_integer_comparison() {
+                    sources.push((source.clone(), wa.clone(), wb.clone(), a, b));
                 }
             }
         }

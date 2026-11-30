@@ -1,5 +1,6 @@
 //! Explicit multiplication order from the stated order and factor sign.
 use super::*;
+use crate::kernel::IntegerComparisonOperator as Op;
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_multiply_order_using(
@@ -9,11 +10,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_multiply_order_using");
         use crate::kernel::IntegerTerm as I;
-        let Some((
-            OldConditionTerm::IntegerLessEqual(gl, gr)
-            | OldConditionTerm::IntegerGreaterEqual(gl, gr),
-            _,
-        )) = input.goal().and_then(Proposition::old_condition)
+        let Some((Op::LessEqual | Op::GreaterEqual, [gl, gr], _)) = input
+            .goal()
+            .and_then(Proposition::written_integer_comparison)
         else {
             return Ok(None);
         };
@@ -51,8 +50,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let kernel =
                 input.lower_integer_surface_proposition(&canonical, "multiplication premise")?;
-            let readings = if matches!(&kernel, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
-            {
+            let readings = if kernel.machine_comparison_kind().is_some() {
                 crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
                     &kernel,
                 )
@@ -60,10 +58,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 vec![kernel]
             };
             for kernel in readings {
-                if let Some((OldConditionTerm::IntegerLessEqual(x, y), true)) =
-                    (kernel).old_condition()
-                {
-                    orders.push((source, a.clone(), b.clone(), x.clone(), y.clone()));
+                if let Some((Op::LessEqual, [x, y], true)) = kernel.written_integer_comparison() {
+                    orders.push((source, a.clone(), b.clone(), x, y));
                 }
             }
         }

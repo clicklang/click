@@ -4,9 +4,7 @@
 //! stored scalar and union cell values. Legacy normalization shares arithmetic
 //! below but supplies its own atom key.
 use crate::kernel::machine_integer::bounds::positive_literal_remainder_divisor;
-use crate::kernel::machine_integer::comparison::{
-    integer_comparison_operands, written_integer_comparison,
-};
+use crate::kernel::machine_integer::comparison::written_integer_comparison;
 use crate::kernel::*;
 use crate::kernel::{
     constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, uint64_constant,
@@ -267,8 +265,16 @@ fn declared_object_ranges_separate(left: &MemoryRange, right: &MemoryRange) -> b
 /// Constant operands and reflexivity only: a bounded structural check, with
 /// no facts, affine normalization, memory walk, or equality-graph query.
 /// Unit propagation uses this intrinsic truth beside exact admitted literals.
-pub(crate) fn trivial_condition_value(condition: &OldConditionTerm) -> Option<bool> {
-    match condition {
+pub(crate) fn trivial_condition_value(condition: BooleanOperandView<'_>) -> Option<bool> {
+    if let Some((operator, [left, right])) = written_integer_comparison(condition) {
+        return if left == right {
+            Some(operator.accepts_order(std::cmp::Ordering::Equal))
+        } else {
+            literal_integer_order(operator, &left, &right)
+        };
+    }
+    condition.comparison()?;
+    match condition.native().as_ref() {
         OldConditionTerm::Compare {
             format,
             relation,
@@ -303,13 +309,7 @@ pub(crate) fn trivial_condition_value(condition: &OldConditionTerm) -> Option<bo
                 CompareRelation::GreaterEqual => !order.is_lt(),
             })
         }
-        _ => {
-            let (operator, [left, right]) = integer_comparison_operands(condition)?;
-            if left == right {
-                return Some(operator.accepts_order(std::cmp::Ordering::Equal));
-            }
-            literal_integer_order(operator, left, right)
-        }
+        _ => None,
     }
 }
 
@@ -349,7 +349,7 @@ pub(in crate::kernel) fn literal_value_if_guard(guard: BooleanOperandView<'_>) -
                 && matches!(right.as_ref(), OldMachineTerm::Constant { .. }) => {}
         _ => return None,
     }
-    trivial_condition_value(&condition)
+    trivial_condition_value(BooleanOperandView::Native(&condition))
 }
 
 pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> bool {

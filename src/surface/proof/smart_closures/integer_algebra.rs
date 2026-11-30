@@ -158,10 +158,11 @@ impl<'p, 'a> Algebra<'p, 'a> {
         let mut retained = Vec::new();
         for step in body {
             if let ProofStep::Rewrite(identity) = &step
-                && let Some((OldConditionTerm::IntegerEqual(x, y), true)) = (self
-                    .proof
-                    .lower_cited_surface_proposition(identity, "algebra rewrite")?)
-                .old_condition()
+                && let Some((crate::kernel::IntegerComparisonOperator::Equal, [x, y], true)) =
+                    (self
+                        .proof
+                        .lower_cited_surface_proposition(identity, "algebra rewrite")?)
+                    .written_integer_comparison()
                 && x == y
             {
                 continue;
@@ -1006,8 +1007,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         for (source, target) in [(left, &a.expression), (right, &b.expression)] {
             let p = eq(source.clone(), target.clone());
-            if let Some((OldConditionTerm::IntegerEqual(x, y), true)) =
-                (input.lower_cited_surface_proposition(&p, "algebra result")?).old_condition()
+            if let Some((crate::kernel::IntegerComparisonOperator::Equal, [x, y], true)) =
+                (input.lower_cited_surface_proposition(&p, "algebra result")?)
+                    .written_integer_comparison()
                 && x != y
             {
                 algebra.steps.push(ProofStep::Rewrite(p));

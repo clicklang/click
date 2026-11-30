@@ -283,9 +283,9 @@ pub(super) fn instantiation_guard_tactics(
                 return false;
             };
             condition.producer_view().constant().or_else(|| {
-                condition
-                    .try_old_form()
-                    .and_then(crate::kernel::proof::fact_reasoning::trivial_condition_value)
+                crate::kernel::proof::fact_reasoning::trivial_condition_value(
+                    condition.producer_view(),
+                )
             }) == Some(*expected)
         })
     };

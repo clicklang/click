@@ -5874,7 +5874,11 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     map_address(&arguments[1])?,
                 ]));
             }
-            let native = crate::kernel::BooleanOperandView::Shared(leaf).native();
+            let view = crate::kernel::BooleanOperandView::Shared(leaf);
+            if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
+                return Ok(rewritten.kernel_operand());
+            }
+            let native = view.native();
             Ok(substitute_bitvector_variable_in_condition(&native, from, to).kernel_operand())
         })
         .ok()
@@ -5962,11 +5966,31 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     )
 }
 
+fn substitute_bitvector_in_integer_comparison(
+    condition: crate::kernel::BooleanOperandView<'_>,
+    from: Variable,
+    to: &OldMachineTerm,
+) -> Option<StoredConditionTerm> {
+    let (operator, operands) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
+    let [left, right] = operands
+        .each_ref()
+        .map(|term| substitute_bitvector_variable_in_integer(term, from, to));
+    Some(operator.condition(left, right))
+}
+
 pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     condition: &OldConditionTerm,
     from: Variable,
     to: &OldMachineTerm,
 ) -> StoredConditionTerm {
+    if let Some(rewritten) = substitute_bitvector_in_integer_comparison(
+        crate::kernel::BooleanOperandView::Native(condition),
+        from,
+        to,
+    ) {
+        return rewritten;
+    }
     match condition {
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_bitvector_variable_in_algebraic_term(
@@ -5989,37 +6013,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             right: Box::new(substitute_bitvector_variable(right, from, to)),
         }
         .into(),
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            let rewrite =
-                |term: &IntegerTerm| substitute_bitvector_variable_in_integer(term, from, to);
-            match condition {
-                OldConditionTerm::IntegerLessThan(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::LessThan
-                        .condition(rewrite(left), rewrite(right))
-                }
-                OldConditionTerm::IntegerLessEqual(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::LessEqual
-                        .condition(rewrite(left), rewrite(right))
-                }
-                OldConditionTerm::IntegerGreaterThan(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::GreaterThan
-                        .condition(rewrite(left), rewrite(right))
-                }
-                OldConditionTerm::IntegerGreaterEqual(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::GreaterEqual
-                        .condition(rewrite(left), rewrite(right))
-                }
-                OldConditionTerm::IntegerEqual(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::Equal
-                        .condition(rewrite(left), rewrite(right))
-                }
-                OldConditionTerm::IntegerNotEqual(_, _) => {
-                    crate::kernel::IntegerComparisonOperator::NotEqual
-                        .condition(rewrite(left), rewrite(right))
-                }
-                _ => unreachable!(),
-            }
-        }
         OldConditionTerm::Float32(FloatCondition::Comparison {
             operator,
             left,
@@ -7269,16 +7262,12 @@ fn substitute_pointer_variable_in_condition(
     from: Variable,
     to: &Address,
 ) -> StoredConditionTerm {
+    if crate::kernel::machine_integer::comparison::integer_comparison_operands(condition).is_some()
+    {
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+            .condition(condition);
+    }
     match condition {
-        OldConditionTerm::IntegerLessThan(..)
-        | OldConditionTerm::IntegerLessEqual(..)
-        | OldConditionTerm::IntegerGreaterThan(..)
-        | OldConditionTerm::IntegerGreaterEqual(..)
-        | OldConditionTerm::IntegerEqual(..)
-        | OldConditionTerm::IntegerNotEqual(..) => {
-            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition);
-        }
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_pointer_variable_in_algebraic_term(
                 left, from, to,
