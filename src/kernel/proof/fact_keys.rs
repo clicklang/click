@@ -3023,35 +3023,25 @@ fn alpha_machine_relation(relation: crate::kernel::CompareRelation) -> u8 {
     }
 }
 
-fn alpha_comparison_view(
-    condition: &OldConditionTerm,
-) -> Option<(
-    crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
-    u8,
-)> {
-    use crate::kernel::machine_integer::comparison::{
-        comparison_view, structural_native_comparison_view,
-    };
-    let relation = match condition {
-        OldConditionTerm::Compare { relation, .. } => alpha_machine_relation(*relation),
-        OldConditionTerm::IntegerEqual(..) => 0,
-        OldConditionTerm::IntegerNotEqual(..) => 1,
-        OldConditionTerm::IntegerLessThan(..) => 2,
-        OldConditionTerm::IntegerLessEqual(..) => 3,
-        OldConditionTerm::IntegerGreaterThan(..) => 4,
-        OldConditionTerm::IntegerGreaterEqual(..) => 5,
-        _ => return None,
-    };
-    let view = if matches!(condition, OldConditionTerm::Compare { .. }) {
-        comparison_view(condition, true)?
-    } else {
-        structural_native_comparison_view(condition, true)?
-    };
+fn alpha_written_comparison_key<const ALLOW_LOADS: bool>(
+    view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
+    relation: u8,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaConditionKey> {
     let mut view = view.widened().unwrap_or(view);
     if relation >= 4 {
         view.operands.swap(0, 1);
     }
-    Some((view, relation))
+    alpha_comparison_key::<ALLOW_LOADS>(
+        view.format,
+        relation,
+        view.operands
+            .each_ref()
+            .map(|operand| operand.operand_view()),
+        bindings,
+        next_binder,
+    )
 }
 
 fn alpha_comparison_key<const ALLOW_LOADS: bool>(
@@ -3161,6 +3151,36 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             )?,
         ));
     }
+    use crate::kernel::machine_integer::comparison::{
+        comparison_view, structural_comparison_from_integer_operands, written_integer_comparison,
+    };
+    if let Some((operator, operands)) = written_integer_comparison(operand) {
+        if let Some(view) =
+            structural_comparison_from_integer_operands(operator, operands.each_ref(), true)
+        {
+            let relation = match operator {
+                IntegerComparisonOperator::Equal => 0,
+                IntegerComparisonOperator::NotEqual => 1,
+                IntegerComparisonOperator::LessThan => 2,
+                IntegerComparisonOperator::LessEqual => 3,
+                IntegerComparisonOperator::GreaterThan => 4,
+                IntegerComparisonOperator::GreaterEqual => 5,
+            };
+            return alpha_written_comparison_key::<ALLOW_LOADS>(
+                view,
+                relation,
+                bindings,
+                next_binder,
+            );
+        }
+        alpha_work_checkpoint(bindings, 1)?;
+        let [left, right] = &operands;
+        return Some(AlphaConditionKey::IntegerComparison(
+            operator,
+            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
+            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
+        ));
+    }
     let field;
     let condition = match operand {
         BooleanOperandView::Shared(root) => {
@@ -3170,13 +3190,12 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         }
         BooleanOperandView::Native(written) => written,
     };
-    if let Some((view, relation)) = alpha_comparison_view(condition) {
-        return alpha_comparison_key::<ALLOW_LOADS>(
-            view.format,
-            relation,
-            view.operands
-                .each_ref()
-                .map(|operand| operand.operand_view()),
+    if let OldConditionTerm::Compare { relation, .. } = condition
+        && let Some(view) = comparison_view(condition, true)
+    {
+        return alpha_written_comparison_key::<ALLOW_LOADS>(
+            view,
+            alpha_machine_relation(*relation),
             bindings,
             next_binder,
         );
@@ -3211,36 +3230,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         OldConditionTerm::AddressEqual(left, right) => AlphaConditionKey::AddressEqual(
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerLessThan(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::LessThan,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerLessEqual(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::LessEqual,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerGreaterThan(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::GreaterThan,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerGreaterEqual(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::GreaterEqual,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerEqual(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::Equal,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::IntegerNotEqual(left, right) => AlphaConditionKey::IntegerComparison(
-            IntegerComparisonOperator::NotEqual,
-            alpha_integer_key_with_bindings(left, bindings, next_binder)?,
-            alpha_integer_key_with_bindings(right, bindings, next_binder)?,
         ),
         OldConditionTerm::AlgebraicEqual(left, right) => AlphaConditionKey::AlgebraicEqual(
             Box::new(alpha_algebraic_key_with_bindings::<ALLOW_LOADS>(
