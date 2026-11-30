@@ -139,6 +139,14 @@ pub(crate) enum SurfaceTerm {
     /// a callback or returns a proposition: its body specialized for the
     /// call's arguments, elaborated where the call is.
     Specialized { body: Box<SurfaceTerm> },
+    /// `let name = value in body` of an Integer body: the value an Integer,
+    /// or a native value the body reads by name, and the body elaborated
+    /// with `name` at the value's type.
+    IntegerLet {
+        name: super::binders::SurfaceBinder,
+        value: Box<SurfaceLetValue>,
+        body: Box<SurfaceTerm>,
+    },
     /// `if condition { then_branch } else { else_branch }` of Integer
     /// branches, the condition elaborated as a clause where the term is.
     IntegerIf {
