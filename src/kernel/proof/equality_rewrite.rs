@@ -1942,9 +1942,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     address.with_offset(rewrite_offset(&address.offset, left, right))
                 })?
             }
-            Proposition::ConditionIs(condition, expected) => {
+            Proposition::ConditionIs(condition, expected)
+                if let Some(native) = condition.try_old_form() =>
+            {
                 let rewrite_term = |term: &OldMachineTerm| rewrite_term_offset(term, left, right);
-                let rewritten = match condition.old_form() {
+                let rewritten = match native {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::LessThan,
@@ -2313,10 +2315,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 }
                 goal.clone()
             }
-            Proposition::ConditionIs(condition, expected) => {
+            Proposition::ConditionIs(condition, expected)
+                if let Some(native) = condition.try_old_form() =>
+            {
                 let rewrite_term =
                     |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
-                let rewritten = match condition.old_form() {
+                let rewritten = match native {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::LessThan,
@@ -2706,8 +2710,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
             })?
         }
         Proposition::ConditionIs(condition, expected) => {
+            let native = condition.try_old_form().ok_or(
+                "`rewrite` cannot substitute this native equality in the selected condition",
+            )?;
             let rewritten_condition = if let Some((operator, goal_left, goal_right)) =
-                condition.old_form().as_bitvector_comparison()
+                native.as_bitvector_comparison()
             {
                 rebuild_goal_machine_comparison(
                     operator,
@@ -2715,10 +2722,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     rewrite_term(goal_right, left, right),
                 )
             } else {
-                match condition.old_form() {
+                match native {
                     // A literal guard contains no machine occurrence. Keep it
                     // while the compound rewriter visits the other leaves.
-                    OldConditionTerm::Constant(_) => condition.old_form().clone(),
+                    OldConditionTerm::Constant(_) => native.clone(),
                     // `to_integer(machine)` is represented as an Integer machine
                     // observation.  Rewrite its selected machine payload through
                     // the already checked C equality, then let the normal

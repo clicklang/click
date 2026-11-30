@@ -707,7 +707,7 @@ pub(crate) fn signed_definedness_operands(
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
-    match condition.old_form() {
+    match condition.try_old_form()? {
         OldConditionTerm::Overflows {
             format: MachineIntegerType::Int32,
             op: OverflowOperation::Add,
@@ -782,7 +782,7 @@ fn signed_constant_bound_on_key(
     let Proposition::ConditionIs(condition, value) = premise else {
         return None;
     };
-    let view = comparison_view(condition.old_form(), *value)?;
+    let view = comparison_view(condition.written_numeric_comparison()?, *value)?;
     let format = match width {
         SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
         SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
@@ -943,7 +943,7 @@ fn scalar_bounds(premises: &[&Proposition]) -> Option<BTreeMap<OldMachineTerm, (
         let Proposition::ConditionIs(condition, true) = premise else {
             return None;
         };
-        let (left, right, strict) = match condition.old_form() {
+        let (left, right, strict) = match condition.written_numeric_comparison()? {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
@@ -1028,7 +1028,7 @@ fn unsigned64_order(proposition: &Proposition) -> Option<(&OldMachineTerm, &OldM
     let Proposition::ConditionIs(condition, true) = proposition else {
         return None;
     };
-    Some(match condition.old_form() {
+    Some(match condition.written_numeric_comparison()? {
         OldConditionTerm::Compare {
             format: MachineIntegerType::UInt64,
             relation: CompareRelation::LessThan,
@@ -1267,8 +1267,9 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
         return true;
     }
     if let Proposition::ConditionIs(condition, truth) = goal
+        && let Some(comparison) = condition.written_numeric_comparison()
         && matches!(
-            condition.old_form(),
+            comparison,
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int64,
                 relation: CompareRelation::LessEqual,
@@ -1283,7 +1284,7 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
             }
             context = context.assume_proposition(premise.clone());
         }
-        return context.decide_widened_sum_bound(condition.old_form()) == Some(*truth);
+        return context.decide_widened_sum_bound(comparison) == Some(*truth);
     }
     false
 }
@@ -2540,8 +2541,8 @@ fn word_comparison(
     let Proposition::ConditionIs(condition, truth) = proposition else {
         return None;
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )?;
     if !matches!(
         view.format,
@@ -4940,7 +4941,10 @@ fn float_reflexive(finite: &Proposition, result: &Proposition) -> bool {
     let Proposition::ConditionIs(finite_condition, true) = finite else {
         return false;
     };
-    let (finite_expression, finite_width) = match finite_condition.old_form() {
+    let Some(native) = finite_condition.try_old_form() else {
+        return false;
+    };
+    let (finite_expression, finite_width) = match native {
         OldConditionTerm::Float32(FloatCondition::Classification {
             value: expression,
             classification: FloatClassification::Finite,
@@ -4977,7 +4981,8 @@ fn finite_float_comparison(
     let Proposition::ConditionIs(condition, expected) = result else {
         return None;
     };
-    let (operator, left, right) = match condition.old_form() {
+    let native = condition.try_old_form()?;
+    let (operator, left, right) = match native {
         OldConditionTerm::Float32(FloatCondition::Comparison {
             operator,
             left,
@@ -4996,7 +5001,7 @@ fn finite_float_comparison(
             | ComparisonOperator::LessEqual
             | ComparisonOperator::GreaterEqual
     );
-    (*expected == reflexive).then_some((condition.old_form(), left, right))
+    (*expected == reflexive).then_some((native, left, right))
 }
 
 pub(super) fn finite_float_reflexivity_premise(result: &Proposition) -> Option<Proposition> {
