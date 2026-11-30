@@ -399,6 +399,32 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering applies a C-valued function: its
+            // arguments at their parameters' types.
+            SurfaceTerm::NativeApply {
+                definition,
+                arguments,
+            } => {
+                let result_type = definition
+                    .return_type()
+                    .interface_type()
+                    .expect("elaborated as returning a C value");
+                let arguments = self.lower_click_function_surface_arguments(
+                    definition,
+                    arguments,
+                    environment,
+                )?;
+                Ok(self.native_function_application(definition, result_type, arguments))
+            }
+            // As the Syntax lowering converts an Integer to a machine
+            // integer.
+            SurfaceTerm::ToMachine {
+                operand,
+                destination,
+            } => Ok(SpecExpression::IntegerToMachine {
+                value: Box::new(self.lower_surface_integer(operand, environment)?),
+                destination: *destination,
+            }),
             // As the Syntax lowering reads a field: the read the front end
             // resolved.
             SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
@@ -600,6 +626,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::PointerStep { .. }
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
+            | SurfaceTerm::ToMachine { .. }
+            | SurfaceTerm::NativeApply { .. }
             | SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
                 ..
@@ -747,17 +775,7 @@ impl Elaborator<'_> {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
             };
-            let arguments = definition
-                .parameters()
-                .iter()
-                .zip(arguments)
-                .map(|(parameter, argument)| match parameter.click_type() {
-                    ClickType::Integer => crate::surface::SurfaceArgument::Integer(
-                        self.integer_surface_term(argument, typing),
-                    ),
-                    _ => crate::surface::SurfaceArgument::Untyped(argument),
-                })
-                .collect();
+            let arguments = self.surface_arguments(&definition, arguments, typing);
             return SurfaceTerm::Apply {
                 definition: Box::new(definition),
                 arguments,
@@ -878,6 +896,37 @@ impl Elaborator<'_> {
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
+        }
+        // A conversion to a machine integer converts an Integer operand.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && arguments.len() == 1
+            && let Some(target) = integer_conversion_target(name)
+        {
+            let destination =
+                crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type())
+                    .expect("conversion target is an integral machine type");
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            return SurfaceTerm::ToMachine {
+                operand: Box::new(self.integer_surface_term(argument, typing)),
+                destination,
+            };
+        }
+        // An application of a Click function that returns a C value, as
+        // lowering reads it.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(definition) = self.plain_native_application(name, arguments)
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let arguments = self.surface_arguments(&definition, arguments, typing);
+            return SurfaceTerm::NativeApply {
+                definition: Box::new(definition),
+                arguments,
+            };
         }
         if self.is_current_field_read(&term, typing) {
             let SyntaxTerm::Field { lowered, .. } = term else {
@@ -1170,6 +1219,59 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type(base, typing),
                 Some(ClickType::Program(interface_type)) if !interface_type.is_pointer()
             )
+    }
+
+    /// The arguments of an application at `definition`: an Integer
+    /// parameter's argument elaborated as an Integer operand, any other's
+    /// kept as written.
+    fn surface_arguments(
+        &self,
+        definition: &ClickFunctionDefinition,
+        arguments: Vec<SyntaxTerm>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Vec<crate::surface::SurfaceArgument> {
+        definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Integer => crate::surface::SurfaceArgument::Integer(
+                    self.integer_surface_term(argument, typing),
+                ),
+                _ => crate::surface::SurfaceArgument::Untyped(argument),
+            })
+            .collect()
+    }
+
+    /// The definition `name(arguments)` applies when lowering reads the
+    /// call as a plain C-valued application: a declared, non-generic
+    /// function returning a C
+    /// value, not a slice operation, taking no callback and not returning
+    /// a proposition, applied to one argument per parameter. Any other call
+    /// stays `Untyped`, so lowering reads or refuses it as before.
+    fn plain_native_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+    ) -> Option<ClickFunctionDefinition> {
+        if integer_conversion_target(name).is_some() {
+            return None;
+        }
+        // A generic function's type arguments can follow from its arguments
+        // in the scope lowering types them in and not in the declared one,
+        // so its application stays `Untyped` until both agree.
+        let definition = self
+            .definitions
+            .functions
+            .get(name)
+            .filter(|definition| definition.type_parameters().is_empty())?
+            .clone();
+        (!AnnotationLowerer::is_slice_operation(definition.name())
+            && !lambdas::has_function_parameters(&definition)
+            && definition.return_type() != &ClickType::Proposition
+            && definition.parameters().len() == arguments.len()
+            && definition.return_type().interface_type().is_some())
+        .then_some(definition)
     }
 
     /// The body lowering inlines for `name(arguments)`: the call of a

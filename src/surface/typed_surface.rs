@@ -140,6 +140,19 @@ pub(crate) enum SurfaceTerm {
         operand: Box<SurfaceTerm>,
         native: bool,
     },
+    /// The C-valued application of a Click function, at the definition
+    /// elaboration instantiated for this call: an Integer parameter's
+    /// argument is typed, any other's stays as written.
+    NativeApply {
+        definition: Box<super::ClickFunctionDefinition>,
+        arguments: Vec<SurfaceArgument>,
+    },
+    /// `to_int32(operand)` and the other conversions of an Integer operand
+    /// to the machine integer type `destination`.
+    ToMachine {
+        operand: Box<SurfaceTerm>,
+        destination: crate::kernel::MachineIntegerType,
+    },
     /// `old(operand)`: the operand read at the function's entry, typed in
     /// the entry's scope.
     Old { operand: Box<SurfaceTerm> },
