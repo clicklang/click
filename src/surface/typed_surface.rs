@@ -190,6 +190,9 @@ pub(crate) enum SurfaceTerm {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceLetValue {
     Integer(SurfaceTerm),
+    /// An algebraic value, which lowering reads as written: algebraic
+    /// terms have no Surface form yet.
+    Algebraic(SyntaxTerm),
     /// A native value, at the type the `let` declares when it declares one.
     Native {
         term: SurfaceTerm,

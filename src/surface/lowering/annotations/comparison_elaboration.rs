@@ -90,14 +90,14 @@ impl Elaborator<'_> {
     ///   for the arguments;
     /// - a written proposition is that proposition, elaborated as a clause;
     /// - a `let` of a `Prop` value is its body with the value substituted,
-    ///   and a `let` of an Integer or native value binds it for its body;
+    ///   and a `let` of an Integer, native or algebraic value binds it for
+    ///   its body;
     /// - `at(p, v)` is `v` elaborated where it is read, in that point's
     ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
     /// Every other value stays `Untyped`, so lowering reads it as before: a
-    /// `let` of an algebraic value, a call of a generic `Prop` function, and
-    /// one whose elaboration fails. A value
+    /// call of a generic `Prop` function, and one whose elaboration fails. A value
     /// elaboration builds, such as a specialized body, is owned
     /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
@@ -183,7 +183,9 @@ impl Elaborator<'_> {
     /// proposition, as lowering reads it: a `Prop` value substituted into
     /// the body; an Integer value, or a native one at a known type, bound
     /// for the body, which is elaborated with `name` at that type. An
-    /// algebraic value stays `Untyped`.
+    /// algebraic value is bound as written, for a body elaborated with
+    /// `name` at its algebraic type; one whose type is not known here stays
+    /// `Untyped`.
     fn elaborate_let_value(
         &self,
         name: &crate::surface::binders::SurfaceBinder,
@@ -219,7 +221,16 @@ impl Elaborator<'_> {
                 &mut Vec::new(),
             )
         {
-            return None;
+            let declared = match click_type {
+                Some(declared @ ClickType::Algebraic(_)) => declared.clone(),
+                _ => self
+                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))?,
+            };
+            (
+                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                declared,
+            )
         } else {
             let declared = click_type.cloned().or_else(|| {
                 self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
@@ -474,6 +485,13 @@ impl AnnotationLowerer<'_> {
                         crate::surface::SurfaceLetValue::Integer(value) => {
                             let value = self.lower_surface_integer(value, environment)?;
                             body_environment.integer_values.insert(name.clone(), value);
+                        }
+                        crate::surface::SurfaceLetValue::Algebraic(value) => {
+                            let value =
+                                self.lower_contract_algebraic_to_spec(value, environment)?;
+                            body_environment
+                                .algebraic_values
+                                .insert(name.clone(), value);
                         }
                         crate::surface::SurfaceLetValue::Native { term, click_type } => {
                             let value = super::typed_let_program_value(
