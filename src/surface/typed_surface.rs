@@ -655,3 +655,8 @@ pub(crate) fn print_comparison(
         right,
     }
 }
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../scaling_tests/surface/typed_surface.rs");
+}
