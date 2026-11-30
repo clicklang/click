@@ -7037,6 +7037,7 @@ impl SymbolicMemory {
     /// recording a program write. The producer's source is shared by all
     /// fields of the same entry object; deriving the value here preserves
     /// that identity without accepting an arbitrary cached value.
+    #[cfg(test)]
     pub(crate) fn materialize_cell_from_source(
         self,
         pointer: Address,

@@ -10733,8 +10733,11 @@ pub(crate) fn with_static_pointer_read_cached(
     {
         return memory;
     }
+    // The read is of this working copy of the state's memory: a view of
+    // that state, placed where the state stands.
     let source = crate::kernel::intern_memory(memory.clone());
-    memory.materialize_cell_from_source(slot.clone(), program_type, source)
+    let site = crate::kernel::ProgramPoint::viewing(&source, &state.program_point());
+    memory.materialize_cell_at(slot.clone(), program_type, &site)
 }
 
 /// Constructs a fresh startup state, never an ordinary call transition.
