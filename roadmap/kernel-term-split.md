@@ -491,7 +491,7 @@ Moving comparison construction, computation and rendering to the typed
 operator reduced that to 436 lines in 71 files. The arithmetic proof
 computation module went from 81 flagged lines to zero. The exact-work
 regressions for product, division and quotient bounds run the same proof
-with cold and warm caches. [PR 4757](https://github.com/clicklang/click/pull/4757)
+with cold and warm caches. This batch merged at `ea195fa5a0`. [PR 4757](https://github.com/clicklang/click/pull/4757)
 
 After migrating the machine/Integer bridge, selected comparison lookups
 and the first group of arithmetic proof callers, the same deletion build
