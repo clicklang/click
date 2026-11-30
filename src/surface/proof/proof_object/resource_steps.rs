@@ -2266,7 +2266,7 @@ impl<'a> Proof<'a> {
             // this changes presentation, never the kernel obligation.
             if lowered
                 == Some(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 ))
                 && let Some(claim) = checked_claim

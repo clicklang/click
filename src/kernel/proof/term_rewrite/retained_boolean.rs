@@ -337,8 +337,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Variable(992100);
         for replacement in [
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(false)),
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(true)),
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
             OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 crate::kernel::StoredConditionTerm::variable(Variable(992102)),

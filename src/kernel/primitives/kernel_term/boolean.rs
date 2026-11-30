@@ -1082,7 +1082,7 @@ mod tests {
                 left: Box::new(fold.clone()),
                 right: Box::new(OldMachineTerm::Variable(Variable(971_004))),
             },
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = source.kernel_operand();
         let replacement = OldMachineTerm::Variable(accumulator);
@@ -1134,13 +1134,13 @@ mod tests {
         let sources = [
             crate::kernel::StoredConditionTerm::boolean_if_raw(
                 atom,
-                OldConditionTerm::Constant(true),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(true),
+                crate::kernel::StoredConditionTerm::constant(false),
             ),
             crate::kernel::StoredConditionTerm::boolean_if_raw(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 crate::kernel::StoredConditionTerm::variable(Variable(971_021)),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             ),
         ];
         let expected = [
@@ -1168,7 +1168,7 @@ mod tests {
                 crate::kernel::ProgramPoint::at(&memory.clone()),
                 Address::symbolic(from),
             ),
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
         );
         let root = source.kernel_operand();
         let pointer = Address::symbolic(Variable(971_011));
@@ -1184,7 +1184,7 @@ mod tests {
                     crate::kernel::ProgramPoint::at(&memory),
                     pointer
                 ),
-                OldConditionTerm::Constant(true)
+                crate::kernel::StoredConditionTerm::constant(true)
             )
         );
     }
@@ -1272,7 +1272,7 @@ mod tests {
             assert_eq!(stored.old_form(), &source);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 source,
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let nested_root = nested.root().expect("shared Boolean equality");
             let KernelTermNode::BoolEqual { arguments } = nested_root.node() else {
@@ -1319,13 +1319,13 @@ mod tests {
         .map(StoredConditionTerm::from_native_input)
         .chain([StoredConditionTerm::variable(Variable(961_002))])
         .chain([crate::kernel::StoredConditionTerm::boolean_if_raw(
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
         )])
         .chain([crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
         )])
         .chain([StoredConditionTerm::from_written_call(
             &SharedPureApplication::intern(

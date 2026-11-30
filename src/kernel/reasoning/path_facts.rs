@@ -2601,7 +2601,7 @@ mod mandatory_integer_obligation_tests {
         let left_facts = ExecutionFacts::from(vec![old_fact]);
         let right_facts = ExecutionFacts::from(vec![upgraded.clone(), new_fact.clone()]);
         let mandatory = ProofObligation::verification_condition(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ))
         .with_context("still owed");
@@ -2739,7 +2739,8 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn integer_conversion_obligation_merge_preserves_kind_and_context() {
-        let proposition = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         let required = ProofObligation::verification_condition(proposition.clone())
             .with_context("Integer argument definedness");
         let base = PureFactContext::new();

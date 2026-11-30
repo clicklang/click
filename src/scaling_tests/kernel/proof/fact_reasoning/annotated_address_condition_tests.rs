@@ -22,7 +22,7 @@ fn annotated_condition_lookup_and_selected_normalization_skip_unrelated_facts() 
         let wrapped = |body| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(body),

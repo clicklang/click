@@ -279,7 +279,7 @@ fn scalar_conflicts_follow_model_congruence() {
     assert!(child.equality_graph.has_scalar_constant_conflict());
     assert!(child.is_inconsistent());
     assert!(child.contains_known(&Proposition::condition_is(
-        OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true
     )));
     assert!(!base.equality_graph.has_scalar_constant_conflict());

@@ -36,9 +36,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             raw(variable.clone(), constant(0)),
             raw(
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        OldConditionTerm::Constant(true),
-                    ),
+                    condition: crate::kernel::StoredConditionTerm::constant(true),
                     then_term: Box::new(constant(2)),
                     else_term: Box::new(constant(3)),
                 },

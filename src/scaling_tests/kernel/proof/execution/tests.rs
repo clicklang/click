@@ -693,7 +693,7 @@ fn instance_rewrite_certificate_rejects_unrelated_state_and_fact_changes() {
         "a rewrite cannot retain scratch field bindings as a handle"
     );
     let forged_facts = facts.with_fact(Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     assert!(

@@ -8659,8 +8659,8 @@ pub(super) fn push_false_loop_effect_obligation(
 
 pub(super) fn false_equals_true_proposition() -> Proposition {
     Proposition::Equal(
-        Term::Condition(OldConditionTerm::Constant(false).into()),
-        Term::Condition(OldConditionTerm::Constant(true).into()),
+        Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
+        Term::Condition(crate::kernel::StoredConditionTerm::constant(true)),
     )
 }
 

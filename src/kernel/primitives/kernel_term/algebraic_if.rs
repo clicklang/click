@@ -147,7 +147,7 @@ mod tests {
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 OldConditionTerm::AlgebraicEqual(Box::new(raw.clone()), Box::new(left.clone())),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let stored = StoredConditionTerm::from(nested.clone());
             let stored_root = stored

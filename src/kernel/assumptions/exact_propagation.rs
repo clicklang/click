@@ -206,7 +206,7 @@ fn constant(proposition: &Proposition) -> Option<bool> {
 }
 
 fn falsehood() -> Proposition {
-    Proposition::condition_is(OldConditionTerm::Constant(false), true)
+    Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
 }
 
 impl Index {

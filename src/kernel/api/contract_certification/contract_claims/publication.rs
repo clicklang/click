@@ -213,7 +213,7 @@ mod tests {
             false,
         ));
         let truth =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let root = Root::root(
             (),
             ProofBranch::new(
@@ -318,7 +318,7 @@ mod tests {
         let claim = ContractClaimGoal {
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ),
             facts: vec![],
@@ -409,7 +409,7 @@ mod tests {
         let claim = ContractClaimGoal {
             target: FunctionContractClaimTarget::EnsureProposition(0),
             proposition: Proposition::condition_is(
-                crate::kernel::OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ),
             facts: vec![],

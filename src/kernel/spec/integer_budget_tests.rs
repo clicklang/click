@@ -230,7 +230,7 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
     // too, by the Integer equality's own smart constructor.
     assert_eq!(
         substituted,
-        Proposition::condition_is(OldConditionTerm::Constant(true), true)
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
     );
 
     let expression = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Value(
@@ -697,7 +697,8 @@ fn integer_existential_branch_filters_exact_load_definitions_only() {
         bytes: (OldMachineTerm::constant(4)).into(),
         wide: false,
     };
-    let marker = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let marker =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let exact_path = SpecPropositionPath {
         proposition: marker.clone(),
         facts: vec![ExecutionPureFact::certified(exact.clone())].into(),

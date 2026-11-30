@@ -2261,7 +2261,7 @@ impl<L: Clone, P: Clone, T: Clone, S: Clone>
                 .reduce(|right, left| Proposition::And(Box::new(left), Box::new(right)))
         }
         .unwrap_or(Proposition::condition_is(
-            crate::kernel::OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
         let display = presentation(&goal, &introductions);
@@ -3174,9 +3174,9 @@ mod tests {
     #[test]
     fn known_computation_keeps_logical_introductions_explicit() {
         let truth =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let falsehood =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         for goal in [
             Proposition::Implies(Box::new(falsehood.clone()), Box::new(truth.clone())),
             crate::kernel::quantifiers::test_forall(
@@ -3204,7 +3204,7 @@ mod tests {
             Proposition::And(Box::new(truth.clone()), Box::new(truth.clone())),
             Proposition::Or(
                 Box::new(Proposition::condition_is(
-                    crate::kernel::OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     true,
                 )),
                 Box::new(truth),
@@ -3241,14 +3241,15 @@ mod tests {
             "unused".into(),
             Variable(42),
             Sort::Integer,
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         )
     }
 
     #[test]
     fn integer_choices_and_obtain_choose_witnesses() {
         let source = unused_integer_existential();
-        let goal = Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true);
+        let goal =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let proof = integer_choice_proof(
             source.clone(),
             PureFactStore::from_ordered(std::slice::from_ref(&source)),
@@ -3288,7 +3289,7 @@ mod tests {
             source.clone(),
             PureFactStore::from_ordered(std::slice::from_ref(&source))
                 .with_reserved_variables([Variable::witness(ceiling - 1)]),
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         assert!(matches!(
             exhausted.check_integer_exists_choice(&source, Variable(3_000_000)),
@@ -3309,7 +3310,7 @@ mod tests {
                 Default::default(),
                 binder,
                 Sort::Integer,
-                Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ),
         );
         let mut introduced = None;
@@ -3342,7 +3343,7 @@ mod tests {
         let proof = integer_choice_proof(
             source.clone(),
             PureFactStore::from_ordered(std::slice::from_ref(&source)),
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         let opened = proof
             .check_exists_bindings(&source, 2, Variable(3_000_000))
@@ -3768,7 +3769,7 @@ mod tests {
     #[test]
     fn completed_proposition_retains_whether_it_relied_on_root_assumptions() {
         let truth =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for assumed in [false, true] {
             let branch = ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(truth.clone(), ())),
@@ -3791,8 +3792,10 @@ mod tests {
                 .unwrap();
             assert_eq!(checked.is_closed(), !assumed);
             assert_eq!(checked.proposition(), &truth);
-            let falsehood =
-                Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            let falsehood = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            );
             let guarded =
                 Proposition::Implies(Box::new(falsehood.clone()), Box::new(truth.clone()));
             let weakened = checked.with_implication_prefix(&guarded, 1).unwrap();

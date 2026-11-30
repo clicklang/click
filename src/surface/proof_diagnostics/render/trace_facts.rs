@@ -364,7 +364,8 @@ mod extended_state_tests {
     #[test]
     fn trace_labels_retain_late_state_identities_without_more_structural_comparisons() {
         let mut labels = MemoryStateLabels::default();
-        let fact = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let fact =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         render_trace_fact_labeled(&fact, &mut labels);
         let memories: Vec<_> = (0..64)
             .map(|i| SymbolicMemory::new().with_block(format!("late_{i}"), 8))

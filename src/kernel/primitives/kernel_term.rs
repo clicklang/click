@@ -2499,7 +2499,7 @@ mod tests {
         assert_eq!(export.argument(&root_term).unwrap(), root);
         assert_eq!(export.argument(&member_term).unwrap(), member);
         let conditional: SharedIntegerTerm = IntegerTerm::If {
-            condition: OldConditionTerm::Constant(true).into(),
+            condition: crate::kernel::StoredConditionTerm::constant(true),
             then_term: IntegerTerm::constant_i64(1).into(),
             else_term: IntegerTerm::constant_i64(2).into(),
         }

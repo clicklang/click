@@ -48,11 +48,13 @@ mod constant_truth_tests {
 
     #[test]
     fn equivalent_false_polarities_are_available_only_in_their_scope() {
-        let positive_false = Proposition::condition_is(OldConditionTerm::Constant(false), true);
-        let negative_true = Proposition::condition_is(OldConditionTerm::Constant(true), false);
+        let positive_false =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+        let negative_true =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), false);
         let root = PureFactStore::from_ordered(&[]);
         let true_branch = root.with_fact(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
         for (held, requested) in [
@@ -68,8 +70,10 @@ mod constant_truth_tests {
 
     #[test]
     fn either_false_polarity_is_a_contradiction() {
-        let positive_false = Proposition::condition_is(OldConditionTerm::Constant(false), true);
-        let negative_true = Proposition::condition_is(OldConditionTerm::Constant(true), false);
+        let positive_false =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+        let negative_true =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), false);
         let root = PureFactStore::from_ordered(&[]);
         for held in [&positive_false, &negative_true] {
             let branch = root.with_fact(held.clone());
@@ -1304,7 +1308,8 @@ impl PureFactStore {
 
     /// Exact membership of false (or the equivalent negated true) in this branch.
     pub(crate) fn holds_false(&self) -> bool {
-        let falsehood = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let falsehood =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         self.contains(&falsehood)
             || self.assumptions.contains_assumed_exact(&falsehood)
             || self.contains_opposite_constant_polarity(&falsehood)
@@ -4129,7 +4134,8 @@ mod integer_equality_fact_index_tests {
         let renamed = loadable_exists(&memory, "caller", Variable(207_800), block, None, 4);
         let changed_memory_state =
             loadable_exists(&changed_memory, "caller", Variable(207_800), block, None, 4);
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let implication = Proposition::Implies(Box::new(antecedent.clone()), Box::new(consequent));
         let without_antecedent = PureFactStore::from_ordered(std::slice::from_ref(&implication));
         assert!(!without_antecedent.contains_discharged_implication_consequent(&renamed));
@@ -4164,7 +4170,8 @@ mod integer_equality_fact_index_tests {
         };
         let source = path_reaches("callee_path", Variable(207_750));
         let required = path_reaches("caller_path", Variable(207_751));
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let facts = PureFactStore::from_ordered(&[
             Proposition::Implies(Box::new(antecedent.clone()), Box::new(source)),
             antecedent,
@@ -4175,7 +4182,8 @@ mod integer_equality_fact_index_tests {
     #[test]
     fn quantified_implication_extract_does_not_scan_unrelated_consequents() {
         let memory = SymbolicMemory::new().with_block("selected-implication", 32);
-        let antecedent = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let antecedent =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let selected = loadable_exists(
             &memory,
             "callee",

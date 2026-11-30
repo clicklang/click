@@ -5620,7 +5620,7 @@ fn distinct_heap_allocations_never_merge_under_contradictory_assumptions() {
     // A contradictory `false`-is-true fact must not let normalization merge
     // distinct heap authorities. Heap identities are unique by construction.
     let poisoned = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     let normalized = ResourceContext::new()

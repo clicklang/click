@@ -544,7 +544,7 @@ mod identity_tests {
         for source in &sources {
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 source.clone(),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let root = nested.kernel_operand();
             let target = Address::symbolic(Variable(998401));

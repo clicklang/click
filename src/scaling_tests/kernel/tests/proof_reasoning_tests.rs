@@ -623,7 +623,8 @@ fn forall_integer_instantiation_charges_shared_replacement_only_once() {
     let mut measurements = Vec::new();
     for size in [8, 16, 32, 64] {
         let mut replacement = IntegerTerm::var(Variable(752));
-        let mut body = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let mut body =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for _ in 0..size {
             let child: SharedIntegerTerm = replacement.into();
             replacement = IntegerTerm::Add(child.clone(), child);
@@ -1862,7 +1863,7 @@ fn finite_forall_requested_prefix_has_constant_work_across_domain_sizes() {
                     width,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
             ),

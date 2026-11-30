@@ -60,7 +60,7 @@ fn impossible_arithmetic_keeps_its_term_without_scanning_the_parent() {
                 assert_eq!(unreachable.obligations.len(), 1);
                 assert!(
                     impossible.contains_assumed_exact(&Proposition::condition_is(
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                         true
                     ))
                 );

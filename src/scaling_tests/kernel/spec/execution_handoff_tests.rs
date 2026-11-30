@@ -117,7 +117,7 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
             condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
                 crate::kernel::StoredConditionTerm::variable(Variable(999000 + index)),
                 condition,
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
         }
         let expression = SpecExpression::ProgramExpression(ProgramExpression::Value(

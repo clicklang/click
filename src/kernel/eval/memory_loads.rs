@@ -3469,9 +3469,7 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     (&resolved != proposition).then_some(resolved)
 }
 
-fn read_over_write_pointer_equality(
-    stored: &crate::kernel::StoredConditionTerm,
-) -> Option<OldConditionTerm> {
+fn read_over_write_pointer_equality(stored: &StoredConditionTerm) -> Option<StoredConditionTerm> {
     use crate::kernel::{PointerEquality, WrittenPointerEquality};
     if let Some(written) = stored.available_written() {
         return read_over_write_pointer_pair(WrittenPointerEquality::from_condition(written)?);
@@ -3484,7 +3482,7 @@ fn read_over_write_pointer_equality(
 
 fn read_over_write_pointer_pair(
     pair: crate::kernel::WrittenPointerEquality<'_>,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     use crate::kernel::WrittenPointerEquality;
     if let WrittenPointerEquality::Address([left, right]) = pair {
         let left_value = pointer_read_over_write_value(left);
@@ -3495,9 +3493,9 @@ fn read_over_write_pointer_pair(
             // Two reads of one stored pointer compare equal; the comparison
             // form is a lookup aid, so it states that outright.
             let condition = if left == right {
-                OldConditionTerm::Constant(true)
+                StoredConditionTerm::constant(true)
             } else {
-                OldConditionTerm::address_equal(left, right)
+                StoredConditionTerm::address_equal(&left, &right)
             };
             return Some(condition);
         }
@@ -3529,16 +3527,18 @@ fn read_over_write_pointer_pair(
         if left_value.is_some() || right_value.is_some() {
             let left = left_value.unwrap_or_else(|| left.clone());
             let right = right_value.unwrap_or_else(|| right.clone());
-            let condition = match OldConditionTerm::pointer_equal(left, right) {
-                OldConditionTerm::AddressEqual(left, right) if left == right => {
-                    OldConditionTerm::Constant(true)
-                }
-                // Two reads of one stored slice, count included.
-                OldConditionTerm::PointerEqual(left, right) if left.is_wide() && left == right => {
-                    OldConditionTerm::Constant(true)
-                }
-                condition => condition,
-            };
+            let condition: StoredConditionTerm =
+                OldConditionTerm::pointer_equal(left, right).into();
+            let reflexive = condition.pointer_equality().is_some_and(|pair| {
+                pair.with_written(|pair| match pair {
+                    WrittenPointerEquality::Address([a, b]) => a == b,
+                    WrittenPointerEquality::Pointer([a, b]) => a.is_wide() && a == b,
+                    WrittenPointerEquality::Offset(_) => false,
+                })
+            });
+            if reflexive {
+                return Some(StoredConditionTerm::constant(true));
+            }
             return Some(condition);
         }
     }
@@ -7744,7 +7744,8 @@ mod tests {
         );
         let facts: ExecutionFacts = vec![fact.clone()].into();
         assert!(!facts.has_path_conditions());
-        let goal = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let goal =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         assert_eq!(wrap_path_context(goal.clone(), &facts, &[]), goal);
         let path = crate::kernel::spec::SpecPropositionPath {
             proposition: goal.clone(),
@@ -11370,7 +11371,8 @@ mod structural_read_connective_tests {
             true,
         );
         let expected = comparison_form(&leaf).expect("stored value comparison");
-        let guard = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let guard =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let wrap = |body: Proposition| {
             Proposition::Implies(
                 Box::new(guard.clone()),

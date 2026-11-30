@@ -1372,8 +1372,10 @@ fn pointer_store_through_local_address_updates_named_lvalue() {
 
 #[test]
 fn function_execution_theorem_retains_non_assumable_verification_conditions() {
-    let verification_condition = Proposition::condition_is(OldConditionTerm::Constant(false), true);
-    let conclusion = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let verification_condition =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
+    let conclusion =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let theorem = Theorem::new(wrap_proof_facts(
         conclusion,
         &PureFactContext::new(),
@@ -3484,7 +3486,9 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     use crate::kernel::api::completion_key;
     let x = OldMachineTerm::Variable(Variable(1));
     let y = OldMachineTerm::Variable(Variable(2));
-    let truth = |value: bool| Proposition::condition_is(OldConditionTerm::Constant(value), true);
+    let truth = |value: bool| {
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
+    };
     let equal = |left: &OldMachineTerm, right: &OldMachineTerm, value: bool| {
         Proposition::condition_is(
             OldConditionTerm::Compare {
@@ -3504,7 +3508,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     // A constant condition folds to the canonical truth value.
     assert_eq!(
         completion_key(&Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             false
         )),
         truth(true)
@@ -3512,7 +3516,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     // Negating a constant stays in the canonical truth form.
     assert_eq!(
         completion_key(&Proposition::Not(Box::new(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )))),
         truth(true)
@@ -3526,7 +3530,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
     assert_eq!(
         completion_key(&Proposition::Implies(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 false
             )),
             Box::new(nontrivial.clone()),
@@ -4668,7 +4672,10 @@ fn cloned_functions_and_specifications_share_their_contracts() {
         (0..8)
             .map(|index| ProgramExpression::Value(int32(index)))
             .collect(),
-        vec![Proposition::condition_is(OldConditionTerm::Constant(true), true); 8],
+        vec![
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+            8
+        ],
         FunctionOutcome::Return {
             value: int32(0).into(),
             state: Box::new(ExecutionState::new()),

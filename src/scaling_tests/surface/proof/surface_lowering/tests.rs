@@ -34,7 +34,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
             let root = Proof::for_pure_goal(
                 "retained citation",
                 &context.requires,
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 &context,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,
@@ -65,7 +65,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
             let missing = Proof::for_pure_goal(
                 "missing citation",
                 &[],
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 &context,
                 SpecDefinitions::new(&predicates, &functions),
                 &theorems,

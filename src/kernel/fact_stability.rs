@@ -242,7 +242,8 @@ int32 id(int32 x) {
 
     #[test]
     fn a_term_that_differs_from_its_fact_free_lowering_is_reported() {
-        let decided = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let decided =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let written = Proposition::condition_is(
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,

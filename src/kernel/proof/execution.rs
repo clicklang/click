@@ -16,10 +16,10 @@ use crate::kernel::population_authority::storage_creation::{
 use crate::kernel::{
     Address, CompositeResourceDefinition, ConditionOutcome, ExecutionBudget, ExecutionLimit,
     ExecutionPureFact, ExecutionState, FunctionExecutionCandidates, FunctionOutcome,
-    OldConditionTerm, OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement,
-    ProgramValue, ProofObligation, Proposition, PureFactContext, Resource, ResourceContext,
-    ResourceFact, ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory,
-    Theorem, Variable, VerifiedLoopRule,
+    OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement, ProgramValue,
+    ProofObligation, Proposition, PureFactContext, Resource, ResourceContext, ResourceFact,
+    ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory, Theorem,
+    Variable, VerifiedLoopRule,
 };
 use crate::kernel::{BindingName, InstanceId};
 use crate::kernel::{ExecutionFactSource, ExecutionFacts};
@@ -3696,7 +3696,7 @@ impl CheckedProofCasePartition {
         let mut successor = self.clone();
         successor.identity = Arc::new(());
         successor.excluded[index] = Some(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         Some(Arc::new(successor))
@@ -9545,7 +9545,7 @@ impl ExecutionProofCore {
         let mut partition = (*live.partition).clone();
         partition.identity = Arc::new(());
         partition.excluded[dead.arm_index] = Some(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         let mut trace = parent_trace.clone();
@@ -9797,7 +9797,7 @@ impl ExecutionProofCore {
                 let mut arm_facts = facts.with_fact(case.clone());
                 if super::facts::is_constructor_clash(case) {
                     arm_facts = arm_facts.with_fact(Proposition::condition_is(
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                         true,
                     ));
                 }

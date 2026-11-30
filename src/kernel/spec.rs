@@ -1663,7 +1663,10 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
         // A written literal is the constant condition itself; no comparison
         // is formed or folded.
         SpecProposition::Truth(value) => Ok(vec![SpecPropositionPath {
-            proposition: Proposition::condition_is(OldConditionTerm::Constant(*value), true),
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(*value),
+                true,
+            ),
             facts: ExecutionFacts::new(),
             obligations: Vec::new(),
             introductions: Vec::new(),
@@ -2224,7 +2227,7 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
         )
     });
     normal_paths.next().map_or_else(
-        || Proposition::condition_is(OldConditionTerm::Constant(false), true),
+        || Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
         |first| {
             normal_paths.fold(first, |left, right| {
                 Proposition::Or(Box::new(left), Box::new(right))
@@ -2238,7 +2241,10 @@ fn definedness_claim(paths: Vec<SpecExpressionPath>) -> Proposition {
 /// all branches still describe the same witness.
 fn proposition_or_all(mut propositions: Vec<Proposition>) -> Proposition {
     if propositions.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        return Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(false),
+            true,
+        );
     }
     while propositions.len() > 1 {
         let mut next = Vec::with_capacity(propositions.len().div_ceil(2));
@@ -2388,7 +2394,7 @@ fn evaluate_spec_integer_expression_paths_in(
                 })
                 .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
                 .unwrap_or(Proposition::condition_is(
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     true,
                 ));
             paths
@@ -4830,7 +4836,9 @@ fn sequence_member_comparisons<'a>(
 fn sequence_membership_disjunction(element: &ProgramValue, sequence: &SequenceTerm) -> Proposition {
     sequence_member_comparisons(element, sequence)
         .reduce(|left, right| Proposition::Or(Box::new(left), Box::new(right)))
-        .unwrap_or_else(|| Proposition::condition_is(OldConditionTerm::Constant(false), true))
+        .unwrap_or_else(|| {
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
+        })
 }
 
 pub(crate) fn sequence_membership_view(proposition: &Proposition) -> Option<Proposition> {
@@ -5039,7 +5047,7 @@ fn finite_sequence_equalities(
             (None, None) => break,
             _ => {
                 return Some(vec![Proposition::condition_is(
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     true,
                 )]);
             }
@@ -5050,7 +5058,7 @@ fn finite_sequence_equalities(
 
 fn balance_sequence_equalities(mut equalities: Vec<Proposition>) -> Proposition {
     if equalities.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        return Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     }
     while equalities.len() > 1 {
         let mut next = Vec::with_capacity(equalities.len().div_ceil(2));
@@ -6149,7 +6157,9 @@ fn lower_spec_comparison_proposition_at_state_in(
             return Ok(vec![SpecPropositionPath {
                 introductions: Vec::new(),
                 proposition: Proposition::condition_is(
-                    OldConditionTerm::Constant(operator == ComparisonOperator::Equal),
+                    crate::kernel::StoredConditionTerm::constant(
+                        operator == ComparisonOperator::Equal,
+                    ),
                     true,
                 ),
                 facts: ExecutionFacts::new(),
@@ -11784,7 +11794,7 @@ mod assumed_arithmetic_domain_tests {
     #[test]
     fn held_body_arithmetic_assumes_only_its_own_domain_and_preserves_the_value() {
         let inherited = ProofObligation::evaluation_domain(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         ));
         let evaluate = |assumptions: &PureFactContext| {

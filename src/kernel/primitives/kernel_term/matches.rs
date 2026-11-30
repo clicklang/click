@@ -647,7 +647,7 @@ mod tests {
         let nested = comparisons.each_ref().map(|comparison| {
             StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 comparison.old_form().clone(),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             ))
         });
         assert_eq!(nested[0], nested[1]);

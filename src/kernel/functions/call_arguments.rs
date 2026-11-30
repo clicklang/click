@@ -1630,9 +1630,9 @@ mod pointer_argument_tests {
         .unwrap();
         assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
         // Changed-type coercion uses the existing native conversion result.
-        let converted = ProgramValue::Int32(OldMachineTerm::bool_cast(
+        let converted = ProgramValue::Int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
-            OldConditionTerm::Constant(true),
+            true,
         ));
         assert_eq!(
             source

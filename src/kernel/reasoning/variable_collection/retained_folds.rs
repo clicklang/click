@@ -1535,7 +1535,7 @@ mod tests {
             .into(),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 comparison.clone(),
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
             ),
             comparison.into(),
         ]
@@ -1639,7 +1639,7 @@ mod tests {
             accumulator: Variable(11),
             item: Variable(12),
             body: IntegerTerm::If {
-                condition: OldConditionTerm::Constant(true).into(),
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "result".into(),
                     vec![value(33), integer(34)],

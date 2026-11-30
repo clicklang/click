@@ -1210,7 +1210,8 @@ fn int32_le_antisymmetric_axiom_has_the_exact_implications() {
 #[test]
 fn proposition_derivation_honors_active_deadline() {
     let assumptions = PureFactContext::new();
-    let proposition = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let proposition =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     assert!(
         crate::kernel::search::ProofSearch::derive_proposition(&(assumptions), &proposition)
             .is_some()
@@ -2104,7 +2105,8 @@ fn propagated_implications_need_no_antecedent_search() {
         OldMachineTerm::Variable(Variable(9_003)),
         OldMachineTerm::Variable(Variable(9_004)),
     );
-    let true_fact = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let true_fact =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let assumptions = PureFactContext::new()
         .assume_proposition(Proposition::Implies(
             Box::new(true_fact.clone()),
@@ -2347,7 +2349,7 @@ fn builtin_obligation_solver_proves_trivial_props() {
     ));
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
-        &Proposition::condition_is(OldConditionTerm::Constant(true), true)
+        &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
     ));
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
@@ -3049,7 +3051,7 @@ fn quantified_int32_fact_does_not_certify_an_instantiated_load() {
     assert!(!crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new().assume_proposition(forall_int32(
             fact_index,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         ))),
         &target
     ));
@@ -4177,7 +4179,7 @@ fn a_binder_name_never_distinguishes_two_universals() {
             crate::kernel::BinderName::written(name),
             Variable(530),
             Sort::ProgramInt32,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         )
     };
     let hash = |proposition: &Proposition| {
@@ -4419,7 +4421,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
         Default::default(),
         binder,
         Sort::ProgramInt32,
-        Proposition::condition_is(OldConditionTerm::Constant(true), true),
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
     );
     assert!(matches!(
         instantiate_universal(
@@ -4521,7 +4523,7 @@ fn forall_integer_instantiation_supports_nested_machine_sorts_and_refuses_unsupp
         Default::default(),
         binder,
         Sort::Integer,
-        Proposition::condition_is(OldConditionTerm::Constant(true), true),
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
     );
     assert!(instantiate_universal(&true_body, &one).is_ok());
 }
@@ -8105,7 +8107,7 @@ fn finite_forall_lazy_pairs_keep_nearest_first_order_for_unequal_domains() {
                 Proposition::Implies(
                     Box::new(guard),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     )),
                 ),
@@ -8193,7 +8195,7 @@ fn lazy_finite_forall_certificates_require_exact_complete_instance_tables() {
     check(reordered);
     let mut false_instance = instances;
     false_instance[0].conclusion =
-        Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
     check(false_instance);
 }
 
@@ -8555,7 +8557,10 @@ fn universal_instantiation_ignores_universals_of_other_shapes() {
                 assumptions
                     .selected_universal_equality_value(
                         bound,
-                        Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                        Proposition::condition_is(
+                            crate::kernel::StoredConditionTerm::constant(true),
+                            true,
+                        ),
                         &cell,
                         &OldMachineTerm::constant(7),
                     )

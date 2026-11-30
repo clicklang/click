@@ -886,7 +886,10 @@ mod tests {
     #[test]
     fn rendering_is_the_boundary_that_visits_retained_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
@@ -968,7 +971,10 @@ mod tests {
     #[test]
     fn click_error_lazily_caches_and_preserves_structured_context() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = ProofFailureDiagnostic {
@@ -1107,7 +1113,10 @@ mod tests {
     #[test]
     fn terminal_search_report_renders_unclosed_goal_lazily() {
         let state = Arc::new(CountingState {
-            goal: Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(true), true),
+            goal: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(true),
+                true,
+            ),
             calls: AtomicUsize::new(0),
         });
         let diagnostic = Arc::new(ProofFailureDiagnostic {

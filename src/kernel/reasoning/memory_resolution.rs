@@ -412,7 +412,10 @@ fn expired_nested_reasoning_does_not_poison_resolution_memo() {
             let assumptions = PureFactContext::new();
             crate::kernel::search::ProofSearch::proves(
                 &(assumptions),
-                &Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                &Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(true),
+                    true,
+                ),
             )
         })
     }));
@@ -619,8 +622,10 @@ fn closure_distinctness_failure_key(
 #[test]
 fn closure_failure_memo_answers_a_repeated_failure_once() {
     let assumptions = PureFactContext::new();
-    let source = Proposition::condition_is(OldConditionTerm::Constant(true), true);
-    let target = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+    let source =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+    let target =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
     let runs = std::cell::Cell::new(0);
     let check = |answer: bool| {
         closure_memoized_fact_check(

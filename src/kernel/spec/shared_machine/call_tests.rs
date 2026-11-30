@@ -342,7 +342,9 @@ fn produced_paths(expression: &SpecExpression, legacy: bool) -> Vec<SpecExpressi
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(995830))));
+    let input = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        995830,
+    ))));
     for format in FORMATS
         .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
@@ -776,7 +778,10 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let left = SpecValue::Shared(condition.kernel_operand());
     let right_condition = crate::kernel::StoredConditionTerm::variable(Variable(999441));
     let right = SpecValue::Shared(right_condition.kernel_operand());
-    let guard = Proposition::condition_is(crate::kernel::StoredConditionTerm::variable(Variable(999442)), false);
+    let guard = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(999442)),
+        false,
+    );
     let combined = SpecValue::conditional(&guard, &left, &right, true)
         .unwrap()
         .unwrap();
@@ -810,12 +815,16 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     }
     for right in [
         right,
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::Variable(Variable(999443)))),
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_cast(
+        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
+            999443,
+        )))),
+        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_literal_word(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Constant(true),
+            true,
         ))),
-        SpecValue::Shared(KernelTermImport::default().condition(&OldConditionTerm::Constant(false))),
+        SpecValue::Shared(
+            KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
+        ),
         SpecValue::Native(ProgramValue::Int32(OldMachineTerm::constant(1))),
     ] {
         for op in [
@@ -896,7 +905,10 @@ fn external_array_entry_crosses_checked_local_calls_with_bounded_cold_work() {
     let _session = VerificationSession::enter();
     let array = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let local = Address::new("local:callee-write".into(), AddressOffset::constant(0));
-    let other = Address::new("local:other-callee-write".into(), AddressOffset::constant(0));
+    let other = Address::new(
+        "local:other-callee-write".into(),
+        AddressOffset::constant(0),
+    );
     let argument = ProgramValue::typed_pointer(array.clone(), ProgramType::Int32Pointer);
     let entry = ExecutionState::new().begin_function_entry_memory();
     let expected = array_ref_argument_point(&entry.program_point(), &argument);

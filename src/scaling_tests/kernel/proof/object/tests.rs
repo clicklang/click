@@ -221,7 +221,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
             .as_mut()
             .unwrap()
             .goal =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert!(
             root(facts, wrong)
                 .validate_checked_invariant_lowerings(&checks, &[])
@@ -404,7 +404,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
             .as_mut()
             .unwrap()
             .goal =
-            Proposition::condition_is(crate::kernel::OldConditionTerm::Constant(false), true);
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert!(
             root(facts.clone(), incomplete)
                 .validate_checked_invariant_lowerings(&checks, &[])
@@ -517,7 +517,7 @@ fn pure_match_constructor_obligation_work_is_linear_in_the_family() {
             ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
-                        crate::kernel::OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     ),
                     (),
@@ -784,7 +784,10 @@ fn computed_negations_known_work_scales_with_the_goal() {
             let equal = |left, right| {
                 Proposition::condition_is(OldConditionTerm::integer_equal(left, right), true)
             };
-            let false_atom = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+            let false_atom = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(false),
+                true,
+            );
             let unknown = equal(variable.clone(), IntegerTerm::constant_i64(0));
             let goal = |tail| {
                 let disjunction = (1..leaves).fold(tail, |right, _| {
