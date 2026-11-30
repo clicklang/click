@@ -77,6 +77,8 @@ impl Declared {
                 ),
                 spelled_local_types: Default::default(),
                 aggregate_parameters: Default::default(),
+                parameter_pointer_structs: Default::default(),
+                result_pointer_struct: None,
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
             retained_states: None,

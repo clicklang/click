@@ -21,6 +21,10 @@ pub(super) struct Declarations<'a> {
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     pub(super) global_declarations: Option<crate::languages::interface::GlobalDeclarations>,
     pub(super) program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
+    /// The struct each struct-pointer parameter points to, by name.
+    pub(super) parameter_pointer_structs: Arc<BTreeMap<String, String>>,
+    /// The struct the result points to, for a struct-pointer result.
+    pub(super) result_pointer_struct: Option<String>,
     pub(super) pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     /// The width each pointer parameter's element has, struct layouts
     /// included, as the function declares it.
@@ -44,6 +48,8 @@ impl<'a> AnnotationLowerer<'a> {
             local_type_state: self.local_type_state,
             global_declarations: self.global_declarations.clone(),
             program_parameter_types: self.program_parameter_types.clone(),
+            parameter_pointer_structs: self.parameter_pointer_structs.clone(),
+            result_pointer_struct: self.result_pointer_struct.clone(),
             pointer_element_types: self.pointer_element_types.clone(),
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
             spelled_local_types: Default::default(),
@@ -80,6 +86,9 @@ impl Declarations<'static> {
                 })
                 .collect::<BTreeMap<_, _>>()
                 .into(),
+            parameter_pointer_structs: super::parameter_pointer_structs(function.parameters())
+                .into(),
+            result_pointer_struct: function.return_pointer_struct_name().map(str::to_owned),
             pointer_element_types: function
                 .parameters()
                 .iter()
@@ -113,6 +122,20 @@ impl Declarations<'static> {
 }
 
 impl Declarations<'_> {
+    /// The struct the parameter or result `name` points to, where its
+    /// declaration states one and no source binding carries it.
+    pub(super) fn declared_pointer_struct(
+        &self,
+        name: &crate::kernel::BindingName,
+    ) -> Option<&str> {
+        if *name == crate::kernel::CONTRACT_RESULT {
+            return self.result_pointer_struct.as_deref();
+        }
+        name.named()
+            .and_then(|name| self.parameter_pointer_structs.get(name))
+            .map(String::as_str)
+    }
+
     pub(super) fn source_binding(
         &self,
         name: crate::kernel::BindingName,

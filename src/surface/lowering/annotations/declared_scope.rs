@@ -58,12 +58,13 @@ impl DeclaredScope<'_> {
     }
 
     /// The struct a resolved C declaration of struct or struct-pointer type
-    /// names.
+    /// names, or that a parameter or the result points to as declared.
     fn declared_struct(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<String> {
         let name = self.c_name(name)?;
         name.local_id()
             .and_then(|id| id.struct_name())
             .or_else(|| name.static_id().and_then(|id| id.struct_name()))
+            .or_else(|| self.declarations.declared_pointer_struct(&name))
             .map(str::to_owned)
     }
 }
@@ -158,7 +159,8 @@ impl TypeScope for DeclaredScope<'_> {
         let struct_name = name
             .local_id()
             .and_then(|id| id.struct_name())
-            .or_else(|| name.static_id().and_then(|id| id.struct_name()));
+            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
+            .or_else(|| self.declarations.declared_pointer_struct(&name));
         Some(match struct_name {
             Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
             None => PointerElement::Pointee(ty.pointee_type()),
