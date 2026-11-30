@@ -1,10 +1,9 @@
 //! Click `Bool`, the logical sort (`design/machine-integers.md`, Stage 5).
 //!
-//! A `Bool` term is a [`OldConditionTerm`]. `Constant` and `Variable` are its
-//! literals and binders, and every comparison is a `Bool` value. This module
-//! holds the constructors for logical applications, conditionals and equality, the
-//! structural helpers every traversal uses for them, and the statements of
-//! the logic rules:
+//! Logical calls use a Boolean `KernelTerm`. A stored Boolean operand can also
+//! hold a written `OldConditionTerm`, including literals, variables, comparisons
+//! and connectives. This module defines the legacy connective constructors and
+//! traversal used by the following rules.
 //!
 //! - **L-If** ([`OldConditionTerm::open_bool_if`]):
 //!   `ConditionIs(if c { a } else { b }, t)` holds exactly when
