@@ -716,6 +716,8 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             // An enum value is a spec value, as a type parameter's is.
             Type::Enum { name } => Ok(InterfaceType::ParameterPointer(EnumTypes::get(name)?)),
             Type::Vec { element } => Ok(InterfaceType::ParameterPointer(vec_type(element)?)),
+            // A reference to a box or an option of one points at its address.
+            Type::Box { .. } | Type::OptionBox { .. } => Ok(InterfaceType::Int32PointerPointer),
             Type::Array { element, .. } => match element.as_ref() {
                 Type::I32 => Ok(InterfaceType::Int32Pointer),
                 Type::U8 => Ok(InterfaceType::UInt8Pointer),
@@ -1155,6 +1157,12 @@ fn lower_function(
             Type::Reference { mutable, pointee } => (
                 match pointee.as_ref() {
                     Type::Record { name } => Some(name.clone()),
+                    // A reference to a box, or to an option of one, is a
+                    // `struct S**`: it points at the box's address.
+                    Type::Box { pointee } | Type::OptionBox { pointee } => match pointee.as_ref() {
+                        Type::Record { name } => Some(name.clone()),
+                        _ => None,
+                    },
                     _ => None,
                 },
                 !mutable,
@@ -1176,7 +1184,13 @@ fn lower_function(
         // fields' widths, so a 64-bit field reads as one cell.
         let mut kernel_parameter = program_parameter(binding, interface_type.to_kernel_type())
             .with_pointee_constant(constant);
-        if let Some(layout) = tag.as_ref().and_then(|name| layouts.get(name)) {
+        let boxed_reference = matches!(&p.value_type, Type::Reference { pointee, .. }
+            if matches!(pointee.as_ref(), Type::Box { .. } | Type::OptionBox { .. }));
+        if let Some(layout) = tag
+            .as_ref()
+            .filter(|_| !boxed_reference)
+            .and_then(|name| layouts.get(name))
+        {
             parameter = parameter.with_pointee_struct_layout(tag.clone().unwrap(), layout.clone());
             // A reference or box to a symbolic struct designates its whole
             // object, `sizeof(S)` bytes, inside which each field lies.

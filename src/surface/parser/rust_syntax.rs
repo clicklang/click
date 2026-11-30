@@ -307,7 +307,16 @@ impl Parser {
             self.record_rust_vec_param(&parameter_name, parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
             if let Some(struct_name) = parsed.struct_name {
-                struct_params.insert(parsed.parameter.name.clone(), struct_name);
+                // A reference to a box, a `struct S**`, points at the box's
+                // address: `*b` is that address, and `b.value` reads through it.
+                let name = if parsed.parameter.click_type
+                    == ClickType::Program(InterfaceType::Int32PointerPointer)
+                {
+                    super::struct_pointer_pointer_key(&parsed.parameter.name)
+                } else {
+                    parsed.parameter.name.clone()
+                };
+                struct_params.insert(name, struct_name);
             }
             parameters.push(parsed.parameter);
             if self.peek() != Some(&Token::Comma) {
@@ -1536,6 +1545,23 @@ impl Parser {
                 interface_type: InterfaceType::Int32Pointer,
                 struct_name: None,
                 struct_pointer: false,
+                constant: false,
+                pointee_constant: !mutable,
+                reference: false,
+            });
+        }
+        // `&Box<crate::S>` and `&mut Option<Box<crate::S>>` point at the
+        // box's address, or null: a `struct S**`, so `(*b).value` reads the
+        // struct the box holds.
+        let word = |offset: usize, expected: &str| matches!(self.tokens.get(self.position + offset), Some(Token::Ident(w)) if w == expected);
+        if (word(0, "Box") || word(0, "Option") && word(2, "Box"))
+            && self.tokens.get(self.position + 1) == Some(&Token::LessThan)
+        {
+            let boxed = self.parse_rust_type()?;
+            return Ok(ParsedType {
+                interface_type: InterfaceType::Int32PointerPointer,
+                struct_pointer: boxed.struct_name.is_some(),
+                struct_name: boxed.struct_name,
                 constant: false,
                 pointee_constant: !mutable,
                 reference: false,

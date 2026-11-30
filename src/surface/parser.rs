@@ -13542,6 +13542,22 @@ impl Parser {
         {
             struct_name = None;
         }
+        // `b.value` for a Rust reference to a box, `b: &Box<S>`, is the
+        // field of the struct the box holds: its base is one load of `b`.
+        if self.language == SourceLanguage::Rust
+            && self.peek() == Some(&Token::Dot)
+            && let SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) = &surface_base
+            && let Some(boxed) = self
+                .names
+                .struct_params
+                .get(&struct_pointer_pointer_key(name))
+        {
+            struct_name = Some(boxed.clone());
+            base = ProgramExpression::Load(Box::new(base));
+        }
         let names_aggregate_object = match &surface_base {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 binding @ (crate::kernel::BindingName::ReferenceCarrier(_)
@@ -16174,6 +16190,24 @@ impl Parser {
         {
             struct_name = None;
         }
+        // A Rust reference to a box, `b: &Box<S>`, is a `struct S**`, and
+        // `b.value` reads the field of the struct the box holds, as Rust's
+        // auto-dereference does: through one load of `b`.
+        let mut box_reference = false;
+        if self.language == SourceLanguage::Rust
+            && self.peek() == Some(&Token::Dot)
+            && let SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) = &expression
+            && let Some(boxed) = self
+                .names
+                .struct_params
+                .get(&struct_pointer_pointer_key(name))
+        {
+            struct_name = Some(boxed.clone());
+            box_reference = true;
+        }
         let mut union_name: Option<String> = None;
         let mut struct_array_element_width = match &expression {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -16638,6 +16672,11 @@ impl Parser {
                         _ => contract_expression_as_program_expression(&expression),
                     }
                     .ok_or_else(|| self.error("field access requires a C pointer expression"))?;
+                    let base = if std::mem::take(&mut box_reference) {
+                        ProgramExpression::Load(Box::new(base))
+                    } else {
+                        base
+                    };
                     if let Some(base_union_name) = &union_name
                         && self.union_layouts.contains_key(base_union_name)
                     {

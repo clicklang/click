@@ -411,7 +411,13 @@ pub(super) fn lower(
                 // value lives in its local's binding, with no bytes a
                 // callee could write through a borrow, so neither is
                 // borrowed.
-                if t.is_scalar() {
+                // A borrowed box, or option of one, is a pointer cell,
+                // borrowed as a scalar is: `&mut b` points at the box's
+                // address.
+                if t.is_scalar()
+                    || (matches!(t, Type::Box { .. } | Type::OptionBox { .. })
+                        && borrowed.contains(&local.name))
+                {
                     cx.addressable_locals.insert(local.name.clone());
                 }
                 program_declare(cx.binding(&local.name)?, scalar_type(t)?.to_kernel_type())

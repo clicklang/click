@@ -3423,21 +3423,16 @@ pub(super) fn decode_crate(
                     "Rust reference/aggregate returns are not supported".into(),
                 ));
             }
-            // A box moves into a function and out of one by value; a reference
-            // to a box is not supported.
-            let boxed = |ty: &a::Ty| -> Result<bool, String> {
-                Ok(match adapter.ty(ty) {
-                    Ok(Type::Reference { pointee, .. }) => {
-                        matches!(*pointee, Type::Box { .. } | Type::OptionBox { .. })
-                    }
-                    _ => false,
-                })
+            // A reference to a box is a `struct S**`; one to an option of a
+            // box, whose drop and store through it the importer does not
+            // lower yet, is not supported.
+            let boxed_option = |ty: &a::Ty| -> bool {
+                matches!(adapter.ty(ty), Ok(Type::Reference { pointee, .. })
+                    if matches!(*pointee, Type::OptionBox { .. }))
             };
-            if boxed(&f.signature.output)?
-                || f.signature.inputs.iter().map(boxed).any(|b| b == Ok(true))
-            {
+            if boxed_option(&f.signature.output) || f.signature.inputs.iter().any(boxed_option) {
                 return Err(located(unsupported(
-                    "reference to a box parameter or result",
+                    "reference to an option of a box parameter or result",
                 )));
             }
             // A `safe fn` in an `unsafe extern "C"` block is a declaration
