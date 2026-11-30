@@ -3,11 +3,11 @@
 #[test]
 fn native_observation_queries_use_the_selected_fact_index() {
     let samples = [8u64, 32, 128, 512].map(|size| {
-        let condition = OldConditionTerm::IntegerEqual(
+        let condition = Op::Equal.written(
             observe(MachineIntegerType::Int32, 880_001),
             constant(0),
         );
-        let (native, truth) = native_comparison_of_integer_observation(&condition, false).unwrap();
+        let (native, truth) = native_comparison_of_integer_observation(condition.producer_view(), false).unwrap();
         let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
             context = context.assume_condition_field(

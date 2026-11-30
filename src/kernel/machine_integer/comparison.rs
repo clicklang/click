@@ -187,10 +187,11 @@ pub(crate) fn order_integer_operands<T>(
 /// comparisons keep their Integer spelling
 /// (`representation::spells_comparison_natively`).
 pub(crate) fn native_comparison_of_integer_observation(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
-    native_comparison_view(condition, value)?.boxed_condition()
+    let (operator, operands) = written_integer_comparison(condition)?;
+    native_comparison_from_integer_operands(operator, operands.each_ref(), value)?.boxed_condition()
 }
 
 /// Decide a written machine comparison without assumptions. Wide equality

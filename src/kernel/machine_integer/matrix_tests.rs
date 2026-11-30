@@ -199,7 +199,10 @@ fn exact_comparison_decides_alike_at_every_format() {
         for relation in Relation::ALL {
             let condition =
                 integer_condition(relation, observe(ty, a.clone()), observe(ty, b.clone()));
-            let native = comparison::native_comparison_of_integer_observation(&condition, true);
+            let native = comparison::native_comparison_of_integer_observation(
+                crate::kernel::BooleanOperandView::Native(&condition),
+                true,
+            );
             if in_gaps(COMPARISON_GAPS, ty) {
                 assert_eq!(native, None, "{ty:?} {relation:?} has no native comparison");
                 continue;
@@ -675,9 +678,12 @@ fn modular_equality_reduces_at_every_width() {
     // The projection is now shared. This matrix compares its explicit output
     // spelling with the old native construction, not its storage variant.
     let native_spelling = |condition: OldConditionTerm| {
-        comparison::native_comparison_of_integer_observation(&condition, true)
-            .map(|value| value.0)
-            .unwrap_or(condition.into())
+        comparison::native_comparison_of_integer_observation(
+            crate::kernel::BooleanOperandView::Native(&condition),
+            true,
+        )
+        .map(|value| value.0)
+        .unwrap_or(condition.into())
     };
 
     for ty in FORMATS {
