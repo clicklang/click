@@ -9918,13 +9918,22 @@ impl AnnotationLowerer<'_> {
         let Some(result_type) = definition.return_type().interface_type() else {
             return Err(format!("function `{name}` does not return a C value"));
         };
-        Ok(SpecExpression::PureFunctionApplication {
+        let arguments =
+            self.lower_click_function_arguments_to_spec(&definition, arguments, environment)?;
+        Ok(self.native_function_application(&definition, result_type, arguments))
+    }
+
+    /// The C-valued application of the pure function `definition`, at its
+    /// `result_type`, to lowered arguments.
+    pub(super) fn native_function_application(
+        &self,
+        definition: &ClickFunctionDefinition,
+        result_type: InterfaceType,
+        arguments: Vec<crate::kernel::SpecPureFunctionArgument>,
+    ) -> SpecExpression {
+        SpecExpression::PureFunctionApplication {
             name: definition.name().to_string(),
-            arguments: self.lower_click_function_arguments_to_spec(
-                &definition,
-                arguments,
-                environment,
-            )?,
+            arguments,
             result_type: result_type.to_kernel_type(),
             pointer_result: self
                 .spec_definitions
@@ -9934,7 +9943,24 @@ impl AnnotationLowerer<'_> {
                 .cloned()
                 .flatten(),
             result_object_class: definition.return_object_class().cloned(),
-        })
+        }
+    }
+
+    /// Whether `name` is a name-table entry of the built-in slice or `str`
+    /// type, which `lower_slice_operation_to_spec` reads as the kernel's
+    /// slice operation.
+    pub(super) fn is_slice_operation(name: &str) -> bool {
+        matches!(
+            generic_instance_source_name(name),
+            crate::surface::RUST_STR_LEN
+                | crate::surface::RUST_STR_AS_PTR
+                | crate::surface::RUST_STR_AS_BYTES
+                | crate::surface::RUST_STR_FROM_UTF8_UNCHECKED
+                | crate::surface::RUST_SLICE_LEN
+                | crate::surface::RUST_SLICE_AS_PTR
+                | crate::surface::RUST_SLICE_FROM_RAW_PARTS
+                | crate::surface::RUST_SUBSLICE
+        )
     }
 
     /// A call of a name-table entry of the built-in slice type

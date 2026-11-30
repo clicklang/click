@@ -752,3 +752,33 @@ fn a_truncating_division_divides_integer_operands() {
         }
     );
 }
+
+#[test]
+fn a_conversion_to_a_machine_integer_converts_its_integer_operand() {
+    // `to_int32(n) == x`: a native comparison of the machine integer the
+    // Integer `n` converts to.
+    let declared = Declared {
+        binders: vec![("n", ClickType::Integer)],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let surface = declared.elaborate_comparison(
+        SyntaxTerm::Call {
+            name: "to_int32".into(),
+            arguments: vec![binder("n")],
+        },
+        ComparisonOperator::Equal,
+        c_variable("x"),
+    );
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
+        panic!("a native comparison elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    assert_eq!(
+        left,
+        SurfaceTerm::ToMachine {
+            operand: Box::new(integer_name("n")),
+            destination: crate::kernel::MachineIntegerType::from_program_type(ProgramType::Int32)
+                .expect("int32 is a machine integer"),
+        }
+    );
+}
