@@ -190,6 +190,12 @@ enum PendingPostExecutionTactic<'a> {
         choice: usize,
         bindings_before_arm: usize,
     },
+    EndMatchArm {
+        choice: usize,
+        outer_scope: PersistentBinderMap<SyntaxTerm>,
+        source_index: usize,
+        assertions: Option<&'a [ProofAssertion]>,
+    },
 }
 
 /// The end of the written block containing each deferred binding, using the same
@@ -326,6 +332,7 @@ fn next_checked_post_execution_tactic<'a>(
     choices: &mut Vec<SurfacePathChoice>,
     surface_tactics: &mut Vec<ProofTactic>,
     path_index: usize,
+    in_open_scope: bool,
 ) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
     while let Some(pending_tactic) = pending.pop() {
         let (deferred, call_depth, arm_scope) = match pending_tactic {
@@ -344,18 +351,62 @@ fn next_checked_post_execution_tactic<'a>(
                 choices[choice].scope_end = Some(arm_end);
                 continue;
             }
+            PendingPostExecutionTactic::EndMatchArm {
+                choice,
+                outer_scope,
+                source_index,
+                assertions,
+            } => {
+                locals.enter(proof, usize::MAX, Some(&outer_scope));
+                if let Some(assertions) = assertions {
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(source_index);
+                    *proof = Some(root.check_sole_arm_interface(assertions)?);
+                }
+                choices[choice].scope_end = Some(SurfaceScopeEnd {
+                    step_offset: surface_tactics.len(),
+                    nested_choices: choices.len() - choice - 1,
+                    binds_locals: true,
+                });
+                continue;
+            }
         };
-        // A deferred `match` takes the arm this path's constructor case
-        // selected, under that arm's field bindings.
         if let PostExecutionTactic::Match { source, arms } = &deferred.tactic {
-            let proof = proof.as_ref().ok_or_else(|| {
-                ClickError::new("post-execution `match` has no focused outcome Proof")
-            })?;
-            let (arm, bindings) = proof
-                .clone()
-                .at_source_tactic(deferred.source_index)
-                .checked_outcome_match_arm(deferred.source_index)
-                .map_err(|error| error.with_context(format!("post-execution path {path_index}")))?;
+            let root = required_outcome(proof)?;
+            let (arm, bindings) =
+                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
+                    selected
+                } else {
+                    if !in_open_scope {
+                        return Err(root
+                            .clone()
+                            .at_source_tactic(deferred.source_index)
+                            .step_error(
+                                "this outcome path records no arm for the post-execution `match`",
+                            ));
+                    }
+                    // A match under a resource scope can only be lowered after
+                    // the scope body's prefix has run.
+                    let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
+                    locals.enter(proof, deferred.source_index, enclosing);
+                    let root = required_outcome(proof)?
+                        .clone()
+                        .at_source_tactic(deferred.source_index);
+                    let outer_scope = root.surface_local_scope();
+                    let (entered, arm, bindings) =
+                        root.enter_decided_outcome_match(source).map_err(|error| {
+                            error.with_context(format!("post-execution path {path_index}"))
+                        })?;
+                    *proof = Some(entered);
+                    pending.push(PendingPostExecutionTactic::EndMatchArm {
+                        choice: choices.len(),
+                        outer_scope,
+                        source_index: deferred.source_index,
+                        assertions: source.ensuring.as_deref(),
+                    });
+                    (arm, bindings)
+                };
             choices.push(SurfacePathChoice {
                 occurrence: deferred.source_index,
                 selector: SurfacePathSelector::MatchArm(Arc::clone(source), arm),
@@ -4482,6 +4533,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             &mut surface_post_choices,
                             &mut path_surface_post_tactics,
                             path_index,
+                            !outcome_open_scopes.is_empty(),
                         )?
                     } {
                         let post_execution_index = post_execution_count;

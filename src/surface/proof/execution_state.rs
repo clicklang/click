@@ -1493,11 +1493,17 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
     // A match keeps every arm, so its binders stay bound; an arm no path
     // reached is pruned.
     if let SurfacePathSelector::MatchArm(source, _) = &first_choice.selector {
+        let scoped = first_choice.scope_end.is_some();
+        let mut continuations = Vec::new();
         let proofs = arm_paths
             .into_iter()
             .map(|paths| {
                 if paths.is_empty() {
                     Ok(ProofCertificate::pruned_execution_arm())
+                } else if scoped {
+                    let (body, rest) = synthesize_scoped_body(paths)?;
+                    continuations.extend(rest);
+                    Ok(*body)
                 } else {
                     ProofCertificate::from_steps_checking_arithmetic_later(
                         synthesize_surface_cursors(paths)?,
@@ -1507,7 +1513,10 @@ fn synthesize_surface_cursors(paths: Vec<SurfacePathCursor<'_>>) -> Result<Vec<P
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut steps = prefix;
-        steps.push(source.certificate_step(None, proofs));
+        steps.push(source.certificate_step(source.ensuring.clone(), proofs));
+        if scoped {
+            steps.extend(synthesize_surface_cursors(continuations)?);
+        }
         return Ok(steps);
     }
 

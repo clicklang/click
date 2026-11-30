@@ -3015,21 +3015,11 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn checked_outcome_match_arm(
         &self,
         occurrence: usize,
-    ) -> Result<(usize, PersistentBinderMap<SyntaxTerm>), ClickError> {
-        if !matches!(
-            self.focused_obligation(),
-            Some(Obligation::FunctionOutcome(_))
-        ) {
-            return Err(self.step_error("post-execution `match` requires a focused outcome goal"));
-        }
-        self.focused_outcome_data()
-            .expect("a focused outcome judgment resolves its proof data")
+    ) -> Option<(usize, PersistentBinderMap<SyntaxTerm>)> {
+        self.focused_outcome_data()?
             .match_arms
             .get(&occurrence)
             .cloned()
-            .ok_or_else(|| {
-                self.step_error("this outcome path records no arm for the post-execution `match`")
-            })
     }
 
     /// Decides one explicit post-execution `if` from the focused branch outcome's

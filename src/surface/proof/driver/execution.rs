@@ -279,11 +279,13 @@ fn defer_post_execution_case_split<'a>(
         .deferred_value_bindings;
     let then_tactics = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
         then_branch,
-        bindings
+        bindings,
+        false
     )));
     let else_tactics = driven!(Ok::<_, ClickError>(deferred_region_with_bindings(
         else_branch,
-        bindings
+        bindings,
+        false
     )));
     let nested = then_tactics
         .iter()
@@ -421,6 +423,7 @@ fn defer_post_execution_match<'a>(
         proof_match,
         arms,
         bindings,
+        false,
     )));
     let before = outcome_path_count(&proof);
     let split = match proof.driver().split_outcome_paths(&deferred) {
@@ -1114,7 +1117,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
 }
 
 fn deferred_post_execution_region(node: &InternalProofNode) -> Result<DeferredArm, Decline> {
-    deferred_region_with_bindings(node, &DeferredValueBindings::default())
+    deferred_region_with_bindings(node, &DeferredValueBindings::default(), false)
 }
 
 /// Converts a supported post-execution syntax region into cursor metadata.
@@ -1124,6 +1127,7 @@ fn deferred_post_execution_region(node: &InternalProofNode) -> Result<DeferredAr
 fn deferred_region_with_bindings(
     node: &InternalProofNode,
     bindings: &DeferredValueBindings,
+    in_open_scope: bool,
 ) -> Result<DeferredArm, Decline> {
     let mut bindings = bindings.clone();
     let mut deferred = Vec::new();
@@ -1188,8 +1192,16 @@ fn deferred_region_with_bindings(
                         ensuring.as_deref(),
                         *index,
                     ),
-                    then_tactics: deferred_region_with_bindings(then_branch, &bindings)?,
-                    else_tactics: deferred_region_with_bindings(else_branch, &bindings)?,
+                    then_tactics: deferred_region_with_bindings(
+                        then_branch,
+                        &bindings,
+                        in_open_scope,
+                    )?,
+                    else_tactics: deferred_region_with_bindings(
+                        else_branch,
+                        &bindings,
+                        in_open_scope,
+                    )?,
                 };
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
@@ -1219,8 +1231,16 @@ fn deferred_region_with_bindings(
                         disjunction: true,
                         execution_route: None,
                         ensuring: None,
-                        then_tactics: deferred_region_with_bindings(then_branch, &bindings)?,
-                        else_tactics: deferred_region_with_bindings(else_branch, &bindings)?,
+                        then_tactics: deferred_region_with_bindings(
+                            then_branch,
+                            &bindings,
+                            in_open_scope,
+                        )?,
+                        else_tactics: deferred_region_with_bindings(
+                            else_branch,
+                            &bindings,
+                            in_open_scope,
+                        )?,
                     },
                 });
                 continuation
@@ -1252,6 +1272,7 @@ fn deferred_region_with_bindings(
                     proof_match,
                     arms,
                     &bindings,
+                    in_open_scope,
                 )?);
                 continuation
             }
@@ -1301,7 +1322,7 @@ fn deferred_post_execution_open(
         source_index,
         tactic: PostExecutionTactic::Open {
             resource: Arc::new(resource.clone()),
-            body: deferred_region_with_bindings(body, bindings)?,
+            body: deferred_region_with_bindings(body, bindings, true)?,
             close: Arc::new(close),
         },
     })
@@ -1341,8 +1362,9 @@ fn deferred_post_execution_match(
     proof_match: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
     bindings: &DeferredValueBindings,
+    in_open_scope: bool,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
-    if proof_match.ensuring.is_some() {
+    if proof_match.ensuring.is_some() && !in_open_scope {
         return Err(Decline::Shape);
     }
     Ok(DeferredPostExecutionTactic {
@@ -1354,7 +1376,7 @@ fn deferred_post_execution_match(
             source: Arc::clone(proof_match),
             arms: arms
                 .iter()
-                .map(|arm| deferred_region_with_bindings(arm, bindings))
+                .map(|arm| deferred_region_with_bindings(arm, bindings, in_open_scope))
                 .collect::<Result<_, _>>()?,
         },
     })

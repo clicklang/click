@@ -3083,11 +3083,14 @@ membership and count. Operations inside the block can change the population
 under the usual authority rules. A viewed resource gives read-only access.
 A scope can start at the execution frontier or at function exit. At function
 exit it opens and restores the resource on each existing return path.
-After function exit, a model `match` inside the scope can prove facts through
-an `ensuring` interface when its arms leave resources unchanged. Put a
-`match` that partitions existing return paths outside the post-return scope.
-Before function exit, arms can also change resources and rejoin, or return
-separately with each arm restoring the resource.
+After function exit, a model `match` inside the scope can use a constructor
+that is already determined by the current facts. The surviving arm can
+change resources, and Click checks its `ensuring` interface if it has one.
+A match with several live arms can prove facts through an `ensuring`
+interface when its arms leave resources unchanged. A match that partitions
+existing return paths goes outside the post-return scope. Before function
+exit, arms can change resources and rejoin, or return separately with each
+arm restoring the resource.
 
 **Failure, checking, and tools:**
 
@@ -3100,7 +3103,7 @@ Expansion can write `fold(c)` after the closing facts in a returning arm so
 the remaining outcome proof sees the restored instance.
 A trailing `by` after the block is refused.
 
-**Checked examples:** [`resource_population_open.md`](https://github.com/clicklang/click/blob/master/mdtests/resource_population_open.md), [`open_scope_model_match_terminal.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_terminal.md), [`open_scope_model_match_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_rejoins.md), [`open_scope_model_match_rejects_bad_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_rejects_bad_arm.md)
+**Checked examples:** [`resource_population_open.md`](https://github.com/clicklang/click/blob/master/mdtests/resource_population_open.md), [`open_scope_model_match_terminal.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_terminal.md), [`open_scope_model_match_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_rejoins.md), [`open_scope_model_match_rejects_bad_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/open_scope_model_match_rejects_bad_arm.md), [`with_decided_model_match_at_return.md`](https://github.com/clicklang/click/blob/master/mdtests/with_decided_model_match_at_return.md)
 
 **Checked closing examples:** [`open_named_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/open_named_resource.md), [`with_accepts_an_already_restored_instance.md`](https://github.com/clicklang/click/blob/master/mdtests/with_accepts_an_already_restored_instance.md), [`open_named_resource_requires_restoration.md`](https://github.com/clicklang/click/blob/master/mdtests/open_named_resource_requires_restoration.md), [`open_closing_fact_inside_block.md`](https://github.com/clicklang/click/blob/master/mdtests/open_closing_fact_inside_block.md), [`open_trailing_by_is_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/open_trailing_by_is_rejected.md), [`with_starts_at_return.md`](https://github.com/clicklang/click/blob/master/mdtests/with_starts_at_return.md), [`with_unnamed_resource_at_return.md`](https://github.com/clicklang/click/blob/master/mdtests/with_unnamed_resource_at_return.md)
 
