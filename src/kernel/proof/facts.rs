@@ -3025,10 +3025,9 @@ fn collect_condition_bitvector_atoms(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
     condition.for_each_dependency_leaf(|leaf| {
-        if leaf.is_bool_value_form() || leaf.constant().is_some() || leaf.variable().is_some() {
-            return;
+        if let Some(written) = leaf.written_predicate_field() {
+            collect_written_predicate_atoms(&written, atoms);
         }
-        collect_written_predicate_atoms(&leaf.written_field(), atoms);
     });
 }
 

@@ -3405,10 +3405,13 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let left_read = read_over_write_boolean(left);
             let right_read = read_over_write_boolean(right);
             if left_read.is_some() || right_read.is_some() {
+                let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
+                    unreachable!("selected Boolean equality");
+                };
                 return Some(Proposition::condition_is(
                     OldConditionTerm::bool_equal(
-                        left_read.unwrap_or_else(|| left.written_field().into_owned()),
-                        right_read.unwrap_or_else(|| right.written_field().into_owned()),
+                        left_read.unwrap_or_else(|| left.as_ref().clone()),
+                        right_read.unwrap_or_else(|| right.as_ref().clone()),
                     ),
                     *value,
                 ));
@@ -3557,7 +3560,7 @@ fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldCondi
     {
         return None;
     }
-    let written = guard.written_field();
+    let written = guard.written_predicate_field()?;
     let OldConditionTerm::Compare {
         format: MachineIntegerType::UInt8,
         relation: CompareRelation::Equal,

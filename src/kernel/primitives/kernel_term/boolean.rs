@@ -289,15 +289,20 @@ impl<'a> BooleanOperandView<'a> {
         std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean operand"))
     }
 
-    /// Read a selected field as its enclosing condition spells it. The same
-    /// root can have a separately cached output from a standalone producer.
-    pub(in crate::kernel) fn written_field(self) -> std::borrow::Cow<'a, OldConditionTerm> {
-        match self {
-            Self::Native(written) => std::borrow::Cow::Borrowed(written),
-            Self::Shared(root) => {
-                std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean field"))
-            }
+    /// Select an atomic predicate with the spelling of its enclosing field.
+    /// Calls and connectives have typed readers and need no written output.
+    pub(in crate::kernel) fn written_predicate_field(
+        self,
+    ) -> Option<std::borrow::Cow<'a, OldConditionTerm>> {
+        if self.is_bool_value_form() || self.constant().is_some() || self.variable().is_some() {
+            return None;
         }
+        Some(match self {
+            Self::Native(written) => std::borrow::Cow::Borrowed(written),
+            Self::Shared(root) => std::borrow::Cow::Owned(
+                KernelTermExport::condition(root).expect("Boolean predicate"),
+            ),
+        })
     }
 
     pub(crate) fn pointer_values(self) -> Option<[SharedPointer; 2]> {
