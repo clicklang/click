@@ -102,15 +102,15 @@ pub(in crate::kernel) fn integer_comparison_field(
     else {
         return None;
     };
-    Some((
-        *operator,
-        arguments
-            .each_ref()
-            .map(|root| match root.written_argument() {
-                Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
-                _ => SharedIntegerTerm::from_root(root.clone()),
-            }),
-    ))
+    Some((*operator, arguments.each_ref().map(written_integer_operand)))
+}
+
+/// A written argument slot can carry its own spelling of the Integer operand.
+pub(in crate::kernel) fn written_integer_operand(root: &KernelTerm) -> SharedIntegerTerm {
+    match root.written_argument() {
+        Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
+        _ => SharedIntegerTerm::from_root(root.clone()),
+    }
 }
 
 pub(crate) fn structural_integer_comparison_view(

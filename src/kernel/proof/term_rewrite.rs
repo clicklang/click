@@ -655,11 +655,10 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
                     if argument.is_mathematical_integer() {
                         collect_mathematical_integer_carriers(argument, variables);
                     } else {
-                        // Integer export returns the shared handle, including the
-                        // producer's handle for an explicitly written argument.
-                        let integer = KernelTermExport::default()
-                            .integer(argument)
-                            .expect("Integer comparison operand");
+                        let integer =
+                            crate::kernel::machine_integer::comparison::written_integer_operand(
+                                argument,
+                            );
                         collect_integer_shared_carriers(&integer, variables, &mut seen);
                     }
                     if variables.exhausted() {
@@ -9674,6 +9673,24 @@ mod tests {
         let mut carriers = CarrierVariables::default();
         collect_pointer_carriers(&loaded, &mut carriers);
         assert!(carriers.contains(BindingCarrier::Program, index));
+    }
+
+    #[test]
+    fn comparison_carriers_keep_integer_and_program_bindings_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let program = Variable(99051);
+        let integer = Variable(99052);
+        let observed =
+            IntegerTerm::from_machine(MachineIntegerType::Int32, OldMachineTerm::Variable(program))
+                .unwrap();
+        let condition = IntegerComparisonOperator::GreaterThan
+            .written(observed.into(), IntegerTerm::var(integer).into());
+        let exports = KernelTermExport::integer_export_count();
+        let mut carriers = CarrierVariables::default();
+        collect_condition_view_carriers(condition.producer_view(), &mut carriers);
+        assert!(carriers.contains(BindingCarrier::Program, program));
+        assert!(carriers.contains(BindingCarrier::Integer, integer));
+        assert_eq!(KernelTermExport::integer_export_count(), exports);
     }
 
     #[test]

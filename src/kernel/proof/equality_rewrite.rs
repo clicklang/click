@@ -583,10 +583,9 @@ fn rewrite_with_admitted_equality_reading(
                         )
                         .into_iter()
                         .find(|reading| {
-                            matches!(&reading, condition_source_0 @ Proposition::ConditionIs(
-                                    _,
-                                    _,
-                                ) if matches!(condition_source_0.old_condition(), Some((crate::kernel::integer_comparison_condition!(left, right), _)) if left == source || right == source))
+                            reading.written_integer_comparison().is_some_and(
+                                |(_, operands, _)| operands.contains(source),
+                            )
                         })
                     });
                     let selected = reading.as_ref().unwrap_or(atomic);
