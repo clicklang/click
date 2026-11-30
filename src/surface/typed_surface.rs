@@ -250,6 +250,8 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'s>>,
         syntax: &'s super::SyntaxProposition,
     },
+    /// A written `true` or `false` claimed as a proposition.
+    Truth(bool),
     /// `defined(operand)` of a native operand: its operations are defined,
     /// the operand elaborated as a native comparison's operand is.
     Defined {

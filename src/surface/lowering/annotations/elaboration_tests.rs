@@ -845,3 +845,30 @@ fn a_cast_of_a_native_operand_casts_its_typed_operand() {
         }
     );
 }
+
+#[test]
+fn a_bool_value_claimed_as_a_proposition_is_its_comparison_with_true() {
+    // `flag` for a `bool` parameter is `flag == true`; a written `true` is
+    // that truth value.
+    // The harness's typing has no outer scope, so the name's type is
+    // declared there as the declared scope would give it.
+    let declared = Declared {
+        binders: vec![("flag", ClickType::Program(InterfaceType::Bool))],
+        c_parameters: vec![("flag", ProgramType::Bool)],
+    };
+    let flag = SyntaxProposition::Value(c_variable("flag"));
+    let Some(SurfaceProposition::Comparison { kind, left, .. }) = Some(declared.elaborate(&flag))
+    else {
+        panic!("a bool value elaborates to a comparison");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    assert_eq!(
+        left,
+        SurfaceTerm::Name {
+            name: "flag".into(),
+            ty: LeafType::Program(ProgramType::Bool),
+        }
+    );
+    let truth = SyntaxProposition::Value(crate::surface::bool_literal(true));
+    assert_eq!(declared.elaborate(&truth), SurfaceProposition::Truth(true));
+}
