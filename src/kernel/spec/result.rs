@@ -875,12 +875,10 @@ mod condition_output_tests {
                     IntegerComparisonOperator::GreaterThan,
                     IntegerComparisonOperator::GreaterEqual,
                 ] {
-                    let native =
-                        operator.written_condition(left.clone().into(), right.clone().into());
-                    let expected = match crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(&native, true) {
-                        Some((field, value)) if field.producer_view().constant().is_none() => (field.old_form().clone(), value),
-                        _ => (native, true),
-                    };
+                    let written = operator.written(left.clone().into(), right.clone().into());
+                    let expected = crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(written.producer_view(), true)
+                        .filter(|(field, _)| field.producer_view().constant().is_none())
+                        .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(
                         &left.clone().into(),
@@ -889,10 +887,8 @@ mod condition_output_tests {
                     );
                     assert_eq!(KernelTermExport::integer_export_count(), exports);
                     assert!(actual.0.root().is_some());
-                    assert_eq!((actual.0.old_form(), actual.1), (&expected.0, expected.1));
-                    let expected_root =
-                        KernelTermImport::for_exact_field_inputs().condition(&expected.0);
-                    assert_eq!(actual.0.root(), Some(&expected_root));
+                    assert_eq!(actual, expected);
+                    assert_eq!(actual.0.root(), Some(&expected.0.kernel_operand()));
                 }
             }
         }

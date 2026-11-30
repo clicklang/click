@@ -1293,10 +1293,12 @@ pub(crate) fn native_comparison_from_integer_operands(
 }
 
 pub(crate) fn structural_native_comparison_of_integer_observation(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
-    structural_native_comparison_view(condition, value)?.boxed_condition()
+    let (operator, operands) = written_integer_comparison(condition)?;
+    structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
+        .boxed_condition()
 }
 
 /// The machine spelling of a specification comparison, when its immediate

@@ -438,8 +438,8 @@ mod tests {
     fn boxed_domain(value: &Proposition) -> Proposition {
         match value {
             Proposition::And(a, b) => Proposition::And(Box::new(boxed_domain(a)), Box::new(boxed_domain(b))),
-            Proposition::ConditionIs(condition, truth) if let Some(native) = condition.try_old_form() => {
-                crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(native, *truth)
+            Proposition::ConditionIs(condition, truth) => {
+                crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(condition.producer_view(), *truth)
                     .map(|(condition, truth)| Proposition::condition_is(condition, truth))
                     .unwrap_or_else(|| value.clone())
             }
