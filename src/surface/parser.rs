@@ -11717,7 +11717,7 @@ impl Parser {
             let scrutinee = self.parse_contract_expression()?;
             // Arms that end in different states name what the rejoined
             // proof keeps, as a `branch` does.
-            let ensuring = self.parse_optional_join_interface()?;
+            let ensuring = self.parse_optional_join_interface(true)?;
             self.expect(Token::LBrace)?;
             let mut arms = Vec::new();
             while self.peek() != Some(&Token::RBrace) {
@@ -11789,7 +11789,7 @@ impl Parser {
             })));
         }
         if name == "branch" {
-            let ensuring = self.parse_optional_join_interface()?;
+            let ensuring = self.parse_optional_join_interface(false)?;
             self.expect(Token::LBrace)?;
             let mut then_tactics = None;
             let mut else_tactics = None;
@@ -12496,7 +12496,7 @@ impl Parser {
 
     /// A proof `if` uses `then` when an interface precedes its arms.
     fn parse_binary_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
-        let ensuring = self.parse_optional_join_interface()?;
+        let ensuring = self.parse_optional_join_interface(false)?;
         if ensuring.is_some() {
             self.expect_ident_spelling("then")?;
         } else if self.peek_ident() == Some("then") {
@@ -12509,7 +12509,10 @@ impl Parser {
 
     /// An optional `ensuring { fact ...; owns ...; views ...; }` block: what
     /// the state after a join keeps when its arms end in different states.
-    fn parse_optional_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
+    fn parse_optional_join_interface(
+        &mut self,
+        allow_empty: bool,
+    ) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
         if self.peek_ident() != Some("ensuring") {
             return Ok(None);
         }
@@ -12535,7 +12538,7 @@ impl Parser {
             self.expect(Token::Semicolon)?;
             assertions.push(assertion);
         }
-        if assertions.is_empty() {
+        if assertions.is_empty() && !allow_empty {
             return Err(self.error("`ensuring` block must contain at least one assertion"));
         }
         self.expect(Token::RBrace)?;

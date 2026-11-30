@@ -29146,6 +29146,7 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
             match r.model ensuring { fact result == x; } {
                 Tag::A => {
                     unfold(n);
+                    have false by close();
                     close();
                 },
                 Tag::B => { },
@@ -29158,6 +29159,7 @@ fn match_arm_can_unfold_a_resource_to_establish_false_at_function_exit() {
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(expanded.contains("match r.model ensuring"), "{expanded}");
     assert!(expanded.contains("unfold(n);"), "{expanded}");
+    assert!(expanded.contains("have false"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
 
@@ -29190,7 +29192,7 @@ fn an_unfold_can_refute_a_constructor_before_c_executes() {
             ensures result == x;
             ensures n.model == old(n.model);
         } by {
-            match r.model {
+            match r.model ensuring {} {
                 Tag::A => {
                     unfold(n);
                     close();

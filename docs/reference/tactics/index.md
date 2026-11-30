@@ -2689,33 +2689,23 @@ scope the `if` was written in, and may bind the same names
 (`mdtests/each_proof_if_arm_may_reuse_a_match_binding_name.md`,
 `mdtests/a_match_binding_does_not_reach_the_other_proof_if_arm.md`).
 
-Where the arms end follows the region: in a function proof with nothing written
-after the `match`, each live arm must reach function exit and the arms are
-joined there; with tactics written after it, every live arm must end at the same
-point in the same state, and the arms rejoin there so those tactics are
-checked once, without the constructor facts or fields of any arm; in a loop's
-`maintain` body with nothing written after the `match`, each live arm must
-execute one complete iteration on its own path — restoring the loop binder,
-closing the invariants and satisfying the structural descent at the body's end
-or at a `continue`, or leaving through a `break`, which owes none of those.
+The interface determines where each execution-proof arm ends.
+With `ensuring { ... }`, each live arm proves the interface and reaches the
+same program point. Click checks the continuation once on the joined state.
+Use `ensuring {}` when the arms need to rejoin without exporting assertions
+(`mdtests/proof_match_arms_rejoin.md`).
 
-At function exit, after `step_until(function.exit)`, the `match` is decided
-on the one path there, as a proof `if` or `cases` is: when the path's facts
-select one constructor only that arm runs, and otherwise the path splits into
-one case per live arm. Each live arm finishes its own case
-(`mdtests/match_after_execution_finishes_each_arm.md`), and with more than one
-live arm, tactics written after the `match` are refused, since they would be
-checked once per arm (`mdtests/match_after_execution_that_would_fork_is_refused.md`).
-A `match` written inside an arm of an `if` or `cases` at function exit is
-decided the same way, with the arm's field bindings
-(`mdtests/a_match_in_a_post_execution_if_arm_takes_each_paths_arm.md`,
-`mdtests/a_match_in_a_post_execution_cases_arm_takes_each_paths_arm.md`).
+With a bare `match`, each live arm finishes the enclosing execution proof.
+In a function proof each arm reaches function exit and closes its claims.
+In a loop's `maintain` body each arm reaches the loop boundary and owes the
+invariants or exit conditions for that path. Write any remaining tactics
+inside the arms. This applies even when the facts select one constructor
+(`mdtests/match_after_execution_finishes_each_arm.md`,
+`mdtests/match_after_execution_that_would_fork_is_refused.md`).
+
 When a preceding proof tactic supplies a value the match uses, Click can
 select a constructor from the current return proof state
 (`mdtests/match_after_deferred_outcome_guard.md`).
-Tactics written after it in the same arm are part of that arm, so they
-continue each of its cases, as after a nested `if`
-(`mdtests/tactics_after_a_nested_post_execution_match_continue_each_path.md`).
 At a returned outcome, a `match ... ensuring` can join arms written with
 `have`, `apply`, and `close()` over the same returned resource state. Each case
 proves the interface facts. The continuation keeps those facts and the
@@ -2723,14 +2713,8 @@ shared returned state, which must hold any resources listed in the interface.
 Expansion writes the joined fact proof as a `have`.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/match_ensuring_after_return.md).
 
-Tactics written after a `match` in a `maintain` body are checked once:
-straight-line arms that end in one state rejoin as in a function body, and two
-arms still live at one point that end apart are refused
-(`mdtests/loop_body_proof_match_shared_continuation.md`). With `ensuring`, arms
-that end apart rejoin inside the body, as the arms of a `branch` do, and those
-tactics are checked once on the one path that leaves the `match`
-(`mdtests/loop_body_proof_match_ensuring_rejoins.md`); a proof `if ... ensuring`
-in a `maintain` body rejoins the same way.
+A `match ... ensuring` in a `maintain` body rejoins before the rest of
+the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
 
 The constructor equation is an entry assumption of the whole function only when
 the `match` ran before any C step. Pure arms prove the same current goal under

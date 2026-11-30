@@ -362,12 +362,12 @@ fn next_checked_post_execution_tactic<'a>(
                         .clone()
                         .at_source_tactic(source_index);
                     *proof = Some(root.check_sole_arm_interface(assertions)?);
+                    choices[choice].scope_end = Some(SurfaceScopeEnd {
+                        step_offset: surface_tactics.len(),
+                        nested_choices: choices.len() - choice - 1,
+                        binds_locals: true,
+                    });
                 }
-                choices[choice].scope_end = Some(SurfaceScopeEnd {
-                    step_offset: surface_tactics.len(),
-                    nested_choices: choices.len() - choice - 1,
-                    binds_locals: true,
-                });
                 continue;
             }
         };
@@ -681,6 +681,9 @@ fn checked_driver_refusal(
     claim_labels: &[String],
     decline: Decline,
 ) -> ClickError {
+    if matches!(decline, Decline::TerminalMatchContinuation(_)) {
+        return super::checked_drivers::terminal_match_continuation_error();
+    }
     if decline == Decline::OutcomesAfterExit {
         return ClickError::new(format!(
             "`{proof_label}`: `outcomes` requires a maybe-throwing call at the execution frontier"

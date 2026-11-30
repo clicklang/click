@@ -1,14 +1,9 @@
-# A loop-body proof `match` whose arms end apart may not share a continuation
+# A bare match in a maintain proof refuses a shared continuation
 
-Both arms of the `match` are live. Each opens its instance, runs the body,
-and refolds with its own constructor, so the arms end at one program point
-holding cells with different models. The tactics written after the `match`
-would then be the rest of both arms' iterations, checked once per arm, and
-every further split of this kind would double that again. That is refused.
-
-The arms rejoin through an interface in
-[`loop_body_proof_match_ensuring_rejoins.md`](loop_body_proof_match_ensuring_rejoins.md),
-which is this proof with `ensuring { owns c: cell(node); }` on the `match`.
+Each constructor arm of a terminal match owes the loop boundary. The proof
+below places the shared continuation after the match instead. The version
+with an explicit interface is in
+[`loop_body_proof_match_ensuring_rejoins.md`](loop_body_proof_match_ensuring_rejoins.md).
 
 ```c filename=loop_body_proof_match_shared_continuation.c
 struct cell { int32 value; };
@@ -87,5 +82,5 @@ void spin(struct cell* node, int32 n) {
 ```
 
 ```expect
-fail: are reached by more than one of its arms at the same program point
+fail: a proof `match` without `ensuring` finishes its proof in each arm
 ```

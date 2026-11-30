@@ -26,6 +26,8 @@ pub(in crate::surface::proof) enum Decline {
     RegionDepth,
     /// A written call split was reached after execution finished.
     OutcomesAfterExit,
+    /// A terminal model match has a written continuation.
+    TerminalMatchContinuation(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -388,6 +390,7 @@ fn defer_post_execution_match<'a>(
     continuation: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
 ) -> Driven<Proof<'a>> {
+    check_match_continuation(&proof, proof_match, source_index, continuation)?;
     if let Some(assertions) = proof_match.ensuring.as_deref()
         && let Some(join) = return_match_fact_join(proof_match, arms)
     {
@@ -428,7 +431,6 @@ fn defer_post_execution_match<'a>(
     let proof = if deferred.reads_deferred_binding {
         proof
     } else {
-        let before = outcome_path_count(&proof);
         let split = match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
@@ -437,9 +439,6 @@ fn defer_post_execution_match<'a>(
                 return decline();
             }
         };
-        if outcome_path_count(&split) > before && !ends_after_split(continuation) {
-            return Err(post_execution_match_forks_the_proof());
-        }
         split
     };
     Ok(Ok(proof.defer_post_execution_source_tactic(
@@ -458,12 +457,28 @@ fn post_execution_cases_forks_the_proof() -> ClickError {
     ).with_failed_tactic("cases").with_proof_refusal(ProofRefusal::Tactic)
 }
 
-/// The refusal for a `match` after execution with more than one live arm
-/// while tactics follow it.
-fn post_execution_match_forks_the_proof() -> ClickError {
+pub(in crate::surface::proof) fn terminal_match_continuation_error() -> ClickError {
     ClickError::new(
-        "the arms of this proof `match` after execution do not rejoin: each live arm is a separate outcome path, so the tactics written after the `match` would be checked once per arm. Move those tactics into the arms",
-    ).with_failed_tactic("match").with_proof_refusal(ProofRefusal::Tactic)
+        "a proof `match` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
+    )
+    .with_failed_tactic("match")
+    .with_proof_refusal(ProofRefusal::Tactic)
+}
+
+/// A terminal match owns the end of its region, regardless of its live cases.
+fn check_match_continuation(
+    proof: &Proof<'_>,
+    source: &ProofMatch,
+    source_index: usize,
+    continuation: &InternalProofNode,
+) -> Result<(), ClickError> {
+    if source.ensuring.is_none() && !ends_after_split(continuation) {
+        return Err(proof
+            .clone()
+            .at_source_tactic(source_index)
+            .attach_step_diagnostic(terminal_match_continuation_error()));
+    }
+    Ok(())
 }
 
 /// The number of checked outcome paths at function exit.
@@ -1257,6 +1272,9 @@ fn deferred_region_with_bindings(
                 arms,
                 continuation,
             } => {
+                if proof_match.ensuring.is_none() && !ends_after_split(continuation) {
+                    return Err(Decline::TerminalMatchContinuation(*source_index));
+                }
                 if let Some(assertions) = proof_match.ensuring.as_deref()
                     && let Some(join) = return_match_fact_join(proof_match, arms)
                 {
@@ -1351,10 +1369,15 @@ fn post_execution_open(
         &execution.presentation.deferred_value_bindings,
     )
     .map(|open| open.tactic)
-    .map_err(|_| {
-        proof
+    .map_err(|reason| match reason {
+        Decline::TerminalMatchContinuation(site) => proof
+            .clone()
+            .at_source_tactic(site)
+            .attach_step_diagnostic(terminal_match_continuation_error()),
+        _ => proof
+            .clone()
             .at_source_tactic(source_index)
-            .step_error("unsupported proof structure inside a `with` block after function exit")
+            .step_error("unsupported proof structure inside a `with` block after function exit"),
     })
 }
 
@@ -2962,7 +2985,12 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
         check_verification_deadline()?;
         if proof.is_at_function_exit() && !matches!(node, InternalProofNode::Done) {
             let tactics = deferred_post_execution_region(node).map_err(|reason| {
-                if reason == Decline::OutcomesAfterExit {
+                if let Decline::TerminalMatchContinuation(site) = reason {
+                    proof
+                        .clone()
+                        .at_source_tactic(site)
+                        .attach_step_diagnostic(terminal_match_continuation_error())
+                } else if reason == Decline::OutcomesAfterExit {
                     proof.step_error(
                         "`outcomes` requires a maybe-throwing call at the execution frontier",
                     )
@@ -3016,53 +3044,14 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     last_tactic = Some((*index, "match"));
                     continue;
                 }
-                // Without an interface, straight-line arms that end at one
-                // program point in one state still rejoin, as they do in a
-                // function body. The attempt is transactional: arms that end
-                // apart are run again below as separate paths, which costs
-                // those arms once more and nothing nested, since they nest
-                // nothing.
-                if preservation_split_has_continuation(continuation, pending)
-                    && arms.iter().all(region_is_straight_line)
-                {
-                    let saved_capture = expansion_capture.as_deref().cloned();
-                    let attempt = advance_execution_match(
-                        proof.clone(),
-                        proof_match,
-                        *source_index,
-                        arms,
-                        &rejoin_here(),
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        0,
-                    );
-                    if let Ok(Ok(joined)) = attempt {
-                        proof = joined;
-                        node = continuation;
-                        last_tactic = Some((*index, "match"));
-                        continue;
-                    }
-                    if let (Some(capture), Some(saved)) =
-                        (expansion_capture.as_deref_mut(), saved_capture)
-                    {
-                        *capture = saved;
-                    }
-                }
+                check_match_continuation(&proof, proof_match, *source_index, continuation)?;
                 let plan = proof.plan_execution_match(proof_match)?;
-                // Otherwise every arm continues into the region's own
-                // continuation as its own path, closes the invariants and
-                // reaches the loop's boundary with its own resource state.
-                let mut arm_pending: Vec<&InternalProofNode> =
-                    Vec::with_capacity(pending.len() + 1);
-                arm_pending.push(continuation.as_ref());
-                arm_pending.extend_from_slice(pending);
                 advance_preservation_match_group(
                     proof,
                     &plan,
                     arms,
                     &plan.live_cases(),
-                    &arm_pending,
+                    &[],
                     expansion_capture,
                     proof_site,
                     owning_source_index,
@@ -3237,6 +3226,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                             "the checked execution region nesting limit is {MAX_CHECKED_EXECUTION_REGION_DEPTH}",
                                         ))
                                         .with_kind(ClickErrorKind::Unsupported),
+                                    Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
+                                        .at_source_tactic(site)
+                                        .attach_step_diagnostic(terminal_match_continuation_error()),
                                     Ok(_) | Err(Decline::Shape) => {
                                         diagnostic.with_kind(ClickErrorKind::Internal)
                                     }
@@ -4057,12 +4049,12 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<Proof<'a>> {
+    check_match_continuation(&proof, source, source_index, continuation)?;
     let proof = proof.prepare_execution_match(source.ensuring.is_some(), source_index)?;
     advance_prepared_execution_match(
         proof,
         source,
         arms,
-        continuation,
         expansion_capture,
         proof_site,
         owning_source_index,
@@ -4101,15 +4093,11 @@ fn advance_prepared_execution_match<'a>(
     proof: Proof<'a>,
     source: &Arc<ProofMatch>,
     arms: &[InternalProofNode],
-    continuation: &InternalProofNode,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<Proof<'a>> {
-    // With a continuation the live arms must rejoin; otherwise each arm
-    // completes the function proof on its own.
-    let rejoins = source.ensuring.is_some() || !matches!(continuation, InternalProofNode::Done);
     let marker = proof.checkpoint();
     let mut plan = proof.plan_execution_match(source)?;
     // A terminal closer can exclude a constructor before executing C.
@@ -4184,16 +4172,6 @@ fn advance_prepared_execution_match<'a>(
         .map(|index| plan.excluded_certificate(index).cloned())
         .collect();
     let live = plan.live_cases();
-    // After execution each live arm is a separate outcome path, so tactics
-    // written after the `match` would be checked once per arm, as after a
-    // proof `if` or `cases` that forks.
-    if proof.is_at_function_exit()
-        && live.len() > 1
-        && source.ensuring.is_none()
-        && !ends_after_split(continuation)
-    {
-        return Err(post_execution_match_forks_the_proof());
-    }
     let proof = driven!(advance_execution_match_group(
         proof,
         &plan,
@@ -4205,7 +4183,6 @@ fn advance_prepared_execution_match<'a>(
         owning_source_index,
         depth,
         0,
-        rejoins,
         source.ensuring.as_deref(),
     ));
     let Some(certificates) = certificates.into_iter().collect::<Option<Vec<_>>>() else {
@@ -4236,7 +4213,6 @@ fn advance_execution_match_group<'a>(
     owning_source_index: usize,
     depth: usize,
     split_depth: usize,
-    rejoins: bool,
     ensuring: Option<&[ProofAssertion]>,
 ) -> Driven<Proof<'a>> {
     if depth >= MAX_CHECKED_EXECUTION_REGION_DEPTH {
@@ -4267,7 +4243,6 @@ fn advance_execution_match_group<'a>(
                 owning_source_index,
                 depth,
                 split_depth + 1,
-                rejoins,
                 ensuring,
             ));
             completed[side] = next.is_at_function_exit();
@@ -4290,12 +4265,10 @@ fn advance_execution_match_group<'a>(
                 assertions.to_vec(),
             )?));
         }
-        let Some(joined) = proof.try_join_focused_execution_if(&record)? else {
-            return Err(ClickError::new(
-                "the arms of this proof `match` do not rejoin: with tactics written after the `match`, every live arm must end at the same program point in the same state",
-            ).with_proof_refusal(ProofRefusal::Tactic).with_failed_tactic("match"));
-        };
-        return Ok(Ok(joined));
+        return Err(proof
+            .step_error("each proof `match` arm must reach function exit")
+            .with_failed_tactic("match")
+            .with_proof_refusal(ProofRefusal::IncompleteProof));
     };
     let index = *index;
     let proof = proof.enter_execution_match_arm(plan, index)?;
@@ -4309,10 +4282,11 @@ fn advance_execution_match_group<'a>(
         owning_source_index,
         depth + 1,
     ));
-    if !rejoins && !proof.is_at_function_exit() {
-        return Err(ClickError::new(
-            "each proof `match` arm must reach function exit",
-        ));
+    if ensuring.is_none() && !proof.is_at_function_exit() {
+        return Err(proof
+            .step_error("each proof `match` arm must reach function exit")
+            .with_failed_tactic("match")
+            .with_proof_refusal(ProofRefusal::IncompleteProof));
     }
     certificates[index] = Some(proof.execution_match_arm_certificate(&marker)?);
     proof.record_execution_match_arm_trace(plan, index, &marker);
@@ -5598,6 +5572,7 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
+        check_match_continuation(scope.body(), proof_match, *source_index, continuation)?;
         let scope = scope.with_execution_tactic_index(*index)?;
         let scope = driven!(scope.try_execution_match(
             proof_match.ensuring.is_some(),
@@ -5607,7 +5582,6 @@ fn advance_checked_open_scope<'a>(
                     proof,
                     proof_match,
                     arms,
-                    continuation,
                     expansion_capture.as_deref_mut(),
                     proof_site,
                     owning_source_index,
