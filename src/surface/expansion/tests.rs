@@ -3821,6 +3821,23 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
 }
 
 #[test]
+fn tuple_proof_matches_expand_and_replay() {
+    let filename = "tuples_construct_project_and_compare.md";
+    let fixture =
+        crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
+            .unwrap();
+    let source = fixture.click_source.as_deref().unwrap();
+    let label = "swap_twice.ensures_0";
+    let expanded = expand_c_claim_source_by_label(source, &[], label)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("(a, b) => {"), "{expanded}");
+    crate::surface::check_audit_claim(label, true, || {
+        verify_click_theorems(&expanded).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
 fn conditional_match_identity_expands_and_replays() {
     let filename = "shared_conditional_match_identity.md";
     let fixture =
