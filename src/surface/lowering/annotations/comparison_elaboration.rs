@@ -917,7 +917,7 @@ impl Elaborator<'_> {
         // An application of a Click function that returns a C value, as
         // lowering reads it.
         if let SyntaxTerm::Call { name, arguments } = &term
-            && let Some(definition) = self.plain_native_application(name, arguments, typing)
+            && let Some(definition) = self.plain_native_application(name, arguments)
         {
             let SyntaxTerm::Call { arguments, .. } = term else {
                 unreachable!("matched above");
@@ -1243,9 +1243,9 @@ impl Elaborator<'_> {
             .collect()
     }
 
-    /// The definition `name(arguments)` applies, instantiated for its
-    /// arguments as lowering instantiates it, when lowering reads the call
-    /// as a plain C-valued application: a declared function returning a C
+    /// The definition `name(arguments)` applies when lowering reads the
+    /// call as a plain C-valued application: a declared, non-generic
+    /// function returning a C
     /// value, not a slice operation, taking no callback and not returning
     /// a proposition, applied to one argument per parameter. Any other call
     /// stays `Untyped`, so lowering reads or refuses it as before.
@@ -1253,15 +1253,19 @@ impl Elaborator<'_> {
         &self,
         name: &str,
         arguments: &[SyntaxTerm],
-        typing: &TypingEnvironment<'_>,
     ) -> Option<ClickFunctionDefinition> {
         if integer_conversion_target(name).is_some() {
             return None;
         }
-        let definition = self.definitions.functions.get(name)?;
+        // A generic function's type arguments can follow from its arguments
+        // in the scope lowering types them in and not in the declared one,
+        // so its application stays `Untyped` until both agree.
         let definition = self
-            .instantiate_click_function_for_call(definition, arguments, typing)
-            .ok()?;
+            .definitions
+            .functions
+            .get(name)
+            .filter(|definition| definition.type_parameters().is_empty())?
+            .clone();
         (!AnnotationLowerer::is_slice_operation(definition.name())
             && !lambdas::has_function_parameters(&definition)
             && definition.return_type() != &ClickType::Proposition

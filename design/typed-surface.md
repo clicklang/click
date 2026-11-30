@@ -405,10 +405,12 @@ it.
 A native operand's `to_int32(n)`, and each conversion to a machine integer
 type, elaborates to `SurfaceTerm::ToMachine` over an Integer operand.
 A native operand's application of a Click function returning a C value,
-one declared, taking no callback, not returning a proposition, not a slice
+one declared and not generic, taking no callback, not returning a proposition, not a slice
 or `str` operation, and applied to one argument per parameter, elaborates
-to `SurfaceTerm::NativeApply` at the definition instantiated for its
-arguments, its arguments typed as an Integer application's are. Lowering
+to `SurfaceTerm::NativeApply`, its arguments typed as an Integer
+application's are. A generic one stays `Untyped`: its type arguments can
+follow from its arguments in the scope lowering types them in and not in
+the declared scope. Lowering
 builds the application (`native_function_application`) as the Syntax
 lowering does.
 A native operand's field read, `s.f` or `p->f`, elaborates to
