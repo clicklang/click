@@ -10858,10 +10858,14 @@ impl ProofObligation {
         if !self.unsigned_divisor {
             return false;
         }
-        let Some((condition, required)) = self
-            .bound_under_exact_guards(facts)
-            .and_then(Proposition::old_condition)
+        let Some(Proposition::ConditionIs(field, required)) = self.bound_under_exact_guards(facts)
         else {
+            return false;
+        };
+        if let Some(truth) = field.producer_view().constant() {
+            return truth != *required;
+        }
+        let Some(condition) = field.try_old_form() else {
             return false;
         };
         if let Some(truth) = PureFactContext::decide_intrinsically(condition)
@@ -10925,9 +10929,13 @@ impl ProofObligation {
         if !self.float_to_integer_bound {
             return None;
         }
-        let (condition, true) = self.bound_under_exact_guards(facts)?.old_condition()? else {
+        let Proposition::ConditionIs(field, true) = self.bound_under_exact_guards(facts)? else {
             return None;
         };
+        if let Some(truth) = field.producer_view().constant() {
+            return (!truth).then_some(UndefinedBehavior::FloatToIntegerOutOfRange);
+        }
+        let condition = field.try_old_form()?;
         if let Some(truth) = facts.known_condition_value(condition) {
             return (!truth).then_some(UndefinedBehavior::FloatToIntegerOutOfRange);
         }

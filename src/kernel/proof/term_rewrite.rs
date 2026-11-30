@@ -4491,8 +4491,10 @@ impl<'a> TermRewrite<'a> {
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
             Term::ProgramValue(v) => Term::ProgramValue(self.value(v.old_form()).into()),
             Term::Condition(v) => Term::Condition(
-                self.rewrite_stored_integer_comparison(v)
-                    .unwrap_or_else(|| self.condition(v.old_form()).into()),
+                self.rewrite_boolean_field(v)
+                    .or_else(|| self.rewrite_stored_boolean_call(v))
+                    .or_else(|| self.rewrite_stored_integer_comparison(v))
+                    .unwrap_or_else(|| self.condition(v.old_form())),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
             Term::Sequence(v)
