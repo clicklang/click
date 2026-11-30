@@ -113,6 +113,11 @@ pub(crate) enum SurfaceTerm {
         index: Box<SurfaceTerm>,
         element: super::ProgramType,
     },
+    /// A C expression the front end resolved, such as a constant or a
+    /// multidimensional array element: its read has the type it resolved.
+    Program {
+        expression: super::ProgramExpression,
+    },
     /// `base.field` or `base->field` of a C object the base points to or
     /// names: the read the front end resolved, which has the field's type.
     Field { read: super::ProgramExpression },

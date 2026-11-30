@@ -413,6 +413,12 @@ follow from its arguments in the scope lowering types them in and not in
 the declared scope. Lowering
 builds the application (`native_function_application`) as the Syntax
 lowering does.
+A native operand that is a C expression the front end resolved, such as a
+constant, a qualified C name or a multidimensional array element, other
+than a name, elaborates to `SurfaceTerm::Program`, which lowering reads as
+that expression. Elaboration makes the decision lowering made from typing:
+one lowering refuses as an untyped pointer access stays `Untyped`. So does
+an element read through a region or `result`.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made
