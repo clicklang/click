@@ -322,7 +322,10 @@ fn visit_antecedent_order(
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(view) = comparison_view(condition.old_form(), *truth) else {
+            let Some(view) = condition
+                .written_numeric_comparison()
+                .and_then(|native| comparison_view(native, *truth))
+            else {
                 return;
             };
             if view.format != format {
@@ -526,10 +529,9 @@ pub(in crate::kernel) fn collect_order_facts_from_assumed_proposition(
 ) {
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            let Some(view) = crate::kernel::machine_integer::comparison::comparison_view(
-                condition.old_form(),
-                *value,
-            ) else {
+            let Some(view) = condition.written_numeric_comparison().and_then(|native| {
+                crate::kernel::machine_integer::comparison::comparison_view(native, *value)
+            }) else {
                 return;
             };
             if view.format != MachineIntegerType::Int32 {
