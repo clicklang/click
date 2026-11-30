@@ -66,10 +66,10 @@ fn nonlinear_integer_atoms_do_not_traverse_their_operand_dags() {
         ] {
             let atom: crate::kernel::SharedIntegerTerm = atom.into();
             let id = atom.id();
-            let goal = proposition(OldConditionTerm::IntegerLessEqual(
-                atom,
-                IntegerTerm::constant_i64(0).into(),
-            ));
+            let goal = proposition(
+                IntegerComparisonOperator::LessEqual
+                    .written(atom, IntegerTerm::constant_i64(0).into()),
+            );
             let (result, work) =
                 crate::instrumentation::measure_deterministic_work(|| claim(&goal));
             assert_eq!(
@@ -179,10 +179,10 @@ fn repeated_fold_atoms_share_scoped_alpha_work() {
         }
         let fold = int32_fold(0, 8, accumulator.0, item.0, body);
         let expression = IntegerTerm::add(fold.clone(), fold);
-        let goal = proposition(OldConditionTerm::IntegerEqual(
-            expression.into(),
-            IntegerTerm::constant_i64(0).into(),
-        ));
+        let goal = proposition(
+            IntegerComparisonOperator::Equal
+                .written(expression.into(), IntegerTerm::constant_i64(0).into()),
+        );
         let (_, measured) = crate::instrumentation::measure_deterministic_work(|| claim(&goal));
         work.push(measured);
     }
