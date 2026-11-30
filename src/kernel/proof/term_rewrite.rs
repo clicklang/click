@@ -4146,24 +4146,11 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             Proposition::ConditionIs(condition, value) => {
-                if self.comparison_reads.is_some()
-                    && condition.available_written().is_none()
-                    && let Some(call) = condition
-                        .root()
-                        .and_then(KernelTerm::boolean_call_application)
-                {
-                    if !self.begin_stored_condition_visit(condition) {
-                        return exhausted_proposition();
-                    }
-                    let rewritten = call.map_arguments(|argument| self.argument(argument));
+                if let Some(call) = self.rewrite_stored_boolean_call(condition) {
                     if self.checked_work_exhausted() {
                         return exhausted_proposition();
                     }
-                    let root = KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten);
-                    return Proposition::condition_is(
-                        StoredConditionTerm::from_root(root).expect("Boolean call"),
-                        *value,
-                    );
+                    return Proposition::condition_is(call, *value);
                 }
                 if let Some(condition) = self.rewrite_stored_integer_comparison(condition) {
                     return Proposition::condition_is(condition, *value);
@@ -6591,6 +6578,40 @@ impl<'a> TermRewrite<'a> {
         }
     }
 
+    /// A call rewrites its arguments. Policies that inspect the whole written
+    /// condition still need their citation, exact-match or guard-collection path.
+    fn rewrite_stored_boolean_call(
+        &mut self,
+        condition: &StoredConditionTerm,
+    ) -> Option<StoredConditionTerm> {
+        if self.conditions.is_some()
+            || self.cited_conditions.is_some()
+            || self.condition_exact.is_some()
+            || self.collected_conditions.is_some()
+        {
+            return None;
+        }
+        let root = condition.root()?;
+        if !matches!(root.node(), KernelTermNode::Call { .. }) {
+            return None;
+        }
+        let call = match condition.available_written() {
+            Some(OldConditionTerm::BoolApplication(call)) => call.clone(),
+            Some(_) => return None,
+            None => root.boolean_call_application()?,
+        };
+        if !self.begin_stored_condition_visit(condition) {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        let rewritten = call.map_arguments(|argument| self.argument(argument));
+        if self.checked_work_exhausted() {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        StoredConditionTerm::from_root(
+            KernelTermImport::for_exact_field_inputs().boolean_call(&rewritten),
+        )
+    }
+
     fn begin_stored_condition_visit(&mut self, condition: &StoredConditionTerm) -> bool {
         if !self.source_variables_reserved {
             let mut variables = self.new_carrier_variables();
@@ -7893,6 +7914,9 @@ impl<'a> TermRewrite<'a> {
             // Rule C1: the cast of the rewritten `Bool`, folded when the
             // rewrite decided it. The `Bool` guards its cast's value.
             OldMachineTerm::BoolCast { to, value } => {
+                if let Some(call) = self.rewrite_stored_boolean_call(value) {
+                    return OldMachineTerm::bool_cast_stored(*to, call);
+                }
                 if let Some(conditions) = &mut self.collected_conditions
                     && !matches!(value.old_form(), OldConditionTerm::Constant(_))
                 {

@@ -3400,38 +3400,23 @@ fn decide_closed_conditions(proposition: &Proposition) -> Option<Proposition> {
 
 fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
     if let Proposition::ConditionIs(stored, value) = proposition {
-        let view = stored
-            .available_written()
-            .map(BooleanOperandView::Native)
-            .unwrap_or_else(|| stored.operand_view());
-        // A lowered Bool read is a negation. Only that shape, or a direct
-        // operand with that shape in an equality, can use the stored Bool.
-        let has_negation = |operand: BooleanOperandView<'_>| {
-            operand.conditional().is_some_and(|[_, yes, no]| {
-                yes.constant() == Some(false) && no.constant() == Some(true)
-            })
-        };
-        if view
-            .equality()
-            .is_some_and(|pair| pair.into_iter().any(has_negation))
-        {
-            let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
-                unreachable!("written Boolean equality");
-            };
-            let left_value = read_over_write_boolean(left);
-            let right_value = read_over_write_boolean(right);
-            if left_value.is_some() || right_value.is_some() {
+        let view = stored.producer_view();
+        if let Some([left, right]) = view.equality() {
+            let left_read = read_over_write_boolean(left);
+            let right_read = read_over_write_boolean(right);
+            if left_read.is_some() || right_read.is_some() {
+                let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
+                    unreachable!("selected Boolean equality");
+                };
                 return Some(Proposition::condition_is(
                     OldConditionTerm::bool_equal(
-                        left_value.unwrap_or_else(|| left.as_ref().clone()),
-                        right_value.unwrap_or_else(|| right.as_ref().clone()),
+                        left_read.unwrap_or_else(|| left.as_ref().clone()),
+                        right_read.unwrap_or_else(|| right.as_ref().clone()),
                     ),
                     *value,
                 ));
             }
-        } else if has_negation(view)
-            && let Some(read) = read_over_write_boolean(stored.old_form())
-        {
+        } else if let Some(read) = read_over_write_boolean(view) {
             return Some(Proposition::condition_is(read, *value));
         }
     }
@@ -3564,13 +3549,24 @@ fn read_over_write_pointer_pair(
 
 /// A Boolean read gets the logical value of its recorded store. For an
 /// exact read, the selected point's index can supply that store directly.
-fn read_over_write_boolean(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
+fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
+    let [guard, yes, no] = condition.conditional()?;
+    if yes.constant() != Some(false)
+        || no.constant() != Some(true)
+        || !matches!(
+            guard.comparison(),
+            Some((MachineIntegerType::UInt8, CompareRelation::Equal, _))
+        )
+    {
+        return None;
+    }
+    let written = guard.written_predicate_field()?;
     let OldConditionTerm::Compare {
         format: MachineIntegerType::UInt8,
         relation: CompareRelation::Equal,
         left,
         right,
-    } = condition.bool_negation_operand()?
+    } = written.as_ref()
     else {
         return None;
     };

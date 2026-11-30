@@ -9958,6 +9958,68 @@ fn evaluate_spec_if_paths_in(
     )
 }
 
+/// Whether logical lowering retains the guard, and whether that guard is a
+/// closed 32-bit equality whose selected arm determines the result type.
+fn spec_if_comparison_retention(
+    condition: &StoredConditionTerm,
+    checked_reads: bool,
+) -> (bool, bool) {
+    let view = condition.operand_view();
+    if matches!(
+        condition.root().map(KernelTerm::node),
+        Some(KernelTermNode::BoolEqual { .. })
+    ) || view.float_comparison().is_some_and(|(_, _, operands)| {
+        operands
+            .iter()
+            .all(|operand| operand.literal_bits().is_some())
+    }) {
+        return (true, false);
+    }
+    if view.comparison().is_none() {
+        return (false, false);
+    }
+    let written = condition.old_form();
+    let OldConditionTerm::Compare {
+        format,
+        relation,
+        left,
+        right,
+    } = written
+    else {
+        unreachable!("machine comparison");
+    };
+    if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(written) {
+        return (true, false);
+    }
+    if !matches!(
+        format,
+        MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64
+    ) {
+        return (false, false);
+    }
+    if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b)
+    {
+        return (true, false);
+    }
+    if format.format().bits() == 64 && *relation == CompareRelation::Equal {
+        return (
+            left.bitvector64_as_const().is_some() && right.bitvector64_as_const().is_some(),
+            false,
+        );
+    }
+    let closed =
+        format.constant_from_term(left).is_some() && format.constant_from_term(right).is_some();
+    let closed_word_equality =
+        closed && format.format().bits() == 32 && *relation == CompareRelation::Equal;
+    (
+        closed && (!closed_word_equality || !checked_reads),
+        closed_word_equality,
+    )
+}
+
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
     assumptions: &PureFactContext,
@@ -9978,90 +10040,14 @@ fn join_spec_if_paths_in(
         // A retained comparison guard is part of the conditional's syntax even
         // when its operands determine its truth intrinsically. Checking may
         // select an arm; logical lowering retains both guarded values.
-        let mut closed_word_equality = false;
-        let retained_comparison = !budget.machine_result_production_disabled
-            && match &condition_path.proposition {
-                Proposition::ConditionIs(condition, _)
-                    if matches!(
-                        condition.root().map(KernelTerm::node),
-                        Some(KernelTermNode::BoolEqual { .. })
-                    ) =>
-                {
-                    true
-                }
-
-                Proposition::ConditionIs(condition, _)
-                    if condition.operand_view().float_comparison().is_some_and(
-                        |(_, _, operands)| operands.iter().all(|operand| operand.literal_bits().is_some()),
-                    ) =>
-                {
-                    true
-                }
-
-                Proposition::ConditionIs(condition, _)
-                    if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(
-                        condition.old_form(),
-                    ) =>
-                {
-                    true
-                }
-
-                condition_source_0 @ Proposition::ConditionIs(
-                    _,
-                    _,
-                ) if let Some((OldConditionTerm::Compare {
-                        format,
-                        left,
-                        right,
-                        ..
-                    }, _)) = condition_source_0.old_condition() && (matches!(
-                    format,
-                    MachineIntegerType::Int32
-                        | MachineIntegerType::UInt32
-                        | MachineIntegerType::Int64
-                        | MachineIntegerType::UInt64
-                ) && matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) if left == right)) =>
-                {
-                    true
-                }
-
-                condition_source_0 @ Proposition::ConditionIs(
-                    _,
-                    _,
-                ) if let Some((OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64 | MachineIntegerType::UInt64,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    }, _)) = condition_source_0.old_condition() => {
-                    // Wide equality reads words, including unsigned literal
-                    // payloads filed under the native Int64 equality format.
-                    left.bitvector64_as_const().is_some()
-                        && right.bitvector64_as_const().is_some()
-                }
-                condition_source_0 @ Proposition::ConditionIs(
-                    _,
-                    _,
-                ) if let Some((OldConditionTerm::Compare {
-                        format,
-                        relation,
-                        left,
-                        right,
-                    }, _)) = condition_source_0.old_condition() => {
-                    let closed = matches!(
-                        format,
-                        MachineIntegerType::Int32
-                            | MachineIntegerType::UInt32
-                            | MachineIntegerType::Int64
-                            | MachineIntegerType::UInt64
-                    ) && format.constant_from_term(left).is_some()
-                        && format.constant_from_term(right).is_some();
-                    closed_word_equality =
-                        closed && format.format().bits() == 32 && *relation == CompareRelation::Equal;
-                    closed && (!closed_word_equality || !budget.checked_reads)
-                }
-                _ => false,
-            };
+        let (retained_comparison, closed_word_equality) = match &condition_path.proposition {
+            Proposition::ConditionIs(condition, _)
+                if !budget.machine_result_production_disabled =>
+            {
+                spec_if_comparison_retention(condition, budget.checked_reads)
+            }
+            _ => (false, false),
+        };
         let condition_truth = if retained_comparison {
             None
         } else {
@@ -11149,6 +11135,16 @@ pub(super) fn proposition_as_single_condition(
 /// written and wherever it is applied; a condition that holds only under
 /// ambient facts is chosen by a proof step, not by lowering.
 pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option<bool> {
+    // An opaque logical call needs a premise or an explicit unfold. Its
+    // truth alone cannot select a branch during context-free lowering.
+    if let Proposition::ConditionIs(condition, _) = proposition
+        && matches!(
+            condition.root().map(KernelTerm::node),
+            Some(KernelTermNode::Call { .. })
+        )
+    {
+        return None;
+    }
     if solve_builtin_prop(proposition) {
         return Some(true);
     }
