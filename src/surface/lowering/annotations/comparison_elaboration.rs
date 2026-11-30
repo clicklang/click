@@ -390,7 +390,8 @@ impl AnnotationLowerer<'_> {
             }
             | SurfaceTerm::ToInteger { .. }
             | SurfaceTerm::Truncating { .. }
-            | SurfaceTerm::Apply { .. } => {
+            | SurfaceTerm::Apply { .. }
+            | SurfaceTerm::Specialized { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -523,6 +524,12 @@ impl AnnotationLowerer<'_> {
                     definition.name(),
                     arguments,
                 ))
+            }
+            // As the Syntax lowering reaches an inlined application: one
+            // unit of integer work, then the specialized body.
+            SurfaceTerm::Specialized { body } => {
+                check_integer_lowering_work(1)?;
+                self.lower_surface_integer(body, environment)
             }
             SurfaceTerm::Truncating {
                 remainder,
@@ -719,6 +726,16 @@ impl Elaborator<'_> {
         };
         if matches!(term, SyntaxTerm::Negate(_)) && integer_literal_spelling(&term).is_some() {
             return SurfaceTerm::Untyped(term);
+        }
+        // An application lowering inlines, because it passes a callback or
+        // returns a proposition, is its specialized body, elaborated here
+        // as an Integer operand as lowering lowers it.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(body) = self.specialized_application(name, arguments, typing)
+        {
+            return SurfaceTerm::Specialized {
+                body: Box::new(self.integer_surface_term(body, typing)),
+            };
         }
         // An application of a Click function that returns an Integer, as
         // lowering reads it: at the definition instantiated for its
@@ -1153,6 +1170,32 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type(base, typing),
                 Some(ClickType::Program(interface_type)) if !interface_type.is_pointer()
             )
+    }
+
+    /// The body lowering inlines for `name(arguments)`: the call of a
+    /// declared function that takes a callback or returns a proposition,
+    /// specialized for its arguments at the definition instantiated for
+    /// them. `None` for any other call, and for one whose instantiation or
+    /// specialization fails, which stays `Untyped`, so lowering reports it.
+    fn specialized_application(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SyntaxTerm> {
+        if name == "to_integer" || is_integer_truncation(name) {
+            return None;
+        }
+        let definition = self.definitions.functions.get(name)?;
+        if !lambdas::has_function_parameters(definition)
+            && definition.return_type() != &ClickType::Proposition
+        {
+            return None;
+        }
+        let definition = self
+            .instantiate_click_function_for_call(definition, arguments, typing)
+            .ok()?;
+        lambdas::specialize_call(&definition, arguments).ok()?
     }
 
     /// The definition `name(arguments)` applies, instantiated for its

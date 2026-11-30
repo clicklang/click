@@ -123,6 +123,10 @@ pub(crate) enum SurfaceTerm {
         definition: Box<super::ClickFunctionDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
+    /// An Integer application lowering inlines, because the function takes
+    /// a callback or returns a proposition: its body specialized for the
+    /// call's arguments, elaborated where the call is.
+    Specialized { body: Box<SurfaceTerm> },
     /// `truncating_quotient(left, right)`, or `truncating_remainder` when
     /// `remainder`, of Integer operands.
     Truncating {

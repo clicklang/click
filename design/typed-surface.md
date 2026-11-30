@@ -394,8 +394,14 @@ written, which lowering reads at its parameter's type. Lowering lowers
 each argument as the Syntax lowering does
 (`lower_click_function_argument_to_spec`) and builds the application
 (`integer_function_application`). A generic function whose type arguments
-do not follow from its arguments, and a callback-taking function's
-application, stay `Untyped`.
+do not follow from its arguments stays `Untyped`.
+An Integer application lowering inlines, of a function that takes a
+callback or returns a proposition, elaborates to `SurfaceTerm::Specialized`:
+elaboration specializes the call (`lambdas::specialize_call`) at the
+definition instantiated for its arguments and elaborates the body as an
+Integer operand, which lowering lowers where the call is. A call whose
+instantiation or specialization fails stays `Untyped`, so lowering reports
+it.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made
