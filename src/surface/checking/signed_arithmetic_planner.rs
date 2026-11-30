@@ -1011,60 +1011,47 @@ fn equality_direction(source: &SignedArithmeticClaim, reverse: bool) -> SignedAr
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct DefinednessKey {
-    operation: OverflowOperation,
-    left: SignedArithmeticAtom,
-    right: SignedArithmeticAtom,
+type DefinednessIndex = HashMap<OverflowOperation, HashMap<[SignedArithmeticAtom; 2], usize>>;
+
+fn defined_operation(
+    term: &OldMachineTerm,
+) -> Option<(OverflowOperation, &OldMachineTerm, &OldMachineTerm)> {
+    Some(match term {
+        binary_term!(Int32, Add, left, right) => (OverflowOperation::Add, left, right),
+        binary_term!(Int32, Subtract, left, right) => (OverflowOperation::Subtract, left, right),
+        binary_term!(Int32, Multiply, left, right) => (OverflowOperation::Multiply, left, right),
+        binary_term!(Int32, ShiftLeft, left, right) => (OverflowOperation::ShiftLeft, left, right),
+        binary_term!(Int32, Remainder, left, right) => (OverflowOperation::Divide, left, right),
+        _ => return None,
+    })
 }
 
-impl DefinednessKey {
-    fn from_term(term: &OldMachineTerm) -> Option<Self> {
-        let (operation, left, right) = match term {
-            binary_term!(Int32, Add, left, right) => (OverflowOperation::Add, left, right),
-            binary_term!(Int32, Subtract, left, right) => {
-                (OverflowOperation::Subtract, left, right)
-            }
-            binary_term!(Int32, Multiply, left, right) => {
-                (OverflowOperation::Multiply, left, right)
-            }
-            binary_term!(Int32, ShiftLeft, left, right) => {
-                (OverflowOperation::ShiftLeft, left, right)
-            }
-            binary_term!(Int32, Remainder, left, right) => (OverflowOperation::Divide, left, right),
-            _ => return None,
-        };
-        Some(Self {
-            operation,
-            left: SignedArithmeticAtom::from_term(left)?,
-            right: SignedArithmeticAtom::from_term(right)?,
-        })
+fn defined_premise(
+    proposition: &Proposition,
+) -> Option<(OverflowOperation, [SignedArithmeticAtom; 2])> {
+    let ordinary =
+        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition);
+    let (format, operation, [left, right]) = if let Some(query) = &ordinary {
+        (
+            query.format,
+            query.operation_kind(),
+            query.operands.each_ref().map(|side| side.operand_view()),
+        )
+    } else if let Proposition::ConditionIs(condition, false) = proposition {
+        condition.producer_view().overflow()?
+    } else {
+        return None;
+    };
+    if format != MachineIntegerType::Int32 {
+        return None;
     }
-
-    fn from_premise(proposition: &Proposition) -> Option<Self> {
-        let ordinary = crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(
-            proposition,
-        );
-        let (format, operation, [left, right]) = if let Some(query) = &ordinary {
-            (
-                query.format,
-                query.operation_kind(),
-                query.operands.each_ref().map(|side| side.operand_view()),
-            )
-        } else if let Proposition::ConditionIs(condition, false) = proposition {
-            condition.producer_view().overflow()?
-        } else {
-            return None;
-        };
-        if format != MachineIntegerType::Int32 {
-            return None;
-        }
-        Some(Self {
-            operation,
-            left: SignedArithmeticAtom::from_operand(left)?,
-            right: SignedArithmeticAtom::from_operand(right)?,
-        })
-    }
+    Some((
+        operation,
+        [
+            SignedArithmeticAtom::from_operand(left)?,
+            SignedArithmeticAtom::from_operand(right)?,
+        ],
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1103,7 +1090,7 @@ struct Planner<'a> {
     nodes: Vec<SignedArithmeticNode>,
     intervals: Vec<Option<SignedArithmeticInterval>>,
     interval_cache: HashMap<SignedArithmeticAtom, usize>,
-    definedness_index: Option<HashMap<DefinednessKey, usize>>,
+    definedness_index: Option<DefinednessIndex>,
     bound_index: Option<HashMap<SignedArithmeticAtom, BoundCandidates>>,
     premise_cache: HashMap<usize, usize>,
     /// The atoms whose bounds `derived_bound` is deriving, outermost first:
@@ -1716,9 +1703,14 @@ impl<'a> Planner<'a> {
     }
 
     fn defined(&mut self, term: &OldMachineTerm) -> Option<usize> {
-        let key = DefinednessKey::from_term(term)?;
+        let (operation, left, right) = defined_operation(term)?;
         self.ensure_definedness_index()?;
-        let index = *self.definedness_index.as_ref()?.get(&key)?;
+        let candidates = self.definedness_index.as_ref()?.get(&operation)?;
+        let operands = [
+            SignedArithmeticAtom::from_term(left)?,
+            SignedArithmeticAtom::from_term(right)?,
+        ];
+        let index = *candidates.get(&operands)?;
         self.push(SignedArithmeticNode::DefinedPremise {
             index,
             carrier: SignedArithmeticCarrier::SignedInt32,
@@ -1730,11 +1722,15 @@ impl<'a> Planner<'a> {
         if self.definedness_index.is_some() {
             return Some(());
         }
-        let mut index = HashMap::new();
+        let mut index = DefinednessIndex::new();
         for (position, premise) in self.premises.iter().enumerate() {
             charge_work(1)?;
-            if let Some(key) = DefinednessKey::from_premise(premise) {
-                index.entry(key).or_insert(position);
+            if let Some((operation, operands)) = defined_premise(premise) {
+                index
+                    .entry(operation)
+                    .or_default()
+                    .entry(operands)
+                    .or_insert(position);
             }
         }
         self.definedness_index = Some(index);
