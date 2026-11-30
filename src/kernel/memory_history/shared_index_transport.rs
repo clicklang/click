@@ -951,7 +951,7 @@ mod tests {
             &OldMachineTerm::add(load.clone(), load),
         );
         let parent = normalize_exact_index(&value, &empty).unwrap();
-        let child = empty.clone().assume_condition(
+        let child = empty.clone().assume_condition_field(
             OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
             true,
         );
@@ -978,11 +978,9 @@ mod tests {
         let value = retained(
             ty,
             &OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::address_equal(
-                        Address::symbolic(Variable(1007510)),
-                        Address::symbolic(Variable(1007511)),
-                    ),
+                condition: OldConditionTerm::address_equal(
+                    Address::symbolic(Variable(1007510)),
+                    Address::symbolic(Variable(1007511)),
                 ),
                 then_term: Box::new(OldMachineTerm::constant(1)),
                 else_term: Box::new(OldMachineTerm::constant(0)),

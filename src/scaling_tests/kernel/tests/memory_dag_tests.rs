@@ -118,7 +118,7 @@ fn checked_order_store_crossing_ignores_unrelated_order_facts() {
             let kept = symbolic_element_pointer(&length);
             let mut context = PureFactContext::new();
             for unrelated in 0..size {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2)),
                         OldMachineTerm::Variable(Variable(93_000_000 + unrelated * 2 + 1)),
@@ -126,8 +126,8 @@ fn checked_order_store_crossing_ignores_unrelated_order_facts() {
                     true,
                 );
             }
-            let context =
-                context.assume_condition(OldConditionTerm::signed_less_than(index, length), true);
+            let context = context
+                .assume_condition_field(OldConditionTerm::signed_less_than(index, length), true);
             let base = SymbolicMemory::new().with_block(format!("arg-memory-{size}"), 64);
             let separated = base.clone().store_with_context(written, int32(7), &context);
             let load = |memory: &SymbolicMemory| {
@@ -205,7 +205,7 @@ fn seeded_pointer_read_evidence_does_not_enumerate_large_runs_or_alias_classes()
         let (mut context, left, right) =
             seeded_pointer_read_context(&old, &current, &address, &alias);
         for i in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     address.clone(),
                     Address::symbolic(Variable(99_000 + u64::from(i))),
@@ -372,10 +372,10 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
         let first = OldConditionTerm::address_equal(left.clone(), middle.clone());
         let second = OldConditionTerm::address_equal(middle, right.clone());
         let mut assumptions = PureFactContext::new()
-            .assume_condition(first.clone(), true)
-            .assume_condition(second.clone(), true);
+            .assume_condition_field(first.clone(), true)
+            .assume_condition_field(second.clone(), true);
         for index in 0..unrelated {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(978_100 + index)),
                     OldMachineTerm::constant(index as u32),
@@ -412,7 +412,7 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
         });
         // Each link alone is outside the measurement of the selected check.
         for remaining in [first.clone(), second.clone()] {
-            let partial = PureFactContext::new().assume_condition(remaining, true);
+            let partial = PureFactContext::new().assume_condition_field(remaining, true);
             assert!(!witness.checks(&partial));
         }
         // The witness names the exact state, address, and read kind.
@@ -481,7 +481,7 @@ fn kept_range_lookup_follows_exact_aliases_without_scanning_unrelated_members() 
         AddressOffset::constant(0),
     );
     let alias = OldConditionTerm::address_equal(base.clone(), model_base.clone());
-    let assumptions = PureFactContext::new().assume_condition(alias.clone(), true);
+    let assumptions = PureFactContext::new().assume_condition_field(alias.clone(), true);
     let field = memory_range(model_base, 2, 4);
     let pointer = base.offset_by_bytes(8);
     let mut previous = None;
@@ -690,7 +690,7 @@ fn stored_field_value_uses_indexed_base_aliases() {
     for count in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(110_000 + index * 2)),
                     Address::symbolic(Variable(110_001 + index * 2)),
@@ -698,7 +698,7 @@ fn stored_field_value_uses_indexed_base_aliases() {
                 true,
             );
         }
-        context = context.assume_condition(
+        context = context.assume_condition_field(
             OldConditionTerm::address_equal(left.clone(), right.clone()),
             true,
         );
@@ -773,7 +773,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
     for count in [4u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(120_000 + index * 2)),
                     Address::symbolic(Variable(120_001 + index * 2)),
@@ -782,11 +782,11 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
             );
         }
         context = context
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(left.clone(), bridge.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(bridge.clone(), right.clone()),
                 true,
             );
@@ -908,7 +908,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
     for count in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new();
         for index in 0..count {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     base(170_000 + index * 2),
                     base(170_001 + index * 2),
@@ -917,7 +917,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
             );
         }
         for alias in &aliases {
-            context = context.assume_condition(alias.clone(), true);
+            context = context.assume_condition_field(alias.clone(), true);
         }
         let no_separation = context.clone();
         context = context.assume_proposition(separation(16));
@@ -939,7 +939,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
                 .iter()
                 .filter(|alias| *alias != absent)
                 .fold(PureFactContext::new(), |missing, alias| {
-                    missing.assume_condition(alias.clone(), true)
+                    missing.assume_condition_field(alias.clone(), true)
                 })
                 .assume_proposition(separation(16));
             assert!(!witness.checks(&step, &read, 8, &missing));
@@ -950,7 +950,7 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 9, &context).is_none());
         let partial = no_separation.assume_proposition(separation(12));
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &partial).is_none());
-        let overlapping = context.assume_condition(
+        let overlapping = context.assume_condition_field(
             OldConditionTerm::address_equal(write_model.clone(), read_model.clone()),
             true,
         );
@@ -1143,7 +1143,7 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
     for size in [0u64, 16, 64, 256] {
         let mut context = PureFactContext::new();
         for extra in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(97_400 + extra)),
                     (extra as u32).into(),
@@ -1151,8 +1151,8 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
                 true,
             );
         }
-        let ordered = context.clone().assume_condition(order.clone(), true);
-        let reversed = context.clone().assume_condition(order.clone(), false);
+        let ordered = context.clone().assume_condition_field(order.clone(), true);
+        let reversed = context.clone().assume_condition_field(order.clone(), false);
         let first_edge = Proposition::condition_is(
             OldConditionTerm::signed_less_than(left_index.clone(), middle.clone()),
             true,
@@ -1396,7 +1396,7 @@ fn direct_pointer_projection_dependencies_scale_with_the_selected_chain() {
         );
         let mut left = Address::symbolic(Variable(98_370));
         let mut right = Address::symbolic(Variable(98_371));
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(left.clone(), right.clone()),
             true,
         );
@@ -1473,7 +1473,7 @@ fn abstract_read_congruence_scales_with_selected_reads() {
     let measure = |size: u64, ambient: u64| {
         let mut context = PureFactContext::new();
         for i in 0..ambient {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(995_000 + 2 * i)),
                     Address::symbolic(Variable(995_001 + 2 * i)),
@@ -1488,8 +1488,10 @@ fn abstract_read_congruence_scales_with_selected_reads() {
                 let alias = Address::symbolic(Variable(994_000 + i));
                 let next = read(alias.clone());
                 assert!(!context.equality_graph.are_algebraic_equal(&first, &next));
-                context = context
-                    .assume_condition(OldConditionTerm::address_equal(anchor.clone(), alias), true);
+                context = context.assume_condition_field(
+                    OldConditionTerm::address_equal(anchor.clone(), alias),
+                    true,
+                );
                 assert!(context.equality_graph.are_algebraic_equal(&first, &next));
             }
         })

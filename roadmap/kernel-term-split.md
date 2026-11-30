@@ -453,6 +453,13 @@ Storage keys, dependency collection, surface synthesis and diagnostic rendering
 now read Boolean literals directly. The storage key uses the existing constant
 identity so a literal and its old spelling still compare and hash alike.
 
+The final 4b change deletes `OldConditionTerm::Constant`. A stored literal
+retains the written Boolean value. A premise separately records the polarity
+the proof assumes, including a premise that asserts a false literal. Checking
+whether a cited premise is available uses that recorded polarity. Computing
+the value of a closed comparison uses the literal itself. Symbolic Integer
+comparisons keep their typed root and written operands for affine proof rules.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record
@@ -468,7 +475,13 @@ For subsequent variants, use the same repeatable batch.
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
-diff before merging. Report the last passing end-to-end case, the outstanding
+diff before merging. Build the test executable once per batch and reuse it for
+the failure list. Group panics by the first caller above the compatibility
+export. For a changed proof result or work budget, run the same named test on
+the pre-cutover executable. After a repair, rerun the previous failures for
+fast feedback and the whole gate to catch failures outside that list.
+
+Report the last passing end-to-end case, the outstanding
 export boundary and the remaining direct-use counts. Site counts alone do
 not measure work remaining.
 

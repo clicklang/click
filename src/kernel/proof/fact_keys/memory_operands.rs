@@ -345,10 +345,10 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
             crate::kernel::StoredConditionTerm::variable(Variable(998203)),
-            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::equal(
+            OldConditionTerm::equal(
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
-            )),
+            ),
             crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::IntegerEqual(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),

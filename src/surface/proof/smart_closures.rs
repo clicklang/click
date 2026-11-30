@@ -2807,7 +2807,7 @@ impl<'a> Proof<'a> {
         let Proposition::ConditionIs(condition, truth) = proposition else {
             return None;
         };
-        let (left, operator, right) = match (condition.old_form(), truth) {
+        let (left, operator, right) = match (condition.written_numeric_comparison()?, truth) {
             (OldConditionTerm::IntegerLessEqual(left, right), true) => {
                 (left, ComparisonOperator::LessEqual, right)
             }

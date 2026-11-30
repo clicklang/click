@@ -656,7 +656,9 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
             }
             HavocIdentityTask::SharedCondition(root) => {
                 let view = BooleanOperandView::Shared(&root);
-                if let Some(call) = view.call_identity() {
+                if let Some(value) = view.constant() {
+                    let _ = write!(identity, "cc{value};");
+                } else if let Some(call) = view.call_identity() {
                     write_havoc_call(&mut identity, &call);
                 } else if let Some(variable) = view.variable() {
                     let _ = write!(identity, "cv{};", variable.0);
@@ -689,9 +691,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
 
                     OldConditionTerm::AlgebraicEqual(left, right) => {
                         let _ = write!(identity, "aeq({left:?},{right:?});");
-                    }
-                    OldConditionTerm::Constant(value) => {
-                        let _ = write!(identity, "cc{value};");
                     }
                     OldConditionTerm::Compare {
                         format,
@@ -945,7 +944,7 @@ mod call_havoc_local_retention_tests {
                 pointer.clone(),
                 ProgramValue::Int32(OldMachineTerm::constant(7)),
             );
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(alias.clone(), pointer.offset_by_bytes(1)),
             true,
         );
@@ -12253,7 +12252,7 @@ mod join_allocation_spelling_tests {
         let q = heap_base(924_025);
         assert_eq!(
             OldConditionTerm::address_equal(p.clone(), q.clone()),
-            OldConditionTerm::Constant(false)
+            crate::kernel::StoredConditionTerm::constant(false)
         );
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
             OldConditionTerm::address_equal(p, q),
@@ -12592,11 +12591,11 @@ mod initialization_record_tests {
         );
         let bounded = |high: u32| {
             PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         index.clone(),
                         OldMachineTerm::constant(high),
@@ -12611,11 +12610,11 @@ mod initialization_record_tests {
 
     fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
         PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(index.clone(), OldMachineTerm::constant(high)),
                 true,
             )

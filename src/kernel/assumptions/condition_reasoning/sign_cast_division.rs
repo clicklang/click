@@ -177,7 +177,7 @@ impl PureFactContext {
     ) -> Option<bool> {
         let rewritten = self.sign_cast_division_equivalent(condition)?;
         let _deciding = Deciding::enter();
-        self.decide(&rewritten)
+        self.decide_boolean_operand(rewritten.producer_view())
     }
 
     /// `condition` with each side that is σ of a quotient or remainder read
@@ -188,7 +188,7 @@ impl PureFactContext {
     pub(in crate::kernel::assumptions) fn sign_cast_division_equivalent(
         &self,
         condition: &OldConditionTerm,
-    ) -> Option<OldConditionTerm> {
+    ) -> Option<StoredConditionTerm> {
         if DECIDING_SIGN_CAST_DIVISION.with(std::cell::Cell::get) {
             return None;
         }
@@ -264,16 +264,22 @@ impl PureFactContext {
             casted.each_ref().map(ComparisonOperand::operand_view)
         };
         let zero = OldMachineTerm::constant(0);
-        if self.decide(&condition_for_operand_views(
-            Ty::Int32,
-            CompareRelation::LessEqual,
-            [View::Old(&zero), signed[0]],
-        )) != Some(true)
-            || self.decide(&condition_for_operand_views(
+        if self.decide_boolean_operand(
+            condition_for_operand_views(
                 Ty::Int32,
-                CompareRelation::LessThan,
-                [View::Old(&zero), signed[1]],
-            )) != Some(true)
+                CompareRelation::LessEqual,
+                [View::Old(&zero), signed[0]],
+            )
+            .producer_view(),
+        ) != Some(true)
+            || self.decide_boolean_operand(
+                condition_for_operand_views(
+                    Ty::Int32,
+                    CompareRelation::LessThan,
+                    [View::Old(&zero), signed[1]],
+                )
+                .producer_view(),
+            ) != Some(true)
         {
             return None;
         }
@@ -298,11 +304,11 @@ mod tests {
         OldMachineTerm::sign_cast32(source, other(source), value)
     }
 
-    fn signed_nonnegative(value: OldMachineTerm) -> OldConditionTerm {
+    fn signed_nonnegative(value: OldMachineTerm) -> StoredConditionTerm {
         OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
     }
 
-    fn signed_positive(value: OldMachineTerm) -> OldConditionTerm {
+    fn signed_positive(value: OldMachineTerm) -> StoredConditionTerm {
         OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
     }
 
@@ -310,8 +316,8 @@ mod tests {
     fn shared_sign_division_readings_preserve_guards_directions_and_sources() {
         use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
-        let shape = |condition: OldConditionTerm| {
-            let view = comparison(&condition).expect("machine comparison");
+        let shape = |condition: StoredConditionTerm| {
+            let view = comparison(condition.old_form()).expect("machine comparison");
             (
                 view.format,
                 view.relation,
@@ -363,7 +369,9 @@ mod tests {
                         );
                         let (expected, native_used) = collect_consulted_premises(|| {
                             capture_implicit_consulted_premises(|| {
-                                context.sign_cast_division_equivalent(&native).map(&shape)
+                                context
+                                    .sign_cast_division_equivalent(native.old_form())
+                                    .map(&shape)
                             })
                         });
                         let [left, right] = [&left, &right].map(|term| {
@@ -376,11 +384,11 @@ mod tests {
                             relation,
                             [View::Shared(&left), View::Shared(&right)],
                         );
-                        assert!(shared.names_sign_cast_division());
+                        assert!(shared.old_form().names_sign_cast_division());
                         let exports = KernelTermExport::machine_export_count();
                         let (actual, used) = collect_consulted_premises(|| {
                             capture_implicit_consulted_premises(|| {
-                                context.sign_cast_division_equivalent(&shared)
+                                context.sign_cast_division_equivalent(shared.old_form())
                             })
                         });
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -437,7 +445,7 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            PureFactContext::new().decide_by_sign_cast_division(&query),
+            PureFactContext::new().decide_by_sign_cast_division(query.old_form()),
             Some(false)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -449,8 +457,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let (n, d) = (var(189115), var(189116));
         let context = PureFactContext::new()
-            .assume_condition(signed_nonnegative(sigma(Ty::UInt32, n.clone())), true)
-            .assume_condition(signed_positive(sigma(Ty::UInt32, d.clone())), true);
+            .assume_condition_field(signed_nonnegative(sigma(Ty::UInt32, n.clone())), true)
+            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
         let left = sigma(
             Ty::UInt32,
             division_at(Ty::UInt32, Op::Divide, n.clone(), d.clone()),
@@ -472,7 +480,10 @@ mod tests {
         let [left, right] = observed;
         let query = OldConditionTerm::integer_not_equal(left, right);
         let exports = KernelTermExport::machine_export_count();
-        assert_eq!(context.decide_by_sign_cast_division(&query), Some(false));
+        assert_eq!(
+            context.decide_by_sign_cast_division(query.old_form()),
+            Some(false)
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -530,19 +541,22 @@ mod tests {
     fn a_bound_on_a_sign_cast_bounds_its_operand() {
         let d = var(189_001);
         let context = PureFactContext::new()
-            .assume_condition(signed_positive(sigma(Ty::UInt32, d.clone())), true);
+            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
         assert_eq!(
-            context.decide(&OldConditionTerm::uint32_equal(
-                d.clone(),
-                OldMachineTerm::uint32_constant(0)
-            )),
+            context.decide_boolean_operand(
+                OldConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
+                    .producer_view()
+            ),
             Some(false)
         );
         assert_eq!(
-            context.decide(&OldConditionTerm::unsigned_less_equal(
-                d,
-                OldMachineTerm::uint32_constant(i32::MAX as u32)
-            )),
+            context.decide_boolean_operand(
+                OldConditionTerm::unsigned_less_equal(
+                    d,
+                    OldMachineTerm::uint32_constant(i32::MAX as u32)
+                )
+                .producer_view()
+            ),
             Some(true)
         );
     }
@@ -561,8 +575,8 @@ mod tests {
                     (sigma(source, n.clone()), sigma(source, d.clone()))
                 };
                 let context = PureFactContext::new()
-                    .assume_condition(signed_nonnegative(signed_n), true)
-                    .assume_condition(signed_positive(signed_d), true);
+                    .assume_condition_field(signed_nonnegative(signed_n), true)
+                    .assume_condition_field(signed_positive(signed_d), true);
                 let cast = sigma(source, division_at(source, op, n.clone(), d.clone()));
                 let other_quotient = division_at(
                     other(source),
@@ -577,7 +591,7 @@ mod tests {
                     other_quotient,
                 );
                 assert_eq!(
-                    context.decide_by_sign_cast_division(&equality),
+                    context.decide_by_sign_cast_division(equality.old_form()),
                     Some(true),
                     "{op:?} from {source:?}"
                 );
@@ -591,7 +605,7 @@ mod tests {
     fn a_sign_cast_quotient_with_a_dividend_of_unknown_sign_is_not_read() {
         let (n, d) = (var(189_020), var(189_021));
         let context = PureFactContext::new()
-            .assume_condition(signed_positive(sigma(Ty::UInt32, d.clone())), true);
+            .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
         let equality = OldConditionTerm::equal(
             sigma(
                 Ty::UInt32,
@@ -599,7 +613,10 @@ mod tests {
             ),
             OldMachineTerm::divide(sigma(Ty::UInt32, n), sigma(Ty::UInt32, d)),
         );
-        assert_eq!(context.decide_by_sign_cast_division(&equality), None);
+        assert_eq!(
+            context.decide_by_sign_cast_division(equality.old_form()),
+            None
+        );
     }
 }
 

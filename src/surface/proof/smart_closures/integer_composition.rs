@@ -224,7 +224,8 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
         return None;
     };
     let truth = *truth != negative;
-    if matches!(condition.old_form(), OldConditionTerm::Compare { .. }) {
+    let written = condition.written_numeric_comparison()?;
+    if matches!(written, OldConditionTerm::Compare { .. }) {
         let observed =
             crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
                 &Proposition::condition_is(condition.clone(), truth),
@@ -233,7 +234,7 @@ fn reading(proposition: &Proposition) -> Option<Reading> {
             .next()?;
         return reading(&observed);
     }
-    let (a, b, equal, strict, reverse) = match (condition.old_form(), truth) {
+    let (a, b, equal, strict, reverse) = match (written, truth) {
         (OldConditionTerm::IntegerEqual(a, b), true)
         | (OldConditionTerm::IntegerNotEqual(a, b), false) => (a, b, true, false, false),
         (OldConditionTerm::IntegerLessEqual(a, b), true)
@@ -454,7 +455,10 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
     let Proposition::ConditionIs(c, v) = p else {
         return Vec::new();
     };
-    if matches!(c.old_form(), OldConditionTerm::Compare { .. }) {
+    let Some(written) = c.written_numeric_comparison() else {
+        return Vec::new();
+    };
+    if matches!(written, OldConditionTerm::Compare { .. }) {
         return crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
             &Proposition::condition_is(c.clone(), *v != negative),
         )
@@ -462,7 +466,7 @@ fn disequality_operands(proposition: &Proposition) -> Vec<(SharedIntegerTerm, Sh
         .flat_map(disequality_operands)
         .collect();
     }
-    match (c.old_form(), *v != negative) {
+    match (written, *v != negative) {
         (OldConditionTerm::IntegerNotEqual(a, b), true)
         | (OldConditionTerm::IntegerEqual(a, b), false) => vec![(a.clone(), b.clone())],
         _ => Vec::new(),
@@ -860,17 +864,21 @@ fn range_bound_available(proof: &Proof<'_>, bound: &Proposition) -> bool {
         return true;
     }
     let reversed = match bound {
-        Proposition::ConditionIs(condition, value) => match condition.old_form() {
-            OldConditionTerm::IntegerGreaterEqual(left, right) => Proposition::condition_is(
-                OldConditionTerm::IntegerLessEqual(right.clone(), left.clone()),
-                *value,
-            ),
-            OldConditionTerm::IntegerLessEqual(left, right) => Proposition::condition_is(
-                OldConditionTerm::IntegerGreaterEqual(right.clone(), left.clone()),
-                *value,
-            ),
-            _ => return false,
-        },
+        Proposition::ConditionIs(condition, value)
+            if let Some(written) = condition.written_numeric_comparison() =>
+        {
+            match written {
+                OldConditionTerm::IntegerGreaterEqual(left, right) => Proposition::condition_is(
+                    OldConditionTerm::IntegerLessEqual(right.clone(), left.clone()),
+                    *value,
+                ),
+                OldConditionTerm::IntegerLessEqual(left, right) => Proposition::condition_is(
+                    OldConditionTerm::IntegerGreaterEqual(right.clone(), left.clone()),
+                    *value,
+                ),
+                _ => return false,
+            }
+        }
         _ => return false,
     };
     facts.listed_premise_available(&reversed, &[], false)

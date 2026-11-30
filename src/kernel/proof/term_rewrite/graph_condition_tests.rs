@@ -6,13 +6,13 @@ fn offset(id: u64) -> AddressOffset {
     AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(id)), 4)
 }
 
-fn guard() -> OldConditionTerm {
+fn guard() -> StoredConditionTerm {
     OldConditionTerm::address_offset_equal(offset(51), offset(52))
 }
 
 fn choice() -> OldMachineTerm {
     OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(guard()),
+        condition: guard(),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     }
@@ -206,7 +206,7 @@ fn check_binder_bodies(scalar: bool) {
         }
     };
     let choice = || OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(guard()),
+        condition: guard(),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };
@@ -215,7 +215,7 @@ fn check_binder_bodies(scalar: bool) {
         &OldMachineTerm::Variable(Variable(51)),
         &OldMachineTerm::Variable(Variable(52)),
     );
-    let cited = HashMap::from([(guard(), true)]);
+    let cited = HashMap::from([(guard().old_form().clone(), true)]);
     let empty = HashMap::new();
     let machine_fold = OldMachineTerm::RangeFold {
         start: Box::new(OldMachineTerm::constant(0)),
@@ -305,13 +305,13 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
     let b = OldMachineTerm::Variable(Variable(82));
     let c = OldMachineTerm::Variable(Variable(83));
     let context = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(a.clone(), b.clone()), true)
-        .assume_condition(OldConditionTerm::equal(b.clone(), c.clone()), false);
+        .assume_condition_field(OldConditionTerm::equal(a.clone(), b.clone()), true)
+        .assume_condition_field(OldConditionTerm::equal(b.clone(), c.clone()), false);
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
         rewrite
-            .condition(&OldConditionTerm::equal(a.clone(), b.clone()))
+            .condition(OldConditionTerm::equal(a.clone(), b.clone()).old_form())
             .operand_view()
             .constant(),
         Some(true)
@@ -323,7 +323,8 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             relation: CompareRelation::Equal,
             left: Box::new(a.clone()),
             right: Box::new(b.clone()),
-        },
+        }
+        .into(),
         OldConditionTerm::IntegerEqual(
             IntegerTerm::from_machine(MachineIntegerType::Int32, a)
                 .unwrap()
@@ -331,9 +332,10 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             IntegerTerm::from_machine(MachineIntegerType::Int32, b)
                 .unwrap()
                 .into(),
-        ),
+        )
+        .into(),
     ] {
-        assert_eq!(rewrite.condition(&condition).old_form(), &condition);
+        assert_eq!(rewrite.condition(condition.old_form()), condition);
     }
 }
 

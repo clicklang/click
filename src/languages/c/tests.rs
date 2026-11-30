@@ -6896,7 +6896,7 @@ fn c_syntax_targets_kernel_max_body() {
             crate::kernel::int32(b_bits),
         );
     let assumptions =
-        crate::kernel::PureFactContext::new().assume_condition(condition.clone(), true);
+        crate::kernel::PureFactContext::new().assume_condition_field(condition.clone(), true);
     let theorem = crate::kernel::prove_symbolic_program_execution(
         state.clone(),
         statement.clone(),

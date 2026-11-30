@@ -159,7 +159,7 @@ pub(crate) fn wrapped_equality_at(
         CompareRelation::Equal,
         [left.view(), right.view()],
     );
-    (observed && !matches!(wrapped, OldConditionTerm::Constant(_))).then_some(wrapped)
+    observed.then(|| wrapped.try_old_form().cloned()).flatten()
 }
 
 /// Whether the bounded 32-bit residue projection applies. Admission records
@@ -209,10 +209,10 @@ mod tests {
         IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
     }
 
-    fn boxed(condition: OldConditionTerm) -> OldConditionTerm {
+    fn boxed(condition: OldConditionTerm) -> StoredConditionTerm {
         comparison::native_comparison_of_integer_observation(&condition, true)
             .map(|v| v.0)
-            .unwrap_or(condition)
+            .unwrap_or(condition.into())
     }
 
     #[test]
@@ -270,7 +270,11 @@ mod tests {
                                 let actual = wrapped_equality_at(ty, &condition, truth);
                                 assert_eq!(KernelTermExport::machine_export_count(), before);
                                 let expected = native_reference(ty, &condition, truth);
-                                assert_eq!(actual.map(boxed), expected, "{ty:?} {op:?}");
+                                assert_eq!(
+                                    actual.map(boxed),
+                                    expected.map(StoredConditionTerm::from_native_input),
+                                    "{ty:?} {op:?}"
+                                );
                             }
                         }
                     }
@@ -386,6 +390,6 @@ mod tests {
         let right = word(right, &mut nodes, &mut observed)?;
         let (wrapped, _) =
             representation::comparison(modulus, super::super::Relation::Equal, left, right)?;
-        (observed && !matches!(wrapped, OldConditionTerm::Constant(_))).then_some(wrapped)
+        observed.then(|| wrapped.try_old_form().cloned()).flatten()
     }
 }

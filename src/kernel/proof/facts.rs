@@ -3080,7 +3080,6 @@ fn collect_written_predicate_atoms(
             collect_pointer_bitvector_atoms(left, atoms);
             collect_pointer_bitvector_atoms(right, atoms);
         }
-        _ => {}
     }
 }
 

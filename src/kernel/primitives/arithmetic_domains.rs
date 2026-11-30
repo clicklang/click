@@ -9,7 +9,7 @@ impl OldConditionTerm {
         format: MachineIntegerType,
         left: &OldMachineTerm,
         right: &OldMachineTerm,
-    ) -> [Self; 2] {
+    ) -> [crate::kernel::StoredConditionTerm; 2] {
         let (minimum, minus_one) = match format {
             MachineIntegerType::Int8 | MachineIntegerType::Int16 => {
                 let bits = format.format().bits();
@@ -211,12 +211,12 @@ impl OldConditionTerm {
         left: MachineOperandView<'_>,
         count: MachineOperandView<'_>,
         unsigned_count: bool,
-    ) -> Self {
+    ) -> StoredConditionTerm {
         if matches!(
             left.literal(),
             Some(OldMachineTerm::Constant { bits: 0, .. })
         ) {
-            return Self::Constant(true);
+            return StoredConditionTerm::constant(true);
         }
         let comparison_format = match (format, unsigned_count) {
             (MachineIntegerType::Int32, true) => MachineIntegerType::UInt32,
@@ -287,9 +287,9 @@ impl OldConditionTerm {
         left: OldMachineTerm,
         count: OldMachineTerm,
         unsigned_count: bool,
-    ) -> Self {
+    ) -> StoredConditionTerm {
         if matches!(left, OldMachineTerm::Constant { bits: 0, .. }) {
-            return Self::Constant(true);
+            return StoredConditionTerm::constant(true);
         }
         if unsigned_count {
             return Self::signed_shift_result_fits_views(

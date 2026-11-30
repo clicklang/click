@@ -13,8 +13,9 @@ fn pointer_decision_miss_does_not_walk_owned_anchor_aliases() {
             ));
         }
         let condition = OldConditionTerm::address_equal(left, right);
-        let (decision, work) =
-            crate::instrumentation::measure_deterministic_work(|| facts.decide(&condition));
+        let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.decide_boolean_operand(condition.producer_view())
+        });
         assert_eq!(decision, None);
         samples.push((size, work));
     }
@@ -41,7 +42,10 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
         }
         let condition = OldConditionTerm::address_equal(left.clone(), right.clone());
         let _fast = crate::kernel::search::FastOperationScope::enter("explicit pointer separation");
-        assert_eq!(facts.decide(&condition), None);
+        assert_eq!(
+            facts.decide_boolean_operand(condition.producer_view()),
+            None
+        );
         let cell = |pointer| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -54,11 +58,14 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
             left: cell(left.clone()),
             right: cell(right),
         });
-        let (decision, work) =
-            crate::instrumentation::measure_deterministic_work(|| facts.decide(&condition));
+        let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.decide_boolean_operand(condition.producer_view())
+        });
         assert_eq!(decision, Some(false));
         assert_eq!(
-            facts.decide(&OldConditionTerm::address_equal(left.clone(), left)),
+            facts.decide_boolean_operand(
+                OldConditionTerm::address_equal(left.clone(), left).producer_view()
+            ),
             Some(true)
         );
         samples.push((size, work));

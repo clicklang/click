@@ -338,10 +338,10 @@ pub(super) fn incompatible_pointer_argument(
             if pointee.may_designate(&object) || pointer.is_null() {
                 return None;
             }
-            if assumptions.decide(&OldConditionTerm::address_equal(
-                pointer.address().clone(),
-                Address::null(),
-            )) == Some(true)
+            if assumptions.decide_boolean_operand(
+                OldConditionTerm::address_equal(pointer.address().clone(), Address::null())
+                    .producer_view(),
+            ) == Some(true)
             {
                 return None;
             }
@@ -380,10 +380,9 @@ pub(super) fn incompatible_pointer_return(
     if pointee.may_designate(&object) || pointer.is_null() {
         return None;
     }
-    if assumptions.decide(&OldConditionTerm::address_equal(
-        pointer.address().clone(),
-        Address::null(),
-    )) == Some(true)
+    if assumptions.decide_boolean_operand(
+        OldConditionTerm::address_equal(pointer.address().clone(), Address::null()).producer_view(),
+    ) == Some(true)
     {
         return None;
     }

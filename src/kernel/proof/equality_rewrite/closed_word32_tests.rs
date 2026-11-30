@@ -179,9 +179,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                     };
                     let result = TermRewrite::for_condition_operands(
                         flag.producer_view(),
-                        crate::kernel::BooleanOperandView::Native(&OldConditionTerm::Constant(
-                            false,
-                        )),
+                        crate::kernel::StoredConditionTerm::constant(false).producer_view(),
                     )
                     .condition(&input);
                     let expected = if format.format().bits() == 32 {
@@ -215,13 +213,11 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
             format,
             relation: CompareRelation::LessEqual,
             left: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::machine_compare(
-                        format,
-                        CompareRelation::Equal,
-                        variable.clone(),
-                        word(10),
-                    ),
+                condition: OldConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::Equal,
+                    variable.clone(),
+                    word(10),
                 ),
                 then_term: Box::new(variable),
                 else_term: Box::new(word(literal)),

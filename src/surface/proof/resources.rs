@@ -2337,12 +2337,12 @@ fn try_select_composite_resource_body(
     })?;
     let proves_condition = |proposition: &Proposition| match proposition {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.proves_condition_exact(condition.old_form(), *value)
+            assumptions.proves_condition_exact(condition, *value)
                 || assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
         }
         Proposition::Not(body) => match body.as_ref() {
             Proposition::ConditionIs(condition, value) => {
-                assumptions.proves_condition_exact(condition.old_form(), !*value)
+                assumptions.proves_condition_exact(condition, !*value)
                     || assumptions.decide_boolean_operand(condition.producer_view())
                         == Some(!*value)
             }

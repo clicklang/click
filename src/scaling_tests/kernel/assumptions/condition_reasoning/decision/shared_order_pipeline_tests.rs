@@ -58,7 +58,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                 } else {
                     KernelTerm::machine_binary_shared(format, Op::Add, [root.clone(), zero.clone()])
                 };
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(997640 + n as u64)),
                         (n as u32).into(),
@@ -70,7 +70,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                     observed(right.clone()),
                 );
                 assert_eq!(
-                    context.decide(&query),
+                    context.decide_boolean_operand(query.producer_view()),
                     if unresolved { None } else { Some(false) }
                 );
             }

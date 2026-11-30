@@ -36,7 +36,10 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
                 let (lo, hi) = f.format().bounds();
                 let mut v = vec![
                     OldMachineTerm::Variable(Variable(995600)),
-                    OldMachineTerm::opaque_conversion("bits", OldMachineTerm::Variable(Variable(995601))),
+                    OldMachineTerm::opaque_conversion(
+                        "bits",
+                        OldMachineTerm::Variable(Variable(995601)),
+                    ),
                 ];
                 if f.format().bits() >= 32 {
                     let one =
@@ -202,15 +205,15 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     let empty = PureFactContext::new();
     let bounded = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
             true,
         );
-    let clear = empty.clone().assume_condition(
+    let clear = empty.clone().assume_condition_field(
         OldConditionTerm::uint64_equal(
             OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1)),
             OldMachineTerm::uint64_constant(0),
@@ -282,7 +285,7 @@ fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
             0,
         ),
     ] {
-        let context = PureFactContext::new().assume_condition(guard, truth);
+        let context = PureFactContext::new().assume_condition_field(guard, truth);
         for legacy in [false, true] {
             let result = evaluate_with_assumptions(&expression, legacy, &context);
             assert_eq!(
@@ -361,8 +364,11 @@ fn retained_pointer_masks_admit_alignment_without_exporting_operands() {
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
         ],
     );
-    assert_eq!(condition.as_pointer_alignment(), Some((&pointer, 8)));
-    let context = PureFactContext::new().assume_condition(condition.clone(), true);
+    assert_eq!(
+        condition.old_form().as_pointer_alignment(),
+        Some((&pointer, 8))
+    );
+    let context = PureFactContext::new().assume_condition_field(condition.clone(), true);
     assert_eq!(
         context
             .pointer_alignment_certificate_decision(&pointer, 4)

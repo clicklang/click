@@ -5007,7 +5007,7 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
 }
 
 #[cfg(test)]
-pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> OldConditionTerm {
+pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
     OldConditionTerm::signed_less_than(a, b)
 }
 
@@ -6925,7 +6925,7 @@ pub fn prove_program_max_lt_returns_right(a: Variable, b: Variable) -> Option<Th
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits.clone(), b_bits.clone());
     let state = program_max_state(a_value, b_value.clone());
-    let assumptions = PureFactContext::new().assume_condition(condition.clone(), true);
+    let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
 
     if outcome
@@ -6961,7 +6961,7 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
     let b_value = int32(b_bits.clone());
     let condition = program_max_lt_condition(a_bits, b_bits);
     let state = program_max_state(a_value.clone(), b_value);
-    let assumptions = PureFactContext::new().assume_condition(condition.clone(), false);
+    let assumptions = PureFactContext::new().assume_condition_field(condition.clone(), false);
     let outcome = execute_execution_statement(&state, &program_max_body(), &assumptions)?;
 
     if outcome
@@ -7129,7 +7129,7 @@ fn fold_endpoint_order(
     relation: CompareRelation,
     left: &SharedIntegerRangeEndpoint,
     right: &SharedIntegerRangeEndpoint,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     crate::kernel::machine_integer::comparison::condition_for_operand_views(
         format,
         relation,
@@ -7464,10 +7464,14 @@ pub fn substitute_integer_term_in_proposition(
         memo: &mut std::collections::HashMap<u64, SharedIntegerTerm>,
     ) -> Proposition {
         match proposition {
-            Proposition::ConditionIs(condition, expected) => Proposition::condition_is(
-                walk_condition(condition.old_form(), from, to, changed, memo),
-                *expected,
-            ),
+            Proposition::ConditionIs(condition, expected)
+                if condition.producer_view().is_integer_comparison() =>
+            {
+                Proposition::condition_is(
+                    walk_condition(condition.old_form(), from, to, changed, memo),
+                    *expected,
+                )
+            }
             Proposition::And(left, right) => Proposition::And(
                 Box::new(walk(left, from, to, changed, memo)),
                 Box::new(walk(right, from, to, changed, memo)),
@@ -7503,7 +7507,7 @@ pub fn substitute_integer_term_in_proposition(
 /// that law; all of its guards still become ordinary checked obligations.
 pub(crate) fn integer_range_fold_predecessor_guard(
     index: &IntegerRangeFoldIndex,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let (prior, _) = integer_range_fold_predecessor_index(index)?;
     Some(match prior {
         IntegerRangeFoldIndex::Int32 { start, end } => fold_endpoint_order(
@@ -8938,7 +8942,7 @@ fn implication<const N: usize>(premises: [Proposition; N], conclusion: Propositi
 }
 
 #[cfg(test)]
-fn uint32_implication(premise: OldConditionTerm, conclusion: OldConditionTerm) -> Theorem {
+fn uint32_implication(premise: StoredConditionTerm, conclusion: StoredConditionTerm) -> Theorem {
     implication(
         [Proposition::condition_is(premise, true)],
         Proposition::condition_is(conclusion, true),
@@ -8947,9 +8951,9 @@ fn uint32_implication(premise: OldConditionTerm, conclusion: OldConditionTerm) -
 
 #[cfg(test)]
 fn uint32_transitivity(
-    first: OldConditionTerm,
-    second: OldConditionTerm,
-    conclusion: OldConditionTerm,
+    first: StoredConditionTerm,
+    second: StoredConditionTerm,
+    conclusion: StoredConditionTerm,
 ) -> Theorem {
     implication(
         [

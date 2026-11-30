@@ -214,7 +214,7 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
                     [V::Shared(&variable), V::Shared(&variable)],
                 );
                 assert!(
-                    matches!(retained, OldConditionTerm::Compare { relation: R::Equal, left, right, .. }
+                    matches!(retained.old_form(), OldConditionTerm::Compare { relation: R::Equal, left, right, .. }
                     if matches!((left.as_ref(), right.as_ref()), (OldMachineTerm::Variable(a), OldMachineTerm::Variable(b)) if a == b))
                 );
                 let other = logical_condition_for_operand_views(
@@ -222,7 +222,10 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
                     R::Equal,
                     [V::Shared(&arithmetic), V::Shared(&arithmetic)],
                 );
-                assert!(!matches!(other, OldConditionTerm::Compare { .. }));
+                assert!(!matches!(
+                    other.try_old_form(),
+                    Some(OldConditionTerm::Compare { .. })
+                ));
             });
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(
@@ -532,9 +535,8 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ] {
                         let condition =
                             logical_conditional_guard_for_operand_views(format, R::Equal, operands);
-                        assert!(is_bounded_machine_comparison(&condition));
-                        let guard =
-                            crate::kernel::KernelTermImport::default().condition(&condition);
+                        assert!(is_bounded_machine_comparison(condition.old_form()));
+                        let guard = condition.kernel_operand();
                         let conditional = KernelTerm::machine_if_shared(
                             format,
                             [guard, variable.clone(), literal(3)],
@@ -547,7 +549,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                             R::Equal,
                             [V::Shared(miss), V::Shared(&other)],
                         );
-                        assert!(!is_bounded_machine_comparison(&condition));
+                        assert!(!is_bounded_machine_comparison(condition.old_form()));
                     }
                 }
             });

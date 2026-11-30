@@ -306,7 +306,7 @@ mod tests {
                 let expected = OldConditionTerm::pointer_equal(a.clone(), b.clone());
                 let root = KernelTerm::pointer_equal(shared);
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{expected:?}")
                 );
                 let native =
@@ -330,7 +330,7 @@ mod tests {
                 assert_eq!(right.shared(), b.shared());
                 assert!(matches!(root.node(), KernelTermNode::PointerEqual(_)));
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&root).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{native:?}")
                 );
             }
@@ -382,7 +382,7 @@ mod tests {
                 let root = condition.root().unwrap();
                 assert_eq!(truth, polarity);
                 assert!(!root.has_cached_native_argument());
-                assert_eq!(KernelTermExport::condition(root).unwrap(), expected);
+                assert_eq!(KernelTermExport::stored_condition(root).unwrap(), expected);
             }
         }
     }

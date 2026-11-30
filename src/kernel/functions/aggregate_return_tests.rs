@@ -992,7 +992,7 @@ fn symbolic_construction_storage_respects_known_aliases() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = Address::symbolic(Variable(870_005));
     let alias = Address::symbolic(Variable(870_006));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(source.clone(), alias.clone()),
         true,
     );

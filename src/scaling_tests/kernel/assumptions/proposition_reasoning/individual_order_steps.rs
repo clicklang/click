@@ -24,7 +24,7 @@ fn individual_order_steps_keep_growing_shared_endpoints() {
                     true,
                 );
                 facts = facts
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_less_equal(
                             0u32.into(),
                             OldMachineTerm::Variable(Variable(996000 + index)),

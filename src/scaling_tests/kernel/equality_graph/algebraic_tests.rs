@@ -81,7 +81,7 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
     for size in [16u64, 64, 256, 1024] {
         let mut base = PureFactContext::new();
         for index in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(1000 + index)),
                     OldMachineTerm::constant(7),
@@ -90,11 +90,11 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
             );
         }
         base = base
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(getter(a.clone()), OldMachineTerm::constant(1)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(getter(b.clone()), OldMachineTerm::constant(0)),
                 true,
             );

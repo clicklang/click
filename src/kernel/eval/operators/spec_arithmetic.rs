@@ -182,8 +182,8 @@ fn apply_spec_shift_with_count_width(
     };
     let mut obligations = inherited.to_vec();
     let mut domain = Vec::new();
-    let mut require_false = |condition| {
-        if PureFactContext::decide_intrinsically(&condition) != Some(false) {
+    let mut require_false = |condition: StoredConditionTerm| {
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             domain.push(Proposition::condition_is(condition, false));
         }
     };
@@ -256,8 +256,8 @@ mod tests {
         let right = uint32(count.clone());
         let bound = OldConditionTerm::unsigned_less_than(count, OldMachineTerm::uint32_constant(8));
         let empty = PureFactContext::new();
-        let defined = empty.clone().assume_condition(bound.clone(), true);
-        let invalid = empty.clone().assume_condition(bound, false);
+        let defined = empty.clone().assume_condition_field(bound.clone(), true);
+        let invalid = empty.clone().assume_condition_field(bound, false);
         let structural = apply_spec_rust_shift(
             MachineBinaryOp::ShiftLeft,
             &left,

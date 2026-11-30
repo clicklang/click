@@ -39,7 +39,12 @@ fn annotated_condition_lookup_and_selected_normalization_skip_unrelated_facts() 
         let target = wrapped(cited.clone());
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(facts.assumptions().decide(&comparison(true)), Some(false));
+            assert_eq!(
+                facts
+                    .assumptions()
+                    .decide_boolean_operand(comparison(true).producer_view()),
+                Some(false)
+            );
             assert!(facts.available_across_effects(&target, &ExecutionFacts::new()));
             normalize_using_conditions(&goal, std::slice::from_ref(&cited), &facts)
         });

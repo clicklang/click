@@ -8,11 +8,11 @@ fn concrete_storage_coordinates_follow_transitive_aliases_and_forks() {
     let empty = PureFactContext::new();
     let joined = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(first.clone(), second.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(second, storage.clone()),
             true,
         );
@@ -26,7 +26,7 @@ fn concrete_storage_coordinates_follow_transitive_aliases_and_forks() {
     let other = Address::new("local:other".into(), AddressOffset::constant(0));
     let ambiguous = joined
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(first.clone(), other), true);
+        .assume_condition_field(OldConditionTerm::address_equal(first.clone(), other), true);
     assert_eq!(ambiguous.equality_graph.storage_address(&first), first);
     assert_eq!(joined.equality_graph.storage_address(&first), storage);
 }
@@ -44,11 +44,11 @@ fn external_addresses_select_their_own_concrete_storage_anchor() {
     let one = Address::new("global:first".into(), AddressOffset::constant(8));
     let two = Address::new("global:second".into(), AddressOffset::constant(16));
     let facts = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(first.clone(), one.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(second.clone(), two.clone()),
             true,
         );
@@ -76,27 +76,25 @@ fn alignment_uses_the_checked_storage_anchor_through_transitive_equality() {
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(first.clone(), storage),
             true,
         )
-        .assume_condition(OldConditionTerm::address_equal(last.clone(), first), true);
+        .assume_condition_field(OldConditionTerm::address_equal(last.clone(), first), true);
     assert_eq!(
-        facts.decide(&OldConditionTerm::pointer_aligned(
-            last.offset_by_bytes(8),
-            8
-        )),
+        facts.decide_boolean_operand(
+            OldConditionTerm::pointer_aligned(last.offset_by_bytes(8), 8).producer_view()
+        ),
         Some(true)
     );
     assert_eq!(
-        facts.decide(&OldConditionTerm::pointer_aligned(
-            last.offset_by_bytes(8),
-            16
-        )),
+        facts.decide_boolean_operand(
+            OldConditionTerm::pointer_aligned(last.offset_by_bytes(8), 16).producer_view()
+        ),
         Some(false)
     );
     assert_eq!(
-        empty.decide(&OldConditionTerm::pointer_aligned(last, 8)),
+        empty.decide_boolean_operand(OldConditionTerm::pointer_aligned(last, 8).producer_view()),
         None
     );
 }
@@ -107,13 +105,15 @@ fn declared_alignment_follows_late_transitive_address_equality() {
     let middle = Address::symbolic(Variable(898_101));
     let alias = Address::symbolic(Variable(898_102));
     let original = PureFactContext::new()
-        .assume_condition(OldConditionTerm::pointer_aligned(base.clone(), 8), true);
+        .assume_condition_field(OldConditionTerm::pointer_aligned(base.clone(), 8), true);
     let facts = original
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(base, middle.clone()), true)
-        .assume_condition(OldConditionTerm::address_equal(middle, alias.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(base, middle.clone()), true)
+        .assume_condition_field(OldConditionTerm::address_equal(middle, alias.clone()), true);
     assert_eq!(
-        facts.decide(&OldConditionTerm::pointer_aligned(alias.clone(), 8)),
+        facts.decide_boolean_operand(
+            OldConditionTerm::pointer_aligned(alias.clone(), 8).producer_view()
+        ),
         Some(true)
     );
     // The single-premise formation certificate must not silently omit the
@@ -124,7 +124,8 @@ fn declared_alignment_follows_late_transitive_address_equality() {
             .is_none()
     );
     assert_eq!(
-        original.decide(&OldConditionTerm::pointer_aligned(alias, 8)),
+        original
+            .decide_boolean_operand(OldConditionTerm::pointer_aligned(alias, 8).producer_view()),
         None
     );
 }
@@ -150,7 +151,7 @@ fn automatic_declaration_storage_is_an_anchor_and_an_indexed_local_alias() {
         AddressOffset::constant(0),
     );
     let alias = Address::symbolic(Variable(896_999));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(alias.clone(), storage.clone()),
         true,
     );

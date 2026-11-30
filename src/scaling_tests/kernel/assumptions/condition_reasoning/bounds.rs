@@ -12,7 +12,7 @@ fn shared_bound_consumers_preserve_dag_operands() {
             let ty = MachineIntegerType::Int32;
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(995000 + i)),
                         OldMachineTerm::constant(7),
@@ -42,8 +42,8 @@ fn shared_bound_consumers_preserve_dag_operands() {
                         observe(y.clone()),
                     );
                     facts = facts
-                        .assume_condition(first, true)
-                        .assume_condition(second, true);
+                        .assume_condition_field(first, true)
+                        .assume_condition_field(second, true);
                     assert!(facts.has_upper_bound_at_or_below(&x, &y));
                     assert!(shared_signed_const_add(operand.operand_view(), 1).is_none());
                     assert!(!shared_successor_of(operand.operand_view(), V::Old(&y)));
@@ -79,7 +79,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
             let ty = MachineIntegerType::Int32;
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(997000 + i)),
                         OldMachineTerm::constant(7),
@@ -102,28 +102,35 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         IntegerTerm::Machine(operand.clone()),
                         IntegerTerm::from_machine(ty, right.clone()).unwrap(),
                     );
-                    assert!(!facts.equality_graph.knows_condition(&query, true));
-                    assert!(!facts.equality_graph.knows_condition(&query, false));
+                    assert!(!facts.equality_graph.knows_condition(query.old_form(), true));
+                    assert!(
+                        !facts
+                            .equality_graph
+                            .knows_condition(query.old_form(), false)
+                    );
                     assert!(!operand.has_boxed_operand());
                     let alias = OldMachineTerm::Variable(Variable(998000 + level));
                     let child = facts
                         .clone()
-                        .assume_condition(
+                        .assume_condition_field(
                             OldConditionTerm::integer_equal(
                                 IntegerTerm::Machine(operand.clone()),
                                 IntegerTerm::from_machine(ty, alias.clone()).unwrap(),
                             ),
                             true,
                         )
-                        .assume_condition(
+                        .assume_condition_field(
                             OldConditionTerm::signed_less_equal(alias, right.clone()),
                             true,
                         );
                     // This is the full dispatcher, through an equality alias
                     // rather than an exact observation-index hit.
-                    assert_eq!(child.decide(&query), Some(true));
+                    assert_eq!(
+                        child.decide_boolean_operand(query.producer_view()),
+                        Some(true)
+                    );
                     assert!(!operand.has_boxed_operand());
-                    assert!(!facts.equality_graph.knows_condition(&query, true));
+                    assert!(!facts.equality_graph.knows_condition(query.old_form(), true));
                     assert!(!operand.has_boxed_operand());
                 }
             });
@@ -165,7 +172,7 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
             let mut roots = vec![first.clone()];
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(998000 + i * 2)),
                         OldMachineTerm::Variable(Variable(998001 + i * 2)),
@@ -186,7 +193,7 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
                     ),
                 )
                 .unwrap();
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::integer_less_than(
                         IntegerTerm::Machine(last),
                         IntegerTerm::Machine(next.clone()),
@@ -265,14 +272,14 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             let mut facts = Vec::new();
             context.collect_finite_forall_order_facts(&source, &mut facts);
             assert!(facts.is_empty());
-            assert!(!context.proposition_proves_condition(
-                &source,
-                crate::kernel::BooleanOperandView::Native(&OldConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(var),
-                    7u32.into()
-                )),
-                true,
-            ));
+            assert!(
+                !context.proposition_proves_condition(
+                    &source,
+                    OldConditionTerm::signed_less_than(OldMachineTerm::Variable(var), 7u32.into())
+                        .producer_view(),
+                    true,
+                )
+            );
         });
         costs.push(cost);
     }

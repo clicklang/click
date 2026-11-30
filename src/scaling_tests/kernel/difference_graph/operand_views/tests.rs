@@ -21,7 +21,7 @@ fn graph_overflow_queries_visit_shared_dag_nodes_once() {
             OverflowQueryView::from_operands(ty, Op::Add, [operand.operand_view(), V::Old(&zero)])
                 .unwrap();
         let mut graph = DifferenceGraph::new();
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::equal(OldMachineTerm::Variable(variable), zero),
             true,
         );
@@ -62,11 +62,11 @@ fn check_changing_context_prefixes(bounded: bool) {
         let mut graph = DifferenceGraph::new();
         if bounded {
             let base = OldMachineTerm::Variable(Variable(998301));
-            graph.assume_condition(
+            graph.assume_stored_condition(
                 &OldConditionTerm::signed_less_equal(0u32.into(), base.clone()),
                 true,
             );
-            graph.assume_condition(
+            graph.assume_stored_condition(
                 &OldConditionTerm::signed_less_equal(base, 10u32.into()),
                 true,
             );
@@ -79,7 +79,7 @@ fn check_changing_context_prefixes(bounded: bool) {
                     MachineBinaryOp::Add,
                     [root.clone(), zero.clone()],
                 );
-                graph.assume_condition(
+                graph.assume_stored_condition(
                     &OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(998400 + i as u64)),
                         (i as u32).into(),
@@ -136,9 +136,9 @@ fn growing_shared_order_sources_are_indexed_without_exporting_prefixes() {
                     CompareRelation::LessThan,
                     [V::Shared(&root), V::Shared(&upper)],
                 );
-                graph.assume_condition(&source, true);
+                graph.assume_stored_condition(&source, true);
                 assert_eq!(
-                    graph.decide_shared_order(&comparison_view(&source, true).unwrap()),
+                    graph.decide_shared_order(&comparison_view(source.old_form(), true).unwrap()),
                     Some(true)
                 );
             }

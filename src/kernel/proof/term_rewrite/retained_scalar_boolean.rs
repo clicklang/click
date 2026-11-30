@@ -8,16 +8,13 @@ impl TermRewrite<'_> {
             return (!self.checked_work_exhausted() && scalar_boolean_profile(&result))
                 .then(|| result.kernel_operand());
         }
-        if let KernelTermNode::BoolLiteral(value) = root.node() {
-            let native = OldConditionTerm::Constant(*value);
-            let result = self.condition(&native);
+        if let KernelTermNode::BoolLiteral(_) = root.node() {
+            let input = BooleanOperandView::Shared(root);
+            let result = self.rewrite_boolean_literal(&input.stored_field());
             if self.checked_work_exhausted() {
                 return None;
             }
-            if result
-                .producer_view()
-                .syntax_equal(BooleanOperandView::Native(&native))
-            {
+            if result.producer_view().syntax_equal(input) {
                 return Some(root.clone());
             }
             // Native variable replacement is simultaneous: import this already

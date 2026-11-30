@@ -98,7 +98,7 @@ fn selected_wide_read_value_keeps_alias_authority_and_scales_with_unrelated_cell
     let owned_pointer = Address::symbolic(Variable(78_101));
     let callee = Address::symbolic(Variable(78_102));
     let alias = OldConditionTerm::address_equal(read_pointer.clone(), owned_pointer.clone());
-    let selected = PureFactContext::new().assume_condition(alias, true);
+    let selected = PureFactContext::new().assume_condition_field(alias, true);
     let bits = OldMachineTerm::uint64_add(
         OldMachineTerm::Variable(Variable(78_103)),
         OldMachineTerm::uint64_constant(0x1_0000_0001),
@@ -177,7 +177,7 @@ fn selected_wide_read_value_bounds_unselected_call_history() {
     let pointer = Address::symbolic(Variable(81_100));
     let owner = Address::symbolic(Variable(81_101));
     let callee = Address::symbolic(Variable(81_102));
-    let selected = PureFactContext::new().assume_condition(
+    let selected = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(pointer.clone(), owner.clone()),
         true,
     );
@@ -233,14 +233,14 @@ fn selected_wide_read_congruence_preserves_history_width_and_scales() {
     let matches = crate::kernel::memory_history::wide_read_has_recorded_value;
     let mut previous_work = None;
     for count in [4u32, 16, 64, 256] {
-        let mut selected = PureFactContext::new().assume_condition(alias.clone(), true);
+        let mut selected = PureFactContext::new().assume_condition_field(alias.clone(), true);
         let mut memory = SymbolicMemory::new();
         for index in 0..count {
             memory = memory.store(
                 owned_pointer.offset_by_bytes((index + 1) * 8),
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(index))),
             );
-            selected = selected.assume_condition(
+            selected = selected.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(82_000 + u64::from(index))),
                     OldMachineTerm::constant(index),

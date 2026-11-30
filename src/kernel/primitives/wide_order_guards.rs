@@ -6,7 +6,7 @@ use crate::kernel::machine_integer::{
 };
 use crate::kernel::{
     CompareRelation as R, MachineBinaryOp as Op, MachineIntegerType as T, MachineOperandView as V,
-    OldConditionTerm as C, OldMachineTerm as B,
+    OldConditionTerm as C, OldMachineTerm as B, StoredConditionTerm,
 };
 
 fn order(condition: &C) -> Option<NativeComparisonView<'_>> {
@@ -43,7 +43,7 @@ fn same(a: V<'_>, b: V<'_>) -> bool {
     }
 }
 
-fn compare(relation: R, a: V<'_>, b: V<'_>) -> C {
+fn compare(relation: R, a: V<'_>, b: V<'_>) -> StoredConditionTerm {
     condition_for_operand_views(T::UInt64, relation, [a, b])
 }
 
@@ -60,7 +60,7 @@ fn predecessor(operand: V<'_>) -> Option<V<'_>> {
 
 impl C {
     /// A sufficient premise for non-wrapping unsigned successor rules.
-    pub(crate) fn uint64_successor_guard(&self) -> Option<Self> {
+    pub(crate) fn uint64_successor_guard(&self) -> Option<StoredConditionTerm> {
         let view = order(self)?;
         let [a, b] = view
             .operands
@@ -83,7 +83,7 @@ impl C {
     }
 
     /// Sufficient non-wrapping bounds for an unsigned slice remainder length.
-    pub(crate) fn uint64_subtraction_guard(&self) -> Option<Self> {
+    pub(crate) fn uint64_subtraction_guard(&self) -> Option<StoredConditionTerm> {
         let view = order(self)?;
         let [a, b] = view
             .operands
@@ -100,7 +100,7 @@ impl C {
         .then(|| compare(R::LessEqual, midpoint, length))
     }
 
-    pub(crate) fn uint64_remainder_bound_guard(&self) -> Option<Self> {
+    pub(crate) fn uint64_remainder_bound_guard(&self) -> Option<StoredConditionTerm> {
         let view = order(self)?;
         let [a, b] = view
             .operands
@@ -113,7 +113,7 @@ impl C {
     }
 
     /// `(n - k) <= upper` follows from `k <= n <= upper`.
-    pub(crate) fn uint64_subtraction_upper_bound_guards(&self) -> Option<Vec<Self>> {
+    pub(crate) fn uint64_subtraction_upper_bound_guards(&self) -> Option<Vec<StoredConditionTerm>> {
         let view = order(self)?;
         if view.relation != Relation::LessEqual {
             return None;
@@ -133,7 +133,9 @@ impl C {
     }
 
     /// Restore at most the removed amount under the same three native premises.
-    pub(crate) fn uint64_partial_restoration_upper_bound_guards(&self) -> Option<Vec<Self>> {
+    pub(crate) fn uint64_partial_restoration_upper_bound_guards(
+        &self,
+    ) -> Option<Vec<StoredConditionTerm>> {
         let view = order(self)?;
         if view.relation != Relation::LessEqual {
             return None;
@@ -161,7 +163,7 @@ mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, KernelTermExport, SharedMachineIntegerTerm, Variable};
 
-    fn guards(c: &C) -> Vec<Option<Vec<C>>> {
+    fn guards(c: &C) -> Vec<Option<Vec<StoredConditionTerm>>> {
         vec![
             c.uint64_successor_guard().map(|g| vec![g]),
             c.uint64_subtraction_guard().map(|g| vec![g]),
@@ -235,7 +237,7 @@ mod tests {
                     ),
                 };
                 let exports = KernelTermExport::machine_export_count();
-                let actual = guards(&observed);
+                let actual = guards(observed.old_form());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 // Fixed-size atoms may use native comparison constructors;
                 // the arithmetic operands must remain shared.
@@ -252,8 +254,10 @@ mod tests {
                             assert_eq!(actual.len(), expected.len());
                             for (actual, expected) in actual.iter().zip(&expected) {
                                 match (
-                                    comparison_view(actual, true),
-                                    comparison_view(expected, true),
+                                    actual.try_old_form().and_then(|v| comparison_view(v, true)),
+                                    expected
+                                        .try_old_form()
+                                        .and_then(|v| comparison_view(v, true)),
                                 ) {
                                     (Some(a), Some(b)) => {
                                         assert_eq!(a.format, b.format);

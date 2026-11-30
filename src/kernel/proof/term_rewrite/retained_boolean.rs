@@ -43,12 +43,34 @@ impl TermRewrite<'_> {
         field
     }
 
+    pub(super) fn rewrite_boolean_literal(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> StoredConditionTerm {
+        if !self.begin_stored_condition_visit(field) {
+            return StoredConditionTerm::constant(false);
+        }
+        if let Some(value) = self.cited_logical_value(field) {
+            return StoredConditionTerm::constant(value);
+        }
+        if let Some((from, to)) = self.condition_exact
+            && field.producer_view().syntax_equal(from)
+        {
+            self.changed = true;
+            return to.stored_field();
+        }
+        field.clone()
+    }
+
     pub(in crate::kernel::proof) fn rewrite_boolean_field(
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
         let exact = self.condition_exact;
         let view = field.producer_view();
+        if view.constant().is_some() {
+            return Some(self.rewrite_boolean_literal(field));
+        }
         if let Some(variable) = view.variable() {
             return Some(self.rewrite_boolean_variable(*variable));
         }
@@ -114,6 +136,10 @@ impl TermRewrite<'_> {
             },
             |leaf| {
                 let mut rewrite = rewrite.borrow_mut();
+                if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
+                    let field = BooleanOperandView::Shared(leaf).stored_field();
+                    return Ok(rewrite.rewrite_boolean_literal(&field).kernel_operand());
+                }
                 if let KernelTermNode::Variable(variable) = leaf.node() {
                     return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
                 }
@@ -323,7 +349,7 @@ mod tests {
         }
         if let Some(value) = operand.constant() {
             rewrite
-                .condition(&OldConditionTerm::Constant(value))
+                .rewrite_boolean_literal(&StoredConditionTerm::constant(value))
                 .kernel_operand()
         } else {
             rewrite
@@ -488,14 +514,12 @@ mod tests {
     fn retained_boolean_nonadmission_preserves_lookup_and_leaf_boundaries() {
         let _session = VerificationSession::enter();
         let from = crate::kernel::StoredConditionTerm::variable(Variable(992120));
-        let to = OldConditionTerm::Constant(true);
+        let to = crate::kernel::StoredConditionTerm::constant(true);
         let input =
             crate::kernel::StoredConditionTerm::boolean_equal_raw(from.clone(), from.clone());
         let root = input.kernel_operand();
-        let mut exact = TermRewrite::for_condition_operands(
-            from.producer_view(),
-            BooleanOperandView::Native(&to),
-        );
+        let mut exact =
+            TermRewrite::for_condition_operands(from.producer_view(), to.producer_view());
         assert!(exact.shared_boolean_operand(&root).is_none());
         assert!(exact.refusal_status().is_none());
         let cited = HashMap::from([(from.clone(), true)]);
@@ -505,10 +529,8 @@ mod tests {
         assert!(facts.refusal_status().is_none());
         // Atomic exact lookup still goes through the native selected leaf.
         let atom = from.kernel_operand();
-        let mut exact = TermRewrite::for_condition_operands(
-            from.producer_view(),
-            BooleanOperandView::Native(&to),
-        );
+        let mut exact =
+            TermRewrite::for_condition_operands(from.producer_view(), to.producer_view());
         let output = exact.shared_boolean_operand(&atom).unwrap();
         assert!(matches!(output.node(), KernelTermNode::BoolLiteral(true)));
         assert!(exact.refusal_status().is_none());

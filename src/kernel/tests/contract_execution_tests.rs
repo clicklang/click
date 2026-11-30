@@ -1046,7 +1046,7 @@ fn symbolic_execution_uses_no_overflow_fact() {
         crate::kernel::program_expression::variable("right"),
     ));
     let no_overflow = OldConditionTerm::signed_add_overflows(left_bits.clone(), right_bits.clone());
-    let assumptions = PureFactContext::new().assume_condition(no_overflow.clone(), false);
+    let assumptions = PureFactContext::new().assume_condition_field(no_overflow.clone(), false);
     let theorem = prove_symbolic_program_execution(state.clone(), statement.clone(), assumptions)
         .expect("no-overflow fact should let symbolic add execute");
 
@@ -1086,19 +1086,19 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
         crate::kernel::program_expression::variable("right"),
     ));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(left_bits, OldMachineTerm::constant(1)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(right_bits.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(right_bits.clone(), OldMachineTerm::constant(1)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(right_bits, OldMachineTerm::constant(1)),
             false,
         );
@@ -1136,7 +1136,7 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
         x_bits.clone(),
         OldMachineTerm::constant(i32::MAX as u32),
     );
-    let assumptions = PureFactContext::new().assume_condition(x_lt_int_max.clone(), true);
+    let assumptions = PureFactContext::new().assume_condition_field(x_lt_int_max.clone(), true);
     let theorem = prove_symbolic_program_execution(state.clone(), statement.clone(), assumptions)
         .expect("x < INT_MAX should prove x + 1 does not overflow");
 
@@ -1167,13 +1167,13 @@ fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
     let x_bits = OldMachineTerm::Variable(Variable(651));
     let upper_bits = OldMachineTerm::Variable(Variable(652));
     let assumption = OldConditionTerm::signed_less_than(x_bits.clone(), upper_bits);
-    let assumptions = PureFactContext::new().assume_condition(assumption, true);
+    let assumptions = PureFactContext::new().assume_condition_field(assumption, true);
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(
-            x_bits,
-            OldMachineTerm::constant(1),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(x_bits, OldMachineTerm::constant(1),)
+                .producer_view()
+        ),
         Some(false)
     );
 }
@@ -1184,25 +1184,27 @@ fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
     let right = OldMachineTerm::Variable(Variable(654));
     let million = OldMachineTerm::constant(1_000_000);
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(left.clone(), million.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), right.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(right.clone(), million),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(left, right)),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(left, right).producer_view()
+        ),
         Some(false)
     );
 }
@@ -1214,25 +1216,27 @@ fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
     let negative_million = OldMachineTerm::constant((-1_000_000i32) as u32);
     let zero = OldMachineTerm::constant(0);
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(negative_million.clone(), left.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(left.clone(), zero.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(negative_million, right.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(right.clone(), zero),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(left, right)),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(left, right).producer_view()
+        ),
         Some(false)
     );
 }
@@ -1246,11 +1250,11 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
     let mut assumptions = PureFactContext::new();
     for term in [&left, &middle, &right] {
         assumptions = assumptions
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(term.clone(), upper.clone()),
                 true,
             );
@@ -1258,17 +1262,16 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
     let partial = OldMachineTerm::add(left, middle);
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(
-            partial.clone(),
-            right
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(partial.clone(), right).producer_view()
+        ),
         Some(false)
     );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(
-            partial,
-            OldMachineTerm::constant(800_000_000),
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(partial, OldMachineTerm::constant(800_000_000),)
+                .producer_view()
+        ),
         None
     );
 }
@@ -1292,20 +1295,19 @@ fn signed_addition_matches_interval_facts_across_unchanged_states() {
         crate::kernel::LoadKind::Int32,
     );
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), before_load.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(before_load, OldMachineTerm::constant(1_000_000)),
             true,
         );
 
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::signed_add_overflows(
-            after_load.clone(),
-            after_load,
-        )),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::signed_add_overflows(after_load.clone(), after_load,).producer_view()
+        ),
         Some(false)
     );
 }
@@ -2402,13 +2404,22 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
     // answer to the other.
     let x = OldMachineTerm::Variable(Variable(1));
     let below = OldConditionTerm::signed_less_than(x.clone(), OldMachineTerm::constant(10));
-    let assumes_true = PureFactContext::new().assume_condition(below.clone(), true);
-    let assumes_false = PureFactContext::new().assume_condition(below.clone(), false);
+    let assumes_true = PureFactContext::new().assume_condition_field(below.clone(), true);
+    let assumes_false = PureFactContext::new().assume_condition_field(below.clone(), false);
 
     for _ in 0..2 {
-        assert_eq!(assumes_true.decide(&below), Some(true));
-        assert_eq!(assumes_false.decide(&below), Some(false));
-        assert_eq!(assumes_true.decide(&below), Some(true));
+        assert_eq!(
+            assumes_true.decide_boolean_operand(below.producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            assumes_false.decide_boolean_operand(below.producer_view()),
+            Some(false)
+        );
+        assert_eq!(
+            assumes_true.decide_boolean_operand(below.producer_view()),
+            Some(true)
+        );
     }
 }
 
@@ -2418,11 +2429,13 @@ fn assumptions_clones_share_facts_and_cache_keys_are_content_stable() {
         OldMachineTerm::Variable(Variable(9)),
         OldMachineTerm::constant(10),
     );
-    let first = PureFactContext::new().assume_condition(condition.clone(), true);
+    let first = PureFactContext::new().assume_condition_field(condition.clone(), true);
     let clone = first.clone();
-    let idempotent = clone.clone().assume_condition(condition.clone(), true);
-    let rebuilt = PureFactContext::new().assume_condition(condition.clone(), true);
-    let changed = PureFactContext::new().assume_condition(condition, false);
+    let idempotent = clone
+        .clone()
+        .assume_condition_field(condition.clone(), true);
+    let rebuilt = PureFactContext::new().assume_condition_field(condition.clone(), true);
+    let changed = PureFactContext::new().assume_condition_field(condition, false);
 
     assert!(first.shares_fact_storage_with(&clone));
     assert!(clone.shares_fact_storage_with(&idempotent));

@@ -24,7 +24,7 @@ fn equality(
     value: &SharedMachineIntegerTerm,
     ty: MachineIntegerType,
     constant: &OldMachineTerm,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     crate::kernel::machine_integer::comparison::condition_for_operand_views(
         ty,
         CompareRelation::Equal,
@@ -45,9 +45,9 @@ fn retained_wide_distinctness_uses_full_words_and_preserves_shape_refusals() {
         equality(&a, ty, &OldMachineTerm::uint64_constant(0)),
         equality(&b, ty, &OldMachineTerm::uint64_constant(1 << 32)),
     ];
-    let context = facts
-        .iter()
-        .fold(root.clone(), |c, f| c.assume_condition(f.clone(), true));
+    let context = facts.iter().fold(root.clone(), |c, f| {
+        c.assume_condition_field(f.clone(), true)
+    });
     let exports = KernelTermExport::machine_export_count();
     assert_eq!(
         wide_element_offsets_proven_distinct(&left, &right, &context),
@@ -104,7 +104,7 @@ fn exact_index_constant_substitution_requires_its_selected_fact_and_fitting_prod
         value.structural_value().clone(),
         OldMachineTerm::constant(7),
     );
-    let native_context = parent.clone().assume_condition(native_source, true);
+    let native_context = parent.clone().assume_condition_field(native_source, true);
     let false_context = parent.clone().assume_proposition(Proposition::condition_is(
         equality(&value, ty, &OldMachineTerm::constant(7)),
         false,

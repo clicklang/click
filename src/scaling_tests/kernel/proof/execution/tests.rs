@@ -21,23 +21,23 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     let mut measurements = Vec::new();
     for n in [8, 32, 128, 512] {
         let mut facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_add_overflows(a.clone(), b.clone()),
                 false,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     a.clone(),
                     OldMachineTerm::constant(i32::MAX as u32),
                 ),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_greater_equal(b.clone(), OldMachineTerm::constant(1)),
                 true,
             );
         for i in 0..n {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_less_equal(
                     OldMachineTerm::Variable(Variable(1000 + i)),
                     OldMachineTerm::constant(100),
@@ -49,7 +49,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
             crate::instrumentation::measure_deterministic_work(|| facts.settles_exactly(&goal));
         assert!(valid);
         // Removing the old domain must fail without searching the frame.
-        let missing_old = PureFactContext::new().assume_condition(
+        let missing_old = PureFactContext::new().assume_condition_field(
             OldConditionTerm::signed_less_than(
                 a.clone(),
                 OldMachineTerm::constant(i32::MAX as u32),

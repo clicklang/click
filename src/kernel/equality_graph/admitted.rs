@@ -10,7 +10,7 @@ pub(in crate::kernel) struct InputData {
         super::wide_sources::NumericAddressConnectivity,
     /// Value-level pointer origins. C address comparisons never enter this graph.
     pub(in crate::kernel) pointer_address_sources: crate::persistent::PersistentMap<
-        OldConditionTerm,
+        StoredConditionTerm,
         crate::persistent::PersistentSet<OldConditionTerm>,
     >,
     pub(in crate::kernel) provenance_graph:
@@ -58,7 +58,8 @@ pub(in crate::kernel) struct InputData {
     /// `condition_facts`, like every other index above, so asking what one
     /// pointer is proved equal to is a keyed lookup rather than a scan of
     /// every pointer comparison the path happens to hold.
-    pub(in crate::kernel) local_pointer_aliases: crate::persistent::PersistentSet<OldConditionTerm>,
+    pub(in crate::kernel) local_pointer_aliases:
+        crate::persistent::PersistentSet<StoredConditionTerm>,
     pub(in crate::kernel) address_base_aliases: crate::persistent::PersistentMap<
         Address,
         crate::persistent::PersistentMap<Address, OldConditionTerm>,

@@ -64,14 +64,15 @@ fn thin_pointer_required_path(
 /// continues `defined` under the condition's negation, followed by the
 /// undefined path under the condition itself.
 fn split_on_undefined_behavior(
-    undefined: OldConditionTerm,
+    undefined: impl Into<StoredConditionTerm>,
     behavior: UndefinedBehavior,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     defined: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    let decision = decide_with_facts(assumptions, &facts, &undefined);
+    let undefined = undefined.into();
+    let decision = decide_stored_with_facts(assumptions, &facts, &undefined);
     match decision {
         Some(true) => vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(behavior),
@@ -80,7 +81,10 @@ fn split_on_undefined_behavior(
         }],
         Some(false) => defined(facts, obligations),
         None => {
-            if let Some(requirement) = conditional_signed_overflow_requirement(&undefined) {
+            if let Some(requirement) = undefined
+                .try_old_form()
+                .and_then(conditional_signed_overflow_requirement)
+            {
                 let mut obligations = obligations;
                 obligations.push(requirement);
                 return defined(facts, obligations);
@@ -135,15 +139,16 @@ fn conditional_signed_overflow_requirement(overflow: &OldConditionTerm) -> Optio
 fn add_arithmetic_branch_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
-    if let OldConditionTerm::Overflows {
+    let condition = condition.into();
+    if let Some(OldConditionTerm::Overflows {
         format,
         op,
         left,
         right,
-    } = &condition
+    }) = condition.try_old_form()
     {
         let domain = match op {
             OverflowOperation::Add | OverflowOperation::Subtract | OverflowOperation::Multiply => {
@@ -917,7 +922,7 @@ impl WideArithmetic {
         match width {
             ScalarWidth::Int64 => {
                 let (overflows, result): (
-                    fn(OldMachineTerm, OldMachineTerm) -> OldConditionTerm,
+                    fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm,
                     WideTermOperation,
                 ) = match self {
                     WideArithmetic::Add => (
@@ -1015,16 +1020,16 @@ fn apply_program_wide_comparison(
     };
     let condition = match (width, operator) {
         (ScalarWidth::Int64, ComparisonOperator::LessThan) => {
-            OldConditionTerm::int64_signed_less_than(left, right)
+            crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
         }
         (ScalarWidth::Int64, ComparisonOperator::LessEqual) => {
-            OldConditionTerm::int64_signed_less_equal(left, right)
+            crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
         }
         (ScalarWidth::Int64, ComparisonOperator::GreaterThan) => {
-            OldConditionTerm::int64_signed_greater_than(left, right)
+            crate::kernel::StoredConditionTerm::int64_signed_greater_than(left, right)
         }
         (ScalarWidth::Int64, ComparisonOperator::GreaterEqual) => {
-            OldConditionTerm::int64_signed_greater_equal(left, right)
+            crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
         }
         (ScalarWidth::UInt64, ComparisonOperator::LessThan) => {
             OldConditionTerm::uint64_less_than(left, right)
@@ -1186,8 +1191,8 @@ fn apply_program_int128_multiply(
     ] {
         // Product-bound certificates use <= for either endpoint. Consult the
         // equivalent orientation directly rather than searching ambient facts.
-        match decide_with_facts(assumptions, &facts, &guard)
-            .or_else(|| decide_with_facts(assumptions, &facts, &equivalent))
+        match decide_stored_with_facts(assumptions, &facts, &guard)
+            .or_else(|| decide_stored_with_facts(assumptions, &facts, &equivalent))
         {
             Some(false) => {
                 paths.push(ExpressionPath {
@@ -1234,7 +1239,7 @@ fn apply_program_int128_multiply(
     // Keep this relation explicit, as for guarded quotient/remainder results.
     let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
     let definition = OldConditionTerm::integer_equal(observed, product);
-    if definition != OldConditionTerm::Constant(true) {
+    if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
             definition, true,
         )));
@@ -1270,9 +1275,9 @@ fn apply_program_int128_comparison(
         ComparisonOperator::GreaterThan => ComparisonOperator::LessEqual,
         ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
     };
-    let known = decide_with_facts(assumptions, &facts, &condition).or_else(|| {
+    let known = decide_stored_with_facts(assumptions, &facts, &condition).or_else(|| {
         let opposite = wide_integer_comparison_condition(complement, &left, &right)?;
-        decide_with_facts(assumptions, &facts, &opposite).map(|truth| !truth)
+        decide_stored_with_facts(assumptions, &facts, &opposite).map(|truth| !truth)
     });
     if let Some(truth) = known {
         return vec![ExpressionPath {
@@ -1289,7 +1294,7 @@ pub(in crate::kernel) fn wide_integer_comparison_condition(
     operator: ComparisonOperator,
     left: &ProgramValue,
     right: &ProgramValue,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let (ty, left, right) = match (left, right) {
         (ProgramValue::Int128(a), ProgramValue::Int128(b)) => (MachineIntegerType::Int128, a, b),
         (ProgramValue::UInt128(a), ProgramValue::UInt128(b)) => (MachineIntegerType::UInt128, a, b),
@@ -1315,13 +1320,13 @@ fn decide_wide_integer_equality(
     left: IntegerTerm,
     right: IntegerTerm,
 ) -> Option<bool> {
-    decide_with_facts(
+    decide_stored_with_facts(
         assumptions,
         facts,
         &OldConditionTerm::integer_equal(left.clone(), right.clone()),
     )
     .or_else(|| {
-        decide_with_facts(
+        decide_stored_with_facts(
             assumptions,
             facts,
             &OldConditionTerm::integer_not_equal(left, right),
@@ -1520,7 +1525,7 @@ fn apply_program_int128_division_like(
     };
     let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
     let definition = OldConditionTerm::integer_equal(observed, result);
-    if definition != OldConditionTerm::Constant(true) {
+    if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
             definition, true,
         )));
@@ -1655,11 +1660,17 @@ fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactC
         OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(mask)),
         OldMachineTerm::uint64_constant(0),
     );
-    clear == OldConditionTerm::Constant(true)
-        || [clear.clone(), clear.flipped()].iter().any(|condition| {
-            crate::instrumentation::record_deterministic_work(1);
-            assumptions.condition_facts.get(condition) == Some(&true)
-        })
+    if clear.producer_view().constant() == Some(true) {
+        return true;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    if assumptions.condition_facts.stored_value(&clear) == Some(true) {
+        return true;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    clear
+        .try_old_form()
+        .is_some_and(|written| assumptions.condition_facts.get(&written.flipped()) == Some(&true))
 }
 
 /// Derive a tag-clearing equality for the graph; never rewrite the evaluated word.
@@ -1667,7 +1678,7 @@ fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactC
 fn bounded_uint64_tag_equation(
     value: &OldMachineTerm,
     assumptions: &PureFactContext,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     if let OldMachineTerm::Binary {
         format: MachineIntegerType::UInt64,
         op: MachineBinaryOp::BitwiseAnd,
@@ -2183,7 +2194,7 @@ pub(in crate::kernel) fn pointer_order_condition(
     left: OldMachineTerm,
     right: OldMachineTerm,
     operator: ComparisonOperator,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     match operator {
         ComparisonOperator::LessThan => OldConditionTerm::signed_less_than(left, right),
         ComparisonOperator::LessEqual => OldConditionTerm::signed_less_equal(left, right),
@@ -2199,7 +2210,7 @@ fn uint32_order_condition(
     left: OldMachineTerm,
     right: OldMachineTerm,
     operator: ComparisonOperator,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     match operator {
         ComparisonOperator::LessThan => OldConditionTerm::unsigned_less_than(left, right),
         ComparisonOperator::LessEqual => OldConditionTerm::unsigned_less_equal(left, right),
@@ -2281,7 +2292,7 @@ fn apply_same_allocation_guard(
     }
     let same =
         OldConditionTerm::address_equal(left.provenance().clone(), right.provenance().clone());
-    match decide_with_facts(assumptions, &facts, &same) {
+    match decide_stored_with_facts(assumptions, &facts, &same) {
         Some(true) => apply(facts, obligations),
         Some(false) => vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
@@ -2305,7 +2316,7 @@ fn apply_same_allocation_guard(
 fn apply_pointer_object_nonnull_guard(
     state: &ExecutionState,
     pointer: &Pointer,
-    is_null: OldConditionTerm,
+    is_null: StoredConditionTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -2331,8 +2342,8 @@ fn pointer_has_object_provenance_evidence(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
 ) -> bool {
-    let decide = |condition: OldConditionTerm| {
-        decide_with_facts(assumptions, facts, &condition) == Some(true)
+    let decide = |condition: StoredConditionTerm| {
+        decide_stored_with_facts(assumptions, facts, &condition) == Some(true)
     };
     let establishes_object = |fact: &ResourceFact| {
         let Some(range) = fact.memory_range() else {
@@ -2397,7 +2408,7 @@ enum SameArray {
     Holds,
     Refuted,
     /// The same array exactly when every one of these conditions holds.
-    When(Vec<OldConditionTerm>),
+    When(Vec<StoredConditionTerm>),
 }
 
 /// Two pointers whose bounds are both known designate the same array exactly
@@ -2442,7 +2453,7 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
 /// [`apply_pointer_provenance_guard`] for each condition in turn: the path
 /// continues where all hold, and each one's failure is undefined behavior.
 fn apply_pointer_provenance_guards(
-    mut conditions: Vec<OldConditionTerm>,
+    mut conditions: Vec<StoredConditionTerm>,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -2464,14 +2475,14 @@ fn apply_pointer_provenance_guards(
 }
 
 fn apply_pointer_provenance_guard(
-    condition: OldConditionTerm,
+    condition: StoredConditionTerm,
     expected: bool,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    match decide_with_facts(assumptions, &facts, &condition) {
+    match decide_stored_with_facts(assumptions, &facts, &condition) {
         Some(value) if value == expected => apply(facts, obligations),
         Some(_) => vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::PointerArithmetic),
@@ -2500,11 +2511,13 @@ fn apply_pointer_provenance_guard(
 pub(in crate::kernel) fn pointer_object_identity_condition(
     left: &Address,
     right: &Address,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     OldConditionTerm::address_equal(left.object_identity(), right.object_identity())
 }
 
-pub(in crate::kernel) fn pointer_object_is_null_condition(pointer: &Address) -> OldConditionTerm {
+pub(in crate::kernel) fn pointer_object_is_null_condition(
+    pointer: &Address,
+) -> StoredConditionTerm {
     pointer_is_null_condition(pointer.object_base())
 }
 
@@ -2952,7 +2965,7 @@ pub(in crate::kernel) fn apply_program_subtract(
 
 #[derive(Clone)]
 struct PointerFormationGuard {
-    condition: OldConditionTerm,
+    condition: StoredConditionTerm,
     value: bool,
 }
 
@@ -3221,7 +3234,7 @@ fn byte_product_no_overflow(
     wide: bool,
     facts: &(impl ExecutionFactSource + ?Sized),
     assumptions: &PureFactContext,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     if byte_width != 1 || unsigned || wide {
         return None;
     }
@@ -3240,7 +3253,7 @@ fn byte_product_no_overflow(
         normalize_exact_memory_loads_in_bitvector(left, assumptions),
         normalize_exact_memory_loads_in_bitvector(right, assumptions),
     );
-    (decide_with_facts(assumptions, facts, &decided) == Some(false)).then(|| {
+    (decide_stored_with_facts(assumptions, facts, &decided) == Some(false)).then(|| {
         OldConditionTerm::signed_multiply_overflows(left.as_ref().clone(), right.as_ref().clone())
     })
 }
@@ -3419,7 +3432,7 @@ fn exact_offset_operation(
             unreachable!("ordinary range bound");
         };
         guards.push(PointerFormationGuard {
-            condition: condition.old_form().clone(),
+            condition: condition.clone(),
             value,
         });
     }
@@ -3558,7 +3571,7 @@ fn formation_comparison(
     relation: CompareRelation,
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     crate::kernel::machine_integer::comparison::condition_for_operand_views(
         format,
         relation,
@@ -4023,8 +4036,8 @@ impl HeldRangeSurvey {
         let lower = order(start, index);
         let upper = order(index, end);
         match (
-            decide_with_facts(assumptions, facts, &lower),
-            decide_with_facts(assumptions, facts, &upper),
+            decide_stored_with_facts(assumptions, facts, &lower),
+            decide_stored_with_facts(assumptions, facts, &upper),
         ) {
             (Some(true), Some(true)) => true,
             _ if !judge => false,
@@ -4241,7 +4254,7 @@ fn apply_pointer_formation_guards(
     for guard in guards {
         let mut next = Vec::new();
         for path in normal {
-            match decide_with_facts(assumptions, &path.facts, &guard.condition) {
+            match decide_stored_with_facts(assumptions, &path.facts, &guard.condition) {
                 Some(known) if known == guard.value => next.push(path),
                 Some(_) => paths.push(ExpressionPath {
                     outcome: ExpressionOutcome::UndefinedBehavior(
@@ -4310,7 +4323,7 @@ fn owed_guard_paths(
 ) -> Option<Vec<ExpressionPath>> {
     let mut refused = Vec::new();
     for guard in guards {
-        match decide_with_facts(assumptions, facts, &guard.condition) {
+        match decide_stored_with_facts(assumptions, facts, &guard.condition) {
             Some(known) if known == guard.value => {}
             Some(_) => return None,
             None => {
@@ -4366,7 +4379,7 @@ pub(in crate::kernel) fn apply_program_int32_add(
         "kernel",
         "independent kernel execution",
         "int32 add overflow decision",
-        || decide_with_facts(assumptions, &facts, &overflow),
+        || decide_stored_with_facts(assumptions, &facts, &overflow),
     );
     match decision {
         Some(true) => vec![ExpressionPath {
@@ -4380,7 +4393,10 @@ pub(in crate::kernel) fn apply_program_int32_add(
             obligations,
         }],
         None => {
-            if let Some(requirement) = conditional_signed_overflow_requirement(&overflow) {
+            if let Some(requirement) = overflow
+                .try_old_form()
+                .and_then(conditional_signed_overflow_requirement)
+            {
                 let mut obligations = obligations;
                 obligations.push(requirement);
                 return vec![ExpressionPath {
@@ -4585,7 +4601,7 @@ fn apply_program_int64_overflowing(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    overflow: OldConditionTerm,
+    overflow: StoredConditionTerm,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
     split_on_undefined_behavior(
@@ -5021,16 +5037,19 @@ fn apply_program_int64_with_valid_shift_count(
     let invalid_count = if unsigned_count {
         OldConditionTerm::uint64_greater_equal(count.clone(), OldMachineTerm::uint64_constant(64))
     } else {
-        OldConditionTerm::int64_signed_less_than(count.clone(), OldMachineTerm::int64_constant(0))
+        crate::kernel::StoredConditionTerm::int64_signed_less_than(
+            count.clone(),
+            OldMachineTerm::int64_constant(0),
+        )
     };
-    match decide_with_facts(assumptions, &facts, &invalid_count) {
+    match decide_stored_with_facts(assumptions, &facts, &invalid_count) {
         Some(true) => vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
             facts,
             obligations,
         }],
         Some(false) if !unsigned_count => {
-            let too_large = OldConditionTerm::int64_signed_greater_equal(
+            let too_large = crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
                 count.clone(),
                 OldMachineTerm::int64_constant(64),
             );
@@ -5066,7 +5085,7 @@ fn apply_program_int64_with_valid_shift_count(
                 apply_program_int64_shift_count_upper_bound(
                     left,
                     count,
-                    OldConditionTerm::Constant(false),
+                    StoredConditionTerm::constant(false),
                     valid_facts,
                     obligations.clone(),
                     assumptions,
@@ -5074,7 +5093,7 @@ fn apply_program_int64_with_valid_shift_count(
                     apply_valid_count,
                 )
             } else {
-                let too_large = OldConditionTerm::int64_signed_greater_equal(
+                let too_large = crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
                     count.clone(),
                     OldMachineTerm::int64_constant(64),
                 );
@@ -5102,7 +5121,7 @@ fn apply_program_int64_with_valid_shift_count(
 fn apply_program_int64_shift_count_upper_bound(
     left: OldMachineTerm,
     count: OldMachineTerm,
-    too_large: OldConditionTerm,
+    too_large: StoredConditionTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -5129,8 +5148,10 @@ fn apply_program_int64_shift_left_valid_count(
     assumptions: &PureFactContext,
     unsigned_count: bool,
 ) -> Vec<ExpressionPath> {
-    let negative_left =
-        OldConditionTerm::int64_signed_less_than(left.clone(), OldMachineTerm::int64_constant(0));
+    let negative_left = crate::kernel::StoredConditionTerm::int64_signed_less_than(
+        left.clone(),
+        OldMachineTerm::int64_constant(0),
+    );
     split_on_undefined_behavior(
         negative_left,
         UndefinedBehavior::InvalidShift,
@@ -5166,7 +5187,7 @@ fn apply_program_int64_shift_left_nonnegative(
         assumptions,
         &facts,
     ) {
-        OldConditionTerm::Constant(true)
+        StoredConditionTerm::constant(true)
     } else {
         OldConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int64,
@@ -5265,7 +5286,7 @@ fn apply_program_int32_with_valid_shift_count(
     }
     let negative_count =
         OldConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
-    match decide_with_facts(assumptions, &facts, &negative_count) {
+    match decide_stored_with_facts(assumptions, &facts, &negative_count) {
         Some(true) => {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
@@ -5338,8 +5359,10 @@ fn apply_program_int32_with_valid_wide_shift_count(
         );
     }
 
-    let negative_count =
-        OldConditionTerm::int64_signed_less_than(right.clone(), OldMachineTerm::int64_constant(0));
+    let negative_count = crate::kernel::StoredConditionTerm::int64_signed_less_than(
+        right.clone(),
+        OldMachineTerm::int64_constant(0),
+    );
     split_on_undefined_behavior(
         negative_count,
         UndefinedBehavior::InvalidShift,
@@ -5372,7 +5395,7 @@ fn apply_program_int32_with_nonnegative_wide_shift_count(
     let too_large_count = if unsigned_count {
         OldConditionTerm::uint64_greater_equal(right.clone(), OldMachineTerm::uint64_constant(32))
     } else {
-        OldConditionTerm::int64_signed_greater_equal(
+        crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
             right.clone(),
             OldMachineTerm::int64_constant(32),
         )
@@ -5432,7 +5455,7 @@ fn apply_program_int32_shift_left_valid_count(
 ) -> Vec<ExpressionPath> {
     let negative_left =
         OldConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
-    match decide_with_facts(assumptions, &facts, &negative_left) {
+    match decide_stored_with_facts(assumptions, &facts, &negative_left) {
         Some(true) => {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidShift),
@@ -5493,7 +5516,7 @@ fn apply_program_int32_shift_left_nonnegative(
         assumptions,
         &facts,
     ) {
-        OldConditionTerm::Constant(true)
+        StoredConditionTerm::constant(true)
     } else {
         OldConditionTerm::signed_shift_result_fits(
             MachineIntegerType::Int32,
@@ -5629,29 +5652,34 @@ fn bounded_shift_count(
 fn indexed_condition_value(
     assumptions: &PureFactContext,
     facts: &ExecutionFacts,
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Option<bool> {
-    if let OldConditionTerm::Constant(value) = condition {
-        return Some(*value);
+    if let Some(value) = condition.producer_view().constant() {
+        return Some(value);
     }
-    assumptions.known_condition_value(condition).or_else(|| {
-        [true, false].into_iter().find(|truth| {
-            facts
-                .contains_indexed_proposition(&Proposition::condition_is(condition.clone(), *truth))
+    condition
+        .try_old_form()
+        .and_then(|native| assumptions.known_condition_value(native))
+        .or_else(|| {
+            [true, false].into_iter().find(|truth| {
+                facts.contains_indexed_proposition(&Proposition::condition_is(
+                    condition.clone(),
+                    *truth,
+                ))
+            })
         })
-    })
 }
 
 /// After validating the count and operand sign, retain an undecided
 /// representability check as a requirement on the shift's value path.
 fn signed_shift_result_path(
-    fits: OldConditionTerm,
+    fits: StoredConditionTerm,
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     result: impl FnOnce() -> ProgramValue,
 ) -> Vec<ExpressionPath> {
-    let outcome = match decide_with_facts(assumptions, &facts, &fits) {
+    let outcome = match decide_stored_with_facts(assumptions, &facts, &fits) {
         Some(false) => ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
         decision => {
             if decision.is_none() {
@@ -6311,8 +6339,8 @@ fn apply_pointer_adjacency_guard(
             continue;
         };
         match (
-            decide_with_facts(assumptions, &facts, &at_end),
-            decide_with_facts(assumptions, &facts, &at_start),
+            decide_stored_with_facts(assumptions, &facts, &at_end),
+            decide_stored_with_facts(assumptions, &facts, &at_start),
         ) {
             (Some(false), _) | (_, Some(false)) => continue,
             (Some(true), None) => guards.push(PointerFormationGuard {
@@ -6357,9 +6385,9 @@ fn pointer_object_displacement(pointer: &Address) -> Option<AddressOffset> {
 fn pointer_at_block_end_condition(
     state: &ExecutionState,
     pointer: &Address,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let Some(displacement) = pointer_object_displacement(pointer) else {
-        return Some(OldConditionTerm::Constant(true));
+        return Some(StoredConditionTerm::constant(true));
     };
     if displacement.as_const() == Some(0) {
         return None;
@@ -6371,31 +6399,31 @@ fn pointer_at_block_end_condition(
         .and_then(AllocationSize::int32_bytes)
         .cloned()
     else {
-        return Some(OldConditionTerm::Constant(true));
+        return Some(StoredConditionTerm::constant(true));
     };
     match (displacement.as_const(), size.as_const()) {
         (Some(offset), Some(size)) => {
-            (offset == i64::from(size)).then_some(OldConditionTerm::Constant(true))
+            (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
         _ => match byte_offset_from_pointer_offset(&displacement) {
             Some(offset) => Some(OldConditionTerm::equal(offset, size)),
-            None => Some(OldConditionTerm::Constant(true)),
+            None => Some(StoredConditionTerm::constant(true)),
         },
     }
 }
 
 /// The condition under which `pointer` is the start of its object, or `None`
 /// when a constant displacement says it is not.
-fn pointer_at_object_start_condition(pointer: &Address) -> Option<OldConditionTerm> {
+fn pointer_at_object_start_condition(pointer: &Address) -> Option<StoredConditionTerm> {
     let Some(displacement) = pointer_object_displacement(pointer) else {
-        return Some(OldConditionTerm::Constant(true));
+        return Some(StoredConditionTerm::constant(true));
     };
     match displacement.as_const() {
-        Some(0) => Some(OldConditionTerm::Constant(true)),
+        Some(0) => Some(StoredConditionTerm::constant(true)),
         Some(_) => None,
         None => match byte_offset_from_pointer_offset(&displacement) {
             Some(offset) => Some(OldConditionTerm::equal(offset, OldMachineTerm::constant(0))),
-            None => Some(OldConditionTerm::Constant(true)),
+            None => Some(StoredConditionTerm::constant(true)),
         },
     }
 }
@@ -6403,7 +6431,7 @@ fn pointer_at_object_start_condition(pointer: &Address) -> Option<OldConditionTe
 pub(in crate::kernel) fn pointer_equality_condition(
     left: Address,
     right: Address,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     OldConditionTerm::address_equal(left, right)
 }
 
@@ -6417,7 +6445,7 @@ pub(in crate::kernel) fn pointer_equality_condition(
 pub(in crate::kernel) fn program_pointer_comparison_condition(
     left: Address,
     right: Address,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     if left == Address::null() || right == Address::null() {
         return pointer_equality_condition(left, right);
     }
@@ -6427,7 +6455,7 @@ pub(in crate::kernel) fn program_pointer_comparison_condition(
     )
 }
 
-pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> OldConditionTerm {
+pub(in crate::kernel) fn pointer_is_null_condition(pointer: Address) -> StoredConditionTerm {
     pointer_equality_condition(pointer, Address::null())
 }
 
@@ -6481,7 +6509,7 @@ fn subobject_bounds_proven(
 ) -> bool {
     if let Some(guards) = subobject_bounds_guards(pointer, bounds, bytes)
         && guards.iter().all(|guard| {
-            decide_with_facts(assumptions, facts, &guard.condition) == Some(guard.value)
+            decide_stored_with_facts(assumptions, facts, &guard.condition) == Some(guard.value)
         })
     {
         return true;
@@ -6828,7 +6856,7 @@ mod word_tag_tests {
             OldMachineTerm::uint64_bitwise_and(bits.clone(), OldMachineTerm::uint64_constant(1)),
             OldMachineTerm::uint64_constant(0),
         );
-        let context = PureFactContext::new().assume_condition(clear, true);
+        let context = PureFactContext::new().assume_condition_field(clear, true);
         for (tag, assumptions, retained) in [
             (1, &context, true),
             (0, &context, false),
@@ -6873,9 +6901,11 @@ mod word_tag_tests {
         let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
         let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
-        let nonnegative = empty.clone().assume_condition(lower, true);
-        let bounded = nonnegative.clone().assume_condition(upper.clone(), true);
-        let upper_only = empty.clone().assume_condition(upper, true);
+        let nonnegative = empty.clone().assume_condition_field(lower, true);
+        let bounded = nonnegative
+            .clone()
+            .assume_condition_field(upper.clone(), true);
+        let upper_only = empty.clone().assume_condition_field(upper, true);
         let masked = |inner, mask| {
             OldMachineTerm::uint64_bitwise_and(inner, OldMachineTerm::uint64_constant(mask))
         };
@@ -6895,7 +6925,7 @@ mod word_tag_tests {
         assert!(bounded_uint64_tag_equation(&masked(tagged, !2), &bounded).is_none());
         let added = OldMachineTerm::uint64_add(word.clone(), OldMachineTerm::uint64_constant(1));
         assert!(bounded_uint64_tag_equation(&masked(added.clone(), !3), &empty).is_none());
-        let clear = empty.assume_condition(
+        let clear = empty.assume_condition_field(
             OldConditionTerm::uint64_equal(masked(word, 1), OldMachineTerm::uint64_constant(0)),
             true,
         );
@@ -6997,7 +7027,7 @@ mod pointer_domain_tests {
             value.address().clone(),
             4u32.into(),
         )));
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(value.clone(), selected.clone()),
             true,
         );

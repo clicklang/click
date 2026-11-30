@@ -36,7 +36,7 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
     for count in [4, 16, 64] {
         let mut assumptions = PureFactContext::new();
         for i in 0..count {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(
                     slot.clone(),
                     Address::symbolic(Variable(931_000 + i)),
@@ -71,10 +71,11 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
     let state = ExecutionState::new().with_local("i", int32(0));
     let guard = loop_rule_guard(1);
     let mut applicable = base_rule.clone();
-    applicable.required_assumptions = PureFactContext::new().assume_condition(guard.clone(), true);
+    applicable.required_assumptions =
+        PureFactContext::new().assume_condition_field(guard.clone(), true);
     let mut inapplicable = base_rule;
     inapplicable.required_assumptions =
-        PureFactContext::new().assume_condition(loop_rule_guard(2), true);
+        PureFactContext::new().assume_condition_field(loop_rule_guard(2), true);
     // The inapplicable rule comes first, so every lookup rejects one rule's
     // prerequisite and accepts the other's.
     let environment =
@@ -82,9 +83,9 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
 
     let mut samples = Vec::new();
     for size in [16, 32, 64, 128] {
-        let mut assumptions = PureFactContext::new().assume_condition(guard.clone(), true);
+        let mut assumptions = PureFactContext::new().assume_condition_field(guard.clone(), true);
         for index in 0..size as u32 {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(u64::from(500_000 + index))),
                     OldMachineTerm::constant(index),
@@ -262,7 +263,7 @@ fn statement_theorems_do_not_list_the_context_they_executed_under() {
     for size in [16u32, 64, 256] {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(1_910_000 + u64::from(index))),
                     OldMachineTerm::constant(index),

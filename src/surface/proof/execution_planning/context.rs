@@ -930,6 +930,9 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     return Ok(false);
                 }
                 Work::Proposition(Proposition::ConditionIs(condition, _), _) => {
+                    if condition.producer_view().constant().is_some() {
+                        continue;
+                    }
                     if let Some(variable) = condition.producer_view().variable() {
                         if crate::kernel::is_load_variable(variable) {
                             return Ok(false);
@@ -983,7 +986,6 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     work.push(Work::Bitvector(right));
                     work.push(Work::Bitvector(left));
                 }
-                Work::Condition(OldConditionTerm::Constant(_)) => {}
                 Work::Condition(_) => return Ok(false),
                 Work::Shared(root) => {
                     use crate::kernel::{KernelTermNode as N, MachineOperandView as V};

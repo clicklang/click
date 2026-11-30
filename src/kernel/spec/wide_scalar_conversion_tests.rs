@@ -30,7 +30,7 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
     for selected in [vec![], vec![0], vec![1], vec![0, 1]] {
         let mut assumptions = PureFactContext::new();
         for index in &selected {
-            assumptions = assumptions.assume_condition(bounds[*index].clone(), true);
+            assumptions = assumptions.assume_condition_field(bounds[*index].clone(), true);
         }
         let capture =
             capture_spec_integer_value(&ExecutionState::new(), &observation, None, &assumptions);

@@ -681,14 +681,14 @@ pub(in crate::kernel) fn pointers_directly_distinct_for_store(
     // both orientations while retaining shared query operands.
     if let Some(indices) = common_base_store_indices(left, right) {
         let denied = |swapped| {
-            assumptions
-                .selected_comparison_value(&indices.comparison(CompareRelation::Equal, swapped))
-                == Some(false)
+            assumptions.selected_stored_comparison_value(
+                &indices.comparison(CompareRelation::Equal, swapped),
+            ) == Some(false)
         };
         let below = |swapped| {
-            assumptions
-                .selected_comparison_value(&indices.comparison(CompareRelation::LessThan, swapped))
-                == Some(true)
+            assumptions.selected_stored_comparison_value(
+                &indices.comparison(CompareRelation::LessThan, swapped),
+            ) == Some(true)
         };
         if denied(false)
             || (indices.format != MachineIntegerType::Int32 && denied(true))
@@ -1021,7 +1021,7 @@ fn pointer_offsets_with_common_base_proven_distinct_for_memory_resolution(
         left_index.operand_view(),
         right_index.operand_view(),
     ) == Some(false)
-        || assumptions.proves_order_condition_for_memory_resolution(
+        || assumptions.proves_stored_order_condition_for_memory_resolution(
             &crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessThan,
                 left_index.operand_view(),
@@ -1029,7 +1029,7 @@ fn pointer_offsets_with_common_base_proven_distinct_for_memory_resolution(
             ),
             true,
         )
-        || assumptions.proves_order_condition_for_memory_resolution(
+        || assumptions.proves_stored_order_condition_for_memory_resolution(
             &crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessThan,
                 right_index.operand_view(),
@@ -1102,12 +1102,13 @@ fn wide_element_offsets_proven_distinct(
     let decided = |relation,
                    first: &crate::kernel::SharedMachineIntegerTerm,
                    second: &crate::kernel::SharedMachineIntegerTerm| {
-        assumptions.decide(
-            &crate::kernel::machine_integer::comparison::condition_for_operand_views(
+        assumptions.decide_boolean_operand(
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 MachineIntegerType::UInt64,
                 relation,
                 [first.operand_view(), second.operand_view()],
-            ),
+            )
+            .producer_view(),
         )
     };
     Some(
@@ -1401,12 +1402,13 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
         && left_width == right_width
         && left_width > 0
     {
-        let equal = assumptions.decide(
-            &crate::kernel::machine_integer::comparison::condition_for_operand_views(
+        let equal = assumptions.decide_boolean_operand(
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 MachineIntegerType::UInt64,
                 CompareRelation::Equal,
                 [left_index.operand_view(), right_index.operand_view()],
-            ),
+            )
+            .producer_view(),
         );
         match equal {
             Some(true) => return Some(true),
@@ -1452,8 +1454,8 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
             ];
             if let Some(equal) = stated.iter().find_map(|equality| {
                 assumptions
-                    .exact_condition_value(equality)
-                    .or_else(|| assumptions.decide(equality))
+                    .exact_written_condition_value(equality)
+                    .or_else(|| assumptions.decide_boolean_operand(equality.producer_view()))
             }) {
                 return Some(equal);
             }
@@ -1500,17 +1502,23 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(elements)),
         );
         let same = advanced == whole_index
-            || assumptions.decide(&wide_index_comparison(
-                CompareRelation::Equal,
-                advanced.operand_view(),
-                whole_index.operand_view(),
-            )) == Some(true);
+            || assumptions.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::Equal,
+                    advanced.operand_view(),
+                    whole_index.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true);
         if same
-            && assumptions.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                index.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - elements)),
-            )) == Some(true)
+            && assumptions.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    index.operand_view(),
+                    MachineOperandView::Old(&OldMachineTerm::uint64_constant(u64::MAX - elements)),
+                )
+                .producer_view(),
+            ) == Some(true)
         {
             return Some(true);
         }
@@ -1716,11 +1724,11 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
         AddressOffset::add(base.clone(), AddressOffset::scale_int32(index.clone(), 4))
     };
     let bounded = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(4)),
             true,
         );
@@ -1747,7 +1755,7 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
         );
         let apart = bounded
             .clone()
-            .assume_condition(OldConditionTerm::equal(index.clone(), other.clone()), false);
+            .assume_condition_field(OldConditionTerm::equal(index.clone(), other.clone()), false);
         assert_eq!(
             pointer_offsets_equal_for_memory_resolution(&bytes(product), &elements(&other), &apart),
             Some(false)
@@ -1763,7 +1771,7 @@ fn indexed_field_offsets_use_exact_displacements() {
         AddressOffset::constant(4),
         AddressOffset::scale_int32(index.clone(), 4),
     );
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(1)),
         true,
     );
@@ -1776,7 +1784,7 @@ fn indexed_field_offsets_use_exact_displacements() {
         pointer_offsets_equal_for_memory_resolution(&concrete.clone(), &offset, &assumptions),
         Some(true)
     );
-    let boundary = PureFactContext::new().assume_condition(
+    let boundary = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(index, OldMachineTerm::constant(i32::MAX as u32)),
         true,
     );
@@ -1805,7 +1813,7 @@ fn indexed_field_offsets_use_exact_displacements() {
 fn a_constant_index_outside_the_recorded_bounds_is_a_different_offset() {
     let index = OldMachineTerm::Variable(Variable(851));
     let scaled = AddressOffset::scale_int32(index.clone(), 4);
-    let at_least_one = PureFactContext::new().assume_condition(
+    let at_least_one = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
         true,
     );
@@ -1853,8 +1861,10 @@ fn memory_resolution_uses_graph_offset_congruence_in_branch_scope() {
     let named = AddressOffset::variable(Variable(91_100));
     let named_fact = OldConditionTerm::address_offset_equal(offset(2), named.clone());
     let scalar_fact = OldConditionTerm::equal(scalar(1), scalar(2));
-    let parent = PureFactContext::new().assume_condition(named_fact.clone(), true);
-    let branch = parent.clone().assume_condition(scalar_fact.clone(), true);
+    let parent = PureFactContext::new().assume_condition_field(named_fact.clone(), true);
+    let branch = parent
+        .clone()
+        .assume_condition_field(scalar_fact.clone(), true);
     let pointer = |offset| Address::new(AddressBase::ExternalArgument, offset);
 
     assert_eq!(
@@ -1884,7 +1894,7 @@ fn memory_resolution_uses_graph_offset_congruence_in_branch_scope() {
         pointer_offsets_equal_for_memory_resolution(&offset(1), &named.clone(), &restricted),
         Some(true)
     );
-    let scalar_only = PureFactContext::new().assume_condition(scalar_fact, true);
+    let scalar_only = PureFactContext::new().assume_condition_field(scalar_fact, true);
     assert_ne!(
         pointer_offsets_equal_for_memory_resolution(&offset(1), &named.clone(), &scalar_only),
         Some(true)
@@ -1902,8 +1912,8 @@ fn memory_resolution_uses_pointer_classes_across_blocks() {
     };
     let first = OldConditionTerm::address_equal(pointer(0, 0), pointer(1, 4));
     let second = OldConditionTerm::address_equal(pointer(1, 4), pointer(2, 8));
-    let parent = PureFactContext::new().assume_condition(first, true);
-    let branch = parent.clone().assume_condition(second.clone(), true);
+    let parent = PureFactContext::new().assume_condition_field(first, true);
+    let branch = parent.clone().assume_condition_field(second.clone(), true);
     assert!(!pointers_proven_equal_for_memory_resolution(
         &pointer(0, 12),
         &pointer(2, 20),
@@ -1940,7 +1950,7 @@ fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     let right = AddressOffset::scale_int32(loaded(&before, scalar(2)), 4);
     let changed = AddressOffset::scale_int32(loaded(&after, scalar(2)), 4);
     let context = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(scalar(1), scalar(2)), true);
+        .assume_condition_field(OldConditionTerm::equal(scalar(1), scalar(2)), true);
     assert_eq!(
         pointer_offsets_equal_for_memory_resolution(&left, &right, &context),
         Some(true)
@@ -3014,10 +3024,7 @@ pub(in crate::kernel) fn pointer_offsets_with_common_base_proven_distinct(
     else {
         return false;
     };
-    match condition {
-        OldConditionTerm::Constant(value) => !value,
-        condition => assumptions.decide(&condition) == Some(false),
-    }
+    assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
 }
 
 /// The exact scalar equality whose falsity proves two same-block pointers
@@ -3029,10 +3036,10 @@ pub(in crate::kernel) fn pointer_offsets_with_common_base_proven_distinct(
 pub(in crate::kernel) fn pointer_offsets_with_common_base_distinctness_condition(
     left: &Address,
     right: &Address,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let (left_index, right_index) = common_base_index_offsets(left, right)?;
     if let (Some(left), Some(right)) = (left_index.as_const(), right_index.as_const()) {
-        return Some(OldConditionTerm::Constant(left == right));
+        return Some(StoredConditionTerm::constant(left == right));
     }
     let (left_index, right_index, _) = element_indices_of(&left_index, &right_index)?;
     Some(crate::kernel::assumptions::index_comparison(
@@ -3080,7 +3087,7 @@ impl StoreElementIndices {
         &self,
         relation: CompareRelation,
         swapped: bool,
-    ) -> OldConditionTerm {
+    ) -> crate::kernel::StoredConditionTerm {
         let (left, right) = if swapped {
             (&self.right, &self.left)
         } else {
@@ -3258,14 +3265,13 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
 ) -> bool {
     left == right
         || left.base == right.base
-            && assumptions.decide(&OldConditionTerm::address_offset_equal(
-                left.offset.clone(),
-                right.offset.clone(),
-            )) == Some(true)
-        || assumptions.decide(&OldConditionTerm::address_equal(
-            left.clone(),
-            right.clone(),
-        )) == Some(true)
+            && assumptions.decide_boolean_operand(
+                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone())
+                    .producer_view(),
+            ) == Some(true)
+        || assumptions.decide_boolean_operand(
+            OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view(),
+        ) == Some(true)
 }
 
 pub(in crate::kernel) fn memories_match_for_pointer_load(
@@ -4919,7 +4925,7 @@ fn one_element_gap_separates_bytes(
         // Even a recorded-order graph walk grows with ambient facts. Read
         // one stated order only; a proof can establish that order explicitly
         // before requesting preservation across a store.
-        assumptions.selected_comparison_value(&condition) == Some(true)
+        assumptions.selected_stored_comparison_value(&condition) == Some(true)
     };
     let lower_access_bytes = if strictly_below(&left_index, &right_index) {
         left_bytes
@@ -5305,21 +5311,21 @@ fn offset_resolution_does_not_promote_wrapped_index_equality() {
     let other = scaled(k.clone());
     let index_sum = OldMachineTerm::add(i.clone(), j.clone());
     let assumptions = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(index_sum.clone(), k.clone()), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::equal(index_sum.clone(), k.clone()), true)
+        .assume_condition_field(
             OldConditionTerm::equal(i.clone(), OldMachineTerm::constant(i32::MAX as u32)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(j.clone(), OldMachineTerm::constant(1)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(i32::MIN as u32)),
             true,
         );
     assert_eq!(
-        assumptions.decide(&OldConditionTerm::equal(index_sum, k)),
+        assumptions.decide_boolean_operand(OldConditionTerm::equal(index_sum, k).producer_view()),
         Some(true)
     );
     assert_ne!(
@@ -5327,7 +5333,9 @@ fn offset_resolution_does_not_promote_wrapped_index_equality() {
         Some(true)
     );
     assert_ne!(
-        assumptions.decide(&OldConditionTerm::address_offset_equal(sum, other)),
+        assumptions.decide_boolean_operand(
+            OldConditionTerm::address_offset_equal(sum, other).producer_view()
+        ),
         Some(true)
     );
 }
@@ -5340,18 +5348,18 @@ fn offset_resolution_accepts_exact_index_equalities_at_each_width() {
     let k = OldMachineTerm::Variable(Variable(90_013));
     let index_sum = OldMachineTerm::add(i.clone(), j.clone());
     let fact = OldConditionTerm::equal(index_sum, k.clone());
-    let symbolic = PureFactContext::new().assume_condition(fact.clone(), true);
+    let symbolic = PureFactContext::new().assume_condition_field(fact.clone(), true);
     let exact = symbolic
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(i.clone(), OldMachineTerm::constant(2)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(j.clone(), OldMachineTerm::constant(3)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(k.clone(), OldMachineTerm::constant(5)),
             true,
         );
@@ -5431,7 +5439,7 @@ fn mixed_index_offsets_require_exact_observations_and_matching_strides() {
         pointer_offsets_equal_for_memory_resolution(&native(1), &signed(1), &denied),
         None
     );
-    let truncated = empty.assume_condition(
+    let truncated = empty.assume_condition_field(
         OldConditionTerm::equal(OldMachineTerm::uint32_from_64(wide.clone()), narrow.clone()),
         true,
     );
@@ -5537,8 +5545,9 @@ mod retained_endpoint_tests {
         ];
         let contexts = [
             PureFactContext::new(),
-            PureFactContext::new().assume_condition(OldConditionTerm::equal(x, y.clone()), true),
-            PureFactContext::new().assume_condition(OldConditionTerm::equal(y, zero), true),
+            PureFactContext::new()
+                .assume_condition_field(OldConditionTerm::equal(x, y.clone()), true),
+            PureFactContext::new().assume_condition_field(OldConditionTerm::equal(y, zero), true),
         ];
         for context in contexts {
             let _scope = context.enter_id_scope();
@@ -5639,7 +5648,7 @@ mod retained_run_access_tests {
                 [index.operand_view(), MachineOperandView::Old(&literal)],
             );
             let empty = PureFactContext::new();
-            let pinned = empty.clone().assume_condition(equality, true);
+            let pinned = empty.clone().assume_condition_field(equality, true);
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 run_value_at_equal_displaced_pointer(&run, &pointer, &base.offset, &empty),
@@ -5688,7 +5697,7 @@ mod retained_wide_offset_tests {
         let stepped = AddressOffset::raw_add(scaled(index.clone()), AddressOffset::constant(8));
         let whole = scaled(advanced);
         let empty = PureFactContext::new();
-        let bounded = empty.clone().assume_condition(
+        let bounded = empty.clone().assume_condition_field(
             wide_index_comparison(
                 CompareRelation::LessEqual,
                 index.operand_view(),
@@ -5708,7 +5717,7 @@ mod retained_wide_offset_tests {
             pointer_offsets_equal_for_memory_resolution(&stepped.clone(), &whole.clone(), &empty),
             Some(true)
         );
-        let wraps = empty.assume_condition(
+        let wraps = empty.assume_condition_field(
             wide_index_comparison(
                 CompareRelation::Equal,
                 index.operand_view(),
@@ -5731,7 +5740,7 @@ mod retained_wide_offset_tests {
         let index = MachineOperandView::Shared(&root).retain(ty);
         let scaled = AddressOffset::int64_scaled(index.clone(), 8, true);
         let big = (1u64 << 40) + 2;
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             wide_index_comparison(
                 CompareRelation::Equal,
                 index.operand_view(),

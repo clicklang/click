@@ -275,9 +275,19 @@ pub(super) fn instantiation_guard_tactics(
     let guard_available = |guard: &Proposition| {
         let mut conjuncts = Vec::new();
         atomic_conjuncts(guard, &mut conjuncts);
-        conjuncts.iter().all(|guard| available.iter().any(|fact| fact == guard)
-            || matches!(guard, Proposition::ConditionIs(condition, expected)
-                if crate::kernel::proof::fact_reasoning::trivial_condition_value(condition.old_form()) == Some(*expected)))
+        conjuncts.iter().all(|guard| {
+            if available.iter().any(|fact| fact == guard) {
+                return true;
+            }
+            let Proposition::ConditionIs(condition, expected) = guard else {
+                return false;
+            };
+            condition.producer_view().constant().or_else(|| {
+                condition
+                    .try_old_form()
+                    .and_then(crate::kernel::proof::fact_reasoning::trivial_condition_value)
+            }) == Some(*expected)
+        })
     };
     let mut remaining = instance;
     while let Proposition::Implies(guard, conclusion) = remaining {
@@ -2395,39 +2405,41 @@ pub(super) fn spell_signed_goal(
         });
     }
     match goal {
-        Proposition::ConditionIs(condition, true) => match condition.old_form() {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::LessThan, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::LessEqual, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::GreaterThan, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::GreaterEqual, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::Equal, right),
-            _ => None,
-        },
+        Proposition::ConditionIs(condition, true) => {
+            match condition.written_numeric_comparison()? {
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::LessThan, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessEqual,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::LessEqual, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::GreaterThan,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::GreaterThan, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::GreaterEqual,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::GreaterEqual, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    relation: CompareRelation::Equal,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::Equal, right),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

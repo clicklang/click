@@ -214,11 +214,10 @@ mod tests {
     fn holds(p: &Proposition) -> bool {
         match p {
             Proposition::Implies(a, b) => !holds(a) || holds(b),
-            condition_source_0 @ Proposition::ConditionIs(_, expected)
-                if let Some((OldConditionTerm::Constant(value), _)) =
-                    condition_source_0.old_condition() =>
+            Proposition::ConditionIs(field, expected)
+                if let Some(value) = field.producer_view().constant() =>
             {
-                value == expected
+                value == *expected
             }
             condition_source_0 @ Proposition::ConditionIs(_, true)
                 if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =

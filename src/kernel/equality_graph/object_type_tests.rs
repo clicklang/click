@@ -68,7 +68,7 @@ fn integer_address_word_aliases_do_not_supply_an_object_type() {
     let q = Address::from_integer_address(b.clone());
     let context = PureFactContext::new()
         .assume_proposition(source("typed", &p))
-        .assume_condition(OldConditionTerm::uint64_equal(a, b), true);
+        .assume_condition_field(OldConditionTerm::uint64_equal(a, b), true);
     assert!(can_type(&context, &p));
     assert!(context.equality_graph.are_uint64_equal(
         &OldMachineTerm::IntegerAddress(Box::new(p), AddressObjectClass::NONE),

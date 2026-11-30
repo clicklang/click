@@ -237,10 +237,9 @@ fn initialize(
             "the published resource must have no fields in the one-shot publication subset",
         ));
     }
-    if assumptions.decide(&OldConditionTerm::pointer_aligned(
-        flag.clone(),
-        u64::from(FLAG_BYTES),
-    )) != Some(true)
+    if assumptions.decide_boolean_operand(
+        OldConditionTerm::pointer_aligned(flag.clone(), u64::from(FLAG_BYTES)).producer_view(),
+    ) != Some(true)
     {
         return Err(StatementOutcome::RuntimeError(
             RuntimeError::MissingMutexStorageAlignment {

@@ -251,7 +251,7 @@ fn exact_contradiction_lookup_scales_near_linearly() {
         .map(|size| {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(100_000 + index as u64)),
                         OldMachineTerm::constant(index as u32),
@@ -262,14 +262,14 @@ fn exact_contradiction_lookup_scales_near_linearly() {
             let contradiction_left = OldMachineTerm::Variable(Variable(200_000));
             let contradiction_right = OldMachineTerm::constant(7);
             assumptions = assumptions
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::equal(
                         contradiction_left.clone(),
                         contradiction_right.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(contradiction_left, contradiction_right),
                     true,
                 );
@@ -296,8 +296,9 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            context = context.assume_condition(OldConditionTerm::equal(var(i), var(i + 1)), true);
-            context = context.assume_condition(
+            context =
+                context.assume_condition_field(OldConditionTerm::equal(var(i), var(i + 1)), true);
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
                     OldMachineTerm::constant(i as u32),
@@ -337,18 +338,18 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
             // Unrelated constant equalities, unrelated order facts, and
             // facts that mention the queried terms without pinning them.
             assumptions = assumptions
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::equal(other.clone(), OldMachineTerm::constant(index)),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(pinned.clone(), other.clone()),
                     true,
                 )
-                .assume_condition(OldConditionTerm::equal(unpinned.clone(), other), false);
+                .assume_condition_field(OldConditionTerm::equal(unpinned.clone(), other), false);
         }
         assumptions = assumptions
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(pinned.clone(), OldMachineTerm::constant(7)),
                 true,
             )
@@ -398,7 +399,7 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
         .map(|size| {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(207_300 + index as u64)),
                         OldMachineTerm::Variable(Variable(207_400 + index as u64)),
@@ -406,7 +407,7 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
                     true,
                 );
             }
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::signed_less_than(value.clone(), upper.clone()),
                 true,
             );
@@ -439,7 +440,7 @@ fn structured_obligation_emission_scales_flat_in_unrelated_facts() {
         .map(|size| {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(96_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
@@ -493,18 +494,18 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
             let b = OldMachineTerm::Variable(Variable(97_102));
             let c = OldMachineTerm::Variable(Variable(97_103));
             let mut assumptions = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(a.clone(), b.clone()),
                     true,
                 )
-                .assume_condition(OldConditionTerm::signed_less_equal(b, c.clone()), true);
+                .assume_condition_field(OldConditionTerm::signed_less_equal(b, c.clone()), true);
             for index in 0..size {
                 let guard = OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(97_200 + index as u64)),
                     OldMachineTerm::constant(10),
                 );
                 assumptions = assumptions
-                    .assume_condition(guard.clone(), true)
+                    .assume_condition_field(guard.clone(), true)
                     .assume_proposition(Proposition::Implies(
                         Box::new(Proposition::condition_is(guard, true)),
                         Box::new(Proposition::condition_is(
@@ -672,8 +673,8 @@ fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
         };
         let mut context = PureFactContext::new().assume_proposition(fact);
         for index in 0..size {
-            context =
-                context.assume_condition(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context
+                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -701,7 +702,7 @@ fn consistent_order_context_scales_near_linearly() {
         .map(|size| {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(95_000 + index as u64)),
                         OldMachineTerm::Variable(Variable(96_000 + index as u64)),
@@ -737,7 +738,7 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
             let y = OldMachineTerm::Variable(Variable(94_002));
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(94_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
@@ -747,20 +748,22 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
             }
             for term in [x.clone(), y.clone()] {
                 assumptions = assumptions
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_greater_equal(
                             term.clone(),
                             OldMachineTerm::constant(0),
                         ),
                         true,
                     )
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_less_equal(term, OldMachineTerm::constant(1_000)),
                         true,
                     );
             }
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assumptions.decide(&OldConditionTerm::signed_add_overflows(x, y))
+                assumptions.decide_boolean_operand(
+                    OldConditionTerm::signed_add_overflows(x, y).producer_view(),
+                )
             });
             assert_eq!(decision, Some(false));
             (size, work)
@@ -782,11 +785,11 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
 fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
     let base = OldMachineTerm::Variable(Variable(95_001));
     let bounded = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_greater_equal(base.clone(), OldMachineTerm::constant(0)),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(base.clone(), OldMachineTerm::constant(1_000_000)),
             true,
         );
@@ -921,14 +924,14 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                 ));
             }
             assumptions = assumptions
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
                         OldMachineTerm::Variable(target_index),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(target_index),
                         length,
@@ -967,7 +970,7 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
         .map(|size| {
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(96_000 + index as u64)),
                         OldMachineTerm::Variable(Variable(96_001 + index as u64)),
@@ -976,10 +979,13 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
                 );
             }
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assumptions.decide(&OldConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(96_000)),
-                    OldMachineTerm::Variable(Variable(96_000 + size as u64)),
-                ))
+                assumptions.decide_boolean_operand(
+                    OldConditionTerm::signed_less_than(
+                        OldMachineTerm::Variable(Variable(96_000)),
+                        OldMachineTerm::Variable(Variable(96_000 + size as u64)),
+                    )
+                    .producer_view(),
+                )
             });
             assert_eq!(decision, Some(true), "the chain proves its endpoints");
             (size, work)
@@ -1014,7 +1020,7 @@ fn theory_capable_order_endpoints_scale_near_linearly() {
                     Box::new(cell),
                     crate::kernel::LoadKind::Int32,
                 );
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         load,
                         OldMachineTerm::constant(index as u32),
@@ -1044,17 +1050,17 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
     let var = |id| OldMachineTerm::Variable(Variable(id));
     for size in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new()
-            .assume_condition(OldConditionTerm::equal(var(97_000), var(97_001)), true)
+            .assume_condition_field(OldConditionTerm::equal(var(97_000), var(97_001)), true)
             // Direct lookup requires the endpoint to be stated; equality-chain
             // refusal is covered separately below.
-            .assume_condition(OldConditionTerm::equal(var(97_000), 7u32.into()), true);
+            .assume_condition_field(OldConditionTerm::equal(var(97_000), 7u32.into()), true);
         for index in 0..size {
             context = context
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::equal(var(100_000 + index), 9u32.into()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(var(200_000 + index), 4u32.into()),
                     true,
                 );
@@ -1091,16 +1097,18 @@ fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
     for size in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context =
-                context.assume_condition(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context
+                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
         }
-        context = context.assume_condition(OldConditionTerm::equal(var(size), 7u32.into()), true);
+        context =
+            context.assume_condition_field(OldConditionTerm::equal(var(size), 7u32.into()), true);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.bitvector_constant_from_direct_equalities(&var(0))
         });
         assert_eq!(result, None);
         assert!(work <= 12, "size={size}, refusal work={work}");
-        let explicit = context.assume_condition(OldConditionTerm::equal(var(0), 7u32.into()), true);
+        let explicit =
+            context.assume_condition_field(OldConditionTerm::equal(var(0), 7u32.into()), true);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             explicit.bitvector_constant_from_direct_equalities(&var(0))
         });
@@ -1138,7 +1146,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
                             binary_node!(Int32, Add, Box::new(old), Box::new(delta)),
                         );
                         if shared {
-                            crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(&condition).unwrap()
+                            crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(condition.old_form()).unwrap()
                         } else {
                             condition
                         }
@@ -1423,7 +1431,7 @@ fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
         ),
     );
     let goal = Proposition::condition_is(goal_condition.clone(), true);
-    let bound_of = |condition: &OldConditionTerm| {
+    let bound_of = |condition: &crate::kernel::StoredConditionTerm| {
         Proposition::condition_is(
             condition
                 .pointer_offset_sides()
@@ -1745,7 +1753,7 @@ fn restricting_model_support_ignores_unselected_scalar_graph_edges() {
         );
         let mut context = PureFactContext::new().assume_proposition(equality.clone());
         for i in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(100000 + 2 * i)),
                     OldMachineTerm::Variable(Variable(100001 + 2 * i)),
@@ -1806,7 +1814,7 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
             .assume_proposition(held.clone())
             .assume_proposition(known.clone());
         for index in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(991_000 + index)),
                     0u32.into(),
@@ -1945,7 +1953,7 @@ fn equality_aware_pointer_fact_queries_ignore_unrelated_facts_and_old_states() {
 
 /// One shape of related facts for [`decide_work_over_related_facts`]: the
 /// facts at size `n`, and queries with their expected answers.
-type RelatedFacts = fn(usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>);
+type RelatedFacts = fn(usize) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>);
 
 /// The deterministic work and fuel one fresh context's decisions spend.
 fn decide_work_over_related_facts(shape: RelatedFacts, n: usize) -> (usize, usize) {
@@ -1953,7 +1961,11 @@ fn decide_work_over_related_facts(shape: RelatedFacts, n: usize) -> (usize, usiz
     crate::instrumentation::take_decision_fuel_peak();
     let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
         for (query, expected) in &queries {
-            assert_eq!(facts.decide(query), *expected, "{query:?} at size {n}");
+            assert_eq!(
+                facts.decide_boolean_operand(query.producer_view()),
+                *expected,
+                "{query:?} at size {n}"
+            );
         }
     });
     (work, crate::instrumentation::take_decision_fuel_peak())
@@ -1965,10 +1977,10 @@ fn related_variable(id: usize) -> OldMachineTerm {
 
 /// `x0 < x1 < ... < xn`, asked both ways along the chain and against an
 /// unrelated value.
-fn related_order_chain(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>) {
+fn related_order_chain(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>) {
     let mut facts = PureFactContext::new();
     for index in 0..n {
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::signed_less_than(
                 related_variable(index),
                 related_variable(index + 1),
@@ -2001,11 +2013,11 @@ fn related_order_chain(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Opt
 
 /// `x0 <= x1 <= ... <= xn <= x0`: a cycle, so every member equals every
 /// other.
-fn related_order_cycle(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>) {
+fn related_order_cycle(n: usize) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>) {
     let mut facts = PureFactContext::new();
     for index in 0..=n {
         let next = if index == n { 0 } else { index + 1 };
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::signed_less_equal(related_variable(index), related_variable(next)),
             true,
         );
@@ -2031,16 +2043,18 @@ fn related_order_cycle(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Opt
 
 /// Two equality classes `x == a1 == ... == an` and `y == b1 == ... == bn`,
 /// with one order fact between two members.
-fn related_equality_classes(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>) {
+fn related_equality_classes(
+    n: usize,
+) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>) {
     let (x, y) = (related_variable(0), related_variable(1));
     let mut facts = PureFactContext::new();
     for index in 0..n {
         facts = facts
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(x.clone(), related_variable(10 + 2 * index)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(y.clone(), related_variable(11 + 2 * index)),
                 true,
             );
@@ -2049,7 +2063,7 @@ fn related_equality_classes(n: usize) -> (PureFactContext, Vec<(OldConditionTerm
         related_variable(10 + 2 * (n - 1)),
         related_variable(11 + 2 * (n - 1)),
     );
-    facts = facts.assume_condition(OldConditionTerm::signed_less_than(a, b), true);
+    facts = facts.assume_condition_field(OldConditionTerm::signed_less_than(a, b), true);
     let other = related_variable(10 + 2 * n);
     let queries = vec![
         (
@@ -2067,13 +2081,15 @@ fn related_equality_classes(n: usize) -> (PureFactContext, Vec<(OldConditionTerm
 
 /// `s0 < s1 < ... < sn` with each `si = v_2i + v_2i+1`: an order chain whose
 /// endpoints are sums, which the walk files by their equality-graph class.
-fn related_sum_order_chain(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>) {
+fn related_sum_order_chain(
+    n: usize,
+) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>) {
     let sum = |index: usize| {
         OldMachineTerm::add(related_variable(2 * index), related_variable(2 * index + 1))
     };
     let mut facts = PureFactContext::new();
     for index in 0..n {
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::signed_less_than(sum(index), sum(index + 1)),
             true,
         );
@@ -2093,16 +2109,18 @@ fn related_sum_order_chain(n: usize) -> (PureFactContext, Vec<(OldConditionTerm,
 
 /// Two equality classes `x == v_i` and `y == w_i`, with one disequality
 /// between their last members.
-fn related_disequal_classes(n: usize) -> (PureFactContext, Vec<(OldConditionTerm, Option<bool>)>) {
+fn related_disequal_classes(
+    n: usize,
+) -> (PureFactContext, Vec<(StoredConditionTerm, Option<bool>)>) {
     let (x, y) = (related_variable(0), related_variable(1));
     let mut facts = PureFactContext::new();
     for index in 0..n {
         facts = facts
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(x.clone(), related_variable(10 + 2 * index)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(y.clone(), related_variable(11 + 2 * index)),
                 true,
             );
@@ -2111,7 +2129,7 @@ fn related_disequal_classes(n: usize) -> (PureFactContext, Vec<(OldConditionTerm
         related_variable(10 + 2 * (n - 1)),
         related_variable(11 + 2 * (n - 1)),
     );
-    facts = facts.assume_condition(OldConditionTerm::equal(a, b), false);
+    facts = facts.assume_condition_field(OldConditionTerm::equal(a, b), false);
     let queries = vec![
         (OldConditionTerm::equal(x.clone(), y.clone()), Some(false)),
         (OldConditionTerm::signed_less_than(x, y), None),
@@ -2168,10 +2186,15 @@ fn decide_work_is_near_linear_in_related_facts() {
 fn a_decision_that_spends_its_fuel_ends_undecided_and_is_not_memoized() {
     let (facts, queries) = related_order_chain(16);
     let (query, expected) = &queries[0];
-    let starved = crate::instrumentation::with_decision_fuel(1, || facts.decide(query));
+    let starved = crate::instrumentation::with_decision_fuel(1, || {
+        facts.decide_boolean_operand(query.producer_view())
+    });
     assert_eq!(starved, None, "one unit of fuel cannot decide the chain");
     assert_eq!(*expected, Some(true));
-    assert_eq!(facts.decide(query), *expected);
+    assert_eq!(
+        facts.decide_boolean_operand(query.producer_view()),
+        *expected
+    );
 }
 
 /// Direct interval summaries ignore unrelated conditions, including compound endpoints.
@@ -2182,15 +2205,15 @@ fn direct_compound_interval_ignores_unrelated_facts() {
     let mut visited = Vec::new();
     for size in [16u64, 64, 256] {
         let mut facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(x.clone(), variable(1)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(5)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_greater_than(
                     x.clone(),
                     OldMachineTerm::constant(i32::MIN as u32),
@@ -2198,7 +2221,7 @@ fn direct_compound_interval_ignores_unrelated_facts() {
                 true,
             );
         for index in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     variable(100 + index),
                     OldMachineTerm::constant(1000),

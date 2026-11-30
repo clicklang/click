@@ -394,9 +394,8 @@ impl TermRewrite<'_> {
                             // Keep the native guard check and its collection
                             // rules while the Integer arms stay in the DAG.
                             let original = arguments[0].written_boolean_atom()?;
-                            let preserve = original.try_old_form().is_some_and(|guard| {
-                                self.preserves_closed_value_conditional(guard)
-                            });
+                            let preserve =
+                                self.preserves_closed_value_conditional(original.producer_view());
                             let guard = self.rewrite_conditional_guard(&original, preserve);
                             if self.checked_work_exhausted() {
                                 return None;

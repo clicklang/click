@@ -68,7 +68,13 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
     if let Some(holds) = crate::kernel::spec::checks_retained_sequence_comparison(
         goal,
         expected,
-        |condition, value| condition_value(condition) == Some(value),
+        |condition, value| {
+            condition
+                .producer_view()
+                .constant()
+                .or_else(|| condition_value(condition.try_old_form()?))
+                == Some(value)
+        },
     ) {
         return holds;
     }
@@ -82,8 +88,9 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
                 .and_then(|[left, right]| left.syntax_equal(right).then_some(*truth))
         }
         Proposition::ConditionIs(condition, truth) => condition
-            .operand_view()
-            .closed_float_predicate_value()
+            .producer_view()
+            .constant()
+            .or_else(|| condition.operand_view().closed_float_predicate_value())
             .or_else(|| {
                 let condition = condition.old_form();
                 condition_value(condition)
@@ -262,7 +269,6 @@ fn declared_object_ranges_separate(left: &MemoryRange, right: &MemoryRange) -> b
 /// Unit propagation uses this intrinsic truth beside exact admitted literals.
 pub(crate) fn trivial_condition_value(condition: &OldConditionTerm) -> Option<bool> {
     match condition {
-        OldConditionTerm::Constant(value) => Some(*value),
         OldConditionTerm::Compare {
             format,
             relation,
@@ -331,9 +337,17 @@ pub(crate) fn trivial_condition_value(condition: &OldConditionTerm) -> Option<bo
 }
 
 /// Guards whose truth is determined by their literal operands.
-pub(in crate::kernel) fn literal_value_if_guard(condition: &OldConditionTerm) -> Option<bool> {
-    match condition {
-        OldConditionTerm::Constant(_) => {}
+pub(in crate::kernel) fn literal_value_if_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
+    if let Some(value) = guard.constant() {
+        return Some(value);
+    }
+    if let BooleanOperandView::Shared(root) = guard
+        && !is_literal_value_if_guard_root(root)
+    {
+        return None;
+    }
+    let condition = guard.native();
+    match condition.as_ref() {
         OldConditionTerm::Compare { left, right, .. }
             if matches!(left.as_ref(), OldMachineTerm::Constant { .. })
                 && matches!(right.as_ref(), OldMachineTerm::Constant { .. }) => {}
@@ -342,7 +356,7 @@ pub(in crate::kernel) fn literal_value_if_guard(condition: &OldConditionTerm) ->
                 && matches!(right.as_ref(), IntegerTerm::Constant(_)) => {}
         _ => return None,
     }
-    trivial_condition_value(condition)
+    trivial_condition_value(&condition)
 }
 
 pub(in crate::kernel) fn is_literal_value_if_guard_root(guard: &KernelTerm) -> bool {
@@ -456,7 +470,6 @@ fn observed_bitwise_or_has_set_bit(value: &IntegerTerm) -> bool {
 
 fn condition_value(condition: &OldConditionTerm) -> Option<bool> {
     match condition {
-        OldConditionTerm::Constant(value) => Some(*value),
         OldConditionTerm::IntegerEqual(..)
         | OldConditionTerm::IntegerNotEqual(..)
         | OldConditionTerm::IntegerLessThan(..)
@@ -741,13 +754,8 @@ fn conditional_int32_observation(value: &IntegerTerm) -> Option<IntegerTerm> {
 }
 
 fn int32_conditional_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
-    if let Some(OldConditionTerm::Constant(value)) = guard.native_leaf() {
-        return Some(*value);
-    }
-    if let BooleanOperandView::Shared(root) = guard
-        && let KernelTermNode::BoolLiteral(value) = root.node()
-    {
-        return Some(*value);
+    if let Some(value) = guard.constant() {
+        return Some(value);
     }
     let (MachineIntegerType::Int32, CompareRelation::Equal, [left, right]) = guard.comparison()?
     else {
@@ -817,13 +825,7 @@ fn select_closed_algebraic_root(mut root: &KernelTerm) -> &KernelTerm {
         arguments: [guard, then_term, else_term],
     } = root.node()
     {
-        if !is_literal_value_if_guard_root(guard) {
-            break;
-        }
-        let Some(truth) = KernelTermExport::condition(guard)
-            .ok()
-            .and_then(|guard| literal_value_if_guard(&guard))
-        else {
+        let Some(truth) = literal_value_if_guard(BooleanOperandView::Shared(guard)) else {
             break;
         };
         crate::instrumentation::record_deterministic_work(1);
@@ -874,13 +876,7 @@ fn selected_closed_integer_arm(term: &KernelTerm) -> Option<&KernelTerm> {
     else {
         return None;
     };
-    let truth = match guard.node() {
-        KernelTermNode::BoolLiteral(truth) => *truth,
-        _ if is_literal_value_if_guard_root(guard) => {
-            literal_value_if_guard(&KernelTermExport::condition(guard).ok()?)?
-        }
-        _ => return None,
-    };
+    let truth = literal_value_if_guard(BooleanOperandView::Shared(guard))?;
     Some(if truth { then_term } else { else_term })
 }
 
@@ -932,7 +928,7 @@ fn select_closed_algebraic_arm(mut term: &AlgebraicTerm) -> &AlgebraicTerm {
         else_term,
     } = &term.node
     {
-        let Some(truth) = condition.try_old_form().and_then(literal_value_if_guard) else {
+        let Some(truth) = literal_value_if_guard(condition.producer_view()) else {
             break;
         };
         crate::instrumentation::record_deterministic_work(1);
@@ -1173,7 +1169,7 @@ fn scoped_constructor_result(term: &AlgebraicTerm) -> Option<ConstructorResult<'
                 };
                 word.bool_constant_value()?
             } else {
-                literal_value_if_guard(condition.try_old_form()?)?
+                literal_value_if_guard(condition.producer_view())?
             };
             selected = if truth { then_term } else { else_term };
             continue;

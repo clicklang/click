@@ -193,7 +193,7 @@ fn joining_one_worker_keeps_the_current_frame_as_owners_and_aliases_grow() {
             let mut assumptions = PureFactContext::new();
             if aliases {
                 for index in 0..size {
-                    assumptions = assumptions.assume_condition(
+                    assumptions = assumptions.assume_condition_field(
                         OldConditionTerm::address_equal(
                             pointer(0),
                             Address::symbolic(Variable(8_796_000 + index as u64)),

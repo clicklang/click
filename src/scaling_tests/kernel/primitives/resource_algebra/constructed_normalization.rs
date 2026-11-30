@@ -8,7 +8,7 @@ fn constructed_normalization_bounds_neighbours_and_ignores_alias_classes() {
             let mut facts = PureFactContext::new();
             if axis == "aliases" {
                 for index in 0..count {
-                    facts = facts.assume_condition(
+                    facts = facts.assume_condition_field(
                         OldConditionTerm::address_equal(
                             pointer.clone(),
                             Address::symbolic(Variable(8_853_100 + u64::from(index))),
@@ -55,7 +55,7 @@ fn singleton_normalization_retains_occurrences_without_alias_discovery() {
         let _session = crate::kernel::VerificationSession::enter();
         let p = Address::symbolic(Variable(8_963_000));
         let facts = (0..count).fold(PureFactContext::new(), |facts, i| {
-            facts.assume_condition(
+            facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     p.clone(),
                     Address::symbolic(Variable(8_963_100 + i)),
@@ -108,15 +108,15 @@ fn constructed_normalization_omits_only_proven_empty_ranges() {
             let adjacent = OldMachineTerm::Variable(Variable(8_968_100 + index));
             let unrelated = OldMachineTerm::Variable(Variable(8_968_200 + index));
             facts
-                .assume_condition(equal(end.clone(), adjacent), true)
-                .assume_condition(
+                .assume_condition_field(equal(end.clone(), adjacent), true)
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(0u32.into(), unrelated),
                     true,
                 )
         });
         let retained = coalesce_written_resource_descriptions(vec![range.clone()], &facts);
         assert_eq!(retained, std::slice::from_ref(&range));
-        let facts = facts.assume_condition(equal(start.clone(), end.clone()), true);
+        let facts = facts.assume_condition_field(equal(start.clone(), end.clone()), true);
         let (empty, work) = crate::instrumentation::measure_deterministic_work(|| {
             coalesce_written_resource_descriptions(vec![range.clone()], &facts)
         });

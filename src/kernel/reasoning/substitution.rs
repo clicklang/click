@@ -3804,7 +3804,6 @@ fn collect_predicate_bound_variables(
             left.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
             right.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
         }
-        OldConditionTerm::Constant(_) => {}
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
@@ -5743,6 +5742,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
     };
     condition
         .map_boolean_and_call_arguments::<()>(|leaf| {
+            if matches!(leaf.node(), crate::kernel::KernelTermNode::BoolLiteral(_)) { return Ok(leaf.clone()); }
             if leaf.ty() != &crate::kernel::KernelType::Bool {
                 let argument = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
                 let mapped =
@@ -5788,7 +5788,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                         *relation,
                         arguments.each_ref().map(crate::kernel::MachineOperandView::Shared),
                     );
-                    return Ok(KernelTermImport::default().condition(&condition));
+                    return Ok(condition.kernel_operand());
                 }
                 return Ok(
                     if *format == MachineIntegerType::Int64 && *relation == CompareRelation::Equal {
@@ -5884,6 +5884,12 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     from: Variable,
     to: &Address,
 ) -> Option<KernelTerm> {
+    if matches!(
+        condition.node(),
+        crate::kernel::KernelTermNode::BoolLiteral(_)
+    ) {
+        return Some(condition.clone());
+    }
     if crate::kernel::BooleanOperandView::Shared(condition).is_bool_value_form()
         || matches!(
             condition.node(),
@@ -5937,6 +5943,7 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     if matches!(
         condition.node(),
         crate::kernel::KernelTermNode::AddressOffsetEqual { .. }
+            | crate::kernel::KernelTermNode::BoolLiteral(_)
     ) {
         return Some(condition.clone());
     }
@@ -5959,7 +5966,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     to: &OldMachineTerm,
 ) -> StoredConditionTerm {
     match condition {
-        OldConditionTerm::Constant(value) => OldConditionTerm::Constant(*value),
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_bitvector_variable_in_algebraic_term(
                 left, from, to,
@@ -5967,7 +5973,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             Box::new(substitute_bitvector_variable_in_algebraic_term(
                 right, from, to,
             )),
-        ),
+        )
+        .into(),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
@@ -5978,7 +5985,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             relation: CompareRelation::Equal,
             left: Box::new(substitute_bitvector_variable(left, from, to)),
             right: Box::new(substitute_bitvector_variable(right, from, to)),
-        },
+        }
+        .into(),
         crate::kernel::integer_comparison_condition!(left, right) => {
             let rewrite =
                 |term: &IntegerTerm| substitute_bitvector_variable_in_integer(term, from, to);
@@ -6051,7 +6059,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
                 |p| substitute_bitvector_variable_in_pointer(p, from, to),
                 |count| substitute_bitvector_variable(count, from, to),
             )),
-        ),
+        )
+        .into(),
         OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::address_equal(
             substitute_bitvector_variable_in_pointer(left, from, to),
             substitute_bitvector_variable_in_pointer(right, from, to),
@@ -6099,13 +6108,12 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             let left = substitute_bitvector_variable(left, from, to);
             let right = substitute_bitvector_variable(right, from, to);
             if crate::kernel::proof::term_rewrite::renaming() {
-                op.build_raw(left, right)
+                op.build_raw(left, right).into()
             } else {
                 op.build(left, right)
             }
         }
     }
-    .into()
 }
 
 fn substitute_through_load_variable(
@@ -7275,10 +7283,12 @@ fn substitute_pointer_variable_in_condition(
             return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
                 .condition(condition);
         }
-        OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::address_equal(
-            substitute_pointer_variable_in_pointer(left, from, to),
-            substitute_pointer_variable_in_pointer(right, from, to),
-        ),
+        OldConditionTerm::AddressEqual(left, right) => {
+            return OldConditionTerm::address_equal(
+                substitute_pointer_variable_in_pointer(left, from, to),
+                substitute_pointer_variable_in_pointer(right, from, to),
+            );
+        }
         condition => condition.clone(),
     }
     .into()

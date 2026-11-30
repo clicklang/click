@@ -76,7 +76,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
         let mut resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(cell(pointer(size))));
         for i in 1..=size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(pointer(0), pointer(i)),
                 true,
             );
@@ -118,7 +118,7 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
         resources.synchronize_memory_equalities(&assumptions);
         let (assumptions, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 1..=size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::address_equal(
                         root.clone(),
                         Address::symbolic(Variable(820_000 + i)),
@@ -167,7 +167,7 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
             )));
         }
         let assumptions = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(owner, alias.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
         resources.synchronize_memory_equalities(&assumptions);
         let required = ResourceFact::own_memory(MemoryRange::new(
             alias,
@@ -227,11 +227,11 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
             4u32.into(),
         )));
         let facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(index.clone(), limit),
                 true,
             );
@@ -280,7 +280,7 @@ fn write_candidates_do_not_scan_unrelated_memory_ranges() {
         resources.synchronize_memory_equalities(&empty);
         let facts = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(owner, alias.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
         resources.synchronize_memory_equalities(&facts);
         let at = |offset| alias.with_offset(AddressOffset::constant(offset));
         let query = |offset| {
@@ -396,8 +396,8 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
         }
         let facts = PureFactContext::new();
         resources.synchronize_memory_equalities(&facts);
-        let facts =
-            facts.assume_condition(OldConditionTerm::address_equal(owner, alias.clone()), true);
+        let facts = facts
+            .assume_condition_field(OldConditionTerm::address_equal(owner, alias.clone()), true);
         resources.synchronize_memory_equalities(&facts);
         let at = |index| alias.with_offset(AddressOffset::constant(index * 4));
         let ((allowed, work), map_work) = crate::persistent::measure_persistent_work(|| {
@@ -1183,7 +1183,7 @@ fn nonexact_composite_entailment_ignores_unrelated_instances_of_the_shape() {
     let work = [16u64, 64, 256].map(|size| {
         let context = ResourceContext::new()
             .unchecked_with_facts((0..size).map(|index| boxed(object(index))));
-        let assumptions = PureFactContext::new().assume_condition(
+        let assumptions = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(
                 Pointer::new(alias.clone(), ProgramType::Int32Pointer),
                 Pointer::new(object(size - 1), ProgramType::Int32Pointer),
@@ -1527,7 +1527,7 @@ fn constant_neighbor_overlap_checks_do_not_walk_pointer_alias_pairs() {
             let p = Address::symbolic(Variable(995_850));
             let mut assumptions = PureFactContext::new();
             for i in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::address_equal(
                         p.clone(),
                         Address::symbolic(Variable(995_851 + i as u64)),
@@ -1594,7 +1594,7 @@ fn owner_insertion_does_not_walk_aliases_into_unowned_blocks() {
         let p = Address::symbolic(Variable(995_730));
         let mut assumptions = PureFactContext::new();
         for i in 0..size {
-            assumptions = assumptions.assume_condition(
+            assumptions = assumptions.assume_condition_field(
                 OldConditionTerm::address_equal(
                     p.clone(),
                     Address::symbolic(Variable(995_731 + i as u64)),
@@ -1655,12 +1655,12 @@ fn ownership_alias_checks_do_not_filter_read_only_views() {
             let index = OldMachineTerm::var(Variable(995_702));
             let end = OldMachineTerm::add(index.clone(), 1u32.into());
             let assumptions = PureFactContext::new()
-                .assume_condition(OldConditionTerm::address_equal(p.clone(), q.clone()), true)
-                .assume_condition(
+                .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true)
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(4u32.into(), end.clone()),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(index.clone(), 5u32.into()),
                     true,
                 );
@@ -1718,8 +1718,10 @@ fn exact_pointer_alias_ownership_checks_select_interval_neighbors() {
             let _session = crate::kernel::VerificationSession::enter();
             let p = Address::symbolic(Variable(995_600));
             let q = Address::symbolic(Variable(995_601));
-            let assumptions = PureFactContext::new()
-                .assume_condition(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
+            let assumptions = PureFactContext::new().assume_condition_field(
+                OldConditionTerm::address_equal(p.clone(), q.clone()),
+                true,
+            );
             let owned = |base: Address, start: u32| {
                 ResourceFact::own_memory(if native {
                     MemoryRange::new_wide(
@@ -2031,7 +2033,7 @@ fn cross_block_alias_owner_lookup_ignores_unrelated_bases() {
         AddressOffset::constant(0),
     );
     let argument = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let assumptions = PureFactContext::new().assume_condition(
+    let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(target.clone(), argument.clone()),
         true,
     );
@@ -2199,7 +2201,7 @@ fn quantity_relations_ignore_unrelated_facts() {
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
-            let assumptions = unrelated_order_fact_context(size).assume_condition(
+            let assumptions = unrelated_order_fact_context(size).assume_condition_field(
                 OldConditionTerm::equal(count.clone(), OldMachineTerm::constant(3)),
                 true,
             );
@@ -2258,21 +2260,21 @@ fn symbolic_quantity_consumption_ignores_unrelated_facts() {
         .into_iter()
         .map(|size| {
             let assumptions = unrelated_order_fact_context(size)
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_equal(
                         available_quantity.clone(),
                         required_quantity.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_than(
                         available_quantity.clone(),
                         OldMachineTerm::constant(0),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::equal(empty_quantity.clone(), OldMachineTerm::constant(0)),
                     true,
                 );
@@ -3333,7 +3335,7 @@ fn owned_range_validity_is_linear_in_stated_aliases_of_its_base() {
         .map(|size| {
             let owned = parameter(41_000);
             let assumptions = (0..size).fold(PureFactContext::new(), |assumptions, index| {
-                assumptions.assume_condition(
+                assumptions.assume_condition_field(
                     OldConditionTerm::address_equal(
                         parameter(41_100 + index as u64),
                         owned.clone(),
@@ -3384,7 +3386,7 @@ fn checked_child_read_definitions_scale_with_exchanges_not_ambient_facts() {
     let measure = |steps, unrelated| {
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     Address::symbolic(Variable(980_000 + i * 2)),
                     Address::symbolic(Variable(980_001 + i * 2)),
@@ -3854,16 +3856,16 @@ fn memory_split_origin_ignores_incident_bounds() {
         let owner = ResourceFact::own_memory(slice(0, 2));
         let required = ResourceFact::own_memory(slice(0, 1));
         let mut facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(128u32.into(), i.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(i.clone(), 256u32.into()),
                 true,
             );
         for k in 0..count {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::signed_less_than(k.into(), i.clone()),
                 true,
             );
@@ -4266,7 +4268,7 @@ fn native_symbolic_partition_ignores_unrelated_fragments() {
             let n = OldMachineTerm::Variable(Variable(989_973));
             let c = OldMachineTerm::uint64_constant;
             let facts = PureFactContext::new()
-                .assume_condition(OldConditionTerm::uint64_less_than(n.clone(), c(32)), true);
+                .assume_condition_field(OldConditionTerm::uint64_less_than(n.clone(), c(32)), true);
             let range = |lo, hi| MemoryRange::new_wide(p.clone(), lo, hi, 1);
             let first = ResourceFact::own_memory(range(c(0), n.clone()));
             let start = if case == "gap" {
@@ -4380,14 +4382,14 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
                 ))
             };
             let facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_less_than(
                         OldMachineTerm::uint64_constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_less_than(
                         endpoint.clone(),
                         OldMachineTerm::uint64_constant(1024),
@@ -4488,14 +4490,14 @@ fn symbolic_offset_fold_stops_at_first_gap() {
                 ))
             };
             let facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_less_than(
                         OldMachineTerm::uint64_constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_less_than(
                         endpoint.clone(),
                         OldMachineTerm::uint64_constant(1024),
@@ -4593,14 +4595,14 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
                 ))
             };
             let mut facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         endpoint.clone(),
                         OldMachineTerm::constant(1024),
@@ -4632,7 +4634,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
                     .unchecked_with_fact(piece(if case == "joined" { 512 } else { 1 }, 1024));
             }
             for index in 0..count {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(990_000 + u64::from(index))),
                         endpoint.clone(),
@@ -4683,11 +4685,11 @@ fn symbolic_consumption_scales_with_selected_pieces() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = OldMachineTerm::Variable(Variable(989_981));
         let facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(0u32.into(), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(index.clone(), 1024u32.into()),
                 true,
             );
@@ -4756,14 +4758,14 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
                 ))
             };
             let mut facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         endpoint.clone(),
                         OldMachineTerm::constant(1024),
@@ -4795,7 +4797,7 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
                     .unchecked_with_fact(piece(if case == "joined" { 512 } else { 1 }, 1024));
             }
             for index in 0..count {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(990_000 + u64::from(index))),
                         endpoint.clone(),
@@ -4848,11 +4850,11 @@ fn symbolic_ownership_query_scales_with_selected_pieces() {
         let _session = crate::kernel::VerificationSession::enter();
         let index = OldMachineTerm::Variable(Variable(989_981));
         let facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(0u32.into(), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(index.clone(), 1024u32.into()),
                 true,
             );
@@ -4912,7 +4914,7 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             let neighbor = Address::symbolic(Variable(9_810_000));
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::address_equal(
                         pointer.clone(),
                         Address::symbolic(Variable(9_810_000 + index)),

@@ -108,7 +108,10 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
                 OldConditionTerm::float64_classification(source, FloatClassification::Zero)
             }
         };
-        assert_eq!(KernelTermExport::condition(&condition).unwrap(), expected);
+        assert_eq!(
+            KernelTermExport::stored_condition(&condition).unwrap(),
+            expected
+        );
     }
 }
 

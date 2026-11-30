@@ -2859,9 +2859,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
     let b = OldMachineTerm::Variable(Variable(8_179_901));
     let result = OldMachineTerm::Variable(Variable(8_179_902));
     let conditional = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(
-            OldConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
-        ),
+        condition: OldConditionTerm::unsigned_less_equal(a.clone(), b.clone()),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b.clone()),
     };

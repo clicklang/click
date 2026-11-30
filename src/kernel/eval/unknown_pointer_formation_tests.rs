@@ -42,9 +42,9 @@ fn permits_at(
         resources,
     )
     .is_ok_and(|guards| {
-        guards
-            .iter()
-            .all(|guard| facts.decide(&guard.condition) == Some(guard.value))
+        guards.iter().all(|guard| {
+            facts.decide_boolean_operand(guard.condition.producer_view()) == Some(guard.value)
+        })
     })
 }
 
@@ -57,7 +57,7 @@ fn formation_requires_the_original_domain_and_includes_one_past() {
     let resources = ResourceContext::new().unchecked_with_fact(view(&q, 0, 2));
     assert!(permits(&p, 0, &root, &ResourceContext::new()));
     assert!(!permits(&p, 4, &root, &ResourceContext::new()));
-    let numeric = root.clone().assume_condition(
+    let numeric = root.clone().assume_condition_field(
         OldConditionTerm::address_equal(p.address().clone(), q.address().clone()),
         true,
     );
@@ -105,7 +105,7 @@ fn member_coverage_does_not_follow_numeric_aliases() {
             4,
         ))
         .unwrap();
-    let aliased = PureFactContext::new().assume_condition(
+    let aliased = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(p.address().clone(), q.address().clone()),
         true,
     );
@@ -294,19 +294,19 @@ fn split_formation_fixture() -> (
     let to = OldMachineTerm::Variable(Variable(930_602));
     let i = OldMachineTerm::Variable(Variable(930_603));
     let facts = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(0u32.into(), from.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(from.clone(), i.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(i.clone(), to.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
@@ -431,7 +431,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let address = Address::symbolic(Variable(933_100));
     let load =
         crate::kernel::eval::load_variable_for_exact_cell(&memory, &address, LoadKind::Int32, 4);
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(OldMachineTerm::Variable(load), 0u32.into()),
         true,
     );

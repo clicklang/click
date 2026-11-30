@@ -2899,7 +2899,7 @@ fn composite_view_body_check_does_not_try_pointer_aliases() {
     };
     let goal = clause(&p);
     let facts = PureFactContext::new()
-        .assume_condition(equality(&p, &q), true)
+        .assume_condition_field(equality(&p, &q), true)
         .assume_proposition(clause(&q));
     assert!(facts.exact_pointer_aliases(&p).any(|alias| alias == &q));
     assert!(composite_view_body_fact_is_established(&facts, &clause(&q)));
@@ -2908,7 +2908,7 @@ fn composite_view_body_check_does_not_try_pointer_aliases() {
         let mut facts = facts.clone();
         for i in 0..count {
             let alias = Address::symbolic(Variable(94_200 + i));
-            facts = facts.assume_condition(equality(&p, &alias), true);
+            facts = facts.assume_condition_field(equality(&p, &alias), true);
         }
         // Preparing the generic stated-fact index is a separate cold cost.
         // Measure whether looking up the fixed clause walks its aliases.
@@ -3018,7 +3018,7 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
             case,
             "aliased_partial" | "aliased_whole" | "owner_with_alias_fact"
         ) {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     local.clone(),
                     Address::symbolic(Variable(941_001)),

@@ -510,7 +510,7 @@ mod tests {
                 widen(T::UInt8, Variable(983411)),
                 widen(right_type, Variable(983412)),
             );
-            let root = KernelTermImport::default().condition(&written);
+            let root = KernelTermImport::default().condition(written.old_form());
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             let check = |condition: StoredConditionTerm| {
                 let goal = Proposition::condition_is(condition.clone(), true);
@@ -801,6 +801,7 @@ mod tests {
                         left: Box::new(after_value),
                         right: Box::new(before_value),
                     }
+                    .into()
                 }
                 _ => OldConditionTerm::equal(after_value, before_value),
             },
@@ -1360,7 +1361,8 @@ mod tests {
                 relation: CompareRelation::Equal,
                 left: Box::new(after_read.clone()),
                 right: Box::new(before_read.clone()),
-            },
+            }
+            .into(),
             _ => OldConditionTerm::machine_compare(
                 comparison,
                 CompareRelation::Equal,

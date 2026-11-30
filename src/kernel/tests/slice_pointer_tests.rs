@@ -289,7 +289,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert!(empty.pointer_provenance_match(&s.as_ptr(), &t.as_ptr()));
     let equal_counts = empty
         .clone()
-        .assume_condition(OldConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(OldConditionTerm::uint64_equal(count(n), count(m)), true);
     assert!(equal_counts.pointer_provenance_match(&s, &t));
     assert!(!equal_counts.pointer_provenance_match(&s, &t.as_ptr()));
     let equality = OldConditionTerm::PointerEqual(Box::new(s.clone()), Box::new(t.clone()));
@@ -301,7 +301,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     let v = thin(960_043)
         .with_address(Address::symbolic(Variable(960_044)))
         .with_element_count(count(m));
-    let addresses = empty.clone().assume_condition(
+    let addresses = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(u.address().clone(), v.address().clone()),
         true,
     );
@@ -309,7 +309,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
     assert_ne!(addresses.decide(&equality), Some(true));
     let both = addresses
         .clone()
-        .assume_condition(OldConditionTerm::uint64_equal(count(n), count(m)), true);
+        .assume_condition_field(OldConditionTerm::uint64_equal(count(n), count(m)), true);
     assert_eq!(both.decide(&equality), Some(true));
 }
 

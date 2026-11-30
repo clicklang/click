@@ -34,7 +34,7 @@ pub(crate) fn record_discovery(name: &'static str) {
 mod tests {
     use super::*;
     use crate::kernel::search::ProofSearch;
-    use crate::kernel::{OldConditionTerm, Proposition, PureFactContext};
+    use crate::kernel::{Proposition, PureFactContext};
 
     #[test]
     fn discovery_is_forbidden_even_for_true_and_restored_after_unwind() {

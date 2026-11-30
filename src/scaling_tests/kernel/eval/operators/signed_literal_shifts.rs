@@ -7,11 +7,11 @@ fn signed_shift_headroom_uses_indexed_operand_extrema() {
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(left.clone(), OldMachineTerm::constant(3)),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_than(count.clone(), OldMachineTerm::constant(16)),
                     true,
                 );
@@ -21,7 +21,7 @@ fn signed_shift_headroom_uses_indexed_operand_extrema() {
                 } else {
                     OldMachineTerm::var(Variable(974_100 + u64::from(index)))
                 };
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         value,
                         OldMachineTerm::constant(100 + index),

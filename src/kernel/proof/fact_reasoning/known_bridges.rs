@@ -14,16 +14,19 @@ fn holds(p: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
 }
 
 fn comparison_holds(
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     truth: bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let premise = condition.truth_claim(truth);
+    let condition = condition.into();
+    let premise = Proposition::condition_is(condition.clone(), truth);
     holds(&premise, available)
-        || crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
-            &condition, truth,
+        || condition.try_old_form().and_then(|written|
+            crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
+                written, truth,
+            )
         )
-        .is_some_and(|(condition, truth)| holds(&condition.truth_claim(truth), available))
+        .is_some_and(|(condition, truth)| holds(&Proposition::condition_is(condition, truth), available))
         || super::order_claim_forms(&premise)
             .iter()
             .any(|form| form != &premise && available(form))
@@ -50,9 +53,9 @@ fn in_range(
 
 // A native guard is already explicit input. Shared comparisons retain their
 // operand DAGs through observation handles; never export a shared guard tree.
-fn written_guard(view: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
+fn written_guard(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
     if let Some(native) = view.native_leaf() {
-        return Some(native.clone());
+        return Some(native.clone().into());
     }
     if let Some((format, relation, operands)) = view.comparison() {
         return Some(
@@ -63,11 +66,11 @@ fn written_guard(view: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
     }
     if let BooleanOperandView::Shared(root) = view {
         return match root.node() {
-            KernelTermNode::BoolLiteral(value) => Some(OldConditionTerm::Constant(*value)),
+            KernelTermNode::BoolLiteral(_) => Some(view.stored_field()),
             // These guards keep their exact scalar or pointer operands.
             KernelTermNode::IntegerCompare { .. }
             | KernelTermNode::PointerEqual(_)
-            | KernelTermNode::AddressEqual { .. } => KernelTermExport::condition(root).ok(),
+            | KernelTermNode::AddressEqual { .. } => Some(view.stored_field()),
             // Other shared guards need their own explicit logical steps.
             _ => None,
         };
@@ -89,7 +92,7 @@ fn guard_holds(
         return true;
     }
     if let Some(condition) = written_guard(guard)
-        && holds(&condition.truth_claim(truth), available)
+        && holds(&Proposition::condition_is(condition, truth), available)
     {
         return true;
     }
@@ -107,7 +110,7 @@ fn guard_holds(
             let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
                 format, complement, operands,
             );
-            if holds(&condition.truth_claim(!truth), available) {
+            if holds(&Proposition::condition_is(condition, !truth), available) {
                 return true;
             }
         }
@@ -848,9 +851,12 @@ pub(crate) fn known_bridge_leaf(
                         condition
                             .nonnegative_division_bound_guards()
                             .is_some_and(|guards| {
-                                guards
-                                    .into_iter()
-                                    .all(|guard| holds(&guard.truth_claim(true), available))
+                                guards.into_iter().all(|guard| {
+                                    holds(
+                                        &Proposition::condition_is(guard.clone(), true),
+                                        available,
+                                    )
+                                })
                             })
                     })
         }

@@ -170,22 +170,26 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
             constant_word(unsigned, &1.into()).unwrap(),
             count.clone(),
         );
-        let nonzero_goal = OldConditionTerm::IntegerNotEqual(
-            shifted_one.into(),
-            IntegerTerm::constant_i64(0).into(),
-        )
-        .truth_claim(true);
+        let nonzero_goal = Proposition::condition_is(
+            OldConditionTerm::IntegerNotEqual(
+                shifted_one.into(),
+                IntegerTerm::constant_i64(0).into(),
+            ),
+            true,
+        );
         let bound = |d, endpoint: u32| {
             let endpoint = constant_word(unsigned, &endpoint.into()).unwrap();
-            condition_for_operand_views(
-                unsigned,
-                CompareRelation::LessThan,
-                [
-                    MachineOperandView::Old(d),
-                    MachineOperandView::Old(&endpoint),
-                ],
+            Proposition::condition_is(
+                condition_for_operand_views(
+                    unsigned,
+                    CompareRelation::LessThan,
+                    [
+                        MachineOperandView::Old(d),
+                        MachineOperandView::Old(&endpoint),
+                    ],
+                ),
+                true,
             )
-            .truth_claim(true)
         };
         for related in [false, true] {
             let mut expected_work = None;
@@ -299,7 +303,8 @@ fn observation_leaves_keep_growing_arithmetic_and_comparison_dags_shared() {
             CompareRelation::GreaterThan,
             operands,
         );
-        let complementary = PureFactStore::from_ordered(&[complementary.truth_claim(true)]);
+        let complementary =
+            PureFactStore::from_ordered(&[complementary.producer_view().truth_claim(true)]);
         let narrow = MachineIntegerType::UInt8;
         let narrow_arm =
             KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, ty, narrow, root.clone());

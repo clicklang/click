@@ -398,7 +398,11 @@ fn normalize_condition_selection(
     // atomic goal is admitted here; compound goals still follow the ordinary
     // explicit structural normalizer below.
     let stored_goal = crate::kernel::spec::proposition_as_stored_single_condition(goal);
-    let goal_condition = crate::kernel::spec::proposition_as_single_condition(goal);
+    let goal_condition = stored_goal.as_ref().and_then(|(field, truth)| {
+        let view = field.producer_view();
+        (view.comparison().is_some() || view.overflow().is_some())
+            .then(|| (field.old_form(), *truth))
+    });
     if let Some((condition, true)) = &stored_goal
         && matches!(
             condition.written_numeric_comparison(),
@@ -512,7 +516,7 @@ fn normalize_condition_selection(
     // Legacy callers can still ask the private overflow question. Its
     // ordinary bounds must both be among the cited conditions; never rebuild
     // an overflow predicate from shared arithmetic in a premise.
-    if let Some((condition @ OldConditionTerm::Overflows { .. }, false)) = goal_condition.as_ref() {
+    if let Some((condition @ OldConditionTerm::Overflows { .. }, false)) = goal_condition {
         let bounds = crate::kernel::machine_integer::definedness::integer_bounds_of_definedness(
             &Proposition::condition_is(condition.clone(), false),
         );
@@ -534,7 +538,7 @@ fn normalize_condition_selection(
         selected = selected.assume_proposition(Proposition::condition_is(condition, value));
     }
     if crate::kernel::spec::checks_retained_sequence_comparison(goal, true, |condition, truth| {
-        selected.decide(condition) == Some(truth)
+        selected.decide_boolean_operand(condition.producer_view()) == Some(truth)
     }) == Some(true)
     {
         return Ok(());
@@ -547,7 +551,7 @@ fn normalize_condition_selection(
             right,
         },
         true,
-    )) = goal_condition.as_ref()
+    )) = goal_condition
         && crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
@@ -566,7 +570,7 @@ fn normalize_condition_selection(
             right,
         },
         true,
-    )) = goal_condition.as_ref()
+    )) = goal_condition
         && crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
@@ -586,17 +590,18 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
-    if let Some((OldConditionTerm::AddressEqual(left, right), true)) = goal_condition.as_ref()
+    if let Some((field, true)) = stored_goal.as_ref()
+        && let Some([left, right]) = field.producer_view().pointer_addresses()
+        && let (Ok(left), Ok(right)) = (left.written(), right.written())
         && crate::kernel::memory_history::pointer_read_has_recorded_value(left, right, &selected)
     {
         return Ok(());
     }
     // An offset match only proves numeric equality. A complete pointer goal
     // also needs its provenance and bounds, including any opaque bounds owner.
-    if let Some((
-        condition @ (OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)),
-        true,
-    )) = goal_condition.as_ref()
+    if let Some((condition, true)) = stored_goal.as_ref()
+        && (condition.producer_view().pointer_addresses().is_some()
+            || condition.producer_view().pointer_offsets().is_some())
         && let Some((left, right)) = condition.pointer_offset_sides()
         && (crate::kernel::reasoning::memory_resolution::pointer_offsets_proven_equal_for_memory_resolution(
             left, right, &selected,
@@ -1140,7 +1145,9 @@ fn polarity_forms_by(
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition) {
-        if source.producer_view().is_bool_value_form() {
+        if source.producer_view().is_bool_value_form()
+            || source.producer_view().constant().is_some()
+        {
             return Vec::from(explicit_polarity_forms(source.clone(), value));
         }
         if let Some(forms) = shared_integer_equality_forms(source, value) {
@@ -2453,10 +2460,18 @@ mod tests {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
                 assert!(retained_comparison_equivalent(
-                    &native, true, &retained, true, false
+                    native.old_form(),
+                    true,
+                    retained.old_form(),
+                    true,
+                    false
                 ));
                 assert!(!retained_comparison_equivalent(
-                    &native, false, &retained, true, false
+                    native.old_form(),
+                    false,
+                    retained.old_form(),
+                    true,
+                    false
                 ));
             }
         });
@@ -2477,7 +2492,7 @@ mod tests {
             OldMachineTerm::constant(2),
         );
         let native = OldConditionTerm::equal(remainder, OldMachineTerm::constant(0));
-        let shared = retained_arithmetic_comparison(&native).unwrap();
+        let shared = retained_arithmetic_comparison(native.old_form()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
         assert!(!exact_fact_is_available(
@@ -4504,7 +4519,10 @@ mod uint64_loop_tests {
                 .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                     context.assume_proposition(fact)
                 });
-            assert_ne!(context.decide(&condition), Some(true));
+            assert_ne!(
+                context.decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         }
         let context = premises
             .iter()
@@ -4512,17 +4530,20 @@ mod uint64_loop_tests {
             .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                 context.assume_proposition(fact)
             });
-        assert_eq!(context.decide(&condition), Some(true));
+        assert_eq!(
+            context.decide_boolean_operand(condition.producer_view()),
+            Some(true)
+        );
         // A full-width subtrahend must not be truncated into an apparent zero.
         let wrapped = OldMachineTerm::uint64_subtract(
             OldMachineTerm::uint64_constant(1),
             OldMachineTerm::uint64_constant(1u64 << 32),
         );
         assert_eq!(
-            context.decide(&OldConditionTerm::uint64_less_equal(
-                wrapped,
-                OldMachineTerm::uint64_constant(1),
-            )),
+            context.decide_boolean_operand(
+                OldConditionTerm::uint64_less_equal(wrapped, OldMachineTerm::uint64_constant(1),)
+                    .producer_view()
+            ),
             Some(false)
         );
     }
@@ -4569,7 +4590,10 @@ mod uint64_loop_tests {
                     .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                         context.assume_proposition(fact)
                     });
-                assert_ne!(context.decide(&condition), Some(true));
+                assert_ne!(
+                    context.decide_boolean_operand(condition.producer_view()),
+                    Some(true)
+                );
             }
             let context = premises
                 .iter()
@@ -4577,7 +4601,10 @@ mod uint64_loop_tests {
                 .fold(crate::kernel::PureFactContext::new(), |context, fact| {
                     context.assume_proposition(fact)
                 });
-            assert_eq!(context.decide(&condition), Some(true));
+            assert_eq!(
+                context.decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         }
     }
 
@@ -4656,7 +4683,7 @@ mod range_width_state_tests {
 mod annotated_address_condition_tests {
     use super::*;
 
-    fn comparison(annotated: bool) -> OldConditionTerm {
+    fn comparison(annotated: bool) -> crate::kernel::StoredConditionTerm {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         let address = |id| {
             OldMachineTerm::object_pointer_address(
@@ -4667,11 +4694,11 @@ mod annotated_address_condition_tests {
         OldConditionTerm::uint64_equal(address(981_020), address(981_021))
     }
 
-    fn choice(condition: OldConditionTerm, value: bool) -> Proposition {
+    fn choice(condition: crate::kernel::StoredConditionTerm, value: bool) -> Proposition {
         Proposition::condition_is(
             OldConditionTerm::equal(
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+                    condition,
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },
@@ -4690,19 +4717,25 @@ mod annotated_address_condition_tests {
                 let parent = PureFactContext::new();
                 let branch = parent.clone().assume_proposition(source.clone());
                 let queried = comparison(!annotated);
-                assert_eq!(branch.decide(&queried), Some(value));
+                assert_eq!(
+                    branch.decide_boolean_operand(queried.producer_view()),
+                    Some(value)
+                );
                 assert_eq!(
                     branch
                         .selected_for_test()
-                        .decide_selected_condition(&queried),
+                        .decide_selected_condition(queried.old_form()),
                     Some(value)
                 );
                 for context in [parent, branch.restricted_to_facts(&[], &[])] {
-                    assert_eq!(context.decide(&queried), None);
+                    assert_eq!(
+                        context.decide_boolean_operand(queried.producer_view()),
+                        None
+                    );
                     assert_eq!(
                         context
                             .selected_for_test()
-                            .decide_selected_condition(&queried),
+                            .decide_selected_condition(queried.old_form()),
                         None
                     );
                 }

@@ -6,7 +6,7 @@ fn checked_word_tag_addition_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
-        let mut context = PureFactContext::new().assume_condition(
+        let mut context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(bits, OldMachineTerm::uint64_constant(1)),
                 OldMachineTerm::uint64_constant(0),
@@ -14,7 +14,7 @@ fn checked_word_tag_addition_ignores_unrelated_facts() {
             true,
         );
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(998_000 + index)),
                     OldMachineTerm::uint64_constant(index),
@@ -53,12 +53,12 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
         let tag = OldMachineTerm::Variable(Variable(997_080));
         let tag_value =
             ProgramValue::UInt64(tag.clone()).complete_word(Address::symbolic(Variable(997_081)));
-        let mut context = PureFactContext::new().assume_condition(
+        let mut context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::uint64_less_equal(tag, OldMachineTerm::uint64_constant(1)),
             true,
         );
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(998_000 + index)),
                     OldMachineTerm::uint64_constant(index),
@@ -99,20 +99,20 @@ fn tag_clearing_equations_ignore_unrelated_and_looser_bounds() {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::Variable(Variable(997_090));
         let tag = OldMachineTerm::Variable(Variable(997_091));
-        let mut context = PureFactContext::new().assume_condition(
+        let mut context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::uint64_less_equal(tag.clone(), OldMachineTerm::uint64_constant(1)),
             true,
         );
         for index in 0..size {
             context = context
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_equal(
                         OldMachineTerm::Variable(Variable(998_000 + index)),
                         OldMachineTerm::uint64_constant(index),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::uint64_less_equal(
                         tag.clone(),
                         OldMachineTerm::uint64_constant(index + 8),

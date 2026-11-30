@@ -128,7 +128,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
         let mut facts = PureFactContext::new();
         for (index, guard) in guards.iter().enumerate() {
             if index != missing {
-                facts = facts.assume_condition(guard.clone(), false);
+                facts = facts.assume_condition_field(guard.clone(), false);
             }
         }
         assert!(
@@ -139,7 +139,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
     let work = [16, 64, 256].map(|size| {
         let mut facts = PureFactContext::new();
         for index in 0..size {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(961_000 + index)),
                     OldMachineTerm::constant(index as u32),
@@ -148,7 +148,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
             );
         }
         for guard in &guards {
-            facts = facts.assume_condition(guard.clone(), false);
+            facts = facts.assume_condition_field(guard.clone(), false);
         }
         let (accepted, work) = crate::persistent::measure_persistent_work(|| {
             crate::kernel::api::checked_int32_reassociated_add_domain(&facts, &goal)
@@ -208,7 +208,7 @@ fn shared_reassociated_add_domains_keep_operands_and_required_guards() {
         let goals = [domain(&a, &bc), domain(&bc, &a)];
         let mut base = PureFactContext::new();
         for index in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(973_000 + index)),
                     OldMachineTerm::constant(index as u32),

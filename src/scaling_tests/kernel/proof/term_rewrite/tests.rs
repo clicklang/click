@@ -1004,9 +1004,15 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
         index.clone(),
         OldMachineTerm::uint64_constant(1_073_741_823),
     );
-    let projection = |condition, truth| {
-        let conditions = HashMap::from([(condition, truth)]);
-        let mut rewrite = TermRewrite::for_conditions(&conditions);
+    let projection = |condition: StoredConditionTerm, truth| {
+        let mut conditions = HashMap::new();
+        let mut logical = HashMap::new();
+        if let Some(written) = condition.try_old_form() {
+            conditions.insert(written.clone(), truth);
+        } else {
+            logical.insert(condition, truth);
+        }
+        let mut rewrite = TermRewrite::for_decided_guards(&conditions, &logical);
         let result = rewrite.offset(&native.clone());
         assert!(rewrite.refusal().is_none());
         result
@@ -1054,7 +1060,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
             true,
         ),
         (
-            OldConditionTerm::int64_signed_less_equal(
+            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 index.clone(),
                 OldMachineTerm::int64_constant(1_073_741_823),
             ),
@@ -1081,7 +1087,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
     ] {
         assert_eq!(projection(condition, truth), native);
     }
-    let conditions = HashMap::from([(bound.clone(), true)]);
+    let conditions = HashMap::from([(bound.old_form().clone(), true)]);
     let signed = AddressOffset::scaled_int64_node(index.clone(), 4, false);
     let mut rewrite = TermRewrite::for_conditions(&conditions);
     assert_eq!(rewrite.offset(&signed.clone()), signed);
@@ -1127,7 +1133,9 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
                 OldConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(990_000 + offset)),
                     OldMachineTerm::uint64_constant(123),
-                ),
+                )
+                .old_form()
+                .clone(),
                 true,
             );
         }

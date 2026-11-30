@@ -16,7 +16,7 @@ fn integer_truncation_capture_requires_domain_even_when_result_cancels() {
     let right = IntegerTerm::Variable(Variable(150_092));
     let nonzero = OldConditionTerm::integer_not_equal(right.clone(), IntegerTerm::constant_i64(0));
     let empty = PureFactContext::new();
-    let guarded = PureFactContext::new().assume_condition(nonzero, true);
+    let guarded = PureFactContext::new().assume_condition_field(nonzero, true);
     for remainder in [false, true] {
         let term = truncation(remainder, left.clone(), right.clone());
         let expected = if remainder {

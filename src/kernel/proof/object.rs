@@ -3054,11 +3054,9 @@ mod tests {
         let zero = IntegerTerm::constant_i64(0);
         let conditional = |binder, body| {
             observe(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::integer_equal(
-                        observe(OldMachineTerm::Variable(guard)),
-                        zero.clone(),
-                    ),
+                condition: OldConditionTerm::integer_equal(
+                    observe(OldMachineTerm::Variable(guard)),
+                    zero.clone(),
                 ),
                 then_term: Box::new(OldMachineTerm::AlgebraicMatch {
                     scrutinee: Box::new(AlgebraicTerm {

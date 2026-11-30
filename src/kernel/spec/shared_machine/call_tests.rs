@@ -82,32 +82,38 @@ fn native_domain(value: &Proposition) -> Proposition {
         Proposition::Or(a, b) => {
             Proposition::Or(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(c, t) => Proposition::condition_is(
-            match c.old_form() {
-                OldConditionTerm::IntegerEqual(a, b) => {
-                    OldConditionTerm::integer_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::IntegerLessEqual(a, b) => {
-                    OldConditionTerm::integer_less_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                    OldConditionTerm::integer_greater_equal(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left,
-                    right,
-                } => OldConditionTerm::Compare {
-                    format: *format,
-                    relation: *relation,
-                    left: Box::new(native_term(left)),
-                    right: Box::new(native_term(right)),
+        Proposition::ConditionIs(c, t) if let Some(native) = c.try_old_form() => {
+            Proposition::condition_is(
+                match native {
+                    OldConditionTerm::IntegerEqual(a, b) => {
+                        OldConditionTerm::integer_equal(native_integer(a), native_integer(b))
+                    }
+                    OldConditionTerm::IntegerLessEqual(a, b) => {
+                        OldConditionTerm::integer_less_equal(native_integer(a), native_integer(b))
+                    }
+                    OldConditionTerm::IntegerGreaterEqual(a, b) => {
+                        OldConditionTerm::integer_greater_equal(
+                            native_integer(a),
+                            native_integer(b),
+                        )
+                    }
+                    OldConditionTerm::Compare {
+                        format,
+                        relation,
+                        left,
+                        right,
+                    } => OldConditionTerm::Compare {
+                        format: *format,
+                        relation: *relation,
+                        left: Box::new(native_term(left)),
+                        right: Box::new(native_term(right)),
+                    }
+                    .into(),
+                    c => c.clone().into(),
                 },
-                c => c.clone(),
-            },
-            *t,
-        ),
+                *t,
+            )
+        }
         p => p.clone(),
     }
 }
@@ -822,9 +828,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
             MachineIntegerType::UInt8,
             true,
         ))),
-        SpecValue::Shared(
-            KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
-        ),
+        SpecValue::Shared(KernelTerm::boolean_literal(false)),
         SpecValue::Native(ProgramValue::Int32(OldMachineTerm::constant(1))),
     ] {
         for op in [

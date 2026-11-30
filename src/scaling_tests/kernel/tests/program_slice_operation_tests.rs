@@ -14,7 +14,7 @@ fn component_reads_beside_unrelated_slices(size: u64) -> usize {
         let ProgramValue::Pointer(slice) = &unrelated else {
             panic!("a slice is a pointer value");
         };
-        assumptions = assumptions.assume_condition(
+        assumptions = assumptions.assume_condition_field(
             OldConditionTerm::uint64_equal(
                 slice.len().expect("a wide pointer").clone(),
                 OldMachineTerm::uint64_constant(index),

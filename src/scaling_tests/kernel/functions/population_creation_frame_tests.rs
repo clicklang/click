@@ -191,7 +191,7 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
             for index in 0..count {
                 let other = Address::symbolic(Variable(7_993_100 + index));
                 if aliases {
-                    facts = facts.assume_condition(
+                    facts = facts.assume_condition_field(
                         OldConditionTerm::address_equal(pointer.clone(), other),
                         true,
                     );

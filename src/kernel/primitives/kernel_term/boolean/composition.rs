@@ -41,7 +41,11 @@ impl KernelTermImport {
 
 impl KernelTerm {
     pub(crate) fn boolean_literal(value: bool) -> Self {
-        Self::intern(KernelType::Bool, KernelTermNode::BoolLiteral(value))
+        // These two closed roots contain no declaration or session data.
+        static LITERALS: [OnceLock<KernelTerm>; 2] = [const { OnceLock::new() }; 2];
+        LITERALS[usize::from(value)]
+            .get_or_init(|| Self::intern_node(KernelType::Bool, KernelTermNode::BoolLiteral(value)))
+            .clone()
     }
 
     pub(crate) fn boolean_if(arguments: [Self; 3]) -> Self {
@@ -66,7 +70,7 @@ impl KernelTerm {
     }
     pub(crate) fn boolean_equal([left, right]: [Self; 2]) -> Self {
         if BooleanOperandView::Shared(&left).syntax_equal(BooleanOperandView::Shared(&right)) {
-            Self::intern(KernelType::Bool, KernelTermNode::BoolLiteral(true))
+            Self::boolean_literal(true)
         } else {
             Self::boolean_equal_raw([left, right])
         }

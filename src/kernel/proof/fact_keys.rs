@@ -637,7 +637,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_pointer_key(right),
         ),
 
-        OldConditionTerm::Constant(value) => MemoryErasedConditionKey::Constant(*value),
         OldConditionTerm::AlgebraicEqual(left, right) => {
             MemoryErasedConditionKey::AlgebraicEqual(left.clone(), right.clone())
         }
@@ -3109,6 +3108,10 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
     use crate::kernel::BooleanOperandView;
+    if let Some(value) = operand.constant() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::Constant(value));
+    }
     if let Some([guard, yes, no]) = operand.conditional() {
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaConditionKey::BoolIf(
@@ -3189,7 +3192,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         ));
     }
     Some(match condition {
-        OldConditionTerm::Constant(value) => AlphaConditionKey::Constant(*value),
         OldConditionTerm::AddressOffsetEqual(left, right) => AlphaConditionKey::AddressOffsetEqual(
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
@@ -5619,13 +5621,13 @@ mod boolean_atom_tests {
     fn stored_boolean_atoms_keep_written_hash_order_and_keys() {
         let _session = crate::kernel::VerificationSession::enter();
         let atoms = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
         ];
         let stored = atoms
             .each_ref()
-            .map(|atom| StoredConditionTerm::from(atom.clone()));
-        for (atom, term) in atoms.iter().zip(&stored) {
+            .map(|atom| StoredConditionTerm::from_root(atom.root().unwrap().clone()).unwrap());
+        for ((atom, term), value) in atoms.iter().zip(&stored).zip([false, true]) {
             let mut written_hash = DefaultHasher::new();
             let mut stored_hash = DefaultHasher::new();
             atom.hash(&mut written_hash);
@@ -5636,7 +5638,7 @@ mod boolean_atom_tests {
             }
             assert_stored_proposition_keys(
                 term.root().unwrap(),
-                &memory_erased_condition_key(atom),
+                &MemoryErasedConditionKey::Constant(value),
             );
         }
         let variables = [Variable(998651), Variable(998652)];

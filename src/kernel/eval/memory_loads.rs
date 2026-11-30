@@ -1883,12 +1883,14 @@ fn evaluate_retained_memory_load_case(
                     // The next case is checked under this branch's new
                     // disequality. Extend the current context by that one
                     // condition; do not replay all earlier case facts.
-                    assumptions: Some(assumptions.clone().assume_condition(
-                        OldConditionTerm::address_offset_equal(
-                            pointer.offset.clone(),
-                            stored_pointer.offset.clone(),
+                    assumptions: Some(assumptions.clone().assume_proposition(
+                        Proposition::condition_is(
+                            OldConditionTerm::address_offset_equal(
+                                pointer.offset.clone(),
+                                stored_pointer.offset.clone(),
+                            ),
+                            false,
                         ),
-                        false,
                     )),
                 });
             } else {
@@ -2526,8 +2528,8 @@ fn symbolic_index_run_load(
                         *live_low <= first
                             && first < *live_high
                             && *live_high <= run.count()
-                            && assumptions.decide(
-                                &crate::kernel::assumptions::wide_index_comparison(
+                            && assumptions.decide_boolean_operand(
+                                crate::kernel::assumptions::wide_index_comparison(
                                     CompareRelation::LessThan,
                                     index.operand_view(),
                                     crate::kernel::MachineOperandView::Old(
@@ -2535,7 +2537,8 @@ fn symbolic_index_run_load(
                                             *live_high - first,
                                         )),
                                     ),
-                                ),
+                                )
+                                .producer_view(),
                             ) == Some(true)
                     })
             } else {
@@ -4935,9 +4938,7 @@ fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
             },
             BooleanOperandView::Native(condition) => matches!(
                 condition,
-                OldConditionTerm::Constant(_)
-                    | OldConditionTerm::AlgebraicEqual(..)
-                    | OldConditionTerm::PointerEqual(..)
+                OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::PointerEqual(..)
             ),
         }
 }
@@ -5587,7 +5588,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
         // Until memory canonicalization traverses ADTs, conservatively disable
         // the memory-free fast path for this logical condition.
         OldConditionTerm::AlgebraicEqual(_, _) => true,
-        OldConditionTerm::Constant(_) => false,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }
@@ -7832,7 +7832,7 @@ mod tests {
         let model = Address::symbolic(Variable(955_004));
         let base_context = empty
             .clone()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(alias.clone(), address.clone()),
                 true,
             )
@@ -8314,7 +8314,7 @@ mod tests {
             AddressOffset::constant(4),
             AddressOffset::scale_int32(index.clone(), 4),
         ));
-        let assumptions = PureFactContext::new().assume_condition(
+        let assumptions = PureFactContext::new().assume_condition_field(
             OldConditionTerm::equal(index, OldMachineTerm::constant(1)),
             true,
         );
@@ -8377,7 +8377,7 @@ mod tests {
         let empty = PureFactContext::new();
         assert!(!cache.resolution_equal(&left, &right, &empty));
 
-        let equal = empty.assume_condition(
+        let equal = empty.assume_condition_field(
             OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone()),
             true,
         );
@@ -8405,12 +8405,12 @@ mod tests {
         let ancestor_memory = SymbolicMemory::new().store(retained, int32(1));
         let ancestor = intern_memory_ref(&ancestor_memory);
         let current = ancestor_memory.store(written.clone(), int32(2));
-        let distinct = PureFactContext::new().assume_condition(
+        let distinct = PureFactContext::new().assume_condition_field(
             OldConditionTerm::equal(read_index.clone(), written_index.clone()),
             false,
         );
         let aliasing = PureFactContext::new()
-            .assume_condition(OldConditionTerm::equal(read_index, written_index), true);
+            .assume_condition_field(OldConditionTerm::equal(read_index, written_index), true);
         let mut cache = MemoryLoadAliasCache::default();
 
         let distinct_paths = evaluate_memory_load_paths_with_alias_cache(
@@ -8838,7 +8838,7 @@ mod tests {
         let without_alias = bare
             .clone()
             .assume_proposition(Proposition::ResourceComposition(resources));
-        let context = without_alias.clone().assume_condition(
+        let context = without_alias.clone().assume_condition_field(
             OldConditionTerm::address_equal(owner.clone(), alias.clone()),
             true,
         );
@@ -8911,7 +8911,7 @@ mod tests {
             .keep_spec_loads_symbolic();
         let facts = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(slot, alias.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(slot, alias.clone()), true);
         let read = |context: &PureFactContext| {
             let paths = evaluate_logical_memory_load_paths(
                 &memory,
@@ -8946,14 +8946,14 @@ mod tests {
         let alias = owner.with_offset(AddressOffset::variable(Variable(95_012)));
         let context = PureFactContext::new()
             .allow_symbolic_contract_loads()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(95_011)),
                     OldMachineTerm::constant(3),
                 ),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(alias.clone(), owner.offset_by_bytes(12)),
                 true,
             );
@@ -9012,7 +9012,7 @@ mod tests {
                 bytes: 8u32.into(),
                 wide: false,
             });
-        let context = without_alias.clone().assume_condition(
+        let context = without_alias.clone().assume_condition_field(
             OldConditionTerm::address_equal(owner.clone(), alias.clone()),
             true,
         );
@@ -9108,7 +9108,7 @@ mod tests {
         assert!(!before.pointers_known_equal(&x, &y));
         let branch = before
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(branch.pointers_known_equal(&x, &y));
         assert!(!sibling.pointers_known_equal(&x, &y));
         assert!(!before.pointers_known_equal(&x, &y));
@@ -9126,7 +9126,7 @@ mod tests {
         // Definitions survive reconstruction, but the required address fact
         // must still be supplied by the new context itself.
         let reconstructed = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(reconstructed.pointers_known_equal(&x, &y));
         assert_eq!(reconstructed.pure_facts().len(), 1);
     }
@@ -9962,7 +9962,7 @@ mod tests {
         let variable = load_variable_for_term(&read).unwrap().0;
         let value = ProgramValue::Int32(OldMachineTerm::Variable(variable));
         let empty = PureFactContext::new();
-        let facts = empty.clone().assume_condition(
+        let facts = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(source, destination.clone()),
             true,
         );
@@ -9997,7 +9997,7 @@ mod tests {
         let a = Address::symbolic(Variable(940_097));
         let b = Address::symbolic(Variable(940_098));
         let context = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let read = |address: &Address| {
             let paths = evaluate_memory_load_paths(
                 &memory,
@@ -10054,7 +10054,7 @@ mod tests {
         let memory = base
             .store(slot_a.clone(), first)
             .store(slot_b.clone(), second);
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(
                 Pointer::new(a, ProgramType::Int32Pointer),
                 Pointer::new(b, ProgramType::Int32Pointer),
@@ -10148,7 +10148,7 @@ mod tests {
         }
         let context = before
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let _late_scope = context.enter_id_scope();
         assert_eq!(logical_pointer_read(&memory, &a, &context), x);
         assert_eq!(logical_pointer_read(&memory, &b, &context), y);
@@ -10411,7 +10411,7 @@ mod tests {
         let base = Address::new(AddressBase::Heap(92_312), AddressOffset::constant(0));
         let bounded = Pointer::new(base.clone(), ProgramType::Int32Pointer)
             .with_bounds(Some(SubobjectBounds::new(base, 4u32.into())));
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(original.clone(), bounded.clone()),
             true,
         );
@@ -10528,7 +10528,7 @@ mod tests {
         assert!(!empty.pointers_known_equal(&x, &y));
         let branch = available
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         assert!(branch.equality_graph.are_equal(&a, &b));
         assert!(
             branch
@@ -10550,7 +10550,7 @@ mod tests {
         assert!(owner.memory_write_range(&y, 4, &branch).is_some());
         let address_first = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
         let address_first = x_facts
             .iter()
             .chain(&y_facts)
@@ -10564,7 +10564,7 @@ mod tests {
         // them. Authority still comes only from the owner.
         let address_only = empty
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(a.clone(), b), true);
+            .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b), true);
         assert!(address_only.pointers_known_equal(&x, &y));
         assert!(owner.permits_memory_read(&y, 4, &address_only));
         assert!(!ResourceContext::new().permits_memory_read(&y, 4, &address_only));
@@ -10903,10 +10903,13 @@ mod tests {
         // Recording a definition does not settle a value or grant a cell.
         let assumptions = PureFactContext::new();
         assert_eq!(
-            assumptions.decide(&OldConditionTerm::address_equal(
-                value.address().clone(),
-                Address::symbolic(Variable(190_002)),
-            )),
+            assumptions.decide_boolean_operand(
+                OldConditionTerm::address_equal(
+                    value.address().clone(),
+                    Address::symbolic(Variable(190_002)),
+                )
+                .producer_view()
+            ),
             None
         );
         assert!(!memory.is_loadable_concretely(&address, 8));
@@ -11443,7 +11446,7 @@ fn symbolic_copied_run_reads_keep_the_original_source_address_and_point() {
         ProgramPoint::of_memory(entry.memory()),
     ] {
         for wide in [false, true] {
-            let assumptions = PureFactContext::new().assume_condition(
+            let assumptions = PureFactContext::new().assume_condition_field(
                 if wide {
                     OldConditionTerm::uint64_equal(
                         index.clone(),
@@ -11587,7 +11590,7 @@ mod float_memory_handoff_tests {
             let index = OldMachineTerm::Variable(Variable(986_234));
             let pointer =
                 base.with_offset(AddressOffset::scale_int32(index.clone(), i64::from(bytes)));
-            let assumptions = PureFactContext::new().assume_condition(
+            let assumptions = PureFactContext::new().assume_condition_field(
                 OldConditionTerm::equal(index, OldMachineTerm::constant(0)),
                 true,
             );

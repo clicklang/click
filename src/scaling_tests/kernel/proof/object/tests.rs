@@ -1461,7 +1461,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
                 );
                 Proposition::condition_is(
                     if shared {
-                        retained_arithmetic_comparison(&native).unwrap()
+                        retained_arithmetic_comparison(native.old_form()).unwrap()
                     } else {
                         native
                     },
@@ -1652,7 +1652,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     let at_parameter =
         |offset| AddressOffset::add(AddressOffset::variable(Variable(970_021)), offset);
     let compare = OldConditionTerm::address_offset_equal(at_parameter(narrow), at_parameter(wide));
-    let wide = pointer_projection_source(&compare).unwrap();
+    let wide = pointer_projection_source(compare.old_form()).unwrap();
     let goal = Proposition::condition_is(compare, true);
     let exact = Proposition::condition_is(
         OldConditionTerm::IntegerLessEqual(

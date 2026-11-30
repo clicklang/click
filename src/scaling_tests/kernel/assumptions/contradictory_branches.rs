@@ -1,4 +1,4 @@
-fn equality() -> OldConditionTerm {
+fn equality() -> StoredConditionTerm {
     OldConditionTerm::equal(
         OldMachineTerm::Variable(Variable(680_000)),
         OldMachineTerm::Variable(Variable(680_001)),
@@ -12,7 +12,7 @@ fn opposite_assumption_closes_only_its_branch_and_survives_reconstruction() {
         arguments: vec![],
     };
     for condition in [
-        equality().into(),
+        equality(),
         crate::kernel::StoredConditionTerm::variable(Variable(680_002)),
         StoredConditionTerm::constant(false),
     ] {
@@ -59,9 +59,9 @@ fn contradictory_branch_creation_does_not_rebuild_ambient_indexes() {
     let mut samples = Vec::new();
     for size in [32u64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut parent = PureFactContext::new().assume_condition(equality(), true);
+        let mut parent = PureFactContext::new().assume_condition_field(equality(), true);
         for index in 0..size {
-            parent = parent.assume_condition(
+            parent = parent.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(681_000 + index)),
                     OldMachineTerm::constant(1000),
@@ -72,7 +72,7 @@ fn contradictory_branch_creation_does_not_rebuild_ambient_indexes() {
         assert!(!parent.is_inconsistent());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                let child = parent.clone().assume_condition(equality(), false);
+                let child = parent.clone().assume_condition_field(equality(), false);
                 std::hint::black_box(child.is_inconsistent());
             }
         });

@@ -21,10 +21,10 @@ fn native_observation_guard_work_is_flat_beside_unrelated_ambient_conditions() {
                     true,
                 ));
             }
-            context = context.assume_condition(native, false);
+            context = context.assume_condition_field(native, false);
             let no_path_facts = ExecutionFacts::new();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                decide_with_facts(&context, &no_path_facts, &observed)
+                decide_stored_with_facts(&context, &no_path_facts, &observed)
             });
             assert_eq!(result, Some(false));
             assert!(work < 512, "{ty:?}, {size}: {work}");
@@ -74,7 +74,7 @@ fn growing_arithmetic_guards(truth: Option<bool>) {
                         truth,
                     ))])
                 });
-                assert_eq!(decide_with_facts(&context, &path, &goal), truth);
+                assert_eq!(decide_stored_with_facts(&context, &path, &goal), truth);
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -112,7 +112,7 @@ fn selected_obligation_lookup_ignores_unrelated_facts() {
                 true,
             ));
         }
-        let context = context.assume_condition(native, false);
+        let context = context.assume_condition_field(native, false);
         let query = Proposition::condition_is(observed, false);
         let exports = KernelTermExport::machine_export_count();
         let (obligations, work) = crate::instrumentation::measure_deterministic_work(|| {

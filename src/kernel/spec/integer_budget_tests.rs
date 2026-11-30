@@ -599,7 +599,7 @@ fn defined_memory_load_retains_typed_validity_after_dropping_registry_metadata()
         }
     ));
     assert!(!matches!(
-        &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Constant(true), _)))));
+        &paths[0].proposition, Proposition::ConditionIs(field, true) if field.producer_view().constant() == Some(true)));
 }
 
 #[test]
@@ -638,7 +638,7 @@ fn defined_memory_load_retains_typed_validity_for_an_already_known_cell() {
         }
     ));
     assert!(!matches!(
-        &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Constant(true), _)))));
+        &paths[0].proposition, Proposition::ConditionIs(field, true) if field.producer_view().constant() == Some(true)));
 }
 
 #[test]

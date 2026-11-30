@@ -30,12 +30,12 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
     );
     let mut samples = Vec::new();
     for count in [4, 16, 64, 256] {
-        let mut facts = PureFactContext::new().assume_condition(
+        let mut facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(write.clone(), alias.clone()),
             true,
         );
         for candidate in 0..count {
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 OldConditionTerm::address_equal(
                     write.clone(),
                     Address::symbolic(Variable(71_000 + candidate)),
@@ -54,7 +54,7 @@ fn stated_symbolic_write_separation_ignores_nearby_facts_and_aliases() {
         let fixed = facts.clone().assume_proposition(fixed_source.clone());
         let mut cold = fixed.clone();
         for candidate in 0..count {
-            cold = cold.assume_condition(
+            cold = cold.assume_condition_field(
                 OldConditionTerm::address_equal(
                     write.clone(),
                     Address::symbolic(Variable(73_000 + candidate)),

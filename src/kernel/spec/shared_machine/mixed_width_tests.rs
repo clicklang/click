@@ -55,8 +55,10 @@ pub(super) fn native_domain(value: &Proposition) -> Proposition {
         Proposition::Or(a, b) => {
             Proposition::Or(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(condition, truth) => {
-            let condition = match condition.old_form() {
+        Proposition::ConditionIs(condition, truth)
+            if let Some(native) = condition.try_old_form() =>
+        {
+            let condition = match native {
                 OldConditionTerm::IntegerLessEqual(a, b) => {
                     OldConditionTerm::integer_less_equal(native_integer(a), native_integer(b))
                 }
@@ -195,7 +197,9 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
     }
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
-    let left = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(995455))));
+    let left = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+        995455,
+    ))));
     let right = SpecValue::Native(ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
         995456,
     ))));

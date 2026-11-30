@@ -879,6 +879,22 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     if condition.producer_view().is_bool_value_form() {
         return None;
     }
+    let widened = condition
+        .try_old_form()
+        .and_then(crate::kernel::machine_integer::comparison::narrow_comparison_as_int32);
+    let condition = widened.as_ref().unwrap_or(condition);
+    if let Some(literal) = condition.producer_view().constant() {
+        return Some(SignedArithmeticClaim {
+            carrier: SignedArithmeticCarrier::SignedInt32,
+            relation: SignedArithmeticRelation::Equal,
+            terms: BTreeMap::new(),
+            constant: if literal == value {
+                BigInt::zero()
+            } else {
+                BigInt::one()
+            },
+        });
+    }
     let condition = condition.try_old_form()?;
     if !matches!(condition, OldConditionTerm::Compare { .. })
         && let Some(view) =
@@ -948,8 +964,6 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
             constant,
         });
     }
-    let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition);
-    let condition = widened.as_ref().unwrap_or(condition);
     let (relation, left, right, strict) = match (condition, value) {
         (
             OldConditionTerm::Compare {
@@ -1055,18 +1069,6 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
                 relation: SignedArithmeticRelation::Disequal,
                 terms,
                 constant,
-            });
-        }
-        (OldConditionTerm::Constant(constant), value) => {
-            return Some(SignedArithmeticClaim {
-                carrier: SignedArithmeticCarrier::SignedInt32,
-                relation: SignedArithmeticRelation::Equal,
-                terms: BTreeMap::new(),
-                constant: if *constant == value {
-                    BigInt::zero()
-                } else {
-                    BigInt::one()
-                },
             });
         }
         _ => return None,

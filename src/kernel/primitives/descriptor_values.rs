@@ -534,8 +534,7 @@ fn has_exact_guard_operand_import(term: &OldMachineTerm) -> bool {
 /// These predicates round-trip through the ordinary exact-field importer.
 fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     match value {
-        OldConditionTerm::Constant(_)
-        | OldConditionTerm::AddressEqual(..)
+        OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::AddressOffsetEqual(..)
         | OldConditionTerm::PointerEqual(..)
         | crate::kernel::integer_comparison_condition!(_, _) => true,
@@ -578,9 +577,6 @@ fn written_predicate_root(
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
-            OldConditionTerm::Constant(value) => {
-                return Self::constant(*value);
-            }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
             }
@@ -1073,6 +1069,9 @@ impl StoredConditionTerm {
         target: BooleanOperandView<'_>,
     ) -> Option<bool> {
         let view = self.producer_view();
+        if view.constant().is_some() || target.constant().is_some() {
+            return Some(view.constant() == target.constant());
+        }
         match (view.is_bool_value_form(), target.is_bool_value_form()) {
             (true, true) => Some(view.syntax_equal(target)),
             (false, false) => None,
@@ -1113,12 +1112,8 @@ impl StoredConditionTerm {
         match &self.0 {
             StoredCondition::Input(input) => Some(input),
             StoredCondition::Shared(root) => {
-                if let KernelTermNode::BoolLiteral(value) = root.node() {
-                    return Some(if *value {
-                        &OldConditionTerm::Constant(true)
-                    } else {
-                        &OldConditionTerm::Constant(false)
-                    });
+                if matches!(root.node(), KernelTermNode::BoolLiteral(_)) {
+                    return None;
                 }
                 let ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) =
                     root.old_boolean_value()?
@@ -1605,43 +1600,30 @@ mod protocol_value_tests {
                 assert_eq!(stored.cmp(&other_stored), value.cmp(other));
             }
         }
-        let conditions = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(10993643))),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
-        ];
+        let comparison = OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation: CompareRelation::Equal,
+            left: Box::new(OldMachineTerm::Variable(Variable(10993643))),
+            right: Box::new(OldMachineTerm::constant(1)),
+        };
         let binder = StoredConditionTerm::variable(Variable(10993642));
         assert_eq!(binder.operand_view().variable(), Some(&Variable(10993642)));
         assert!(binder.try_old_form().is_none());
-        assert!(StoredConditionTerm::constant(true) < binder);
-        assert!(binder < StoredConditionTerm::from(conditions[2].clone()));
-        for value in &conditions {
-            for stored in [
-                StoredConditionTerm::from(value.clone()),
-                StoredConditionTerm::from_minted(value.clone()),
-            ] {
-                if matches!(value, OldConditionTerm::Constant(_)) {
-                    let root = KernelTermImport::default().condition(value);
-                    assert_eq!(stored.root(), Some(&root));
-                    assert_eq!(hash(&stored), hash(value));
-                }
-                assert_eq!(stored.old_form(), value);
-                assert_eq!(
-                    hash(&stored),
-                    hash(&StoredConditionTerm::from(value.clone()))
-                );
-                assert_eq!(format!("{stored:?}"), format!("{value:?}"));
-                for other in &conditions {
-                    let other_stored = StoredConditionTerm::from(other.clone());
-                    assert_eq!(stored == other_stored, value == other);
-                    assert_eq!(stored.cmp(&other_stored), value.cmp(other));
-                }
-            }
+        let literals = [false, true].map(StoredConditionTerm::constant);
+        assert!(literals[0] < literals[1] && literals[1] < binder);
+        for (value, field) in [false, true].into_iter().zip(&literals) {
+            assert_eq!(field.root(), Some(&KernelTerm::boolean_literal(value)));
+            assert!(field.try_old_form().is_none());
+            assert_eq!(hash(field), hash(&ConditionIdentity::Constant(value)));
+        }
+        for stored in [
+            StoredConditionTerm::from(comparison.clone()),
+            StoredConditionTerm::from_minted(comparison.clone()),
+        ] {
+            assert!(binder < stored);
+            assert_eq!(stored.old_form(), &comparison);
+            assert_eq!(hash(&stored), hash(&comparison));
+            assert_eq!(format!("{stored:?}"), format!("{comparison:?}"));
         }
         let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
             OldConditionTerm::Compare {
@@ -1654,8 +1636,11 @@ mod protocol_value_tests {
         );
         let retained = StoredConditionTerm::from_root(equality.kernel_operand()).unwrap();
         assert_eq!(hash(&equality), hash(&retained));
-        for value in conditions {
-            assert_ne!(retained, StoredConditionTerm::from(value));
+        for field in literals
+            .into_iter()
+            .chain([StoredConditionTerm::from(comparison)])
+        {
+            assert_ne!(retained, field);
         }
     }
     #[test]
@@ -1743,7 +1728,7 @@ mod protocol_value_tests {
             ),
             (
                 WrittenPointerEquality::Address([&a, &a]),
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
             ),
             (
                 WrittenPointerEquality::Offset([&x, &y]),
@@ -1751,20 +1736,20 @@ mod protocol_value_tests {
             ),
             (
                 WrittenPointerEquality::Offset([&y, &z]),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &q]),
-                OldConditionTerm::PointerEqual(Box::new(q.clone()), Box::new(p.clone())),
+                OldConditionTerm::PointerEqual(Box::new(q.clone()), Box::new(p.clone())).into(),
             ),
             (
                 WrittenPointerEquality::Pointer([&p, &p]),
-                OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(p.clone())),
+                OldConditionTerm::PointerEqual(Box::new(p.clone()), Box::new(p.clone())).into(),
             ),
         ] {
             assert_eq!(pair.reversed_exact_value(&Default::default()), None);
             for truth in [false, true] {
-                let facts = [(expected.clone(), truth)].into_iter().collect();
+                let facts = ConditionFacts::default().with_inserted(expected.clone(), truth);
                 assert_eq!(pair.reversed_exact_value(&facts), Some(truth));
             }
         }
@@ -1866,8 +1851,7 @@ mod protocol_value_tests {
         let x = AddressOffset::variable(Variable(982868));
         let y = AddressOffset::constant(7);
         let written = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())),
+            OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())).into(),
             OldConditionTerm::AddressEqual(Box::new(b), Box::new(a)),
             OldConditionTerm::AddressOffsetEqual(Box::new(x.clone()), Box::new(y.clone())),
             OldConditionTerm::AddressOffsetEqual(Box::new(y), Box::new(x)),
@@ -1876,6 +1860,7 @@ mod protocol_value_tests {
             StoredConditionTerm::from_root(KernelTermImport::default().condition(value)).unwrap()
         });
         for (i, left) in stored.iter().enumerate() {
+            assert!(StoredConditionTerm::constant(false) < *left);
             assert_eq!(hash(left), hash(&written[i]));
             for (j, right) in stored.iter().enumerate() {
                 assert_eq!(left.cmp(right), written[i].cmp(&written[j]));
@@ -2289,19 +2274,17 @@ mod protocol_value_tests {
     fn condition_proposition_storage_keeps_roots_and_native_fact_identity() {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
                 left: Box::new(OldMachineTerm::Variable(Variable(10993712))),
                 right: Box::new(OldMachineTerm::constant(9)),
-            },
-        ]
-        .into_iter()
-        .map(StoredConditionTerm::from)
-        .chain([StoredConditionTerm::variable(Variable(10993711))])
-        {
+            }
+            .into(),
+            StoredConditionTerm::variable(Variable(10993711)),
+        ] {
             let root = condition.kernel_operand();
             for truth in [false, true] {
                 let native = Proposition::condition_is(condition.clone(), truth);

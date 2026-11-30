@@ -867,7 +867,7 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("display limit"), "{text}");
-        let many = vec![(OldConditionTerm::Constant(true), true); 129];
+        let many = vec![premises[0].clone(); 129];
         let text = labels.legend_kept_frame(&ranges, &many);
         assert!(
             text.contains("1 more premises (call frame display limit)"),

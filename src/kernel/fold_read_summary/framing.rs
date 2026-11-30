@@ -594,9 +594,9 @@ fn proven_signed_le_views(
     [CompareRelation::LessEqual, CompareRelation::LessThan]
         .into_iter()
         .any(|relation| {
-            assumptions.selected_comparison_value(&crate::kernel::assumptions::index_comparison(
-                relation, left, right,
-            )) == Some(true)
+            assumptions.selected_stored_comparison_value(
+                &crate::kernel::assumptions::index_comparison(relation, left, right),
+            ) == Some(true)
         })
 }
 
@@ -611,12 +611,10 @@ fn proven_signed_lt_views(
         return (left as i32) < (right as i32);
     }
     left.retain(MachineIntegerType::Int32) != right.retain(MachineIntegerType::Int32)
-        && (assumptions.selected_comparison_value(&crate::kernel::assumptions::index_comparison(
-            CompareRelation::LessThan,
-            left,
-            right,
-        )) == Some(true)
-            || assumptions.selected_comparison_value(
+        && (assumptions.selected_stored_comparison_value(
+            &crate::kernel::assumptions::index_comparison(CompareRelation::LessThan, left, right),
+        ) == Some(true)
+            || assumptions.selected_stored_comparison_value(
                 &crate::kernel::assumptions::index_comparison(
                     CompareRelation::LessEqual,
                     right,

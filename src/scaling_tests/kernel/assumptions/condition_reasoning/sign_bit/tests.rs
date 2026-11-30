@@ -30,10 +30,10 @@ fn sign_bit_readings_retain_growing_shared_prefixes() {
                     R::LessThan,
                     [View::Shared(&cast), View::Old(&zero)],
                 );
-                assert!(query.names_sign_cast32());
-                let equivalents = context.sign_bit_equivalents(&query).unwrap();
+                assert!(query.old_form().names_sign_cast32());
+                let equivalents = context.sign_bit_equivalents(query.old_form()).unwrap();
                 assert_eq!(equivalents.len(), 1);
-                let view = comparison(&equivalents[0]).unwrap();
+                let view = comparison(equivalents[0].old_form()).unwrap();
                 assert_eq!(view.format, Ty::UInt32);
                 assert_eq!(view.relation, Relation::Less);
                 assert_eq!(

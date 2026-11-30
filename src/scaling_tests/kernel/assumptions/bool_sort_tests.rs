@@ -26,7 +26,7 @@ fn a_nested_bool_conditional_is_decided_in_work_linear_in_its_depth() {
             body = bool_if(
                 positive(501_000 + level),
                 body,
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
         }
         let (context, assumed) = crate::instrumentation::measure_deterministic_work(|| {
@@ -34,7 +34,7 @@ fn a_nested_bool_conditional_is_decided_in_work_linear_in_its_depth() {
                 crate::kernel::Proposition::condition_is(binder(500_000), true),
             );
             for level in 0..size {
-                context = context.assume_condition(positive(501_000 + level), true);
+                context = context.assume_condition_field(positive(501_000 + level), true);
             }
             context
         });
@@ -112,8 +112,11 @@ fn rule_c1_links_cost_constant_work_per_cast() {
                     applied("member", 520_000 + link),
                 );
                 context = context
-                    .assume_condition(OldConditionTerm::equal(word(521_000 + link), cast), true)
-                    .assume_condition(
+                    .assume_condition_field(
+                        OldConditionTerm::equal(word(521_000 + link), cast),
+                        true,
+                    )
+                    .assume_condition_field(
                         OldConditionTerm::equal(word(521_000 + link), OldMachineTerm::constant(0)),
                         true,
                     );

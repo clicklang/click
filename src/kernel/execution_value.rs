@@ -755,12 +755,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = KernelTerm::variable(KernelType::Bool, Variable(999500));
         let roots = [
-            KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
+            KernelTerm::boolean_literal(false),
             variable.clone(),
             KernelTerm::boolean_if([
                 variable.clone(),
                 KernelTerm::variable(KernelType::Bool, Variable(999501)),
-                KernelTermImport::default().condition(&OldConditionTerm::Constant(true)),
+                KernelTerm::boolean_literal(true),
             ]),
             KernelTermImport::default()
                 .boolean_call(&SharedPureApplication::intern("stored_bool".into(), vec![])),

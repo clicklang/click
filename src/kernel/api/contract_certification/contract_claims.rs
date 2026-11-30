@@ -909,7 +909,7 @@ mod range_list_equality_graph_tests {
         let later = range(sum(load(&after, b.clone())));
         let premise = OldConditionTerm::equal(a, b);
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let matches = |context: &PureFactContext, right: &MemoryRange| {
             memory_range_lists_definitionally_equal(
                 std::slice::from_ref(&left),
@@ -1771,7 +1771,11 @@ fn obligation_has_known_condition_consequent(
     }
     match obligation {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.difference_decision(condition.old_form(), &[]) == Some(*value)
+            condition
+                .producer_view()
+                .constant()
+                .or_else(|| assumptions.difference_decision(condition.try_old_form()?, &[]))
+                == Some(*value)
         }
         _ => false,
     }
@@ -3585,8 +3589,8 @@ mod contract_closing_tests {
 mod retained_contract_input_tests {
     use super::*;
     use crate::kernel::{
-        AlgebraicType, ExecutionValue, KernelTermExport, KernelTermImport, KernelType,
-        LocalBinding, StoredExecutionValue,
+        AlgebraicType, ExecutionValue, KernelTermExport, KernelType, LocalBinding,
+        StoredExecutionValue,
     };
 
     fn prepared_input(value: StoredExecutionValue) -> StoredExecutionValue {
@@ -3688,7 +3692,7 @@ mod retained_contract_input_tests {
 #[cfg(test)]
 mod completion_operand_tests {
     use super::*;
-    use crate::kernel::{Address, KernelTerm, KernelTermImport, StoredConditionTerm, Variable};
+    use crate::kernel::{Address, KernelTerm, StoredConditionTerm, Variable};
 
     #[test]
     fn completion_uses_retained_condition_identity() {
@@ -3703,20 +3707,41 @@ mod completion_operand_tests {
             right: Box::new(right),
         };
         let cases = [
-            (OldConditionTerm::Constant(false), Some(false)),
             (
-                compare(MachineIntegerType::Int32, variable.clone()),
+                crate::kernel::StoredConditionTerm::constant(false),
+                Some(false),
+            ),
+            (
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::Int32,
+                    variable.clone(),
+                )),
                 Some(true),
             ),
-            (compare(MachineIntegerType::UInt32, other_variable), None),
-            (compare(MachineIntegerType::Int64, variable.clone()), None),
             (
-                OldConditionTerm::AddressEqual(Box::new(address.clone()), Box::new(address)),
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::UInt32,
+                    other_variable,
+                )),
+                None,
+            ),
+            (
+                StoredConditionTerm::from_native_input(compare(
+                    MachineIntegerType::Int64,
+                    variable.clone(),
+                )),
+                None,
+            ),
+            (
+                StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
+                    Box::new(address.clone()),
+                    Box::new(address),
+                )),
                 Some(true),
             ),
         ];
         for (condition, expected) in cases {
-            let root = KernelTermImport::default().condition(&condition);
+            let root = condition.kernel_operand();
             for polarity in [false, true] {
                 let retained = Proposition::ConditionIs(
                     StoredConditionTerm::from_root(root.clone()).unwrap(),

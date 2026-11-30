@@ -216,7 +216,8 @@ impl super::ProofSearch<PureFactContext> {
 
         let direct = match proposition {
             Proposition::ConditionIs(condition, value)
-                if condition.producer_view().is_bool_value_form() =>
+                if condition.producer_view().is_bool_value_form()
+                    || condition.producer_view().constant().is_some() =>
             {
                 context.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     || context.proves_condition_from_facts(
@@ -1871,7 +1872,7 @@ fn connected_condition_premises(
     context: &PureFactContext,
     proposition: &Proposition,
     exclude_exact_goal: bool,
-) -> Option<Vec<(OldConditionTerm, bool)>> {
+) -> Option<Vec<(crate::kernel::StoredConditionTerm, bool)>> {
     let _timing =
         crate::instrumentation::OperationTiming::new("", "", "condition premise selection");
     let mut reached = BTreeSet::new();
@@ -1893,11 +1894,16 @@ fn connected_condition_premises(
             let exact_goal_fact = matches!(
                 proposition,
                 Proposition::ConditionIs(goal, expected)
-                    if goal.old_form() == condition && *expected == value
+                    if goal.try_old_form() == Some(condition) && *expected == value
             );
-            if exclude_exact_goal && exact_goal_fact || selected.contains_key(condition) {
+            if exclude_exact_goal && exact_goal_fact {
                 continue;
             }
+            let key = crate::kernel::StoredConditionTerm::from_native_input(condition.clone());
+            let std::collections::btree_map::Entry::Vacant(entry) = selected.entry(key) else {
+                continue;
+            };
+            entry.insert(value);
             let mut variables = BTreeSet::new();
             collect_condition_bitvector_variables(condition, &mut variables);
             for next in variables {
@@ -1906,14 +1912,13 @@ fn connected_condition_premises(
                     frontier.push(next);
                 }
             }
-            selected.insert(condition.clone(), value);
         }
     }
     if !exclude_exact_goal
         && let Proposition::ConditionIs(condition, value) = proposition
         && context.contains_assumed_exact(proposition)
     {
-        selected.insert((condition.clone()).old_form().clone(), *value);
+        selected.insert(condition.clone(), *value);
     }
     Some(selected.into_iter().collect())
 }
@@ -2039,7 +2044,7 @@ mod condition_premise_tests {
     fn scanned_component(
         context: &PureFactContext,
         goal: &Proposition,
-    ) -> (Vec<(OldConditionTerm, bool)>, usize) {
+    ) -> (Vec<(crate::kernel::StoredConditionTerm, bool)>, usize) {
         let mut connected = BTreeSet::new();
         collect_proposition_bitvector_variables(goal, &mut connected);
         let mut selected = BTreeMap::new();
@@ -2047,13 +2052,15 @@ mod condition_premise_tests {
         loop {
             let mut changed = false;
             for (condition, value) in context.condition_fact_pairs(SearchPermission::new()) {
-                let condition = condition.old_form();
                 visits += 1;
                 if selected.contains_key(condition) {
                     continue;
                 }
                 let mut variables = BTreeSet::new();
-                collect_condition_bitvector_variables(condition, &mut variables);
+                crate::kernel::reasoning::collect_boolean_bitvector_variables(
+                    condition.producer_view(),
+                    &mut variables,
+                );
                 if !variables.is_disjoint(&connected) {
                     connected.extend(variables);
                     selected.insert(condition.clone(), value);
@@ -2129,7 +2136,7 @@ mod condition_premise_tests {
     fn condition_selection_tracks_restriction_contradiction_and_exclusion() {
         let (context, goal) = chain(8, 20);
         let selected = connected_condition_premises(&context, &goal, false).unwrap();
-        let restricted = context.restricted_to_facts(&selected, &[]);
+        let restricted = context.restricted_to_stored_facts(&selected, &[]);
         assert_eq!(
             connected_condition_premises(&restricted, &goal, false).unwrap(),
             selected
@@ -2140,7 +2147,7 @@ mod condition_premise_tests {
         assert!(
             connected_condition_premises(&replaced, &goal, false)
                 .unwrap()
-                .contains(&(condition, true))
+                .contains(&(condition.into(), true))
         );
         let stated = context.assume_proposition(goal.clone());
         assert_eq!(
