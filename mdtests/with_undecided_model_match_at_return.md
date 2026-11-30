@@ -26,5 +26,5 @@ int32 read_tag() {
 ```
 
 ```expect
-fail: a `match` that splits a return path cannot run inside a post-return `with`
+fail: this `match` needs to split the current return path
 ```

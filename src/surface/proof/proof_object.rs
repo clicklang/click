@@ -4039,6 +4039,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
 
 mod construction;
 mod match_cases;
+pub(in crate::surface::proof) use match_cases::OutcomeMatchInput;
 mod termination;
 pub(in crate::surface::proof) use match_cases::ExecutionMatchPlan;
 pub(in crate::surface::proof) use match_cases::PureMatchPlan;

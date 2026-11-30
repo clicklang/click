@@ -425,19 +425,24 @@ fn defer_post_execution_match<'a>(
         bindings,
         false,
     )));
-    let before = outcome_path_count(&proof);
-    let split = match proof.driver().split_outcome_paths(&deferred) {
-        Ok(split) => split,
-        Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
-        Err(OutcomeSplitFailure::Partition(_)) => {
-            check_verification_deadline()?;
-            return decline();
+    let proof = if deferred.reads_deferred_binding {
+        proof
+    } else {
+        let before = outcome_path_count(&proof);
+        let split = match proof.driver().split_outcome_paths(&deferred) {
+            Ok(split) => split,
+            Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Partition(_)) => {
+                check_verification_deadline()?;
+                return decline();
+            }
+        };
+        if outcome_path_count(&split) > before && !ends_after_split(continuation) {
+            return Err(post_execution_match_forks_the_proof());
         }
+        split
     };
-    if outcome_path_count(&split) > before && !ends_after_split(continuation) {
-        return Err(post_execution_match_forks_the_proof());
-    }
-    Ok(Ok(split.defer_post_execution_source_tactic(
+    Ok(Ok(proof.defer_post_execution_source_tactic(
         index,
         source_index,
         deferred.tactic,
@@ -1367,18 +1372,19 @@ fn deferred_post_execution_match(
     if proof_match.ensuring.is_some() && !in_open_scope {
         return Err(Decline::Shape);
     }
+    let tactic = PostExecutionTactic::Match {
+        source: Arc::clone(proof_match),
+        arms: arms
+            .iter()
+            .map(|arm| deferred_region_with_bindings(arm, bindings, in_open_scope))
+            .collect::<Result<_, _>>()?,
+    };
     Ok(DeferredPostExecutionTactic {
         lexical_bindings: None,
-        reads_deferred_binding: false,
+        reads_deferred_binding: tactic.reads_deferred_binding(bindings),
         tactic_index,
         source_index,
-        tactic: PostExecutionTactic::Match {
-            source: Arc::clone(proof_match),
-            arms: arms
-                .iter()
-                .map(|arm| deferred_region_with_bindings(arm, bindings, in_open_scope))
-                .collect::<Result<_, _>>()?,
-        },
+        tactic,
     })
 }
 

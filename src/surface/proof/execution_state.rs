@@ -1777,13 +1777,8 @@ impl PostExecutionTactic {
         if bindings.names.is_empty() {
             return false;
         }
-        let proposition = match self {
-            Self::If {
-                condition,
-                disjunction: false,
-                execution_route: None,
-                ..
-            } => condition,
+        let mut names = BTreeSet::new();
+        match self {
             // The stated goal can be independent of the witness even
             // when its written proof uses it. Check that proof after the
             // return-time resource rewrite has produced the binding.
@@ -1793,14 +1788,28 @@ impl PostExecutionTactic {
             {
                 return true;
             }
-            Self::Have(have) => &have.proposition,
+            Self::If {
+                condition,
+                disjunction: false,
+                execution_route: None,
+                ..
+            }
+            | Self::Have(ProofHave {
+                proposition: condition,
+                ..
+            }) => {
+                crate::surface::lowering::collect_click_proposition_referenced_names(
+                    condition, &mut names,
+                );
+            }
+            Self::Match { source, .. } => {
+                crate::surface::lowering::collect_contract_expression_referenced_names(
+                    &source.scrutinee,
+                    &mut names,
+                );
+            }
             _ => return false,
-        };
-        let mut names = BTreeSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_names(
-            proposition,
-            &mut names,
-        );
+        }
         names.iter().any(|name| bindings.names.contains_key(name))
     }
 
