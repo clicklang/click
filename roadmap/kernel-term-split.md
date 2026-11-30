@@ -495,7 +495,10 @@ with cold and warm caches. This batch merged at `ea195fa5a0`. [PR 4757](https://
 
 After migrating the machine/Integer bridge, selected comparison lookups
 and the first group of arithmetic proof callers, the same deletion build
-flagged 357 lines in 62 files. These counts include macro call sites and
+flagged 357 lines in 62 files. The bridge merged at `1a88be9d49`. [PR 4758](https://github.com/clicklang/click/pull/4758)
+
+Migrating comparison rewriting and substitution reduced the count to 268
+lines in 59 files. These counts include macro call sites and
 count each line once. Step 5 stays open until the six cases are removed
 and the integration gate passes.
 
