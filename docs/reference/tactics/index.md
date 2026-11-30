@@ -3612,10 +3612,15 @@ application and its proof steps.
 
 **Form:** `observe(resource)`. A memory operand can be a range or a resource descriptor.
 
+Both forms work in a proof with a concrete program state, including at
+function exit and inside a `have` proof. At exit, the observation uses the
+resources still held by that outcome after cleanup. Inside `have`, the views
+and facts are available in the nested proof and the enclosing proof receives
+the proved proposition.
+
 For an explicitly selected memory range, `observe(p[lo..hi])` adds
 `viewable(p[lo..hi])` at the current program state. The exact range must be
-held as a unit owner or view. This form also works at function exit and
-inside a `have` proof with a concrete program state. It performs indexed
+held as a unit owner or view. It performs indexed
 permission lookups, without looking for a covering range or following
 history. The held resources and the focused goal stay as they were.
 
@@ -3649,10 +3654,9 @@ resource.
 unfolding it. Keep a held composite folded while projecting its declared
 non-consuming view and immediate facts.
 
-**Accepts**, at a C function's execution frontier before exit, a declared
-resource with a body that the current state holds owned or viewed, its
-arguments matched up to equality by current facts, when its guard or arm is
-decided:
+**Accepts** a declared resource with a body that the current state holds owned
+or viewed. It matches arguments up to equality using current facts and
+requires the guard or arm to be decided.
 
 - It adds each body `fact` as an available fact, and a view of each
   contained clause: views of owned memory, so C may read but not write it,
@@ -3671,8 +3675,6 @@ children, then `observe(r.child)` to observe an exposed child.
 - Writing the body's memory, or consuming a child: `unfold` it.
 - A resource not held, including one held only inside another composite:
   `observe` the parent first, one layer per step.
-- After the function exit, or inside `have ... by { ... }`: observe at the
-  frontier before.
 
 When projecting a composite body, `observe` reports an undecided guard and
 names the condition to prove or refute. A known-false guard selects an empty
@@ -3684,7 +3686,7 @@ An absent resource or unsupported projection fails; owned contained resource
 facts never leak. Click performs one projection layer, expansion is unchanged,
 and profiling charges that layer.
 
-**Checked examples:** [`composite_resource_folded_nested_fact_projection.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_folded_nested_fact_projection.md), [`composite_resource_observe_nested_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_observe_nested_fact.md)
+**Checked examples:** [`composite_resource_folded_nested_fact_projection.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_folded_nested_fact_projection.md), [`composite_resource_observe_nested_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/composite_resource_observe_nested_fact.md), [`observe_composite_after_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/observe_composite_after_function_exit.md), [`observe_named_in_have.md`](https://github.com/clicklang/click/blob/master/mdtests/observe_named_in_have.md)
 
 ## Expansion, profiling, and audit
 

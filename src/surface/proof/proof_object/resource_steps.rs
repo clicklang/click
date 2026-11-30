@@ -2510,49 +2510,137 @@ impl<'a> Proof<'a> {
         Ok(self.checked_fact_transition(locals, facts, false, added, vec![proposition]))
     }
 
+    fn composite_observation_environment(
+        &self,
+    ) -> Result<(&ProgramFunction, &ResourceEnvironment), ClickError> {
+        match self.context.as_ref() {
+            ProofContext::Execution(context) => {
+                Some((context.function, context.resource_environment))
+            }
+            ProofContext::FixedState(context) => context.observation_environment,
+            ProofContext::Pure(_) => None,
+        }
+        .ok_or_else(|| {
+            self.step_error("`observe` requires a concrete program state with resource definitions")
+        })
+    }
+
+    fn observation_execution(&self) -> Option<ExecutionProofState> {
+        let mut execution = self.execution()?.clone();
+        if let Some(outcome) = self.focused_outcome_data() {
+            execution.core.state = outcome.core.state.clone();
+            execution.presentation.surface_propositions = outcome.surface_propositions.clone();
+        }
+        Some(execution)
+    }
+
+    fn publish_resource_observation(
+        &self,
+        execution: Option<ExecutionProofState>,
+        mut locals: ProofLocals,
+        observation: crate::kernel::proof::CheckedResourceObservation,
+        facts: PureFactStore,
+        added_facts: Vec<Proposition>,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let Some(mut execution) = execution else {
+            locals.observed_fixed_state = Some(Arc::new(observation.into_observed_state()));
+            return Ok(self.checked_fact_transition(
+                locals,
+                facts,
+                false,
+                added_facts.clone(),
+                added_facts,
+            ));
+        };
+        let mut obligation = self
+            .focused_obligation()
+            .expect("resource observation requires an open goal")
+            .clone();
+        if let Obligation::FunctionOutcome(goal) = &obligation {
+            execution
+                .core
+                .retain_return_resource_observation(
+                    goal.path_index,
+                    &goal.data.core,
+                    &observation,
+                    &facts,
+                )
+                .map_err(|message| self.step_error(message))?;
+        }
+        execution.core.state = observation.into_observed_state().into();
+        let outcome = match &mut obligation {
+            Obligation::FunctionOutcome(goal) => Some(&mut goal.data),
+            Obligation::Proposition(goal) => goal.outcome.as_mut(),
+            Obligation::Frontier(_) => None,
+        };
+        if let Some(outcome) = outcome {
+            let data = Arc::make_mut(outcome);
+            data.core.state = execution.core.state.clone();
+            data.surface_propositions = execution.presentation.surface_propositions.clone();
+        }
+        let branch = OpenBranch::new(
+            obligation,
+            BranchState {
+                facts,
+                execution: Some(Arc::new(execution)),
+            },
+        );
+        Ok(CheckedFocusedTransition::replacing(
+            locals,
+            Some(branch),
+            added_facts.clone(),
+            added_facts,
+        ))
+    }
+
     fn apply_named_observation(
         &self,
         instance: &crate::kernel::ResourceInstance,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(
-                self.step_error("observing an instance requires an execution-frontier proof")
-            );
-        };
-        self.require_execution_frontier("observe")?;
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(
-                self.step_error("`observe` must run before execution reaches function exit")
-            );
-        }
-        let result = execution
-            .core
-            .record_named_resource_observation(
-                context.function,
-                context.arguments,
+        let (function, resources) = self.composite_observation_environment()?;
+        let view = self
+            .premise_fixed_state_view()
+            .ok_or_else(|| self.step_error("`observe` requires a concrete program state"))?;
+        let mut execution = self.observation_execution();
+        let (result, observation) = match (self.focused_obligation(), execution.as_mut()) {
+            (Some(Obligation::Frontier(_)), Some(execution)) => {
+                execution.core.record_named_resource_observation(
+                    function,
+                    view.parameter_binding.arguments,
+                    self.facts(),
+                    instance,
+                )
+            }
+            _ => crate::kernel::proof::ExecutionProofCore::project_named_resource(
+                function,
+                view.fixed_state.state,
                 self.facts(),
                 instance,
-            )
-            .map_err(|message| self.step_error(format!("`observe` refused: {message}")))?;
+            ),
+        }
+        .map_err(|message| self.step_error(format!("`observe` refused: {message}")))?;
         let presentations =
             crate::surface::proof::resources::pair_instance_body_clause_presentations(
-                context.resource_environment,
-                context.spec_definitions.functions,
+                resources,
+                view.spec_definitions.functions,
                 instance,
                 &result.body_clauses,
                 &ProgramValueBindings::new(),
                 None,
             )?;
+        let mut locals = self.state().locals().clone();
         for clause in presentations {
-            execution
-                .presentation
-                .surface_propositions
-                .record_lowering(&clause.source, &clause.checked.proposition)?;
-            execution.presentation.resource_body_clauses.push(clause);
+            if let Some(execution) = &mut execution {
+                execution
+                    .presentation
+                    .surface_propositions
+                    .record_lowering(&clause.source, &clause.checked.proposition)?;
+                execution.presentation.resource_body_clauses.push(clause);
+            } else {
+                locals
+                    .surface_facts
+                    .record_lowering(&clause.source, &clause.checked.proposition)?;
+            }
         }
         let facts = result
             .semantic_facts
@@ -2560,20 +2648,13 @@ impl<'a> Proof<'a> {
             .fold(self.facts().clone(), |facts, fact| {
                 facts.with_kernel_checked_fact(fact.clone())
             });
-        execution.core.state = result.state.into();
-        let branch = self
-            .focused_branch()
-            .expect("resource observation requires an open goal")
-            .with_state(BranchState {
-                facts,
-                execution: Some(Arc::new(execution)),
-            });
-        Ok(CheckedFocusedTransition {
-            locals: self.state().locals().clone(),
-            branch: Some(branch),
-            added_facts: result.semantic_facts.clone(),
-            checked_facts: result.semantic_facts,
-        })
+        self.publish_resource_observation(
+            execution,
+            locals,
+            observation,
+            facts,
+            result.semantic_facts,
+        )
     }
 
     pub(super) fn apply_execution_resource_observation(
@@ -2586,81 +2667,105 @@ impl<'a> Proof<'a> {
         ) {
             return self.apply_memory_observation(resource);
         }
+        let (function, resources) = self.composite_observation_environment()?;
+        let view = self
+            .premise_fixed_state_view()
+            .ok_or_else(|| self.step_error("`observe` requires a concrete program state"))?;
         if let ResourceClause::Named { binding, .. } = resource {
-            self.require_execution_frontier("observe")?;
-            let instance = self
-                .execution()
-                .and_then(|execution| {
-                    execution
-                        .core
-                        .state
-                        .resource_instance_at_path(binding.instance().ok()?, &binding.children)
-                })
+            let instance = view
+                .fixed_state
+                .state
+                .resource_instance_at_path(binding.instance()?, &binding.children)
                 .ok_or_else(|| {
                     self.step_error("`observe` requires a held folded resource instance")
                 })?;
             return self.apply_named_observation(instance);
         }
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("`observe` requires an execution-frontier proof"));
-        };
-        self.require_execution_frontier("`observe`")?;
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        if execution.core.frontier.is_at_function_exit() {
-            return Err(
-                self.step_error("`observe` must run before execution reaches function exit")
-            );
+
+        let mut execution = self.observation_execution();
+        let at_frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
+        let mut resource = self.substitute_fixed_state_locals_in_resource_arguments(resource)?;
+        if let Some(result) = view.fixed_state.native_result() {
+            resource = crate::surface::verification::substitute_resource_clause_for_summary(
+                &resource,
+                &BTreeMap::from([(
+                    "result".to_string(),
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Value((*result).clone())),
+                )]),
+            )
+            .map_err(|message| self.step_error(message))?;
         }
-        let before_facts = self.facts().clone();
-        execution.core.materialize_observation_entry();
+        let mut locals = self.state().locals().clone();
+        let mut fixed_state_derivations = Default::default();
+        let (before, spellings, derivations) = match &mut execution {
+            Some(execution) => {
+                if at_frontier {
+                    execution.core.materialize_observation_entry();
+                }
+                (
+                    &*execution.core.state,
+                    &mut execution.presentation.surface_propositions,
+                    &mut execution.core.function_entry_derivations,
+                )
+            }
+            None => (
+                view.fixed_state.state,
+                &mut locals.surface_facts,
+                &mut fixed_state_derivations,
+            ),
+        };
         let checked = observe_composite_resource_for_proof(
-            context.function,
-            context.resource_environment,
-            resource,
-            context.parameter_binding(),
-            (*execution.core.state).clone(),
+            function,
+            resources,
+            &resource,
+            view.parameter_binding,
+            before.clone(),
             self.facts().clone(),
-            &mut execution.presentation.surface_propositions,
-            &mut execution.core.function_entry_derivations,
-            context.spec_definitions,
-            context.claim_label,
-            context.tactic_index,
+            spellings,
+            derivations,
+            view.spec_definitions,
+            view.claim_label,
+            view.tactic_index,
         )?;
-        let state = execution
-            .core
-            .record_resource_observation(
-                context.function,
-                context.arguments,
-                &before_facts,
+        let observation = match &mut execution {
+            Some(execution) if at_frontier => execution.core.record_resource_observation(
+                function,
+                view.parameter_binding.arguments,
+                self.facts(),
                 &checked.observed_resource,
                 checked.successor.input(),
                 &checked.facts,
-            )
-            .map_err(|message| {
-                self.step_error(format!("kernel rejected checked `observe`: {message}"))
-            })?;
-        execution.core.state = state.into();
-        let branch = self
-            .focused_branch()
-            .expect("resource observation requires an open goal")
-            .with_state(BranchState {
-                facts: checked.facts,
-                execution: Some(Arc::new(execution)),
-            });
-        Ok(CheckedFocusedTransition {
-            locals: self.state().locals().clone(),
-            branch: Some(branch),
-            added_facts: checked.added_facts.clone(),
-            checked_facts: checked.added_facts,
-        })
+            ),
+            Some(execution) => execution.core.project_resource(
+                function,
+                view.fixed_state.state,
+                self.facts(),
+                &checked.observed_resource,
+                checked.successor.input(),
+                &checked.facts,
+            ),
+            None => crate::kernel::proof::ExecutionProofCore::project_fixed_state_resource(
+                function,
+                view.fixed_state.state,
+                self.facts(),
+                &checked.observed_resource,
+                checked.successor.input(),
+                &checked.facts,
+                &fixed_state_derivations,
+            ),
+        }
+        .map_err(|message| {
+            self.step_error(format!("kernel rejected checked `observe`: {message}"))
+        })?;
+        self.publish_resource_observation(
+            execution,
+            locals,
+            observation,
+            checked.facts,
+            checked.added_facts,
+        )
     }
 
-    /// `let { witness: name, ... } = unfold(resource)`: the unfold, with each
-    /// named `let ... where` witness bound to its proof name as the value the
-    /// body binds it to, so later facts and requirement spellings name it.
     pub(super) fn apply_execution_resource_unfold_naming_witnesses(
         &self,
         resource: &ResourceClause,

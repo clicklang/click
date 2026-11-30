@@ -3109,9 +3109,13 @@ impl<'a> Proof<'a> {
             .or_else(|| self.execution_frontier_fixed_state_view())
             .or_else(|| match self.context.as_ref() {
                 ProofContext::FixedState(context)
-                    if !std::ptr::eq(context.fixed_state.pre_state, context.fixed_state.state) =>
+                    if context.observation_environment.is_some()
+                        || !std::ptr::eq(
+                            context.fixed_state.pre_state,
+                            context.fixed_state.state,
+                        ) =>
                 {
-                    Some(FixedStateOperationView::from_fixed_state(context))
+                    Some(self.fixed_state_operation_view(context))
                 }
                 _ => None,
             })

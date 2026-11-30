@@ -524,6 +524,8 @@ struct ProofLocals {
     /// Authored spellings used for premise lookup and certificate printing.
     /// A recorded form is an index, not authority; lookups still validate it.
     surface_facts: SurfacePropositionMap,
+    /// The permission projection within the current fixed-state proof scope.
+    observed_fixed_state: Option<Arc<ExecutionState>>,
     /// Normalized spellings of checked fixed-state/outcome conclusions.
     /// These can contain captured values with no printable source form, so
     /// they serve explicit fact lookup only, never certificate source choice.
@@ -2598,13 +2600,14 @@ pub(in crate::surface::proof) struct FixedStateOperationView<'p> {
 impl<'p> FixedStateOperationView<'p> {
     pub(in crate::surface::proof) fn from_fixed_state(
         context: &'p FixedStateProofContext<'_>,
+        fixed_state: FixedStateFrame<'p>,
     ) -> Self {
         Self {
             claim_label: context.claim_label,
             tactic_index: context.tactic_index,
             effect_facts: &context.effect_facts,
             parameter_binding: context.parameter_binding,
-            fixed_state: context.fixed_state,
+            fixed_state,
             surface_propositions: context.surface_propositions,
             spec_definitions: SpecDefinitions::new(
                 context.spec_definitions.predicates,
@@ -3843,6 +3846,46 @@ impl<'a> Proof<'a> {
             context: Arc::new(ProofContext::FixedState(context)),
             ..self
         }
+    }
+
+    pub(in crate::surface::proof) fn with_observation_environment(
+        self,
+        function: &'a ProgramFunction,
+        resources: &'a ResourceEnvironment,
+    ) -> Self {
+        let ProofContext::FixedState(context) = self.context.as_ref() else {
+            return self;
+        };
+        let context = FixedStateProofContext {
+            observation_environment: Some((function, resources)),
+            ..context.clone()
+        };
+        Self {
+            context: Arc::new(ProofContext::FixedState(context)),
+            ..self
+        }
+    }
+
+    pub(in crate::surface::proof) fn fixed_state_frame<'p>(
+        &'p self,
+        context: &'p FixedStateProofContext<'_>,
+    ) -> FixedStateFrame<'p> {
+        FixedStateFrame {
+            state: self
+                .state()
+                .locals()
+                .observed_fixed_state
+                .as_deref()
+                .unwrap_or(context.fixed_state.state),
+            ..context.fixed_state
+        }
+    }
+
+    pub(in crate::surface::proof) fn fixed_state_operation_view<'p>(
+        &'p self,
+        context: &'p FixedStateProofContext<'_>,
+    ) -> FixedStateOperationView<'p> {
+        FixedStateOperationView::from_fixed_state(context, self.fixed_state_frame(context))
     }
 
     /// The same fixed-state proof carrying `capture`, the recorder for a

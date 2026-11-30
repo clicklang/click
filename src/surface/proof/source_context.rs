@@ -25,13 +25,10 @@ pub(in crate::surface::proof) enum SourceContext {
 impl SourceContext {
     /// Whether this context runs `tactic` as one checked leaf step.
     fn admits_leaf(self, tactic: &ProofTactic) -> bool {
-        // A memory observation reads one held permission, without changing
-        // resources, so it also applies in a proposition or outcome proof.
+        // Observations select permissions in the proof's concrete state.
         if matches!(
             tactic,
-            ProofTactic::ObserveResource(
-                ResourceClause::ViewMemory(_) | ResourceClause::OwnMemory(_)
-            ) | ProofTactic::ObserveSubject(_)
+            ProofTactic::ObserveResource(_) | ProofTactic::ObserveSubject(_)
         ) {
             return true;
         }
@@ -75,7 +72,6 @@ impl SourceContext {
                     | ProofTactic::UnfoldWitnesses { .. }
                     | ProofTactic::FoldResource(_)
                     | ProofTactic::ReleaseView(_)
-                    | ProofTactic::ObserveResource(_)
                     | ProofTactic::Iterated(_)
                     | ProofTactic::Instantiate { .. }
                     | ProofTactic::ApplyFactUsing { .. }

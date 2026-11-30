@@ -373,6 +373,70 @@ impl ExecutionProofCore {
         Ok(())
     }
 
+    /// Retain a checked projection on the logical return. The observation
+    /// changes the permissions and fact presentation at exit, not the C trace.
+    pub(crate) fn retain_return_resource_observation(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        observation: &CheckedResourceObservation,
+        facts: &PureFactStore,
+    ) -> Result<(), String> {
+        let Some(producer) = self.return_producers.get(&index) else {
+            // Exceptional and refinement outcomes have no normal-return producer.
+            return Ok(());
+        };
+        if !producer.outcome.same_as(&outcome.identity) {
+            return Err("resource observation belongs to another outcome".into());
+        }
+        if !observation
+            .before_state
+            .memory
+            .same_storage_roots(outcome.state.memory())
+            || !observation
+                .before_state
+                .shares_non_memory_storage_with(&outcome.state)
+        {
+            return Err("resource observation was checked in a different state".into());
+        }
+        let after = &observation.after_state;
+        self.flush_return_propositions(index)?;
+        let mut producer = self
+            .return_producers
+            .get(&index)
+            .expect("flushing return propositions preserves the producer")
+            .clone();
+        producer.accept_facts(facts)?;
+        let mut trace = self
+            .return_resource_rewrites
+            .get(&index)
+            .unwrap_or(&self.execution_evidence[index])
+            .clone();
+        let before = trace.retained_state()?;
+        let resources = before
+            .resources()
+            .clone()
+            .with_constructed_exchange(outcome.state.resources(), after.resources())?;
+        let mut retained = after.clone().with_resource_context(resources);
+        retained.keep_memory_of(before);
+        retained.locals = before.locals().clone();
+        retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
+        let state = match &mut producer.completion {
+            StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state) => state,
+            _ => return Err("resource observation requires a returning path".into()),
+        };
+        **state = retained.clone();
+        let FunctionOutcome::Return { state, .. } = &mut producer.visible else {
+            return Err("resource observation requires a visible return".into());
+        };
+        **state = after.clone();
+        trace.retained = Some(Arc::new(retained));
+        trace.presented = Some(Arc::new(after.clone()));
+        self.return_resource_rewrites.insert(index, trace);
+        self.return_producers.insert(index, producer);
+        Ok(())
+    }
+
     pub(super) fn push_return_rewrite(
         &mut self,
         index: usize,

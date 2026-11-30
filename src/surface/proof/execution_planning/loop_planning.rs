@@ -443,6 +443,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
     )
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
+    .with_observation_environment(environment.function, environment.resource_environment)
     // The entry checks the invariants before the first pass.
     .with_loop_iterations(&crate::kernel::IntegerTerm::constant(0.into()))
     .with_nested_tactic_capture(
@@ -842,6 +843,7 @@ fn loop_exit_scope<'a>(
     )
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
+    .with_observation_environment(environment.function, environment.resource_environment)
     .with_loop_iterations(iterations)
 }
 
@@ -1005,6 +1007,7 @@ pub(in crate::surface::proof) fn verify_loop_otherwise(
     )
     .with_surface_local_scope(&phase_proof_scope(environment))
     .with_clause_scope(loop_clause_scope(environment, loop_index))
+    .with_observation_environment(environment.function, environment.resource_environment)
     .with_nested_tactic_capture(
         expansion_capture
             .as_deref()

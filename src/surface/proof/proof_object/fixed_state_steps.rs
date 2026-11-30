@@ -648,7 +648,7 @@ impl<'a> Proof<'a> {
                     self.apply_pure_theorem_using(context, &resolved_application, &surface_premises)
                 }
                 ProofContext::FixedState(context) => self.apply_fixed_state_theorem_using(
-                    &FixedStateOperationView::from_fixed_state(context),
+                    &self.fixed_state_operation_view(context),
                     &resolved_application,
                     &surface_premises,
                 ),
@@ -1002,7 +1002,7 @@ impl<'a> Proof<'a> {
         }
         let frontier = matches!(self.focused_obligation(), Some(Obligation::Frontier(_)));
         let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             // A choice on a judgment stated at a function outcome selects
             // its requirement source through the outcome view.
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
@@ -1671,7 +1671,7 @@ impl<'a> Proof<'a> {
             };
         }
         let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             // A witness refinement on a judgment stated at a function
             // outcome reads the outcome's result-aware data.
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
@@ -2314,7 +2314,7 @@ impl<'a> Proof<'a> {
         } else {
             let view = match self.context.as_ref() {
                 ProofContext::FixedState(context) => {
-                    FixedStateOperationView::from_fixed_state(context)
+                    self.fixed_state_operation_view(context)
                 }
                 // An instantiation on a judgment stated at a function outcome
                 // evaluates its argument and quantified fact in that outcome's
@@ -2386,7 +2386,7 @@ impl<'a> Proof<'a> {
         }
         let argument = self.substitute_fixed_state_locals_in_expression(argument)?;
         let view = match self.context.as_ref() {
-            ProofContext::FixedState(context) => FixedStateOperationView::from_fixed_state(context),
+            ProofContext::FixedState(context) => self.fixed_state_operation_view(context),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => self
                 .outcome_fixed_state_view()
                 .expect("a focused outcome judgment resolves its fixed-state view"),
@@ -2570,7 +2570,7 @@ impl<'a> Proof<'a> {
         match self.context.as_ref() {
             ProofContext::Pure(_) => self.apply_pure_rewrite(surface_equality),
             ProofContext::FixedState(context) => self.apply_fixed_state_rewrite(
-                &FixedStateOperationView::from_fixed_state(context),
+                &self.fixed_state_operation_view(context),
                 surface_equality,
             ),
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
