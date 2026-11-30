@@ -61,9 +61,10 @@ impl<'a> Elaborator<'a> {
 }
 
 /// Debug builds: the Surface stored for a clause, with its binder forms
-/// read as written, is what elaborating the clause where it is lowered
-/// gives, so lowering the stored Surface lowers what lowering the Syntax
-/// would (`design/typed-surface.md`).
+/// read as written, refines what elaborating the clause where it is
+/// lowered gives (`SurfaceProposition::refines`): where both type a
+/// construct they agree, and the stored Surface may type what the lowering
+/// context, knowing less, leaves `Untyped` (`design/typed-surface.md`).
 #[cfg(debug_assertions)]
 pub(super) fn check_stored_elaboration(
     lowerer: &AnnotationLowerer<'_>,
@@ -72,12 +73,13 @@ pub(super) fn check_stored_elaboration(
     context: &SpecElaborationContext,
 ) {
     crate::instrumentation::uncharged_debug_check(|| {
-        assert_eq!(
-            stored.with_binder_forms_as_written(),
-            lowerer
-                .elaborator()
-                .elaborate_proposition(proposition, &TypingEnvironment::of(context)),
-            "clause `{proposition:?}`: its stored Surface is not what elaborating it here gives"
+        let stored = stored.with_binder_forms_as_written();
+        let here = lowerer
+            .elaborator()
+            .elaborate_proposition(proposition, &TypingEnvironment::of(context));
+        assert!(
+            stored.refines(&here),
+            "clause `{proposition:?}`: its stored Surface does not refine what elaborating it here gives\n stored: {stored:?}\n   here: {here:?}"
         );
     });
 }

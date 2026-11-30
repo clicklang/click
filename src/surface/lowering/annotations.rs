@@ -862,6 +862,8 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             entry_values: Default::default(),
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
+            parameter_pointer_structs: Default::default(),
+            result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,
             type_inference_failure: None,
@@ -935,6 +937,8 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
+        parameter_pointer_structs: Default::default(),
+        result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
         type_inference_failure: None,
@@ -1029,6 +1033,8 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
+        parameter_pointer_structs: Default::default(),
+        result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
         type_inference_failure: None,
@@ -1411,6 +1417,10 @@ struct LoopAnnotationShape {
     entry_values: Arc<ProgramValueBindings>,
     aggregate_parameters: Arc<BTreeSet<String>>,
     program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
+    /// The struct each struct-pointer parameter points to, by name.
+    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
+    /// The struct the result points to, for a struct-pointer result.
+    result_pointer_struct: Option<String>,
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     records: Vec<LoopLoweringRecord>,
@@ -1564,6 +1574,8 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         entry_values: shape.entry_values.clone(),
         aggregate_parameters: shape.aggregate_parameters.clone(),
         program_parameter_types: shape.program_parameter_types.clone(),
+        parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
+        result_pointer_struct: shape.result_pointer_struct.clone(),
         pointer_element_types: shape.pointer_element_types.clone(),
         parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
         local_type_state: None,
@@ -2087,6 +2099,10 @@ fn annotate_function(
             })
             .collect::<BTreeMap<_, _>>()
             .into(),
+        parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        result_pointer_struct: parsed_function
+            .return_pointer_struct_name()
+            .map(str::to_owned),
         local_type_state: None,
         global_declarations: Some(parsed_function.global_declarations()),
         type_inference_failure: None,
@@ -2188,6 +2204,8 @@ fn annotate_function(
             entry_values: lowerer.entry_values,
             aggregate_parameters: lowerer.aggregate_parameters,
             program_parameter_types: lowerer.program_parameter_types,
+            parameter_pointer_structs: lowerer.parameter_pointer_structs,
+            result_pointer_struct: lowerer.result_pointer_struct,
             pointer_element_types: lowerer.pointer_element_types,
             parameter_pointer_element_widths: lowerer.parameter_pointer_element_widths,
             c_loops: std::sync::OnceLock::new(),
@@ -2429,6 +2447,10 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             })
             .collect::<BTreeMap<_, _>>()
             .into(),
+        parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        result_pointer_struct: parsed_function
+            .return_pointer_struct_name()
+            .map(str::to_owned),
         local_type_state: Some(current_state),
         global_declarations: Some(parsed_function.global_declarations()),
         type_inference_failure: None,
@@ -2496,6 +2518,8 @@ fn fixed_state_elaboration<'a>(
         entry_values: entry_values.into(),
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
+        parameter_pointer_structs: Default::default(),
+        result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
         type_inference_failure: None,
@@ -3009,6 +3033,8 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
             })
             .collect::<BTreeMap<_, _>>()
             .into(),
+        parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        result_pointer_struct: None,
         local_type_state: None,
         global_declarations: Some(global_declarations),
         type_inference_failure: None,
@@ -3104,6 +3130,10 @@ pub(in crate::surface) fn function_contract_summary(
             })
             .collect::<BTreeMap<_, _>>()
             .into(),
+        parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        result_pointer_struct: parsed_function
+            .return_pointer_struct_name()
+            .map(str::to_owned),
         local_type_state: None,
         global_declarations: Some(parsed_function.global_declarations()),
         type_inference_failure: None,
@@ -3789,6 +3819,10 @@ struct AnnotationLowerer<'a> {
     /// in scope: a clause's range over a `size_t` parameter is a `size_t`
     /// range.
     program_parameter_types: Arc<BTreeMap<String, ProgramType>>,
+    /// The struct each struct-pointer parameter points to, by name.
+    parameter_pointer_structs: Arc<BTreeMap<String, String>>,
+    /// The struct the result points to, for a struct-pointer result.
+    result_pointer_struct: Option<String>,
     /// Declared pointee types of parameters and encountered automatic locals.
     /// Local names are the frontend's distinct kernel bindings.
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
@@ -4987,14 +5021,16 @@ impl AnnotationLowerer<'_> {
             elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope))
         });
         // Debug builds, while lowering still answers typing queries from the
-        // lowering context: elaborating there gives the same Surface.
+        // lowering context: the declarations' elaboration refines the
+        // lowering context's (`SurfaceProposition::refines`).
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
-            assert_eq!(
-                self.elaborator()
-                    .elaborate_clause(proposition, &TypingEnvironment::of(environment)),
-                surface,
-                "clause `{proposition:?}` elaborates differently from its declarations"
+            let here = self
+                .elaborator()
+                .elaborate_clause(proposition, &TypingEnvironment::of(environment));
+            assert!(
+                surface.refines(&here),
+                "clause `{proposition:?}` elaborates from its declarations to what does not refine its lowering-context elaboration\n declared: {surface:?}\n     here: {here:?}"
             );
         });
         self.lower_surface_proposition(&surface, environment)
@@ -11285,6 +11321,24 @@ pub(super) fn cast_to_spec(
     } else {
         SpecExpression::Cast(Box::new(value), target_type)
     }
+}
+
+/// The struct each struct-pointer parameter points to, by name: what the
+/// declarations give a contract's struct-pointer parameter, which no source
+/// binding resolves, so it is typed as an object of that struct.
+pub(super) fn parameter_pointer_structs<'p>(
+    parameters: impl IntoIterator<Item = &'p crate::languages::interface::ImportedParameter>,
+) -> BTreeMap<String, String> {
+    parameters
+        .into_iter()
+        .filter(|parameter| parameter.interface_type().is_pointer())
+        .filter_map(|parameter| {
+            Some((
+                parameter.name().to_string(),
+                parameter.struct_name()?.to_string(),
+            ))
+        })
+        .collect()
 }
 
 /// A lowered argument as its parameter takes it: an object pointer's with

@@ -515,6 +515,121 @@ impl<'s> SurfaceProposition<'s> {
         built.pop().expect("an owned proposition has one root")
     }
 
+    /// Debug builds: whether this proposition, elaborated from
+    /// declarations, refines `lowering_context`, its elaboration in the
+    /// lowering context: equal, except that where the lowering context
+    /// leaves a proposition or a comparison operand `Untyped`, because it
+    /// knows less than the declarations do, this one may type it. Where
+    /// both type a construct they must agree. Iterative, so a long chain
+    /// needs no deep stack.
+    #[cfg(debug_assertions)]
+    pub(crate) fn refines(&self, lowering_context: &SurfaceProposition<'_>) -> bool {
+        let term_refines = |stored: &SurfaceTerm, context: &SurfaceTerm| {
+            matches!(context, SurfaceTerm::Untyped(_)) || stored == context
+        };
+        let mut pending = vec![(self, lowering_context)];
+        while let Some((stored, context)) = pending.pop() {
+            match (stored, context) {
+                (_, SurfaceProposition::Untyped(_)) => {}
+                (SurfaceProposition::And(a, b), SurfaceProposition::And(c, d))
+                | (SurfaceProposition::Or(a, b), SurfaceProposition::Or(c, d))
+                | (SurfaceProposition::Implies(a, b), SurfaceProposition::Implies(c, d)) => {
+                    pending.push((a, c));
+                    pending.push((b, d));
+                }
+                (SurfaceProposition::Not(a), SurfaceProposition::Not(c)) => pending.push((a, c)),
+                (
+                    SurfaceProposition::Comparison {
+                        kind,
+                        left,
+                        operator,
+                        right,
+                    },
+                    SurfaceProposition::Comparison {
+                        kind: context_kind,
+                        left: context_left,
+                        operator: context_operator,
+                        right: context_right,
+                    },
+                ) => {
+                    if kind != context_kind
+                        || operator != context_operator
+                        || !term_refines(left, context_left)
+                        || !term_refines(right, context_right)
+                    {
+                        return false;
+                    }
+                }
+                (
+                    SurfaceProposition::Quantified {
+                        quantifier,
+                        name,
+                        click_type,
+                        body,
+                        ..
+                    },
+                    SurfaceProposition::Quantified {
+                        quantifier: context_quantifier,
+                        name: context_name,
+                        click_type: context_click_type,
+                        body: context_body,
+                        ..
+                    },
+                ) if quantifier == context_quantifier
+                    && name == context_name
+                    && click_type == context_click_type =>
+                {
+                    pending.push((body, context_body));
+                }
+                (
+                    SurfaceProposition::Range {
+                        quantifier,
+                        item,
+                        item_type,
+                        body,
+                        ..
+                    },
+                    SurfaceProposition::Range {
+                        quantifier: context_quantifier,
+                        item: context_item,
+                        item_type: context_item_type,
+                        body: context_body,
+                        ..
+                    },
+                ) if quantifier == context_quantifier
+                    && item == context_item
+                    && item_type == context_item_type =>
+                {
+                    pending.push((body, context_body));
+                }
+                (
+                    SurfaceProposition::At { selector, body, .. },
+                    SurfaceProposition::At {
+                        selector: context_selector,
+                        body: context_body,
+                        ..
+                    },
+                ) if selector == context_selector => pending.push((body, context_body)),
+                (
+                    SurfaceProposition::Let { name, value, body },
+                    SurfaceProposition::Let {
+                        name: context_name,
+                        value: context_value,
+                        body: context_body,
+                    },
+                ) if name == context_name && value == context_value => {
+                    pending.push((body, context_body));
+                }
+                (stored, context) => {
+                    if stored != context {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// This proposition with each binder form read as written, as the
     /// connective-only elaboration (`elaborate_proposition`) leaves it.
     /// Iterative, so a long chain needs no deep stack.
