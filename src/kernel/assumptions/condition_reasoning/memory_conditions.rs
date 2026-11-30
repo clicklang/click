@@ -452,10 +452,10 @@ impl PureFactContext {
                 Some(memory.symbolic_algebraic_load(point, pointer, parameter))
             }
             LoadKind::Int128 => {
-                memory.symbolic_wide_integer_load(pointer, MachineIntegerType::Int128)
+                memory.symbolic_wide_integer_load(point, pointer, MachineIntegerType::Int128)
             }
             LoadKind::UInt128 => {
-                memory.symbolic_wide_integer_load(pointer, MachineIntegerType::UInt128)
+                memory.symbolic_wide_integer_load(point, pointer, MachineIntegerType::UInt128)
             }
             LoadKind::Float32 | LoadKind::Float64 => None,
         }

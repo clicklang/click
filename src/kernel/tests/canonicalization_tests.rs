@@ -45,7 +45,7 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
     );
     assert_eq!(
         float_memory
-            .symbolic_float32_load(&float_pointer)
+            .symbolic_float32_load(&ProgramPoint::of_memory(&float_memory), &float_pointer)
             .program_type(),
         ProgramType::Float32
     );
@@ -65,7 +65,7 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
     );
     assert_eq!(
         double_memory
-            .symbolic_float64_load(&double_pointer)
+            .symbolic_float64_load(&ProgramPoint::of_memory(&double_memory), &double_pointer)
             .program_type(),
         ProgramType::Float64
     );

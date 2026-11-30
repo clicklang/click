@@ -9010,6 +9010,7 @@ impl SymbolicMemory {
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_wide_integer_load(
         &self,
+        site: &ProgramPoint,
         pointer: &Address,
         ty: MachineIntegerType,
     ) -> Option<ProgramValue> {
@@ -9017,7 +9018,7 @@ impl SymbolicMemory {
             return None;
         }
         let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::unplaced(&(crate::kernel::intern_memory(self.clone()))),
+            self.legacy_read_point(site),
             pointer.clone(),
             LoadKind::of_type(ty.program_type())?,
         );
@@ -9028,17 +9029,25 @@ impl SymbolicMemory {
         })
     }
 
-    pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
+    pub(in crate::kernel) fn symbolic_float32_load(
+        &self,
+        site: &ProgramPoint,
+        pointer: &Address,
+    ) -> ProgramValue {
         ProgramValue::Float32(crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::unplaced(&(crate::kernel::intern_memory(self.clone()))),
+            self.legacy_read_point(site),
             pointer.clone(),
             LoadKind::Float32,
         ))
     }
 
-    pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
+    pub(in crate::kernel) fn symbolic_float64_load(
+        &self,
+        site: &ProgramPoint,
+        pointer: &Address,
+    ) -> ProgramValue {
         ProgramValue::Float64(crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::unplaced(&(crate::kernel::intern_memory(self.clone()))),
+            self.legacy_read_point(site),
             pointer.clone(),
             LoadKind::Float64,
         ))

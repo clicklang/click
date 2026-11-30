@@ -6501,6 +6501,7 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
 ) -> Option<ProgramValue> {
     match value_type {
         ProgramType::Int128 | ProgramType::UInt128 => memory.symbolic_wide_integer_load(
+            site,
             pointer,
             MachineIntegerType::from_program_type(value_type)?,
         ),
@@ -6526,8 +6527,8 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         ProgramType::UInt32 => Some(memory.symbolic_uint32_load(site, pointer)),
         ProgramType::Int64 => Some(memory.symbolic_int64_load(site, pointer)),
         ProgramType::UInt64 => Some(memory.symbolic_uint64_load(site, pointer)),
-        ProgramType::Float32 => Some(memory.symbolic_float32_load(pointer)),
-        ProgramType::Float64 => Some(memory.symbolic_float64_load(pointer)),
+        ProgramType::Float32 => Some(memory.symbolic_float32_load(site, pointer)),
+        ProgramType::Float64 => Some(memory.symbolic_float64_load(site, pointer)),
         ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
             Some(memory.symbolic_pointer_load(Some(site), pointer, value_type))
         }
