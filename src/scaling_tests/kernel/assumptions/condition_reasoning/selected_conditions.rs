@@ -6,11 +6,12 @@
 fn exact_memory_condition_matches_ignore_other_facts() {
     let var = |id| OldMachineTerm::Variable(Variable(id));
     let condition = |kind, left, right| match kind {
-        0 => OldConditionTerm::IntegerEqual(
-            crate::kernel::IntegerTerm::var(Variable(left)).into(),
-            crate::kernel::IntegerTerm::var(Variable(right)).into(),
-        )
-        .into(),
+        0 => crate::kernel::IntegerComparisonOperator::Equal
+            .written(
+                crate::kernel::IntegerTerm::var(Variable(left)).into(),
+                crate::kernel::IntegerTerm::var(Variable(right)).into(),
+            )
+            .into(),
         1 => OldConditionTerm::address_equal(
             Address::symbolic(Variable(left)),
             Address::symbolic(Variable(right)),

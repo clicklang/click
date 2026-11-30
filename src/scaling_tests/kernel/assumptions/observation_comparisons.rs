@@ -32,8 +32,8 @@ fn native_order_sources_do_not_add_native_query_work() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             // Native premises already have their own lookup. This bucket
             // must not add comparison-reading work to those queries.
-            assert!(index.source(native.old_form(), true).is_none());
-            assert!(index.source(native.old_form(), false).is_none());
+            assert!(index.source(native.producer_view(), true).is_none());
+            assert!(index.source(native.producer_view(), false).is_none());
             index.adjust(&equality, true);
         });
         assert_eq!(work, 0, "{size} native order sources");

@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::binary_node;
-use crate::kernel::machine_integer::comparison::integer_comparison_operands;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{binary_term, unary_term};
@@ -2740,10 +2739,7 @@ impl OldConditionTerm {
             )),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            _ => {
-                let (operator, [left, right]) = integer_comparison_operands(self)?;
-                (left == right).then(|| operator.accepts_order(std::cmp::Ordering::Equal))
-            }
+            _ => None,
         }
     }
 
@@ -3412,11 +3408,7 @@ impl OldConditionTerm {
         {
             return word64_alignment(left, right);
         }
-        let (IntegerComparisonOperator::Equal, [left, right]) = integer_comparison_operands(self)?
-        else {
-            return None;
-        };
-        IntegerTerm::pointer_alignment([left.as_ref(), right.as_ref()])
+        None
     }
 
     pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {

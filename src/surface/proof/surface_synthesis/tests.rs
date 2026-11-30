@@ -642,8 +642,8 @@ fn ordinary_entry_cell_read_round_trips_after_overwrite() {
     let Proposition::ConditionIs(condition, true) = &original else {
         panic!("expected the read comparison");
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )
     .unwrap();
     assert_eq!(
@@ -3185,13 +3185,13 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             let Proposition::ConditionIs(lowered, lowered_truth) = lowered else {
                 panic!("comparison")
             };
-            let expected = crate::kernel::machine_integer::comparison::comparison_view(
-                condition.old_form(),
+            let expected = crate::kernel::machine_integer::comparison::comparison_field_view(
+                condition.producer_view(),
                 polarity,
             )
             .unwrap();
-            let actual = crate::kernel::machine_integer::comparison::comparison_view(
-                lowered.old_form(),
+            let actual = crate::kernel::machine_integer::comparison::comparison_field_view(
+                lowered.producer_view(),
                 lowered_truth,
             )
             .unwrap();
@@ -4258,17 +4258,17 @@ fn mathematical_constant_goals_keep_structure_and_type() {
         ),
     ];
     for (left, right) in pairs {
-        for constructor in [
-            OldConditionTerm::IntegerEqual,
-            OldConditionTerm::IntegerNotEqual,
-            OldConditionTerm::IntegerLessThan,
-            OldConditionTerm::IntegerLessEqual,
-            OldConditionTerm::IntegerGreaterThan,
-            OldConditionTerm::IntegerGreaterEqual,
+        for operator in [
+            crate::kernel::IntegerComparisonOperator::Equal,
+            crate::kernel::IntegerComparisonOperator::NotEqual,
+            crate::kernel::IntegerComparisonOperator::LessThan,
+            crate::kernel::IntegerComparisonOperator::LessEqual,
+            crate::kernel::IntegerComparisonOperator::GreaterThan,
+            crate::kernel::IntegerComparisonOperator::GreaterEqual,
         ] {
             for truth in [false, true] {
                 let goal = Proposition::condition_is(
-                    constructor(left.clone().into(), right.clone().into()),
+                    operator.written(left.clone().into(), right.clone().into()),
                     truth,
                 );
                 let state = ExecutionState::new();
@@ -4434,22 +4434,24 @@ fn local_read_test_address(name: &str) -> Address {
     )
 }
 
-fn local_test_read_operand(claim: &Proposition, value_type: ProgramType) -> &OldMachineTerm {
-    let term = match claim.old_condition() {
-        Some((OldConditionTerm::Compare { left, .. }, true)) => left,
-        Some((OldConditionTerm::IntegerLessEqual(left, _), true)) => {
-            let crate::kernel::IntegerTerm::Machine(observation) = &**left else {
-                panic!("expected an exact Integer observation: {left:?}");
-            };
-            assert_eq!(observation.ty().program_type(), value_type);
-            observation.value()
-        }
-        _ => panic!("read comparison: {claim:?}"),
+fn local_test_read_operand(claim: &Proposition, value_type: ProgramType) -> OldMachineTerm {
+    let term = if let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, _], true)) =
+        claim.written_integer_comparison()
+    {
+        let crate::kernel::IntegerTerm::Machine(observation) = left.as_ref() else {
+            panic!("expected an exact Integer observation: {left:?}");
+        };
+        assert_eq!(observation.ty().program_type(), value_type);
+        observation.value().clone()
+    } else if let Some((OldConditionTerm::Compare { left, .. }, true)) = claim.old_condition() {
+        left.as_ref().clone()
+    } else {
+        panic!("read comparison: {claim:?}");
     };
     if let Some((source, operand)) = term.narrow_widening32_operand()
         && source.program_type() == value_type
     {
-        return operand;
+        return operand.clone();
     }
     term
 }
@@ -4548,7 +4550,7 @@ fn exact_read_raises_at_its_own_point_when_another_point_has_equal_memory() {
     };
     *left = SyntaxTerm::Exact(Box::new(left.clone()));
     let exact = relower_written_proposition(&claim, &first).unwrap();
-    let read = local_test_read_operand(&exact, ProgramType::Int32);
+    let read = &local_test_read_operand(&exact, ProgramType::Int32);
     let OldMachineTerm::MemoryLoad(point, ..) = read else {
         panic!("expected exact read: {read:?}");
     };
@@ -4652,7 +4654,7 @@ fn check_local_read_versions(value_type: ProgramType, disjoint_type: ProgramType
         (&right, &right_write, &left, &selectors[1]),
     ] {
         let lowered = relower_written_proposition(&claim, reader).unwrap();
-        let read = local_test_read_operand(&lowered, value_type);
+        let read = &local_test_read_operand(&lowered, value_type);
         let OldMachineTerm::MemoryLoad(point, _, kind) = read else {
             panic!("ordinary {value_type:?} read: {read:?}");
         };
@@ -4753,7 +4755,7 @@ fn whole_static_read_selects_and_replays_its_recorded_store() {
     let written = local_read_test_store(&entry, &scalar, ty, 7);
     let claim = local_read_test_claim(ty);
     let expected = relower_written_proposition(&claim, &written).unwrap();
-    let read = local_test_read_operand(&expected, ty);
+    let read = &local_test_read_operand(&expected, ty);
     let OldMachineTerm::MemoryLoad(point, _, crate::kernel::LoadKind::Int32) = read else {
         panic!("whole static read: {read:?}");
     };
@@ -4850,7 +4852,7 @@ fn ordinary_fixed_offset_read_keeps_its_version_across_sibling_stores() {
                     relower_written_proposition(&claim, &reader).unwrap()
                 })
             });
-        let read = local_test_read_operand(&lowered, ty);
+        let read = &local_test_read_operand(&lowered, ty);
         let OldMachineTerm::MemoryLoad(point, address, crate::kernel::LoadKind::Int32) = read
         else {
             panic!("expected a typed read: {read:?}");
@@ -5194,8 +5196,8 @@ fn shared_arithmetic_raising_does_not_export_operand_trees() {
     let Proposition::ConditionIs(condition, true) = lowered else {
         panic!("comparison")
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )
     .unwrap();
     assert_eq!(view.format, MachineIntegerType::Int32);
@@ -8162,8 +8164,8 @@ fn pthread_handle_words_use_c_names_and_retained_states() {
     let Proposition::ConditionIs(condition, true) = lowered else {
         panic!("comparison")
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )
     .unwrap();
     assert_eq!(view.format, MachineIntegerType::Int64);
@@ -9915,8 +9917,8 @@ fn integer_match_on_written_constructor_round_trips() {
     };
     let original = lower(proposition);
     assert!(matches!(
-        original.old_condition(),
-        Some((OldConditionTerm::IntegerEqual(left, _), true))
+        original.written_integer_comparison(),
+        Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true))
             if matches!(left.as_ref(), crate::kernel::IntegerTerm::AlgebraicMatch { .. })
     ));
     let raised =

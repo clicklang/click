@@ -29,10 +29,16 @@ fn native_domain(value: &Proposition) -> Proposition {
         Proposition::And(a, b) => {
             Proposition::And(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(condition, truth) if condition.producer_view().comparison().is_some() => {
-            let native = condition.written_numeric_comparison().expect("machine comparison");
-            let lifted = crate::kernel::machine_integer::comparison::comparison_view(native, *truth)
-                .unwrap().integer_proposition();
+        Proposition::ConditionIs(condition, truth)
+            if condition.producer_view().comparison().is_some() =>
+        {
+            let native = condition
+                .written_numeric_comparison()
+                .expect("machine comparison");
+            let lifted =
+                crate::kernel::machine_integer::comparison::comparison_view(native, *truth)
+                    .unwrap()
+                    .integer_proposition();
             native_domain(&lifted)
         }
         comparison if let Some((op, [a, b], truth)) = comparison.written_integer_comparison() => {

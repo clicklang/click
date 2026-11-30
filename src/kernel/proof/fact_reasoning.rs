@@ -624,6 +624,7 @@ fn normalize_condition_selection(
         .collect();
     let reduced = super::term_rewrite::TermRewrite::for_cited_conditions_with_context(
         &native_conditions,
+        &conditions,
         &selected,
         facts.assumptions(),
     )
@@ -1246,14 +1247,15 @@ pub(crate) fn listed_equality_fact_is_available(
     required: &Proposition,
     available: &[Proposition],
 ) -> bool {
-    let Some((condition, _)) = crate::kernel::spec::single_condition(required) else {
+    let Some((crate::kernel::spec::SingleCondition::Stored(field), _)) =
+        crate::kernel::spec::single_condition(required)
+    else {
         return false;
     };
-    let Some(written) = condition.try_written() else {
-        return false;
-    };
-    crate::kernel::machine_integer::comparison::structural_comparison_view(&written)
-        .is_some_and(|view| view.relation == CompareRelation::Equal)
+    crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        field.producer_view(),
+    )
+    .is_some_and(|view| view.relation == CompareRelation::Equal)
         && listed_comparison_fact_is_available(required, available)
 }
 
@@ -1275,10 +1277,8 @@ pub(crate) fn propositions_equal_modulo_proven_states(
             Proposition::ConditionIs(right_condition, right_value),
         ) => {
             left_value == right_value
-                && assumptions.conditions_equal_modulo_proven_states(
-                    left_condition.old_form(),
-                    right_condition.old_form(),
-                )
+                && assumptions
+                    .stored_conditions_equal_modulo_proven_states(left_condition, right_condition)
         }
         (Proposition::Implies(left_a, left_b), Proposition::Implies(right_a, right_b)) => {
             propositions_equal_modulo_proven_states(left_a, right_a, assumptions)
@@ -1429,7 +1429,7 @@ pub(crate) fn propositions_are_exact_negations(left: &Proposition, right: &Propo
 /// availability path and planner accepts; [`order_claim_equivalent`] extends
 /// it to the other order families for the explicit closers.
 pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    if shared_machine_orders_match(left, right, true) || left == right {
+    if shared_orders_match(left, right, true) || left == right {
         return true;
     }
     // Compound membership descends through its leaves. Do not normalize
@@ -1463,37 +1463,44 @@ pub(crate) fn condition_polarity_equivalent(left: &Proposition, right: &Proposit
 /// lowers to: 32-bit and 64-bit machine orders and the `Integer` order. Each
 /// side is normalized once and the results compared; nothing is searched.
 pub(crate) fn order_claim_equivalent(left: &Proposition, right: &Proposition) -> bool {
-    shared_machine_orders_match(left, right, false)
+    shared_orders_match(left, right, false)
         || mirrored_float_claims_match(left, right)
         || polarity_equivalent_by(left, right, canonical_order_claim)
 }
 
 /// Matching shared children certify the same written operands. A separately
 /// supplied written output is checked by the existing written comparison.
-fn shared_machine_orders_match(left: &Proposition, right: &Proposition, word32_only: bool) -> bool {
+fn shared_orders_match(left: &Proposition, right: &Proposition, word32_only: bool) -> bool {
     let key = |claim: &Proposition| {
         let (condition, value) = condition_claim(claim)?;
         let root = condition.root()?;
-        let KernelTermNode::BoolCompare {
-            format,
-            relation,
-            arguments,
-        } = root.node()
-        else {
-            return None;
+        let (format, order, arguments) = match root.node() {
+            KernelTermNode::BoolCompare {
+                format,
+                relation,
+                arguments,
+            } if root.cached_condition_output().is_none()
+                && matches!(format.format().bits(), 8 | 16 | 32 | 64)
+                && (!word32_only || format.format().bits() == 32) =>
+            {
+                (
+                    Some(*format),
+                    OrderOperator::from_relation(*relation)?,
+                    arguments,
+                )
+            }
+            KernelTermNode::IntegerCompare {
+                operator,
+                arguments,
+            } if !word32_only => (None, OrderOperator::from_integer(*operator)?, arguments),
+            _ => return None,
         };
-        if root.cached_condition_output().is_some()
-            || !matches!(format.format().bits(), 8 | 16 | 32 | 64)
-            || word32_only && format.format().bits() != 32
-        {
-            return None;
-        }
-        let (reverse, strict) = OrderOperator::from_relation(*relation)?.direction(value);
+        let (reverse, strict) = order.direction(value);
         let mut operands = arguments.each_ref().map(KernelTerm::id);
         if reverse {
             operands.swap(0, 1);
         }
-        Some((*format, operands, strict))
+        Some((format, operands, strict))
     };
     key(left).is_some_and(|left| key(right) == Some(left))
 }
@@ -1804,14 +1811,6 @@ impl CanonicalOrderCondition<'_> {
 fn order_condition_parts(
     condition: &OldConditionTerm,
 ) -> Option<(OrderOperator, OrderOperands<'_>)> {
-    if let Some((operator, [left, right])) =
-        crate::kernel::machine_integer::comparison::integer_comparison_operands(condition)
-    {
-        return Some((
-            OrderOperator::from_integer(operator)?,
-            OrderOperands::Integer(left, right),
-        ));
-    }
     Some(match condition {
         OldConditionTerm::Compare {
             format:
@@ -2299,9 +2298,6 @@ mod tests {
             [895157, 895158].map(|id| SharedIntegerTerm::intern(IntegerTerm::var(Variable(id))));
         for op in [LessThan, LessEqual, GreaterThan, GreaterEqual] {
             let shared = op.written(left.clone(), right.clone());
-            let native = StoredConditionTerm::from_native_input(
-                op.written_condition(left.clone(), right.clone()),
-            );
             for truth in [false, true] {
                 let source = Proposition::condition_is(shared.clone(), truth);
                 let exact = condition_polarity_forms(&source);
@@ -2311,10 +2307,6 @@ mod tests {
                 );
                 let orders = order_claim_forms(&source);
                 assert_eq!(orders.len(), 8);
-                assert_eq!(
-                    orders,
-                    order_claim_forms(&Proposition::condition_is(native.clone(), truth))
-                );
                 assert!(shared.root().unwrap().cached_condition_output().is_none());
                 for form in &orders {
                     let (field, polarity) = condition_claim(form).unwrap();
@@ -2453,13 +2445,9 @@ mod tests {
             };
             let left = claim(&less, true);
             let right = Proposition::Not(Box::new(claim(&reverse, true)));
-            assert!(!shared_machine_orders_match(
-                &left,
-                &claim(&reverse, true),
-                false
-            ));
+            assert!(!shared_orders_match(&left, &claim(&reverse, true), false));
             assert_eq!(
-                shared_machine_orders_match(&left, &right, true),
+                shared_orders_match(&left, &right, true),
                 format == MachineIntegerType::Int32
             );
             assert!(order_claim_equivalent(&left, &right));
@@ -3810,10 +3798,8 @@ fn propositions_equal_modulo_origin_unchanged(
             Proposition::ConditionIs(right_condition, right_value),
         ) => {
             left_value == right_value
-                && assumptions.conditions_equal_modulo_origin_unchanged(
-                    left_condition.old_form(),
-                    right_condition.old_form(),
-                )
+                && assumptions
+                    .conditions_equal_modulo_origin_unchanged(left_condition, right_condition)
         }
         (Proposition::Implies(left_a, left_b), Proposition::Implies(right_a, right_b))
         | (Proposition::And(left_a, left_b), Proposition::And(right_a, right_b))

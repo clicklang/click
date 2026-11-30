@@ -321,9 +321,9 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
             let miss =
                 OldConditionTerm::unsigned_less_equal(word(991900), OldMachineTerm::constant(101));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert!(index.source(hit.old_form(), true).is_some());
-                assert!(index.source(miss.old_form(), true).is_none());
-                assert!(index.source(hit.old_form(), false).is_none());
+                assert!(index.source(hit.producer_view(), true).is_some());
+                assert!(index.source(miss.producer_view(), true).is_none());
+                assert!(index.source(hit.producer_view(), false).is_none());
             });
             work
         });
@@ -522,19 +522,19 @@ fn shared_bound_source_selection_uses_existing_index_across_branches() {
             assert_eq!(
                 parent
                     .checked_order_bounds
-                    .exact_observation_source(goal.old_form(), true),
+                    .exact_observation_source(goal.producer_view(), true),
                 Some(source.clone())
             );
             assert_eq!(
                 child
                     .checked_order_bounds
-                    .exact_observation_source(goal.old_form(), true),
+                    .exact_observation_source(goal.producer_view(), true),
                 None
             );
             assert_eq!(
                 parent
                     .checked_order_bounds
-                    .exact_observation_source(goal.old_form(), false),
+                    .exact_observation_source(goal.producer_view(), false),
                 None
             );
             let (_, used) = collect_consulted_premises(|| {

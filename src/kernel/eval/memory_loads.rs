@@ -4788,6 +4788,10 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
     {
         return;
     }
+    if view.is_integer_comparison() {
+        // Mathematical comparisons preserve their written operands during canonicalization.
+        return;
+    }
     let written = view.native();
     let condition = written.as_ref();
     let proposition = Proposition::condition_is(condition.clone(), value);
@@ -5605,7 +5609,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
             offset_mentions_a_memory_load(&left.offset)
                 || offset_mentions_a_memory_load(&right.offset)
         }
-        crate::kernel::integer_comparison_condition!(_, _) => false,
     }
 }
 
@@ -5780,10 +5783,12 @@ pub(crate) mod load_variable_fact_census {
             return;
         }
         let kind = match proposition {
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().is_integer_comparison() =>
+            {
+                "condition: integer comparison".to_string()
+            }
             Proposition::ConditionIs(condition, _) => match condition.old_form() {
-                crate::kernel::integer_comparison_condition!(_, _) => {
-                    "condition: integer comparison".to_string()
-                }
                 OldConditionTerm::Compare { .. } => "condition: native comparison".to_string(),
                 OldConditionTerm::Overflows { .. } => "condition: overflow".to_string(),
                 condition => {

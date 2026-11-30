@@ -33,8 +33,8 @@ use crate::kernel::MachineIntegerType as Ty;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        ComparisonOperand, NativeComparisonView, comparison_view, condition_for_operand_views,
-        structural_native_comparison_view,
+        ComparisonOperand, NativeComparisonView, condition_for_operand_views,
+        structural_comparison_field_view,
     },
 };
 use crate::kernel::{MachineOperandView as View, SharedMachineIntegerTerm};
@@ -79,12 +79,10 @@ fn division_at(format: Ty, op: Op, left: OldMachineTerm, right: OldMachineTerm) 
     }
 }
 
-fn comparison(condition: &OldConditionTerm) -> Option<NativeComparisonView<'_>> {
-    let view = if matches!(condition, OldConditionTerm::Compare { .. }) {
-        comparison_view(condition, true)?
-    } else {
-        structural_native_comparison_view(condition, true)?
-    };
+fn comparison<'a>(
+    condition: impl Into<BooleanOperandView<'a>>,
+) -> Option<NativeComparisonView<'a>> {
+    let view = structural_comparison_field_view(condition.into(), true)?;
     matches!(view.format, Ty::Int32 | Ty::UInt32).then_some(view)
 }
 
@@ -152,11 +150,11 @@ fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonO
     )
 }
 
-impl OldConditionTerm {
+impl BooleanOperandView<'_> {
     /// Whether this is a 32-bit comparison with a side that is σ of a
     /// quotient or remainder, which rule C reads. One match on the root and
     /// each side.
-    pub(crate) fn names_sign_cast_division(&self) -> bool {
+    pub(crate) fn names_sign_cast_division(self) -> bool {
         comparison(self).is_some_and(|view| {
             view.operands
                 .iter()
@@ -171,9 +169,9 @@ impl PureFactContext {
     /// operands are known nonnegative and its divisor positive. `None` when
     /// no side is one, an operand's sign is not decided, or the rewritten
     /// comparison is undecided.
-    pub(super) fn decide_by_sign_cast_division(
+    pub(super) fn decide_by_sign_cast_division<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<bool> {
         let rewritten = self.sign_cast_division_equivalent(condition)?;
         let _deciding = Deciding::enter();
@@ -185,25 +183,25 @@ impl PureFactContext {
     /// operands' signs; `None` when no side is read. Assuming a condition
     /// also files this reading, as the sign-bit rule files its equivalent,
     /// so a fact and its reading meet in every index.
-    pub(in crate::kernel::assumptions) fn sign_cast_division_equivalent(
+    pub(in crate::kernel::assumptions) fn sign_cast_division_equivalent<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<StoredConditionTerm> {
         if DECIDING_SIGN_CAST_DIVISION.with(std::cell::Cell::get) {
             return None;
         }
+        let condition = condition.into();
         let mut view = comparison(condition)?;
         // Keep native written directions, including greater-than spellings.
-        use crate::kernel::IntegerComparisonOperator as IntegerOp;
-        use crate::kernel::machine_integer::comparison::integer_comparison_operands;
-        let written_relation = match condition {
-            OldConditionTerm::Compare { relation, .. } => Some(*relation),
-            _ => match integer_comparison_operands(condition)?.0 {
-                IntegerOp::GreaterThan => Some(CompareRelation::GreaterThan),
-                IntegerOp::GreaterEqual => Some(CompareRelation::GreaterEqual),
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let written_relation = condition
+            .comparison()
+            .map(|(_, relation, _)| relation)
+            .or_else(|| match condition.integer_comparison_operator()? {
+                Op::GreaterThan => Some(CompareRelation::GreaterThan),
+                Op::GreaterEqual => Some(CompareRelation::GreaterEqual),
                 _ => None,
-            },
-        };
+            });
         let relation = match written_relation {
             Some(relation @ (CompareRelation::GreaterThan | CompareRelation::GreaterEqual)) => {
                 view.operands.swap(0, 1);
@@ -317,7 +315,7 @@ mod tests {
         use crate::kernel::{KernelTermExport, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
         let shape = |condition: StoredConditionTerm| {
-            let view = comparison(condition.old_form()).expect("machine comparison");
+            let view = comparison(condition.producer_view()).expect("machine comparison");
             (
                 view.format,
                 view.relation,
@@ -370,7 +368,7 @@ mod tests {
                         let (expected, native_used) = collect_consulted_premises(|| {
                             capture_implicit_consulted_premises(|| {
                                 context
-                                    .sign_cast_division_equivalent(native.old_form())
+                                    .sign_cast_division_equivalent(native.producer_view())
                                     .map(&shape)
                             })
                         });
@@ -384,11 +382,11 @@ mod tests {
                             relation,
                             [View::Shared(&left), View::Shared(&right)],
                         );
-                        assert!(shared.old_form().names_sign_cast_division());
+                        assert!(shared.producer_view().names_sign_cast_division());
                         let exports = KernelTermExport::machine_export_count();
                         let (actual, used) = collect_consulted_premises(|| {
                             capture_implicit_consulted_premises(|| {
-                                context.sign_cast_division_equivalent(shared.old_form())
+                                context.sign_cast_division_equivalent(shared.producer_view())
                             })
                         });
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -445,7 +443,7 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            PureFactContext::new().decide_by_sign_cast_division(query.old_form()),
+            PureFactContext::new().decide_by_sign_cast_division(query.producer_view()),
             Some(false)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -481,7 +479,7 @@ mod tests {
         let query = crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            context.decide_by_sign_cast_division(query.old_form()),
+            context.decide_by_sign_cast_division(query.producer_view()),
             Some(false)
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -591,7 +589,7 @@ mod tests {
                     other_quotient,
                 );
                 assert_eq!(
-                    context.decide_by_sign_cast_division(equality.old_form()),
+                    context.decide_by_sign_cast_division(equality.producer_view()),
                     Some(true),
                     "{op:?} from {source:?}"
                 );
@@ -614,7 +612,7 @@ mod tests {
             OldMachineTerm::divide(sigma(Ty::UInt32, n), sigma(Ty::UInt32, d)),
         );
         assert_eq!(
-            context.decide_by_sign_cast_division(equality.old_form()),
+            context.decide_by_sign_cast_division(equality.producer_view()),
             None
         );
     }

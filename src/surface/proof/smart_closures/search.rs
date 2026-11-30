@@ -12239,7 +12239,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_word_order_exclusion_case");
-        use crate::kernel::machine_integer::comparison::comparison_view;
+        use crate::kernel::machine_integer::comparison::comparison_field_view;
 
         let goal = input
             .surface_goal()
@@ -12262,8 +12262,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let lowered = input
             .lower_surface_proposition_direct(&equality, "excluded word equality")
             .ok()?;
-        let (condition, truth) = lowered.old_condition()?;
-        let view = comparison_view(condition, *truth)?;
+        let Proposition::ConditionIs(condition, truth) = &lowered else {
+            return None;
+        };
+        let view = comparison_field_view(condition.producer_view(), *truth)?;
         let rewrite = match view
             .operands
             .map(|operand| operand.operand_view().literal().is_some())

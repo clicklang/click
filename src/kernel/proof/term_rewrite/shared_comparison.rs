@@ -562,13 +562,11 @@ fn shared_remainder_rewrite(value: &KernelTerm) -> Option<(Vec<StoredConditionTe
     };
     let compare = |ty, relation, a: &KernelTerm, b: &KernelTerm| {
         let condition = condition_for_operand_views(ty, relation, [V::Shared(a), V::Shared(b)]);
-        condition
-            .try_old_form()
-            .and_then(
-                crate::kernel::assumptions::observation_comparisons::constant_observation_value,
-            )
-            .map(StoredConditionTerm::constant)
-            .unwrap_or(condition)
+        crate::kernel::assumptions::observation_comparisons::constant_observation_value(
+            condition.producer_view(),
+        )
+        .map(StoredConditionTerm::constant)
+        .unwrap_or(condition)
     };
     if *format == T::UInt64 {
         let divisor = V::Shared(d).uint64_constant();
@@ -936,10 +934,10 @@ mod tests {
                 let exports = KernelTermExport::machine_export_count();
                 let mut rewrite = TermRewrite::for_cited_conditions_with_context(
                     &conditions,
+                    &logical,
                     &selected,
                     &selected,
                 );
-                rewrite.logical_conditions = Some(&logical);
                 let actual = rewrite.shared_machine_operand(&root).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(

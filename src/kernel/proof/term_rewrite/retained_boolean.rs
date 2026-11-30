@@ -150,6 +150,13 @@ impl TermRewrite<'_> {
                         .map(|result| result.kernel_operand())
                         .ok_or(());
                 }
+                if matches!(leaf.node(), KernelTermNode::IntegerCompare { .. }) {
+                    let field = BooleanOperandView::Shared(leaf).stored_field();
+                    return rewrite
+                        .rewrite_stored_integer_comparison(&field)
+                        .map(|result| result.kernel_operand())
+                        .ok_or(());
+                }
                 let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
                 let rewritten = rewrite.condition(&written);
                 Ok(KernelTermImport::for_exact_field_inputs().stored_condition(&rewritten))

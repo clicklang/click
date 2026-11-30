@@ -327,14 +327,16 @@ mod shared_query_tests {
         formats: impl Iterator<Item = MachineIntegerType>,
     ) -> Option<Proposition> {
         let Some((
-            OldConditionTerm::IntegerLessEqual(first, second)
-            | OldConditionTerm::IntegerGreaterEqual(first, second),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+            | crate::kernel::IntegerComparisonOperator::GreaterEqual,
+            ref operands,
             true,
-        )) = bound.old_condition()
+        )) = bound.written_integer_comparison()
         else {
             return None;
         };
         // The comparison constructors may put the constant on either side.
+        let [first, second] = operands;
         let exact = if Operation::of_exact(first).is_some() {
             first
         } else {

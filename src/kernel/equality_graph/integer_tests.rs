@@ -79,7 +79,7 @@ fn integer_value_aliases_reach_operations_calls_and_input_checkpoints() {
     }
     let sibling = graph.clone();
     let mut checkpoint = graph.input_root();
-    graph.add_condition(&OldConditionTerm::IntegerEqual(x.clone(), y.clone()), true);
+    graph.add_integer_comparison(Op::Equal, [&x, &y], true);
     assert!(checkpoint.append_inputs_from(&graph));
     let call = |value: I| {
         I::PureFunctionApplication(SharedPureApplication::intern(
@@ -251,15 +251,28 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
         .push(Operation::Subtract.exact(Operation::Add.exact(x.clone(), y.clone()), x.clone()));
     for left in expressions {
         for right in [I::constant_i64(0), I::constant_i64(4294967296), z.clone()] {
-            let condition =
-                OldConditionTerm::IntegerEqual(left.clone().into(), right.clone().into());
-            let Some(wrapped) = wrapped_equality_of_integer_equality(&condition, true) else {
+            let condition = crate::kernel::IntegerComparisonOperator::Equal
+                .written(left.clone().into(), right.clone().into());
+            let Some(wrapped) =
+                wrapped_equality_of_integer_equality(condition.producer_view(), true)
+            else {
                 continue;
             };
+            let projected =
+                crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                    wrapped.producer_view(),
+                )
+                .expect("projected word equality");
+            assert_eq!(projected.relation, CompareRelation::Equal);
+            assert!(!projected.negated);
+            let [a, b] = projected
+                .operands
+                .each_ref()
+                .map(|side| side.operand_view());
             let mut graph = EqualityGraph::default();
             graph.add_integer_equality(&left.clone().into(), &right.clone().into());
             assert!(
-                graph.knows_condition(&wrapped, true),
+                graph.are_int32_equal_views(a, b),
                 "missing {wrapped:?} from {condition:?}"
             );
             let parent = graph.clone();
@@ -267,7 +280,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
                 &OldMachineTerm::Variable(Variable(982702)),
                 &OldMachineTerm::constant(7),
             );
-            assert!(parent.knows_condition(&wrapped, true));
+            assert!(parent.are_int32_equal_views(a, b));
         }
     }
 }
@@ -302,20 +315,19 @@ fn constant_residue_projection_preserves_the_operation_alias_route() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = I::from_machine(M::Int32, OldMachineTerm::Variable(Variable(982709))).unwrap();
     let exact = I::Subtract(x.clone().into(), x.into());
-    let condition = OldConditionTerm::IntegerEqual(exact.into(), I::constant_i64(0).into());
-    assert!(wrapped_equality_of_integer_equality(&condition, true).is_none());
-    let (native, truth, bounds) = native_comparison_through_integer_operations(
-        crate::kernel::BooleanOperandView::Native(&condition),
-        true,
-    )
-    .expect("the old operation alias route");
+    let condition = crate::kernel::IntegerComparisonOperator::Equal
+        .written(exact.into(), I::constant_i64(0).into());
+    assert!(wrapped_equality_of_integer_equality(condition.producer_view(), true).is_none());
+    let (native, truth, bounds) =
+        native_comparison_through_integer_operations(condition.producer_view(), true)
+            .expect("the old operation alias route");
     let mut context = PureFactContext::new();
     for bound in bounds {
         for premise in bound.stating_facts() {
             context = context.assume_proposition(premise);
         }
     }
-    let context = context.assume_condition(condition, true);
+    let context = context.assume_condition_field(condition, true);
     assert!(context.contains_known(&Proposition::condition_is(native, truth)));
 }
 
@@ -364,14 +376,13 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         );
         let left = I::from_machine(M::UInt64, OldMachineTerm::Variable(Variable(982799))).unwrap();
         for truth in [false, true] {
-            let premise =
-                OldConditionTerm::IntegerLessThan(left.clone().into(), native.clone().into());
-            let query =
-                OldConditionTerm::IntegerLessThan(left.clone().into(), retained.clone().into());
+            let left: SharedIntegerTerm = left.clone().into();
+            let native: SharedIntegerTerm = native.clone().into();
+            let retained: SharedIntegerTerm = retained.clone().into();
             let mut graph = EqualityGraph::default();
-            graph.add_condition(&premise, truth);
-            assert!(graph.knows_condition(&query, truth));
-            assert!(!graph.knows_condition(&query, !truth));
+            graph.add_integer_comparison(Op::LessThan, [&left, &native], truth);
+            assert!(graph.knows_integer_comparison(Op::LessThan, [&left, &retained], truth));
+            assert!(!graph.knows_integer_comparison(Op::LessThan, [&left, &retained], !truth));
         }
     }
 }

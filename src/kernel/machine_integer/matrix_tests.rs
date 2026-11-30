@@ -102,12 +102,20 @@ fn integer_condition(
     relation: Relation,
     left: IntegerTerm,
     right: IntegerTerm,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     match relation {
-        Relation::Less => OldConditionTerm::IntegerLessThan(left.into(), right.into()),
-        Relation::LessEqual => OldConditionTerm::IntegerLessEqual(left.into(), right.into()),
-        Relation::Equal => OldConditionTerm::IntegerEqual(left.into(), right.into()),
-        Relation::NotEqual => OldConditionTerm::IntegerNotEqual(left.into(), right.into()),
+        Relation::Less => {
+            crate::kernel::IntegerComparisonOperator::LessThan.written(left.into(), right.into())
+        }
+        Relation::LessEqual => {
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(left.into(), right.into())
+        }
+        Relation::Equal => {
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.into(), right.into())
+        }
+        Relation::NotEqual => {
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(left.into(), right.into())
+        }
     }
 }
 
@@ -200,7 +208,7 @@ fn exact_comparison_decides_alike_at_every_format() {
             let condition =
                 integer_condition(relation, observe(ty, a.clone()), observe(ty, b.clone()));
             let native = comparison::native_comparison_of_integer_observation(
-                crate::kernel::BooleanOperandView::Native(&condition),
+                condition.producer_view(),
                 true,
             );
             if in_gaps(COMPARISON_GAPS, ty) {
@@ -645,11 +653,14 @@ fn operation_bounds_hold_at_every_format() {
                     assert_eq!(bound, None, "{ty:?}");
                     continue;
                 }
-                let Some((OldConditionTerm::IntegerLessEqual(low, high), true)) =
-                    bound.as_ref().and_then(Proposition::old_condition)
+                let Some((crate::kernel::IntegerComparisonOperator::LessEqual, ref sides, true)) =
+                    bound
+                        .as_ref()
+                        .and_then(Proposition::written_integer_comparison)
                 else {
                     panic!("{ty:?} {division:?} upper {upper} has a bound");
                 };
+                let [low, high] = sides;
                 // The bound holds of every sample operand and its result.
                 for x in samples(ty) {
                     let result = divide(division, &x, &divisor);
@@ -677,13 +688,10 @@ fn operation_bounds_hold_at_every_format() {
 fn modular_equality_reduces_at_every_width() {
     // The projection is now shared. This matrix compares its explicit output
     // spelling with the old native construction, not its storage variant.
-    let native_spelling = |condition: OldConditionTerm| {
-        comparison::native_comparison_of_integer_observation(
-            crate::kernel::BooleanOperandView::Native(&condition),
-            true,
-        )
-        .map(|value| value.0)
-        .unwrap_or(condition.into())
+    let native_spelling = |condition: crate::kernel::StoredConditionTerm| {
+        comparison::native_comparison_of_integer_observation(condition.producer_view(), true)
+            .map(|value| value.0)
+            .unwrap_or(condition)
     };
 
     for ty in FORMATS {
@@ -777,19 +785,17 @@ fn modular_equality_reduces_at_every_width() {
         );
     }
     // The fact context files the 32-bit reading.
-    let condition = OldConditionTerm::IntegerEqual(
+    let condition = crate::kernel::IntegerComparisonOperator::Equal.written(
         observe(Ty::Int32, value(Ty::Int32, 172_053)).into(),
         IntegerTerm::constant(BigInt::from(-1)).into(),
     );
     assert_eq!(
-        modular::wrapped_equality_of_integer_equality(&condition, true),
-        modular::wrapped_equality_at(
-            Ty::UInt32,
-            crate::kernel::BooleanOperandView::Native(&condition),
-            true
-        )
+        modular::wrapped_equality_of_integer_equality(condition.producer_view(), true),
+        modular::wrapped_equality_at(Ty::UInt32, condition.producer_view(), true)
     );
-    assert!(modular::wrapped_equality_of_integer_equality(&condition, true).is_some());
+    assert!(
+        modular::wrapped_equality_of_integer_equality(condition.producer_view(), true).is_some()
+    );
 }
 
 #[test]

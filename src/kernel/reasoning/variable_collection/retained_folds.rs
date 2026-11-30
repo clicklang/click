@@ -259,6 +259,20 @@ pub(super) fn common_variables(
         }
         let mut leaf_variables = BTreeSet::new();
         match term.node() {
+            KernelTermNode::MachineObservation { operand, .. }
+                if mode == FoldVariableRead::ExpressionFree
+                    && operand.is_shared_machine_operand()
+                    && !operand.has_machine_reads()
+                    && !operand.has_machine_conversions() =>
+            {
+                // The enclosing Integer expression may grow around this same
+                // machine prefix. Its variable summary is shared across queries.
+                collect_machine_term_variables(
+                    MachineOperandView::Shared(operand),
+                    EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
+                    &mut leaf_variables,
+                );
+            }
             KernelTermNode::IntegerCompare { .. } if term.cached_condition_output().is_some() => {
                 // This compatibility consumer already owns the exact native
                 // Integer operands. Reuse their existing variable reader rather
@@ -1280,7 +1294,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let argument = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(Variable(999560)),
-            OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 IntegerTerm::Variable(Variable(999561)).into(),
                 IntegerTerm::Variable(Variable(999562)).into(),
             ),
@@ -1381,7 +1395,7 @@ mod tests {
     #[test]
     fn standalone_boolean_dependencies_preserve_collection_modes() {
         use crate::kernel::BooleanOperandView as V;
-        let comparison = OldConditionTerm::IntegerEqual(
+        let comparison = crate::kernel::IntegerComparisonOperator::Equal.written(
             IntegerTerm::Variable(Variable(970_001)).into(),
             IntegerTerm::Variable(Variable(970_002)).into(),
         );
@@ -1464,7 +1478,6 @@ mod tests {
                     ),
                 )),
             ),
-            comparison.clone(),
         ] {
             let root = KernelTermImport::default().condition(&source);
             for mode in [
@@ -1481,6 +1494,21 @@ mod tests {
                 assert_eq!(common, native, "{mode:?}");
             }
         }
+        for mode in [
+            FoldVariableRead::IntegerFree,
+            FoldVariableRead::ExpressionFree,
+            FoldVariableRead::MachineCapture,
+            FoldVariableRead::IntegerBinders,
+            FoldVariableRead::MachineBinders,
+        ] {
+            let mut expected = BTreeSet::new();
+            for id in [970_001, 970_002] {
+                expected.extend(native_variables(&IntegerTerm::Variable(Variable(id)), mode));
+            }
+            let mut actual = BTreeSet::new();
+            collect_boolean_variables(comparison.producer_view(), mode, &mut actual);
+            assert_eq!(actual, expected, "{mode:?}");
+        }
         let argument = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
             Variable(970_004),
         )));
@@ -1489,7 +1517,7 @@ mod tests {
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(970_003));
         let root = KernelTerm::boolean_if_raw([
             binder.kernel_operand(),
-            KernelTermImport::default().condition(&comparison),
+            comparison.kernel_operand(),
             StoredConditionTerm::from_written_call(&call).kernel_operand(),
         ]);
         for mode in [
@@ -1502,7 +1530,7 @@ mod tests {
             let mut expected = BTreeSet::new();
             // The native Integer-free reader stops at the outer Boolean conditional.
             if mode != FoldVariableRead::IntegerFree {
-                for child in [binder.operand_view(), V::Native(&comparison)] {
+                for child in [binder.operand_view(), comparison.producer_view()] {
                     collect_boolean_variables(child, mode, &mut expected);
                 }
                 if mode != FoldVariableRead::ExpressionFree || collecting_connection_variables() {
@@ -1518,7 +1546,8 @@ mod tests {
     #[test]
     fn retained_fold_condition_readers_preserve_each_collection_mode() {
         let integer = |n| SharedIntegerTerm::from(IntegerTerm::Variable(Variable(n)));
-        let comparison = OldConditionTerm::IntegerEqual(integer(62), integer(63));
+        let comparison =
+            crate::kernel::IntegerComparisonOperator::Equal.written(integer(62), integer(63));
         for (index, condition) in [
             crate::kernel::StoredConditionTerm::variable(Variable(61)),
             OldConditionTerm::Compare {

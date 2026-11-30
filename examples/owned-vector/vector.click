@@ -394,7 +394,7 @@ int32 vector_grow(struct vector* owner) {
         }
         step();
         step();
-        step();
+        step() { requires (new_capacity as uint32) <= 1073741823u32 by close(); }
         step();
         step();
         step();

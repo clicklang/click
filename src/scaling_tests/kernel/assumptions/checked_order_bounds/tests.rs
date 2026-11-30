@@ -26,7 +26,7 @@ fn signed_wide_shared_prefix_bounds_do_not_materialize_operands() {
                     IntegerTerm::Machine(observation.clone()),
                     IntegerTerm::constant(7.into()),
                 );
-                index.adjust(condition.old_form(), true);
+                index.adjust(&condition, true);
                 assert_eq!(
                     index.signed_wide_interval_view(observation.operand_view()),
                     Some((i64::MIN, 7))
@@ -67,7 +67,7 @@ fn shared_word_prefix_bounds_do_not_materialize_operands() {
                         IntegerTerm::Machine(observation.clone()),
                         IntegerTerm::constant(7.into()),
                     );
-                    index.adjust(condition.old_form(), true);
+                    index.adjust(&condition, true);
                     assert_eq!(
                         index.interval_view(
                             observation.operand_view(),
@@ -126,7 +126,7 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
                 right: Box::new(endpoint.clone()),
             };
             let mut index = CheckedOrderBounds::default();
-            index.adjust(&fact, truth);
+            index.adjust(&StoredConditionTerm::from_native_input(fact.clone()), truth);
             let root = KernelTerm::retained_native_machine_operand(format, &endpoint);
             let exports = KernelTermExport::machine_export_count();
             let native = if format == MachineIntegerType::Int64 {

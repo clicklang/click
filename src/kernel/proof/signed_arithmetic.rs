@@ -899,7 +899,8 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     if !matches!(condition, OldConditionTerm::Compare { .. })
         && let Some(view) =
             crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                condition, value,
+                crate::kernel::BooleanOperandView::Native(condition),
+                value,
             )
     {
         use crate::kernel::machine_integer::Relation as R;

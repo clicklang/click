@@ -27,9 +27,8 @@ pub(super) fn plan_special_arithmetic(
         return None;
     }
     if let Proposition::ConditionIs(condition, value) = goal
-        && let Some(written) = condition.written_numeric_comparison()
         && crate::kernel::PureFactContext::new()
-            .widened_unsigned_sum_bound_premises(written)
+            .widened_unsigned_sum_bound_premises(condition.producer_view())
             .is_some()
     {
         let context = premises
@@ -37,7 +36,7 @@ pub(super) fn plan_special_arithmetic(
             .fold(crate::kernel::PureFactContext::new(), |context, premise| {
                 context.assume_proposition(premise.clone())
             });
-        if context.decide_widened_sum_bound(written) == Some(*value) {
+        if context.decide_widened_sum_bound(condition.producer_view()) == Some(*value) {
             return Some(KernelPlan {
                 nodes: vec![KernelNode::UnsignedSumBound {
                     bounds: (0..premises.len()).collect(),

@@ -455,10 +455,10 @@ fn resource_fact_syntax_execution_variable_ceiling(
 /// [`proposition_syntax_execution_variable_ceiling`] for a condition fact.
 #[cfg(test)]
 pub(in crate::kernel) fn condition_syntax_execution_variable_ceiling(
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> (Option<Variable>, bool) {
     execution_variable_ceiling(Some(false), |variables| {
-        collect_condition_bitvector_variables(condition, variables)
+        collect_boolean_bitvector_variables(condition.producer_view(), variables)
     })
 }
 
@@ -2369,7 +2369,7 @@ thread_local! {
 /// Equality-source dependencies include byte-offset variables as well as
 /// machine-value variables. Preserve the ordinary state deferral policy.
 pub(in crate::kernel) fn collect_condition_coordinate_index_variables(
-    condition: &OldConditionTerm,
+    condition: &crate::kernel::StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) -> bool {
     struct Scope(bool);
@@ -2379,7 +2379,7 @@ pub(in crate::kernel) fn collect_condition_coordinate_index_variables(
         }
     }
     let _scope = Scope(COORDINATE_VARIABLES.with(|flag| flag.replace(true)));
-    collect_condition_index_variables(condition, variables)
+    collect_stored_condition_index_variables(condition, variables)
 }
 
 /// Collect the ordinary condition variables, stopping at each state.
@@ -2412,6 +2412,21 @@ fn collect_stored_condition_bitvector_variables(
     condition: &StoredConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // Machine observations already have mode-aware readers for shared
+    // prefixes, registered loads and state deferral.
+    let view = condition.producer_view();
+    if let Some((_, operands)) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison_roots(view)
+        && operands.iter().all(|operand| {
+            matches!(
+                operand.node(),
+                KernelTermNode::MachineObservation { .. } | KernelTermNode::IntegerLiteral(_)
+            )
+        })
+    {
+        collect_boolean_bitvector_variables(view, variables);
+        return;
+    }
     // Connection indexing and execution ceilings accumulate into one set.
     // An existing written comparison can contribute directly, without making
     // a separate variable summary for each node of a machine operator chain.
@@ -2516,10 +2531,6 @@ fn collect_predicate_bitvector_variables(
         OldConditionTerm::AddressEqual(left, right) => {
             collect_pointer_bitvector_variables(left, variables);
             collect_pointer_bitvector_variables(right, variables);
-        }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_variables(left, variables);
-            collect_integer_variables(right, variables);
         }
     }
 }
@@ -3191,13 +3202,6 @@ fn collect_condition_integer_variables(
         return;
     }
     match condition {
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_shared_integer_variables_seen(left, variables, seen);
-            if crate::instrumentation::checked_collection_exhausted() {
-                return;
-            }
-            collect_shared_integer_variables_seen(right, variables, seen);
-        }
         OldConditionTerm::AlgebraicEqual(left, right) => {
             collect_algebraic_integer_variables(left, variables, seen);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -3956,9 +3960,6 @@ fn collect_predicate_capture_variables(
                 return;
             }
             collect_pointer_capture_variables(right, variables, integer_seen);
-        }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_comparison_capture_variables([left, right], variables, integer_seen)
         }
     }
 }
@@ -5089,9 +5090,6 @@ fn collect_predicate_scope_summary(
             summary.merge(collect_pointer_scope_summary(right, summaries));
             summary
         }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_comparison_scope_summary([left, right], summaries)
-        }
     }
 }
 
@@ -5831,14 +5829,6 @@ fn collect_predicate_binder_variables(
                 bitvector_variables,
                 integer_seen,
             );
-        }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_comparison_binder_variables(
-                [left, right],
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
         }
     }
 }

@@ -8,9 +8,10 @@ pub(in crate::kernel) fn condition_as_order_fact(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<(OldMachineTerm, OldMachineTerm, bool)> {
-    if let Some(view) =
-        crate::kernel::machine_integer::comparison::native_comparison_view(condition, value)
-    {
+    if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
+        crate::kernel::BooleanOperandView::Native(condition),
+        value,
+    ) {
         if view.format != MachineIntegerType::Int32 {
             return None;
         }
@@ -318,14 +319,11 @@ fn visit_antecedent_order(
         bool,
     ),
 ) {
-    use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(view) = condition
-                .written_numeric_comparison()
-                .and_then(|native| comparison_view(native, *truth))
-            else {
+            let Some(view) = comparison_field_view(condition.producer_view(), *truth) else {
                 return;
             };
             if view.format != format {
@@ -529,9 +527,10 @@ pub(in crate::kernel) fn collect_order_facts_from_assumed_proposition(
 ) {
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            let Some(view) = condition.written_numeric_comparison().and_then(|native| {
-                crate::kernel::machine_integer::comparison::comparison_view(native, *value)
-            }) else {
+            let Some(view) = crate::kernel::machine_integer::comparison::comparison_field_view(
+                condition.producer_view(),
+                *value,
+            ) else {
                 return;
             };
             if view.format != MachineIntegerType::Int32 {

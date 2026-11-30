@@ -645,6 +645,8 @@ impl<'a> Query<'a> {
             let decision = condition.constant().or_else(|| {
                 if condition.is_bool_value_form() {
                     None
+                } else if condition.is_integer_comparison() {
+                    self.graph.decide_stored(&condition.stored_field())
                 } else {
                     self.graph.decide(&condition.native())
                 }
@@ -1193,7 +1195,11 @@ mod tests {
                     relation,
                     [V::Shared(&left_root), V::Shared(&right_root)],
                 );
-                let view = comparison_view(observed.old_form(), true).unwrap();
+                let view = crate::kernel::machine_integer::comparison::comparison_field_view(
+                    observed.producer_view(),
+                    true,
+                )
+                .unwrap();
                 let before = KernelTermExport::machine_export_count();
                 assert_eq!(
                     graph.decide_shared_order(&view),
@@ -1241,7 +1247,11 @@ mod tests {
                     CompareRelation::LessThan,
                     [V::Shared(&left), V::Shared(&right)],
                 );
-                let query = comparison_view(source.old_form(), true).unwrap();
+                let query = crate::kernel::machine_integer::comparison::comparison_field_view(
+                    source.producer_view(),
+                    true,
+                )
+                .unwrap();
                 let parent = DifferenceGraph::new();
                 let exports = KernelTermExport::machine_export_count();
                 assert_eq!(parent.decide_shared_order(&query), None);

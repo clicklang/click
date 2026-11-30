@@ -66,16 +66,21 @@ fn shared_machine_variable_bookkeeping_reuses_prefixes_in_each_collection_mode()
                     [root.clone(), root.clone()],
                 );
                 let machine = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-                let condition = OldConditionTerm::IntegerEqual(
+                let condition = crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::Machine(machine.clone()).into(),
                     IntegerTerm::constant_i64(0).into(),
                 );
                 assert_eq!(
-                    condition_syntax_execution_variable_ceiling(&condition),
+                    proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
+                        condition.clone(),
+                        true
+                    )),
                     (Some(variable), false)
                 );
                 let mut found = BTreeSet::new();
-                assert!(!collect_condition_index_variables(&condition, &mut found));
+                assert!(!collect_stored_condition_index_variables(
+                    &condition, &mut found
+                ));
                 assert_eq!(found, BTreeSet::from([variable]));
                 assert!(!machine.has_boxed_operand());
             }
@@ -111,27 +116,33 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
         KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [leaf.clone(), leaf]),
     )
     .unwrap();
-    let shared = OldConditionTerm::IntegerEqual(
+    let shared = crate::kernel::IntegerComparisonOperator::Equal.written(
         IntegerTerm::Machine(machine.clone()).into(),
         IntegerTerm::constant_i64(0).into(),
     );
-    let written = OldConditionTerm::IntegerEqual(
+    let written = crate::kernel::IntegerComparisonOperator::Equal.written(
         IntegerTerm::from_machine(format, OldMachineTerm::Variable(load))
             .unwrap()
             .into(),
         IntegerTerm::constant_i64(0).into(),
     );
-    let collect = |condition: &OldConditionTerm| {
+    let collect = |condition: &crate::kernel::StoredConditionTerm| {
         let mut variables = BTreeSet::new();
-        let deferred = collect_condition_index_variables(condition, &mut variables);
+        let deferred = collect_stored_condition_index_variables(condition, &mut variables);
         (variables, deferred)
     };
     assert_eq!(collect(&shared), collect(&written));
     assert!(collect(&shared).0.contains(&address));
     assert!(collect(&shared).1);
     assert_eq!(
-        condition_syntax_execution_variable_ceiling(&shared),
-        condition_syntax_execution_variable_ceiling(&written)
+        proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
+            shared.clone(),
+            true
+        )),
+        proposition_syntax_execution_variable_ceiling(&Proposition::condition_is(
+            written.clone(),
+            true
+        ))
     );
     assert!(!machine.has_boxed_operand());
     crate::kernel::eval::clear_load_variable_registry();

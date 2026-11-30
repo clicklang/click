@@ -5,12 +5,12 @@ use crate::kernel::MachineOperandView;
 use crate::kernel::equality_graph::MachineAtom;
 use crate::persistent::{PersistentMap, PersistentSet};
 
-type Bound = (i64, OldConditionTerm, bool);
+type Bound = (i64, StoredConditionTerm, bool);
 
 #[derive(Clone, Debug, Default)]
 struct EndpointBounds {
-    symbolic_lower: PersistentSet<(OldConditionTerm, bool)>,
-    symbolic_upper: PersistentSet<(OldConditionTerm, bool)>,
+    symbolic_lower: PersistentSet<(StoredConditionTerm, bool)>,
+    symbolic_upper: PersistentSet<(StoredConditionTerm, bool)>,
     strict_lower: bool,
     strict_upper: bool,
     lower: PersistentSet<Bound>,
@@ -20,18 +20,19 @@ struct EndpointBounds {
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedOrderBounds {
     signed_wide: PersistentMap<MachineAtom, EndpointBounds>,
-    unsigned_wide_upper: PersistentMap<MachineAtom, PersistentSet<(u64, OldConditionTerm, bool)>>,
+    unsigned_wide_upper:
+        PersistentMap<MachineAtom, PersistentSet<(u64, StoredConditionTerm, bool)>>,
     endpoints: [PersistentMap<MachineAtom, EndpointBounds>; 2],
-    strict_upper: PersistentMap<MachineAtom, PersistentSet<(OldConditionTerm, bool)>>,
+    strict_upper: PersistentMap<MachineAtom, PersistentSet<(StoredConditionTerm, bool)>>,
 }
 
 impl CheckedOrderBounds {
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) {
+    pub(super) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
         if self.adjust_wide(condition, value) {
             return;
         }
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
-        if let Some(view) = comparison_view(condition, value) {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        if let Some(view) = comparison_field_view(condition.producer_view(), value) {
             let kind = match view.format {
                 MachineIntegerType::Int32 => 0,
                 MachineIntegerType::UInt32 => 1,
@@ -63,7 +64,7 @@ impl CheckedOrderBounds {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
         strict: bool,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) {
         if kind == 0 && strict {
@@ -145,9 +146,9 @@ impl CheckedOrderBounds {
         }
     }
 
-    fn adjust_wide(&mut self, condition: &OldConditionTerm, value: bool) -> bool {
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
-        if let Some(view) = comparison_view(condition, value)
+    fn adjust_wide(&mut self, condition: &StoredConditionTerm, value: bool) -> bool {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        if let Some(view) = comparison_field_view(condition.producer_view(), value)
             && matches!(
                 view.format,
                 MachineIntegerType::Int64 | MachineIntegerType::UInt64
@@ -226,7 +227,7 @@ impl CheckedOrderBounds {
         key: MachineAtom,
         number: i64,
         upper: bool,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) {
         crate::instrumentation::record_deterministic_work(1);
@@ -348,7 +349,7 @@ impl CheckedOrderBounds {
     /// maintained extrema. No additional admission index or bucket scan.
     pub(super) fn exact_observation_source(
         &self,
-        condition: &OldConditionTerm,
+        condition: crate::kernel::BooleanOperandView<'_>,
         truth: bool,
     ) -> Option<Proposition> {
         use crate::kernel::machine_integer::{
@@ -393,7 +394,7 @@ impl CheckedOrderBounds {
         };
         let proposition =
             |(_, condition, value): &Bound| Proposition::condition_is(condition.clone(), *value);
-        let singleton = |sources: &PersistentSet<(OldConditionTerm, bool)>| {
+        let singleton = |sources: &PersistentSet<(StoredConditionTerm, bool)>| {
             if sources.len() != 1 {
                 return None;
             }
@@ -497,7 +498,7 @@ mod tests {
                 IntegerTerm::Machine(right.clone()),
             );
             let mut index = CheckedOrderBounds::default();
-            index.adjust(condition.old_form(), true);
+            index.adjust(&condition, true);
             let read = |index: &CheckedOrderBounds| {
                 if format == MachineIntegerType::Int64 {
                     index.signed_wide_interval_view(left.operand_view())
@@ -515,11 +516,13 @@ mod tests {
     fn signed_wide_extrema_keep_strictness_and_branches() {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(982000));
-        let less = |n| OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: crate::kernel::CompareRelation::LessThan,
-            left: Box::new(x.clone()),
-            right: Box::new(OldMachineTerm::int64_constant(n)),
+        let less = |n| {
+            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+                format: MachineIntegerType::Int64,
+                relation: crate::kernel::CompareRelation::LessThan,
+                left: Box::new(x.clone()),
+                right: Box::new(OldMachineTerm::int64_constant(n)),
+            })
         };
         let mut index = CheckedOrderBounds::default();
         index.adjust(&less(10), true);

@@ -34,16 +34,18 @@ fn framing_is_linear_in_applications_and_ignores_unrelated_facts_and_interval_le
         let before = SymbolicMemory::new();
         let after = before.clone().store(element(&v, bv(HI)), one());
         let at = |memory: &SymbolicMemory, index: usize| {
-            fact(OldConditionTerm::IntegerEqual(
-                IntegerTerm::PureFunctionApplication(application(
-                    memory,
-                    &v,
-                    bv(10_000 + index as u32),
-                    bv(HI),
-                ))
-                .into(),
-                IntegerTerm::constant_i64(0).into(),
-            ))
+            fact(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
+                    IntegerTerm::PureFunctionApplication(application(
+                        memory,
+                        &v,
+                        bv(10_000 + index as u32),
+                        bv(HI),
+                    ))
+                    .into(),
+                    IntegerTerm::constant_i64(0).into(),
+                ),
+            )
         };
         let conjunction = |memory: &SymbolicMemory| {
             (1..size).fold(at(memory, 0), |all, index| {

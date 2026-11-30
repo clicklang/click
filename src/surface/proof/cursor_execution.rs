@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::CheckedCallEventScope;
-use crate::kernel::ExecutionFactSource;
 use crate::kernel::abstract_execution_state_for_interface_join_across;
+use crate::kernel::{ExecutionFactSource, StoredConditionTerm};
 use crate::surface::lowering::lower_resource_clause_at_current_locals_with_assumptions;
 use std::sync::Arc;
 
@@ -3792,7 +3792,7 @@ pub(super) fn condition_path_case_split_condition(
     available: &dyn Fn(&Proposition) -> bool,
     state: &ExecutionState,
     proof_context: &ExecutionProofContext<'_>,
-) -> Option<(OldConditionTerm, SyntaxProposition)> {
+) -> Option<(StoredConditionTerm, SyntaxProposition)> {
     let cases = path_facts
         .iter()
         .map(|path_facts| PathCase { path_facts })
@@ -3905,9 +3905,9 @@ fn path_case_split_condition(
     available: &dyn Fn(&Proposition) -> bool,
     state: &ExecutionState,
     proof_context: &ExecutionProofContext<'_>,
-) -> Option<(OldConditionTerm, SyntaxProposition)> {
+) -> Option<(StoredConditionTerm, SyntaxProposition)> {
     let facts = cases.iter().map(|case| case.path_facts).collect::<Vec<_>>();
-    let decides = |case: &PathCase<'_>, condition: &OldConditionTerm, value: bool| {
+    let decides = |case: &PathCase<'_>, condition: &StoredConditionTerm, value: bool| {
         case.path_facts
             .contains(&Proposition::condition_is(condition.clone(), value))
     };
@@ -3918,29 +3918,27 @@ fn path_case_split_condition(
             let Proposition::ConditionIs(condition, _) = fact else {
                 return None;
             };
-            let splits = [true, false].into_iter().all(|value| {
-                cases
-                    .iter()
-                    .any(|case| decides(case, condition.old_form(), value))
-            });
+            let splits = [true, false]
+                .into_iter()
+                .all(|value| cases.iter().any(|case| decides(case, condition, value)));
             let undecided = [true, false]
                 .into_iter()
                 .all(|value| !available(&Proposition::condition_is(condition.clone(), value)));
             (splits && undecided).then_some(condition)
         })
         .collect::<Vec<_>>();
-    let decided_by_every_case = |condition: &OldConditionTerm| {
+    let decided_by_every_case = |condition: &StoredConditionTerm| {
         cases
             .iter()
             .all(|case| decides(case, condition, true) || decides(case, condition, false))
     };
     candidates
         .iter()
-        .filter(|condition| decided_by_every_case(condition.old_form()))
+        .filter(|condition| decided_by_every_case(condition))
         .chain(
             candidates
                 .iter()
-                .filter(|condition| !decided_by_every_case(condition.old_form())),
+                .filter(|condition| !decided_by_every_case(condition)),
         )
         .find_map(|condition| {
             let surface = synthesize_surface_proposition(
@@ -3951,7 +3949,7 @@ fn path_case_split_condition(
                 ),
                 state,
             )?;
-            Some((condition.old_form().clone(), surface))
+            Some(((*condition).clone(), surface))
         })
 }
 

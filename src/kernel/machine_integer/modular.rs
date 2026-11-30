@@ -8,7 +8,7 @@
 use super::{Operation, comparison, range, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    MachineIntegerType, MachineOperandView, OldConditionTerm, OldMachineTerm, SharedIntegerTerm,
+    MachineIntegerType, MachineOperandView, OldMachineTerm, SharedIntegerTerm, StoredConditionTerm,
 };
 use num_bigint::BigInt;
 
@@ -86,14 +86,10 @@ fn equality_operands(
 /// in the graph; explicit equality rewriting still uses `wrapped_equality_at`.
 #[cfg(test)]
 pub(crate) fn wrapped_equality_of_integer_equality(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<OldConditionTerm> {
-    wrapped_equality_at(
-        MachineIntegerType::UInt32,
-        BooleanOperandView::Native(condition),
-        value,
-    )
+) -> Option<StoredConditionTerm> {
+    wrapped_equality_at(MachineIntegerType::UInt32, condition, value)
 }
 
 /// The word equality modulo `2^w` that an Integer equality implies, where
@@ -107,7 +103,7 @@ pub(crate) fn wrapped_equality_at(
     modulus: MachineIntegerType,
     condition: BooleanOperandView<'_>,
     value: bool,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     let [left, right] = equality_operands(condition, value)?;
     // The operations reduce modulo their format's width; a 128-bit format
     // has none.
@@ -171,14 +167,13 @@ pub(crate) fn wrapped_equality_at(
         CompareRelation::Equal,
         [left.view(), right.view()],
     );
-    observed.then(|| wrapped.try_old_form().cloned()).flatten()
+    (observed && wrapped.producer_view().constant().is_none()).then_some(wrapped)
 }
 
 /// Whether the bounded 32-bit residue projection applies. Admission records
 /// that consequence in the graph from the original Integer equality.
-pub(crate) fn has_word_equality_projection(condition: &OldConditionTerm, value: bool) -> bool {
-    let Some([left, right]) = equality_operands(BooleanOperandView::Native(condition), value)
-    else {
+pub(crate) fn has_word_equality_projection(condition: BooleanOperandView<'_>, value: bool) -> bool {
+    let Some([left, right]) = equality_operands(condition, value) else {
         return false;
     };
     let mut pending = vec![left.as_ref(), right.as_ref()];
@@ -220,13 +215,10 @@ mod tests {
         IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap())
     }
 
-    fn boxed(condition: OldConditionTerm) -> StoredConditionTerm {
-        comparison::native_comparison_of_integer_observation(
-            crate::kernel::BooleanOperandView::Native(&condition),
-            true,
-        )
-        .map(|v| v.0)
-        .unwrap_or(condition.into())
+    fn boxed(condition: StoredConditionTerm) -> StoredConditionTerm {
+        comparison::native_comparison_of_integer_observation(condition.producer_view(), true)
+            .map(|v| v.0)
+            .unwrap_or(condition)
     }
 
     #[test]
@@ -280,14 +272,9 @@ mod tests {
                                 let actual =
                                     wrapped_equality_at(ty, condition.producer_view(), truth);
                                 assert_eq!(KernelTermExport::machine_export_count(), before);
-                                let written = operator
-                                    .written_condition(left.clone().into(), right.clone().into());
-                                let expected = native_reference(ty, &written, truth);
-                                assert_eq!(
-                                    actual.map(boxed),
-                                    expected.map(StoredConditionTerm::from_native_input),
-                                    "{ty:?} {op:?}"
-                                );
+                                let expected =
+                                    native_reference(ty, operator, [&left, &right], truth);
+                                assert_eq!(actual.map(boxed), expected, "{ty:?} {op:?}");
                             }
                         }
                     }
@@ -335,14 +322,16 @@ mod tests {
     }
     fn native_reference(
         modulus: MachineIntegerType,
-        condition: &OldConditionTerm,
+        operator: IntegerComparisonOperator,
+        [left, right]: [&IntegerTerm; 2],
         value: bool,
-    ) -> Option<OldConditionTerm> {
-        let ((OldConditionTerm::IntegerEqual(left, right), true)
-        | (OldConditionTerm::IntegerNotEqual(left, right), false)) = (condition, value)
-        else {
+    ) -> Option<StoredConditionTerm> {
+        if !matches!(
+            (operator, value),
+            (IntegerComparisonOperator::Equal, true) | (IntegerComparisonOperator::NotEqual, false)
+        ) {
             return None;
-        };
+        }
         // The operations reduce modulo their format's width; a 128-bit format
         // has none.
         let width = modulus.format().bits();
@@ -399,6 +388,6 @@ mod tests {
         let right = word(right, &mut nodes, &mut observed)?;
         let (wrapped, _) =
             representation::comparison(modulus, super::super::Relation::Equal, left, right)?;
-        observed.then(|| wrapped.try_old_form().cloned()).flatten()
+        (observed && wrapped.producer_view().constant().is_none()).then_some(wrapped)
     }
 }

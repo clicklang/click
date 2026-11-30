@@ -3053,7 +3053,7 @@ fn indexed_loop_exit_load_equality(
                                 relation: CompareRelation::Equal,
                                 left: a,
                                 right: b,
-                            } = condition
+                            } = condition.available_written()?
                             else {
                                 return None;
                             };

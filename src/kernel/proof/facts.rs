@@ -3098,9 +3098,7 @@ fn collect_written_predicate_atoms(
             collect_bitvector_atoms(left, atoms);
             collect_bitvector_atoms(right, atoms);
         }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_comparison_atoms([left, right], atoms);
-        }
+
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
             float_condition.for_each_bitvector_term(|term| collect_bitvector_atoms(term, atoms));
         }

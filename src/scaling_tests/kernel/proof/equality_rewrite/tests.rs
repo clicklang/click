@@ -425,12 +425,11 @@ fn integer_equality_rewrite_scales_with_selected_dag_not_ambient_facts() {
         });
         let checked = checked.unwrap();
         assert!(work <= 20 * size + 100, "size {size}: {work}");
-        let Some((OldConditionTerm::IntegerEqual(root, _), true)) =
-            checked.proposition().old_condition()
+        let Some((crate::kernel::IntegerComparisonOperator::Equal, [mut root, _], true)) =
+            checked.proposition().written_integer_comparison()
         else {
             unreachable!()
         };
-        let mut root = root.clone();
         for _ in 0..size {
             let IntegerTerm::Multiply(a, b) = root.as_ref() else {
                 unreachable!()
@@ -950,10 +949,13 @@ fn integer_observation_rewrite_work_tracks_selected_comparison_leaves() {
                     pending.push(right);
                 }
                 condition_source_0 @ Proposition::ConditionIs(_, true)
-                    if let Some((OldConditionTerm::IntegerLessEqual(left, right), _)) =
-                        condition_source_0.old_condition() =>
+                    if let Some((
+                        crate::kernel::IntegerComparisonOperator::LessEqual,
+                        [left, right],
+                        _,
+                    )) = condition_source_0.written_integer_comparison() =>
                 {
-                    assert_eq!(left, &target);
+                    assert_eq!(left, target);
                     assert_eq!(right.as_ref(), &IntegerTerm::constant_i64(10));
                     leaves += 1;
                 }

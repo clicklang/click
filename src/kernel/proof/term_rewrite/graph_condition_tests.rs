@@ -325,17 +325,19 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
             right: Box::new(b.clone()),
         }
         .into(),
-        OldConditionTerm::IntegerEqual(
-            IntegerTerm::from_machine(MachineIntegerType::Int32, a)
-                .unwrap()
-                .into(),
-            IntegerTerm::from_machine(MachineIntegerType::Int32, b)
-                .unwrap()
-                .into(),
-        )
-        .into(),
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(
+                IntegerTerm::from_machine(MachineIntegerType::Int32, a)
+                    .unwrap()
+                    .into(),
+                IntegerTerm::from_machine(MachineIntegerType::Int32, b)
+                    .unwrap()
+                    .into(),
+            )
+            .into(),
     ] {
-        assert_eq!(rewrite.condition(condition.old_form()), condition);
+        let proposition = Proposition::condition_is(condition, true);
+        assert_eq!(rewrite.proposition(&proposition), proposition);
     }
 }
 

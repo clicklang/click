@@ -568,6 +568,30 @@ originally failed during assumption admission, 21 now pass. Seven of the
 18 remaining failures first request an old term during atomic proof checking.
 These results track the deletion branch while step 5 remains open upstream.
 
+With all six variants deleted, the fixed 484-test workload passed.
+The first full kernel run passed 6,093 of 6,223 tests. The last three
+failures covered repeated traversal of shared modular arithmetic operands,
+quantified-fact indexing before lookup, and signed subtraction guards.
+After fixing those readers, the kernel suite passed all 6,225 tests,
+including two added upstream, with all original passes preserved.
+
+At that checkpoint, 5,152 of 5,154 Markdown cases passed. Both failures
+needed the same surface path selector to retain the stored condition.
+Focused reruns then passed both the unsigned array case and the negative
+wrapping case. The red-black-tree example's interval query similarly
+needed to read a stored conditional guard. The owned-vector proof now
+cites the capacity bound it established before calling `vector_copy`.
+
+For each subsequent variant family, delete its old arms on a development
+branch first. Use compiler errors to enumerate explicit constructors and
+matchers. Run the tests with that deletion in place to find callers that
+silently miss a stored term. Group these failures by the first shared reader
+that loses the operands. Fix the reader, rerun its failing examples, then
+compare the full test results by name to catch a newly failing case even
+when the total improves. For a scaling failure, measure the traversal before
+changing it. Record the commit, recovered cases, new failures and remaining
+failures for each batch.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |

@@ -55,22 +55,18 @@ pub(super) fn native_domain(value: &Proposition) -> Proposition {
         Proposition::Or(a, b) => {
             Proposition::Or(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(condition, truth)
-            if let Some(native) = condition.try_old_form() =>
-        {
-            let condition = match native {
-                OldConditionTerm::IntegerLessEqual(a, b) => {
-                    crate::kernel::IntegerComparisonOperator::LessEqual
-                        .condition(native_integer(a), native_integer(b))
-                }
-                OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                    crate::kernel::IntegerComparisonOperator::GreaterEqual
-                        .condition(native_integer(a), native_integer(b))
-                }
-                _ => return boxed_domain(value),
-            };
-            Proposition::condition_is(condition, *truth)
-        }
+        Proposition::ConditionIs(..) => match value.written_integer_comparison() {
+            Some((
+                op @ (crate::kernel::IntegerComparisonOperator::LessEqual
+                | crate::kernel::IntegerComparisonOperator::GreaterEqual),
+                [a, b],
+                truth,
+            )) => Proposition::condition_is(
+                op.condition(native_integer(&a), native_integer(&b)),
+                truth,
+            ),
+            _ => boxed_domain(value),
+        },
         _ => value.clone(),
     }
 }

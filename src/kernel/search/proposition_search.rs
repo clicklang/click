@@ -164,7 +164,7 @@ impl super::ProofSearch<PureFactContext> {
             return None;
         };
         let view = crate::kernel::assumptions::order_view_at_format(
-            condition.written_numeric_comparison()?,
+            condition.producer_view(),
             *truth,
             MachineIntegerType::Int32,
         )?;
@@ -217,7 +217,8 @@ impl super::ProofSearch<PureFactContext> {
         let direct = match proposition {
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().is_bool_value_form()
-                    || condition.producer_view().constant().is_some() =>
+                    || condition.producer_view().constant().is_some()
+                    || condition.producer_view().is_integer_comparison() =>
             {
                 context.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     || context.proves_condition_from_facts(
@@ -524,8 +525,10 @@ impl super::ProofSearch<PureFactContext> {
                         if !float
                             || (expected
                                 && matches!(
-                                    condition.old_form(),
-                                    OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
+                                    condition.try_old_form(),
+                                    Some(
+                                        OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
+                                    )
                                 )) =>
                     {
                         let premise = Proposition::condition_is(condition.clone(), expected);
@@ -648,8 +651,8 @@ impl super::ProofSearch<PureFactContext> {
             }
         }
         if let Proposition::ConditionIs(condition, _) = proposition
-            && let Some(written) = condition.written_numeric_comparison()
-            && let Some(selected) = context.widened_unsigned_sum_bound_premises(written)
+            && let Some(selected) =
+                context.widened_unsigned_sum_bound_premises(condition.producer_view())
         {
             let candidate = selected
                 .into_iter()
@@ -1897,18 +1900,21 @@ fn connected_condition_premises(
             let exact_goal_fact = matches!(
                 proposition,
                 Proposition::ConditionIs(goal, expected)
-                    if goal.try_old_form() == Some(condition) && *expected == value
+                    if goal == condition && *expected == value
             );
             if exclude_exact_goal && exact_goal_fact {
                 continue;
             }
-            let key = crate::kernel::StoredConditionTerm::from_native_input(condition.clone());
+            let key = condition.clone();
             let std::collections::btree_map::Entry::Vacant(entry) = selected.entry(key) else {
                 continue;
             };
             entry.insert(value);
             let mut variables = BTreeSet::new();
-            collect_condition_bitvector_variables(condition, &mut variables);
+            collect_proposition_bitvector_variables(
+                &Proposition::condition_is(condition.clone(), value),
+                &mut variables,
+            );
             for next in variables {
                 crate::instrumentation::record_deterministic_work(1);
                 if reached.insert(next) {

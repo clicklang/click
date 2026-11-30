@@ -232,12 +232,12 @@ fn integer_alpha_index_reads_arithmetic_only_folds_without_export() {
         assert!(index.get(&key.fingerprint()).is_some());
         assert_eq!(KernelTermExport::integer_export_count(), exports);
 
-        let native =
-            Proposition::condition_is(KernelTermExport::condition(&source_root).unwrap(), true);
-        assert_eq!(integer_condition_alpha_key(&native), Some(key));
+        let renamed_source = retained(comparison(214_500, 8));
+        assert_ne!(renamed_source, source);
+        assert_eq!(integer_condition_alpha_key(&renamed_source), Some(key));
         let mut samples = Vec::new();
         for unrelated in [0, 16, 64, 256] {
-            let mut premises = vec![native.clone()];
+            let mut premises = vec![renamed_source.clone()];
             premises.extend((0..unrelated).map(|index| Proposition::Predicate {
                 name: format!("unrelated_{index}"),
                 arguments: vec![],
@@ -250,7 +250,7 @@ fn integer_alpha_index_reads_arithmetic_only_folds_without_export() {
                     facts.matching_integer_condition_alpha_fact(&different),
                 )
             });
-            assert_eq!(matched, (Some(native.clone()), None));
+            assert_eq!(matched, (Some(renamed_source.clone()), None));
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             samples.push(work);
         }
@@ -390,14 +390,17 @@ fn memory_erased_integer_keys_read_retained_observations_and_skip_scalar_dags() 
             let root = comparison(operator);
             let keys = [true, false]
                 .map(|truth| check_retained_key_no_export(&retained(root.clone(), truth)));
-            let native = KernelTermExport::condition(&root).unwrap();
+            // Cross-check the fast retained-root path with the independent
+            // comparison reader used by the general Integer operand path.
+            let arguments = [observation.clone(), literal.clone()]
+                .map(crate::kernel::SharedIntegerTerm::from_root);
             for (actual, truth) in keys.into_iter().zip([true, false]) {
+                let view = crate::kernel::machine_integer::comparison::native_comparison_from_integer_operands(
+                    operator, arguments.each_ref(), truth,
+                ).unwrap();
                 assert_eq!(
                     actual,
-                    memory_erased_proposition_key(&Proposition::condition_is(
-                        native.clone(),
-                        truth
-                    ))
+                    crate::kernel::proof::fact_keys::state_observation_key(view)
                 );
             }
         }

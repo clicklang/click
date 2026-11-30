@@ -2056,21 +2056,6 @@ pub enum IntegerComparisonOperator {
 }
 
 impl IntegerComparisonOperator {
-    pub(in crate::kernel) fn written_condition(
-        self,
-        left: SharedIntegerTerm,
-        right: SharedIntegerTerm,
-    ) -> OldConditionTerm {
-        match self {
-            Self::LessThan => OldConditionTerm::IntegerLessThan(left, right),
-            Self::LessEqual => OldConditionTerm::IntegerLessEqual(left, right),
-            Self::GreaterThan => OldConditionTerm::IntegerGreaterThan(left, right),
-            Self::GreaterEqual => OldConditionTerm::IntegerGreaterEqual(left, right),
-            Self::Equal => OldConditionTerm::IntegerEqual(left, right),
-            Self::NotEqual => OldConditionTerm::IntegerNotEqual(left, right),
-        }
-    }
-
     fn compare_literals(self, left: &BigInt, right: &BigInt) -> bool {
         charge_binary_bits(left, right);
         self.accepts_order(left.cmp(right))
@@ -2491,14 +2476,7 @@ impl IntegerComparisonOperator {
         left: &SharedIntegerTerm,
         right: &SharedIntegerTerm,
     ) -> StoredConditionTerm {
-        let stored = self.written(left.clone(), right.clone());
-        if stored.available_written().is_some() {
-            StoredConditionTerm::from_native_input(
-                self.written_condition(left.clone(), right.clone()),
-            )
-        } else {
-            stored
-        }
+        self.written(left.clone(), right.clone())
     }
 
     /// Keep the comparison spelling, including when both operands are literals.

@@ -2,25 +2,22 @@
 //! Each rule examines at most two operation levels; no context is searched.
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{NativeComparisonView, comparison_view, condition_for_operand_views},
+    comparison::{NativeComparisonView, comparison_field_view, condition_for_operand_views},
 };
 use crate::kernel::{
-    CompareRelation as R, MachineBinaryOp as Op, MachineIntegerType as T, MachineOperandView as V,
-    OldConditionTerm as C, OldMachineTerm as B, StoredConditionTerm,
+    BooleanOperandView, CompareRelation as R, MachineBinaryOp as Op, MachineIntegerType as T,
+    MachineOperandView as V, OldMachineTerm as B, StoredConditionTerm,
 };
 
-fn order(condition: &C) -> Option<NativeComparisonView<'_>> {
+fn order(condition: BooleanOperandView<'_>) -> Option<NativeComparisonView<'_>> {
     // Native rules historically accept only these written directions.
     if matches!(
-        condition,
-        C::Compare {
-            relation: R::GreaterThan | R::GreaterEqual,
-            ..
-        }
+        condition.comparison(),
+        Some((_, R::GreaterThan | R::GreaterEqual, _))
     ) {
         return None;
     }
-    comparison_view(condition, true).filter(|view| {
+    comparison_field_view(condition, true).filter(|view| {
         view.format == T::UInt64 && matches!(view.relation, Relation::Less | Relation::LessEqual)
     })
 }
@@ -58,10 +55,10 @@ fn predecessor(operand: V<'_>) -> Option<V<'_>> {
     }
 }
 
-impl C {
+impl BooleanOperandView<'_> {
     /// A sufficient premise for non-wrapping unsigned successor rules.
     pub(crate) fn uint64_successor_guard(&self) -> Option<StoredConditionTerm> {
-        let view = order(self)?;
+        let view = order(*self)?;
         let [a, b] = view
             .operands
             .each_ref()
@@ -84,7 +81,7 @@ impl C {
 
     /// Sufficient non-wrapping bounds for an unsigned slice remainder length.
     pub(crate) fn uint64_subtraction_guard(&self) -> Option<StoredConditionTerm> {
-        let view = order(self)?;
+        let view = order(*self)?;
         let [a, b] = view
             .operands
             .each_ref()
@@ -101,7 +98,7 @@ impl C {
     }
 
     pub(crate) fn uint64_remainder_bound_guard(&self) -> Option<StoredConditionTerm> {
-        let view = order(self)?;
+        let view = order(*self)?;
         let [a, b] = view
             .operands
             .each_ref()
@@ -114,7 +111,7 @@ impl C {
 
     /// `(n - k) <= upper` follows from `k <= n <= upper`.
     pub(crate) fn uint64_subtraction_upper_bound_guards(&self) -> Option<Vec<StoredConditionTerm>> {
-        let view = order(self)?;
+        let view = order(*self)?;
         if view.relation != Relation::LessEqual {
             return None;
         }
@@ -136,7 +133,7 @@ impl C {
     pub(crate) fn uint64_partial_restoration_upper_bound_guards(
         &self,
     ) -> Option<Vec<StoredConditionTerm>> {
-        let view = order(self)?;
+        let view = order(*self)?;
         if view.relation != Relation::LessEqual {
             return None;
         }
@@ -161,9 +158,10 @@ impl C {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::OldConditionTerm as C;
     use crate::kernel::{IntegerTerm, KernelTermExport, SharedMachineIntegerTerm, Variable};
 
-    fn guards(c: &C) -> Vec<Option<Vec<StoredConditionTerm>>> {
+    fn guards(c: BooleanOperandView<'_>) -> Vec<Option<Vec<StoredConditionTerm>>> {
         vec![
             c.uint64_successor_guard().map(|g| vec![g]),
             c.uint64_subtraction_guard().map(|g| vec![g]),
@@ -208,7 +206,7 @@ mod tests {
                     left: Box::new(a.clone()),
                     right: Box::new(b.clone()),
                 };
-                let expected = guards(&native);
+                let expected = guards(BooleanOperandView::Native(&native));
                 if expected_rule < 5 && expected[expected_rule].is_some() {
                     exercised[expected_rule] = true;
                 }
@@ -237,7 +235,7 @@ mod tests {
                     ),
                 };
                 let exports = KernelTermExport::machine_export_count();
-                let actual = guards(observed.old_form());
+                let actual = guards(observed.producer_view());
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 // Fixed-size atoms may use native comparison constructors;
                 // the arithmetic operands must remain shared.
@@ -254,10 +252,8 @@ mod tests {
                             assert_eq!(actual.len(), expected.len());
                             for (actual, expected) in actual.iter().zip(&expected) {
                                 match (
-                                    actual.try_old_form().and_then(|v| comparison_view(v, true)),
-                                    expected
-                                        .try_old_form()
-                                        .and_then(|v| comparison_view(v, true)),
+                                    comparison_field_view(actual.producer_view(), true),
+                                    comparison_field_view(expected.producer_view(), true),
                                 ) {
                                     (Some(a), Some(b)) => {
                                         assert_eq!(a.format, b.format);
@@ -283,7 +279,11 @@ mod tests {
             left: Box::new(n),
             right: Box::new(k),
         };
-        assert!(guards(&reversed).iter().all(Option::is_none));
+        assert!(
+            guards(BooleanOperandView::Native(&reversed))
+                .iter()
+                .all(Option::is_none)
+        );
     }
 }
 

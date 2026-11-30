@@ -2200,8 +2200,10 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
                         Box::new(OldMachineTerm::constant(1)),
                     )),
                 }
+                .into()
             } else {
-                OldConditionTerm::IntegerEqual(terms[0].clone().into(), right.into())
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(terms[0].clone().into(), right.into())
             },
             true,
         );
@@ -2869,7 +2871,8 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             crate::kernel::SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         ))
     };
-    let condition = OldConditionTerm::IntegerEqual(observe(result.clone()), observe(conditional));
+    let condition = crate::kernel::IntegerComparisonOperator::Equal
+        .written(observe(result.clone()), observe(conditional));
     let fact = Proposition::condition_is(condition.clone(), true);
     let state = ExecutionState::new()
         .with_local("a", ProgramValue::UInt32(a))

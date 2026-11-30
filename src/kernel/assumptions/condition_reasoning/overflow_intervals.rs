@@ -670,18 +670,18 @@ impl PureFactContext {
     /// width range nor an indexed bound on both sides has no interval.
     pub(super) fn decide_indexed_greater_equal(
         &self,
-        condition: &OldConditionTerm,
+        condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
         // Preserve the native dispatcher's original admission scope. Reading
         // every native `constant <= term` here would add checked work before
         // its existing literal/identity routes (including during setup).
-        if let OldConditionTerm::Compare { relation, .. } = condition
-            && *relation != CompareRelation::GreaterEqual
+        if let Some((_, relation, _)) = condition.comparison()
+            && relation != CompareRelation::GreaterEqual
         {
             return None;
         }
-        let view = comparison_view(condition, true)?;
+        let view = comparison_field_view(condition, true)?;
         if view.format != MachineIntegerType::Int32 || view.relation != Relation::LessEqual {
             return None;
         }
@@ -701,9 +701,12 @@ impl PureFactContext {
 
     // A clear-sign-bit mask has a local range. Keep comparison terms intact
     // so explicit arithmetic proofs retain their original proposition shapes.
-    pub(super) fn decide_masked_order(&self, condition: &OldConditionTerm) -> Option<bool> {
+    pub(super) fn decide_masked_order(
+        &self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> Option<bool> {
         use crate::kernel::MachineOperandView;
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
         fn range(term: MachineOperandView<'_>) -> Option<(i64, i64)> {
             if let Some(value) = term.word32_constant() {
                 let value = value as i32 as i64;
@@ -718,7 +721,7 @@ impl PureFactContext {
             let mask = a.word32_constant().or_else(|| b.word32_constant())?;
             (mask <= i32::MAX as u32).then_some((0, mask as i64))
         }
-        let query = comparison_view(condition, true)?;
+        let query = comparison_field_view(condition, true)?;
         if query.format != MachineIntegerType::Int32 {
             return None;
         }
@@ -820,10 +823,10 @@ impl PureFactContext {
 
     pub(crate) fn widened_unsigned_sum_bound_premises(
         &self,
-        condition: &OldConditionTerm,
+        condition: crate::kernel::BooleanOperandView<'_>,
     ) -> Option<Vec<Proposition>> {
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
-        let query = comparison_view(condition, true)?;
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let query = comparison_field_view(condition, true)?;
         if query.format != MachineIntegerType::Int64 || query.relation != Relation::LessEqual {
             return None;
         }
@@ -855,9 +858,12 @@ impl PureFactContext {
         Some(premises)
     }
 
-    pub(crate) fn decide_widened_sum_bound(&self, condition: &OldConditionTerm) -> Option<bool> {
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
-        let query = comparison_view(condition, true)?;
+    pub(crate) fn decide_widened_sum_bound(
+        &self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
+        let query = comparison_field_view(condition, true)?;
         if query.format != MachineIntegerType::Int64 || query.relation != Relation::LessEqual {
             return None;
         }
@@ -958,7 +964,10 @@ impl PureFactContext {
         if let Some(equalities) = self.equality_graph.exact_literal_sources(term) {
             crate::instrumentation::record_deterministic_work(equalities.len().max(1));
             for condition in equalities.keys() {
-                let sides = match (width, condition) {
+                let Some(written) = condition.available_written() else {
+                    continue;
+                };
+                let sides = match (width, written) {
                     (
                         SignedDefinedWidth::Int32,
                         OldConditionTerm::Compare {
@@ -2436,7 +2445,9 @@ mod tests {
                             right: Box::new(right),
                         };
                         assert_eq!(
-                            context.decide_masked_order(&query),
+                            context.decide_masked_order(crate::kernel::BooleanOperandView::Native(
+                                &query
+                            )),
                             boxed_masked_order_reference(&query)
                         );
                     }
@@ -2618,16 +2629,24 @@ mod shared_widened_query_tests {
                     );
                     let written = written.old_form();
                     let expected = context.reference_decide_widened_sum_bound(written);
-                    assert_eq!(context.decide_widened_sum_bound(written), expected);
+                    assert_eq!(
+                        context.decide_widened_sum_bound(
+                            crate::kernel::BooleanOperandView::Native(written)
+                        ),
+                        expected
+                    );
                     let machine =
                         SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, sum.clone());
-                    let shared = OldConditionTerm::IntegerLessEqual(
+                    let shared = crate::kernel::IntegerComparisonOperator::LessEqual.written(
                         IntegerTerm::Machine(machine.clone()).into(),
                         IntegerTerm::constant(bound.into()).into(),
                     );
-                    assert_eq!(context.decide_widened_sum_bound(&shared), expected);
+                    assert_eq!(
+                        context.decide_widened_sum_bound(shared.producer_view()),
+                        expected
+                    );
                     let selected = context
-                        .widened_unsigned_sum_bound_premises(&shared)
+                        .widened_unsigned_sum_bound_premises(shared.producer_view())
                         .unwrap();
                     assert!(selected.len() <= 12);
                     assert!(selected.iter().all(|p| context.contains_assumed_exact(p)));
@@ -2636,7 +2655,10 @@ mod shared_widened_query_tests {
                         .fold(PureFactContext::new(), |context, fact| {
                             context.assume_proposition(fact.clone())
                         });
-                    assert_eq!(selected_context.decide_widened_sum_bound(&shared), expected);
+                    assert_eq!(
+                        selected_context.decide_widened_sum_bound(shared.producer_view()),
+                        expected
+                    );
                 }
             }
         }

@@ -91,10 +91,10 @@ fn exact_integer_opposites_ignore_unrelated_rules() {
     let x: SharedIntegerTerm = IntegerTerm::Variable(Variable(871_001)).into();
     let y: SharedIntegerTerm = IntegerTerm::Variable(Variable(871_002)).into();
     let [x_le_y, y_lt_x, x_eq_y, y_ne_x] = [
-        OldConditionTerm::IntegerLessEqual(x.clone(), y.clone()),
-        OldConditionTerm::IntegerLessThan(y.clone(), x.clone()),
-        OldConditionTerm::IntegerEqual(x.clone(), y.clone()),
-        OldConditionTerm::IntegerNotEqual(y, x),
+        crate::kernel::IntegerComparisonOperator::LessEqual.written(x.clone(), y.clone()),
+        crate::kernel::IntegerComparisonOperator::LessThan.written(y.clone(), x.clone()),
+        crate::kernel::IntegerComparisonOperator::Equal.written(x.clone(), y.clone()),
+        crate::kernel::IntegerComparisonOperator::NotEqual.written(y, x),
     ]
     .map(|condition| Proposition::condition_is(condition, true));
 

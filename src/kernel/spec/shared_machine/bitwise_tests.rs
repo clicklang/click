@@ -384,10 +384,7 @@ fn retained_pointer_masks_admit_alignment_without_exporting_operands() {
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
         ],
     );
-    assert_eq!(
-        condition.old_form().as_pointer_alignment(),
-        Some((&pointer, 8))
-    );
+    assert_eq!(condition.as_pointer_alignment(), Some((&pointer, 8)));
     let context = PureFactContext::new().assume_condition_field(condition.clone(), true);
     assert_eq!(
         context

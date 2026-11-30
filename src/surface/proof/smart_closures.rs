@@ -4209,16 +4209,14 @@ fn quantified_read_definedness_covers(written: &Proposition, required: &Proposit
 // Compare their normalized direction and canonical read operands, without
 // exporting a retained arithmetic tree or consulting the proof context.
 fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bool {
-    use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
     let (Proposition::ConditionIs(a, av), Proposition::ConditionIs(b, bv)) = (left, right) else {
         return false;
     };
     let (Some(a), Some(b)) = (
-        a.written_numeric_comparison()
-            .and_then(|c| comparison_view(c, *av)),
-        b.written_numeric_comparison()
-            .and_then(|c| comparison_view(c, *bv)),
+        comparison_field_view(a.producer_view(), *av),
+        comparison_field_view(b.producer_view(), *bv),
     ) else {
         return false;
     };

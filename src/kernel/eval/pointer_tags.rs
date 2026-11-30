@@ -195,12 +195,28 @@ impl PureFactContext {
         if let Some(value) = condition.producer_view().constant() {
             return Some(value);
         }
-        let condition = condition.try_old_form()?;
-        for stored in [condition.clone(), condition.flipped()] {
-            if let Some(value) = self.condition_facts.get(&stored).copied() {
-                used.cite(Proposition::condition_is(stored, value));
+        let view = condition.producer_view();
+        let written = condition.try_old_form();
+        if view.is_integer_comparison() {
+            for truth in [true, false] {
+                if let Some(source) = self.selected_comparison_source(view, truth) {
+                    used.cite(source.clone());
+                    return Some(truth);
+                }
+            }
+            if let Some(value) = self.condition_facts.stored_value(condition) {
+                used.cite(Proposition::condition_is(condition.clone(), value));
                 return Some(value);
             }
+        } else if let Some(written) = written {
+            for stored in [written.clone(), written.flipped()] {
+                if let Some(value) = self.condition_facts.get(&stored).copied() {
+                    used.cite(Proposition::condition_is(stored, value));
+                    return Some(value);
+                }
+            }
+        } else {
+            return None;
         }
         if let Some((pointer, alignment)) = condition.as_pointer_alignment()
             && let Some((aligned, premise)) =
@@ -211,7 +227,7 @@ impl PureFactContext {
             }
             return Some(aligned);
         }
-        if let OldConditionTerm::AddressEqual(left, right) = condition {
+        if let Some(OldConditionTerm::AddressEqual(left, right)) = written {
             if left == right {
                 return Some(true);
             }
@@ -221,7 +237,7 @@ impl PureFactContext {
         }
         if used.depth < MAX_CITING_DEPTH {
             used.depth += 1;
-            let nested = self.decide_pointer_comparison_citing(condition, used);
+            let nested = self.decide_pointer_comparison_citing(view, used);
             used.depth -= 1;
             if let Some(decided) = nested {
                 return Some(decided);
@@ -231,16 +247,16 @@ impl PureFactContext {
         // native pointer-word route above.
         if used.depth < MAX_CITING_DEPTH {
             used.depth += 1;
-            let decided = self.decide_shared_mask_zero(condition, used);
+            let decided = self.decide_shared_mask_zero(view, used);
             used.depth -= 1;
             if let Some(value) = decided {
                 return Some(value);
             }
         }
         let decided = if used.fast_only {
-            self.fast_leaf_decision(condition, &[])
+            written.and_then(|condition| self.fast_leaf_decision(condition, &[]))
         } else {
-            self.decide(condition)
+            self.decide_boolean_operand(view)
         };
         if decided.is_some() {
             used.complete = false;

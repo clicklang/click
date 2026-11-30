@@ -2274,17 +2274,70 @@ pub(in crate::kernel) fn decide_stored_with_facts(
     if let Some(written) = condition.try_old_form() {
         return decide_with_facts(assumptions, facts, written);
     }
+    let view = condition.producer_view();
+    if view.is_integer_comparison()
+        && let Some(value) = assumptions.known_stored_condition_value(condition)
+    {
+        return Some(value);
+    }
     [true, false]
         .into_iter()
         .find(|value| {
             assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
         })
-        .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
+        .or_else(|| {
+            // A comparison of promoted integers can name an existing guard on
+            // the original machine word. Check that exact guard at its polarity.
+            let order =
+                crate::kernel::machine_integer::comparison::native_comparison_view(view, true)?;
+            let (reading, truth) = order.retained_condition();
+            let written = reading.try_old_form()?;
+            assumptions
+                .known_condition_value(written)
+                .or_else(|| {
+                    facts.fact_iter().find_map(|fact| match fact.proposition() {
+                        Proposition::ConditionIs(existing, value)
+                            if existing.try_old_form() == Some(written) =>
+                        {
+                            Some(*value)
+                        }
+                        _ => None,
+                    })
+                })
+                .map(|value| value == truth)
+        })
+        .or_else(|| PureFactContext::decide_intrinsic_operand(view))
         .or_else(|| {
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, truth) if existing == condition => Some(*truth),
+                source if view.is_integer_comparison() => {
+                    [true, false].into_iter().find(|&truth| {
+                        crate::kernel::assumptions::observation_comparisons::same_comparison(
+                            view, truth, source,
+                        )
+                    })
+                }
                 _ => None,
             })
+        })
+        .or_else(|| {
+            crate::kernel::machine_integer::comparison::native_comparison_view(view, true)?;
+            let graph = assumptions.condition_difference_graph();
+            let mut extra = facts
+                .fact_iter()
+                .filter_map(|fact| match fact.proposition() {
+                    Proposition::ConditionIs(field, truth) => Some((field, *truth)),
+                    _ => None,
+                })
+                .peekable();
+            if extra.peek().is_none() {
+                return graph.decide_stored(condition);
+            }
+            let mut graph = graph.clone();
+            for (field, truth) in extra {
+                graph.assume_stored_condition(field, truth);
+            }
+            graph.decide_stored(condition)
         })
 }
 
@@ -2303,7 +2356,7 @@ pub(in crate::kernel) fn decide_with_facts(
             // comparison reading. Recurse only when that reading changes the
             // condition, keeping execution's bounded query and cycle boundary.
             let view = crate::kernel::machine_integer::comparison::native_comparison_view(
-                condition, true,
+                crate::kernel::BooleanOperandView::Native(condition), true,
             )?;
             let (reading, truth) = view.retained_condition();
             if reading.try_old_form() == Some(condition) { return None; }
@@ -2940,7 +2993,11 @@ mod native_observation_guard_tests {
                 decide_stored_with_facts(&empty, &no_path_facts, &observed),
                 None
             );
-            let OldConditionTerm::IntegerEqual(left, right) = observed.old_form() else {
+            let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right])) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(
+                    observed.producer_view(),
+                )
+            else {
                 unreachable!()
             };
             let not_equal = crate::kernel::IntegerComparisonOperator::NotEqual

@@ -138,7 +138,13 @@ fn growing_shared_order_sources_are_indexed_without_exporting_prefixes() {
                 );
                 graph.assume_stored_condition(&source, true);
                 assert_eq!(
-                    graph.decide_shared_order(&comparison_view(source.old_form(), true).unwrap()),
+                    graph.decide_shared_order(
+                        &crate::kernel::machine_integer::comparison::comparison_field_view(
+                            source.producer_view(),
+                            true
+                        )
+                        .unwrap()
+                    ),
                     Some(true)
                 );
             }

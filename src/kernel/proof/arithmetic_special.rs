@@ -778,11 +778,11 @@ fn signed_constant_bound_on_key(
     key: &crate::kernel::equality_graph::MachineAtom,
 ) -> Option<(Option<i64>, Option<i64>)> {
     use crate::kernel::equality_graph::MachineAtom;
-    use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     let Proposition::ConditionIs(condition, value) = premise else {
         return None;
     };
-    let view = comparison_view(condition.written_numeric_comparison()?, *value)?;
+    let view = comparison_field_view(condition.producer_view(), *value)?;
     let format = match width {
         SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
         SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
@@ -1284,7 +1284,9 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
             }
             context = context.assume_proposition(premise.clone());
         }
-        return context.decide_widened_sum_bound(comparison) == Some(*truth);
+        return context
+            .decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(comparison))
+            == Some(*truth);
     }
     false
 }
@@ -3155,14 +3157,14 @@ pub(crate) fn computed_shift_divisor_bound(goal: &Proposition) -> Option<Proposi
 /// Equality at a fixed width is independent of the chosen signed reading.
 pub(crate) fn word_order_excludes_literal(goal: &Proposition, premise: &Proposition) -> bool {
     use crate::kernel::equality_graph::MachineAtom;
-    use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     fn numeric_view(
         claim: &Proposition,
     ) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
         let Proposition::ConditionIs(condition, truth) = claim else {
             return None;
         };
-        comparison_view(condition.written_numeric_comparison()?, *truth)
+        comparison_field_view(condition.producer_view(), *truth)
     }
 
     crate::instrumentation::record_deterministic_work(1);
@@ -3272,15 +3274,7 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
             }
             _ => return None,
         },
-        BooleanOperandView::Native(condition) => {
-            let (operator, [a, b]) =
-                crate::kernel::machine_integer::comparison::integer_comparison_operands(condition)?;
-            match (operator, *truth) {
-                (IntegerComparisonOperator::Equal, false)
-                | (IntegerComparisonOperator::NotEqual, true) => [a.root(), b.root()],
-                _ => return None,
-            }
-        }
+        BooleanOperandView::Native(_) => return None,
     };
     [(left, right), (right, left)]
         .into_iter()
@@ -4101,7 +4095,7 @@ fn rounded_integer_float_endpoint(
     bound: &FloatBound<'_>,
     premise: Option<&Proposition>,
 ) -> Option<(MachineIntegerType, i128, bool, u64)> {
-    use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+    use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
     use crate::kernel::primitives::float_conversion::{
         integer_to_float32_bits, integer_to_float64_bits,
     };
@@ -4120,8 +4114,10 @@ fn rounded_integer_float_endpoint(
         } else {
             MachineOperandView::Old(conversion.native()?)
         };
-        let (condition, truth) = premise.old_condition()?;
-        let view = comparison_view(condition, *truth)?;
+        let Proposition::ConditionIs(condition, truth) = premise else {
+            return None;
+        };
+        let view = comparison_field_view(condition.producer_view(), *truth)?;
         if view.format != format || !matches!(view.relation, Relation::Less | Relation::LessEqual) {
             return None;
         }

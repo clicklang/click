@@ -185,9 +185,7 @@ fn zip_proposition(
         (
             Proposition::ConditionIs(left, left_value),
             Proposition::ConditionIs(right, right_value),
-        ) if left_value == right_value => {
-            zip_condition(left.old_form(), right.old_form(), assumptions, checked)
-        }
+        ) if left_value == right_value => zip_condition(left, right, assumptions, checked),
         (Proposition::And(a, b), Proposition::And(c, d))
         | (Proposition::Or(a, b), Proposition::Or(c, d))
         | (Proposition::Implies(a, b), Proposition::Implies(c, d)) => {
@@ -201,24 +199,22 @@ fn zip_proposition(
 }
 
 fn zip_condition(
-    source: &OldConditionTerm,
-    target: &OldConditionTerm,
+    source: &crate::kernel::StoredConditionTerm,
+    target: &crate::kernel::StoredConditionTerm,
     assumptions: &PureFactContext,
     checked: &mut CheckedFoldFrameTransport,
 ) -> Result<(), FoldFrameRefusal> {
-    use OldConditionTerm as C;
+    use crate::kernel::machine_integer::comparison::written_integer_comparison;
     crate::instrumentation::record_deterministic_work(1);
-    match (source, target) {
-        (C::IntegerLessThan(a, b), C::IntegerLessThan(c, d))
-        | (C::IntegerLessEqual(a, b), C::IntegerLessEqual(c, d))
-        | (C::IntegerGreaterThan(a, b), C::IntegerGreaterThan(c, d))
-        | (C::IntegerGreaterEqual(a, b), C::IntegerGreaterEqual(c, d))
-        | (C::IntegerEqual(a, b), C::IntegerEqual(c, d))
-        | (C::IntegerNotEqual(a, b), C::IntegerNotEqual(c, d)) => {
-            zip_integer(a, c, assumptions, checked)?;
-            zip_integer(b, d, assumptions, checked)
+    match (
+        written_integer_comparison(source.producer_view()),
+        written_integer_comparison(target.producer_view()),
+    ) {
+        (Some((left_op, [a, b])), Some((right_op, [c, d]))) if left_op == right_op => {
+            zip_integer(&a, &c, assumptions, checked)?;
+            zip_integer(&b, &d, assumptions, checked)
         }
-        (left, right) if left == right => Ok(()),
+        _ if source.producer_view().syntax_equal(target.producer_view()) => Ok(()),
         _ => Err(FoldFrameRefusal::ShapeMismatch),
     }
 }

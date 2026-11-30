@@ -93,7 +93,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..3 {
                     assert_eq!(
-                        facts.decide_unsigned_small_bound(query.old_form()),
+                        facts.decide_unsigned_small_bound(query.producer_view()),
                         if hit { Some(true) } else { None }
                     );
                 }

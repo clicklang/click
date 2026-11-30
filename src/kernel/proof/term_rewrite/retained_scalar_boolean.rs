@@ -252,8 +252,9 @@ mod tests {
             IntegerComparisonOperator::NotEqual,
         ] {
             let right: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
-            let input = operator.written_condition(left.clone(), right.clone());
-            let root = operator.written(left.clone(), right).kernel_operand();
+            let root = operator
+                .written(left.clone(), right.clone())
+                .kernel_operand();
             for replacement in [
                 IntegerTerm::constant_i64(2),
                 IntegerTerm::Variable(Variable(998121)),
@@ -270,12 +271,17 @@ mod tests {
                     let b = scoped.then(|| {
                         rewrite.push_integer_substitution_scope(from, Variable(998122), false)
                     });
-                    let expected = baseline.condition(&input);
+                    let expected = operator.written(
+                        baseline.integer(&left).into(),
+                        baseline.integer(&right).into(),
+                    );
                     let exports = KernelTermExport::machine_export_count();
                     let actual = rewrite.shared_boolean_operand(&root).unwrap();
                     assert_eq!(rewrite.changed, baseline.changed);
                     assert_eq!(rewrite.refusal(), baseline.refusal());
-                    assert_output(&root, &actual, &expected, exports);
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert_eq!(actual, expected.kernel_operand());
+                    assert!(!actual.has_cached_native_argument());
                     if let Some(scope) = b {
                         rewrite.pop_integer_substitution_scope(scope);
                     }
@@ -357,7 +363,8 @@ mod tests {
                     relation: CompareRelation::Equal,
                     left: Box::new(word.clone()),
                     right: Box::new(OldMachineTerm::constant(0)),
-                },
+                }
+                .into(),
                 true,
             ),
             (
@@ -366,7 +373,8 @@ mod tests {
                     relation: CompareRelation::Equal,
                     left: Box::new(word.clone()),
                     right: Box::new(OldMachineTerm::int64_constant(0)),
-                },
+                }
+                .into(),
                 false,
             ),
             (
@@ -375,11 +383,12 @@ mod tests {
                     op: OverflowOperation::Add,
                     left: Box::new(word),
                     right: Box::new(OldMachineTerm::constant(0)),
-                },
+                }
+                .into(),
                 false,
             ),
             (
-                OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     IntegerTerm::Variable(integer_from).into(),
                     IntegerTerm::constant_i64(0).into(),
                 ),
@@ -388,17 +397,14 @@ mod tests {
         ];
         for (predicate, folds) in predicates {
             let input = IntegerTerm::If {
-                condition: StoredConditionTerm::from_native_input(predicate.clone()),
+                condition: predicate.clone(),
                 then_term: IntegerTerm::constant_i64(3).into(),
                 else_term: large.clone().into(),
             };
             let root = KernelTermImport::for_exact_field_inputs().integer(&input.clone().into());
             let replacement = if matches!(
-                predicate,
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    ..
-                }
+                predicate.producer_view().comparison(),
+                Some((MachineIntegerType::Int64, _, _))
             ) {
                 OldMachineTerm::int64_constant(0)
             } else {

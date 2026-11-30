@@ -241,19 +241,20 @@ fn conditional_remainder_queries_skip_unchanged_shared_prefixes() {
                     [V::Shared(&root), V::Shared(&five)],
                 );
                 selected = selected.assume_condition_field(guard.clone(), true);
-                let conditions = HashMap::from([(guard.old_form().clone(), true)]);
+                let conditions = HashMap::new();
+                let logical = HashMap::from([(guard.clone(), true)]);
                 let input = KernelTerm::machine_binary_shared(
                     ty,
                     MachineBinaryOp::Remainder,
                     [root.clone(), five.clone()],
                 );
-                let actual = TermRewrite::for_cited_conditions_with_context(
+                let mut rewrite = TermRewrite::for_cited_conditions_with_context(
                     &conditions,
+                    &logical,
                     &selected,
                     &selected,
-                )
-                .shared_machine_operand(&input)
-                .unwrap();
+                );
+                let actual = rewrite.shared_machine_operand(&input).unwrap();
                 assert_eq!(actual, root);
                 let missing = HashMap::new();
                 assert_eq!(

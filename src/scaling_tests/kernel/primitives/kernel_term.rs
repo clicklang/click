@@ -229,7 +229,7 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
 }
 
 #[test]
-fn integer_comparison_bridge_reconstructs_shared_operands_linearly() {
+fn integer_comparison_storage_preserves_shared_operands() {
     for unrelated in [0, 128, 512] {
         let _unrelated = (0..unrelated)
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(965_000 + i)))
@@ -239,24 +239,27 @@ fn integer_comparison_bridge_reconstructs_shared_operands_linearly() {
             for _ in 0..size {
                 value = IntegerTerm::Add(value.clone(), value).into();
             }
-            let source = OldConditionTerm::IntegerGreaterEqual(value.clone(), value);
-            let (stored, storage_work) = crate::instrumentation::measure_deterministic_work(|| {
-                StoredConditionTerm::from(source.clone())
-            });
-            assert!(
-                storage_work <= 2,
-                "size={size}, storage_work={storage_work}"
-            );
             let ((term, restored), work) =
                 crate::instrumentation::measure_deterministic_work(|| {
-                    let term = KernelTermImport::default().condition(&source);
-                    assert_eq!(stored.root(), Some(&term));
-                    drop(stored);
+                    let source = crate::kernel::IntegerComparisonOperator::GreaterEqual
+                        .written(value.clone(), value.clone());
+                    let term = source.root().unwrap().clone();
                     drop(source);
-                    let restored = KernelTermExport::condition(&term).unwrap();
+                    let restored = KernelTermExport::stored_condition(&term).unwrap();
                     (term, restored)
                 });
-            assert_eq!(KernelTermImport::default().condition(&restored), term);
+            assert_eq!(restored.root(), Some(&term));
+            assert!(term.cached_condition_output().is_none());
+            let (operator, restored_operands) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(
+                    restored.producer_view(),
+                )
+                .unwrap();
+            assert_eq!(
+                operator,
+                crate::kernel::IntegerComparisonOperator::GreaterEqual
+            );
+            assert_eq!(restored_operands, [value.clone(), value]);
             assert!(
                 work <= 24 * (size + 2),
                 "size={size}, unrelated={unrelated}, work={work}"

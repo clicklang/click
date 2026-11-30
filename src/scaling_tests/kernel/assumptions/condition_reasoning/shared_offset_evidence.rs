@@ -64,7 +64,7 @@ fn shared_offset_source_paths_scale_with_selected_dags() {
         }
         let l = SharedMachineIntegerTerm::from_shared(ty, left).unwrap();
         let r = SharedMachineIntegerTerm::from_shared(ty, right).unwrap();
-        let source = OldConditionTerm::IntegerEqual(
+        let source = crate::kernel::IntegerComparisonOperator::Equal.written(
             crate::kernel::IntegerTerm::Machine(l.clone()).into(),
             crate::kernel::IntegerTerm::Machine(r.clone()).into(),
         );
@@ -73,7 +73,7 @@ fn shared_offset_source_paths_scale_with_selected_dags() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let empty = PureFactContext::new();
-            let facts = empty.clone().assume_condition(source, true);
+            let facts = empty.clone().assume_condition_field(source, true);
             let proof = facts
                 .pointer_offset_congruence_evidence(&a.clone(), &b.clone())
                 .expect("shared source path");

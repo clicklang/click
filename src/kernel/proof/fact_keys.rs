@@ -451,7 +451,7 @@ pub(super) fn memory_erased_nonoverflow_key(
     )
 }
 
-fn state_observation_key(
+pub(super) fn state_observation_key(
     view: crate::kernel::machine_integer::comparison::NativeComparisonView<'_>,
 ) -> MemoryErasedPropositionKey {
     use crate::kernel::CompareRelation as R;
@@ -659,9 +659,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         crate::kernel::OldConditionTerm::Compare { .. }
         | crate::kernel::OldConditionTerm::Overflows { .. } => {
             unreachable!("bitvector comparisons are keyed above")
-        }
-        crate::kernel::integer_comparison_condition!(_, _) => {
-            unreachable!("integer conditions use the exact proposition index")
         }
     }
 }

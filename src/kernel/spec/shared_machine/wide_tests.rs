@@ -48,8 +48,9 @@ fn domain(value: &Proposition) -> Proposition {
     match value {
         Proposition::And(a, b) => Proposition::And(Box::new(domain(a)), Box::new(domain(b))),
         Proposition::Or(a, b) => Proposition::Or(Box::new(domain(a)), Box::new(domain(b))),
-        comparison if let Some((op @ (Op::Equal | Op::LessEqual | Op::GreaterEqual), [a, b], truth)) =
-            comparison.written_integer_comparison() =>
+        comparison
+            if let Some((op @ (Op::Equal | Op::LessEqual | Op::GreaterEqual), [a, b], truth)) =
+                comparison.written_integer_comparison() =>
         {
             Proposition::condition_is(op.condition(integer(&a), integer(&b)), truth)
         }

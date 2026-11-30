@@ -108,7 +108,7 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
                 }
                 let mut index = facts.checked_order_bounds.clone();
                 index.adjust(
-                    OldConditionTerm::signed_less_than(x.clone(), 50u32.into()).old_form(),
+                    &OldConditionTerm::signed_less_than(x.clone(), 50u32.into()),
                     true,
                 );
                 assert_eq!(index.interval(&x, false), Some((i64::from(i32::MIN), 49)));
@@ -286,8 +286,8 @@ fn excluded_runs_keep_widths_separate() {
     let forward = OldConditionTerm::equal(x.clone(), 0u32.into());
     let reverse = OldConditionTerm::equal(0u32.into(), x.clone());
     let mut index = checked_scalar_facts::CheckedScalarFacts::default();
-    index.adjust(forward.old_form(), false);
-    index.adjust(reverse.old_form(), false);
+    index.adjust(&forward, false);
+    index.adjust(&reverse, false);
     assert_eq!(
         index.past_exclusions(crate::kernel::MachineOperandView::Old(&x), 0, 3),
         (1, 3)
@@ -299,7 +299,7 @@ fn excluded_runs_keep_widths_separate() {
         left: x.clone().into(),
         right: OldMachineTerm::int64_constant(0).into(),
     };
-    index.adjust(&wide, false);
+    index.adjust(&StoredConditionTerm::from_native_input(wide), false);
     assert_eq!(
         index.past_exclusions(crate::kernel::MachineOperandView::Old(&x), 0, 3),
         (0, 3)

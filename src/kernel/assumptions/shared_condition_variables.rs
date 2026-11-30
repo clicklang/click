@@ -232,6 +232,10 @@ impl Index {
 mod tests {
     use super::*;
 
+    fn source_identity(condition: &StoredConditionTerm) -> (u8, usize) {
+        AtomicConnectedFact::Condition(condition, true).identity()
+    }
+
     fn variable(n: u64) -> KernelTerm {
         KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(n))
     }
@@ -257,9 +261,7 @@ mod tests {
             let left = SharedIntegerTerm::intern(IntegerTerm::var(Variable(994810)));
             let right = SharedIntegerTerm::intern(IntegerTerm::constant_i64(13));
             let op = crate::kernel::IntegerComparisonOperator::LessThan;
-            let source = StoredConditionTerm::from_native_input(
-                op.written_condition(left.clone(), right.clone()),
-            );
+            let source = op.written(left.clone(), right.clone());
             let query = op.written(left, right);
             let mut context = PureFactContext::new();
             context.condition_facts = context.condition_facts.with_inserted(source, truth);
@@ -292,10 +294,8 @@ mod tests {
         assert!(!parent.shared_condition_variables.contains(&query));
         assert!(call.cached_condition_output().is_none());
         assert_eq!(
-            parent
-                .singleton_condition_variable(Variable(994700))
-                .map(|(c, v)| (c.old_form(), v)),
-            Some((first.old_form(), true))
+            parent.singleton_condition_variable(Variable(994700)),
+            Some((&first, true))
         );
         let branch = parent
             .clone()
@@ -303,22 +303,21 @@ mod tests {
             .assume_condition_field(third.clone(), true)
             .assume_condition_field(native.clone(), true);
         let sources = [
-            (first.old_form(), true),
-            (second.old_form(), false),
-            (third.old_form(), true),
-            (native.old_form(), true),
+            (&first, true),
+            (&second, false),
+            (&third, true),
+            (&native, true),
         ];
         for id in 994700..994704 {
             let variable = Variable(id);
             let expected: BTreeMap<_, _> = sources.into_iter().filter(|(condition, _)| {
                 let mut variables = BTreeSet::new();
-                assert!(!crate::kernel::reasoning::variable_collection::collect_condition_index_variables(condition, &mut variables));
+                assert!(!crate::kernel::reasoning::variable_collection::collect_stored_condition_index_variables(condition, &mut variables));
                 variables.contains(&variable)
             }).collect();
             assert_eq!(
                 branch
                     .condition_variable_facts(variable)
-                    .map(|(c, v)| (c.old_form(), v))
                     .collect::<BTreeMap<_, _>>(),
                 expected
             );
@@ -330,12 +329,7 @@ mod tests {
             let singleton = (expected.len() == 1)
                 .then(|| expected.iter().next().map(|(c, v)| (*c, *v)))
                 .flatten();
-            assert_eq!(
-                branch
-                    .singleton_condition_variable(variable)
-                    .map(|(c, v)| (c.old_form(), v)),
-                singleton
-            );
+            assert_eq!(branch.singleton_condition_variable(variable), singleton);
             assert_eq!(
                 branch.has_condition_variable(variable),
                 !expected.is_empty()
@@ -344,19 +338,15 @@ mod tests {
             let (connected, _) = branch.atomic_facts_connected_to(&key, true);
             let connected: BTreeMap<_, _> = connected
                 .filter_map(|fact| match fact {
-                    AtomicConnectedFact::Condition(condition, value) => {
-                        Some((condition.old_form(), value))
-                    }
+                    AtomicConnectedFact::Condition(condition, value) => Some((condition, value)),
                     _ => None,
                 })
                 .collect();
             assert_eq!(connected, expected);
         }
         assert_eq!(
-            parent
-                .singleton_condition_variable(Variable(994700))
-                .map(|(c, v)| (c.old_form(), v)),
-            Some((first.old_form(), true))
+            parent.singleton_condition_variable(Variable(994700)),
+            Some((&first, true))
         );
         assert!(!parent.has_condition_variable(Variable(994702)));
     }
@@ -371,13 +361,18 @@ mod tests {
         );
         for stored in [
             condition.clone(),
-            StoredConditionTerm::from_native_input(condition.old_form().clone()),
+            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32,
+                relation: CompareRelation::LessEqual,
+                left: Box::new(OldMachineTerm::Variable(variable)),
+                right: Box::new(OldMachineTerm::constant(10)),
+            }),
         ] {
             let context = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(stored.clone(), false));
             let (singleton, value) = context.singleton_condition_variable(variable).unwrap();
             assert!(!value);
-            assert!(std::ptr::eq(singleton.old_form(), stored.old_form()));
+            assert_eq!(source_identity(singleton), source_identity(&stored));
             let key = AtomicConnectionKey::Variable(variable);
             let (mut facts, _) = context.atomic_facts_connected_to(&key, false);
             let fact = facts
@@ -386,7 +381,7 @@ mod tests {
             let Proposition::ConditionIs(premise, false) = fact.to_proposition() else {
                 panic!("expected the selected negative premise")
             };
-            assert!(std::ptr::eq(premise.old_form(), stored.old_form()));
+            assert_eq!(source_identity(&premise), source_identity(&stored));
         }
     }
 
@@ -407,7 +402,12 @@ mod tests {
         );
         for stored in [
             condition.clone(),
-            StoredConditionTerm::from_native_input(condition.old_form().clone()),
+            StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32,
+                relation: CompareRelation::Equal,
+                left: Box::new(OldMachineTerm::Variable(load)),
+                right: Box::new(OldMachineTerm::Variable(Variable(994811))),
+            }),
         ] {
             for truth in [true, false] {
                 let context = PureFactContext::new()
@@ -415,7 +415,7 @@ mod tests {
                 let mut premises = context
                     .word32_equality_premises_mentioning_variable(variable)
                     .unwrap();
-                let found = premises.any(|p| matches!(p, Proposition::ConditionIs(c, true) if std::ptr::eq(c.old_form(), stored.old_form())));
+                let found = premises.any(|p| matches!(p, Proposition::ConditionIs(c, true) if source_identity(&c) == source_identity(&stored)));
                 assert_eq!(found, truth);
             }
         }
@@ -442,7 +442,7 @@ mod tests {
             facts
                 .condition_facts_mentioning_variable(Variable(994800))
                 .unwrap()
-                .any(|(c, v)| c == condition.old_form() && v)
+                .any(|(c, v)| c == &condition && v)
         );
     }
 

@@ -4394,9 +4394,7 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
     let reading = if ConditionValueScope::is_active() {
         None
     } else {
-        condition
-            .written_numeric_comparison()
-            .and_then(|native| checked_max_minus_comparison(assumptions, native))
+        checked_max_minus_comparison(assumptions, condition.producer_view())
     };
     let decision = decide_program_guard(assumptions, &facts, &condition).or_else(|| {
         let reading = reading.as_ref()?;
@@ -4467,13 +4465,13 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
 /// comparison and leave the executed operands and returned term intact.
 fn checked_max_minus_comparison(
     assumptions: &PureFactContext,
-    condition: &OldConditionTerm,
+    condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
     use crate::kernel::machine_integer::comparison::{
-        condition_for_operand_views, structural_comparison_view,
+        condition_for_operand_views, structural_boolean_comparison_view,
     };
     use crate::kernel::{CompareRelation as R, MachineOperandView as View};
-    let view = structural_comparison_view(condition)?;
+    let view = structural_boolean_comparison_view(condition)?;
     let (maximum, zero) = match view.format {
         MachineIntegerType::Int32 => (i64::from(i32::MAX), OldMachineTerm::constant(0)),
         MachineIntegerType::Int64 => (i64::MAX, OldMachineTerm::int64_constant(0)),

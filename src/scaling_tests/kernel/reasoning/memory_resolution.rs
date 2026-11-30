@@ -164,7 +164,7 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
     let narrow = OldMachineTerm::Variable(Variable(82002));
     let native = AddressOffset::scale_int64(wide.clone(), 1, true);
     let signed = AddressOffset::scale_int32(narrow.clone(), 1);
-    let fact = OldConditionTerm::IntegerEqual(
+    let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
         IntegerTerm::from_machine(MachineIntegerType::UInt64, wide)
             .unwrap()
             .into(),
@@ -174,7 +174,7 @@ fn mixed_index_offsets_work_ignores_unrelated_facts() {
     );
     let mut counts = Vec::new();
     for size in [8, 32, 128] {
-        let mut context = PureFactContext::new().assume_condition(fact.clone(), true);
+        let mut context = PureFactContext::new().assume_condition_field(fact.clone(), true);
         for i in 0..size {
             context = context.assume_condition_field(
                 crate::kernel::IntegerComparisonOperator::Equal.written(
