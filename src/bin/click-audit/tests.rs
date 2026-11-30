@@ -1185,8 +1185,7 @@ fn cpp_retained_replay_accepts_a_proof_rewrite_and_rejects_a_contract_edit() {
         assert!(expanded.contains(requirement));
         let changed = expanded.replacen(requirement, &requirement.replace("100", "99"), 1);
         let error = verify_rewrite_in_session(&mut worker, claim, &changed, &limits, deadline)
-            .err()
-            .expect("a contract edit must invalidate retained replay");
+            .expect_err("a contract edit must invalidate retained replay");
         assert!(
             error.contains("rewritten sidecar changed source outside the selected proof unit"),
             "{error}"

@@ -21,7 +21,7 @@ fn a_nested_bool_conditional_is_decided_in_work_linear_in_its_depth() {
     let mut decide_work = Vec::new();
     for size in [4u64, 8, 16, 32] {
         let _session = VerificationSession::enter();
-        let mut body = StoredConditionTerm::from(binder(500_000));
+        let mut body = binder(500_000);
         for level in 0..size {
             body = bool_if(
                 positive(501_000 + level),

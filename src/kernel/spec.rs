@@ -11079,13 +11079,6 @@ pub(super) fn proposition_as_stored_single_condition(
     single_condition(proposition).map(|(leaf, truth)| (leaf.into_stored(), truth))
 }
 
-pub(super) fn proposition_as_single_condition(
-    proposition: &Proposition,
-) -> Option<(OldConditionTerm, bool)> {
-    let (leaf, truth) = single_condition(proposition)?;
-    Some((leaf.try_written()?.into_owned(), truth))
-}
-
 /// The truth value a lowered specification condition establishes on its own,
 /// or `None` when deciding it would need an ambient fact.
 ///

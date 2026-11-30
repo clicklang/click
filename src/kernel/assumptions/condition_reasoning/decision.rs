@@ -1002,7 +1002,6 @@ impl PureFactContext {
     /// whatever the condition. An equality is decided by its decided
     /// operands. Each part is decided once, through the memo, so the work
     /// is the value's size; nothing is filed.
-
     fn decide_bool_parts(&self, view: BooleanOperandView<'_>) -> Option<bool> {
         let structural = if let Some([guard, yes, no]) = view.conditional() {
             match self.decide_boolean_operand(guard) {

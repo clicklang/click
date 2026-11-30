@@ -2012,7 +2012,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && integer_composition::is_non_strict_integer_comparison(goal)
                 && candidates
                     .iter()
-                    .all(|premise| integer_composition::is_non_strict_integer_comparison(premise))))
+                    .all(integer_composition::is_non_strict_integer_comparison)))
             && let Some(direct) =
                 plan_arithmetic(ArithmeticEngine::IntegerAffine, goal, &integer_candidates)
                     .and_then(ArithmeticPlan::integer_affine)

@@ -110,9 +110,7 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut condition = crate::kernel::StoredConditionTerm::from(
-            crate::kernel::StoredConditionTerm::variable(Variable(999991)),
-        );
+        let mut condition = crate::kernel::StoredConditionTerm::variable(Variable(999991));
         for index in 0..size {
             condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
                 crate::kernel::StoredConditionTerm::variable(Variable(999000 + index)),

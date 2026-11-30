@@ -1154,9 +1154,7 @@ mod tests {
         ];
         let expected = [
             rewritten_atom,
-            StoredConditionTerm::from(crate::kernel::StoredConditionTerm::variable(Variable(
-                971_021,
-            ))),
+            StoredConditionTerm::variable(Variable(971_021)),
         ];
         for (source, expected) in sources.into_iter().zip(expected) {
             let root = source.kernel_operand();

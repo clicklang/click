@@ -560,7 +560,7 @@ mod tests {
         );
         let upper = OldConditionTerm::signed_less_equal(x.clone(), OldMachineTerm::constant(32767));
         let guards = crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(&goal);
-        assert!(guards.contains(&lower.clone().into()) && guards.contains(&upper.clone().into()));
+        assert!(guards.contains(&lower) && guards.contains(&upper));
         let rewrite = |conditions: &std::collections::HashMap<OldConditionTerm, bool>| {
             crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(conditions)
                 .proposition(&goal)

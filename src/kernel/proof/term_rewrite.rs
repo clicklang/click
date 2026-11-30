@@ -2834,17 +2834,6 @@ impl<'a> TermRewrite<'a> {
     /// The rewrite by a true `Bool` equality `from == to` (rule L-Eq): the
     /// two have the same truth, so either may stand for the other wherever
     /// a `Bool` is read.
-    #[cfg(test)]
-    pub(crate) fn for_condition_exact(
-        from: &'a OldConditionTerm,
-        to: &'a OldConditionTerm,
-    ) -> Self {
-        Self::for_condition_operands(
-            BooleanOperandView::Native(from),
-            BooleanOperandView::Native(to),
-        )
-    }
-
     pub(crate) fn for_condition_operands(
         from: BooleanOperandView<'a>,
         to: BooleanOperandView<'a>,
@@ -6935,13 +6924,10 @@ impl<'a> TermRewrite<'a> {
             if let Some(conditions) = &mut self.collected_conditions {
                 // Planner output: the public guard carrier still owns native
                 // operands. Checking below never constructs this output.
-                conditions.push(
-                    OldConditionTerm::signed_add_overflows(
-                        left.structural_value().clone(),
-                        right.structural_value().clone(),
-                    )
-                    .into(),
-                );
+                conditions.push(OldConditionTerm::signed_add_overflows(
+                    left.structural_value().clone(),
+                    right.structural_value().clone(),
+                ));
             }
             let leaf = |value: &SharedMachineIntegerTerm| {
                 value.operand_view().literal().or_else(|| {
@@ -7975,7 +7961,7 @@ impl<'a> TermRewrite<'a> {
         };
         if let Some((guards, replacement)) = result.guarded_remainder_rewrite() {
             if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned().map(StoredConditionTerm::from));
+                conditions.extend(guards.iter().cloned());
             }
             if self.conditions.is_some()
                 && guards.iter().all(|guard| {
@@ -9212,7 +9198,7 @@ mod tests {
             SharedPureApplication::intern("same_reads".into(), vec![written.clone(), written]);
         let field = StoredConditionTerm::from_written_call(&application).kernel_operand();
         assert_eq!(pointers(field), [address.clone(), address.clone()]);
-        assert_eq!(pointers(call), [address.clone()]);
+        assert_eq!(pointers(call), std::slice::from_ref(&address));
         assert_eq!(pointers(nested), [address.clone(), address]);
     }
 

@@ -204,8 +204,7 @@ mod tests {
             ),
             crate::kernel::StoredConditionTerm::constant(false),
         );
-        let stored = StoredConditionTerm::from(written);
-        let root = stored.root().expect("shared enclosing equality");
+        let root = written.root().expect("shared enclosing equality");
         let KernelTermNode::BoolEqual { arguments } = root.node() else {
             panic!("expected Boolean equality")
         };

@@ -360,8 +360,7 @@ mod tests {
                 ),
                 crate::kernel::StoredConditionTerm::constant(false),
             );
-            let stored = StoredConditionTerm::from(written);
-            let root = stored.root().expect("shared nested algebraic equality");
+            let root = written.root().expect("shared nested algebraic equality");
             assert!(!root.has_cached_native_argument());
             let KernelTermNode::BoolEqual { arguments } = root.node() else {
                 panic!("expected Boolean equality")
