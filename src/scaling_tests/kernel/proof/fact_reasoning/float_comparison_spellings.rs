@@ -49,7 +49,7 @@ fn mirrored_float_spellings_use_exact_indexes_and_preserve_nan_polarity() {
                     let mut input = (0..size)
                         .map(|i| {
                             Proposition::condition_is(
-                                OldConditionTerm::Variable(Variable(992000 + i)),
+                                crate::kernel::StoredConditionTerm::variable(Variable(992000 + i)),
                                 true,
                             )
                         })

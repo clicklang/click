@@ -30,7 +30,9 @@ fn a_nested_bool_conditional_is_decided_in_work_linear_in_its_depth() {
             );
         }
         let (context, assumed) = crate::instrumentation::measure_deterministic_work(|| {
-            let mut context = PureFactContext::new().assume_condition(binder(500_000), true);
+            let mut context = PureFactContext::new().assume_proposition(
+                crate::kernel::Proposition::condition_is(binder(500_000), true),
+            );
             for level in 0..size {
                 context = context.assume_condition(positive(501_000 + level), true);
             }
@@ -70,7 +72,10 @@ fn bool_equality_merges_cost_constant_work_per_link() {
                     binder(510_000 + link),
                 ));
             }
-            context.assume_condition(binder(510_000), true)
+            context.assume_proposition(crate::kernel::Proposition::condition_is(
+                binder(510_000),
+                true,
+            ))
         });
         let last = applied("level", 511_000 + size - 1);
         let (value, decided) = crate::instrumentation::measure_deterministic_work(|| {

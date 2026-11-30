@@ -133,9 +133,9 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
             format: MachineIntegerType::UInt8,
             bits: 2,
         },
-        OldMachineTerm::bool_cast_raw(
+        OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt16,
-            OldConditionTerm::Variable(Variable(1008506)),
+            crate::kernel::StoredConditionTerm::variable(Variable(1008506)),
         ),
         OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, OldConditionTerm::Constant(true)),
     ] {

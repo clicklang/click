@@ -13,7 +13,11 @@ fn variable(format: MachineIntegerType, id: u64) -> SpecValue {
         Variable(id),
     ))
 }
-fn join(condition: &OldConditionTerm, left: &SpecValue, right: &SpecValue) -> SpecValue {
+fn join(
+    condition: &(impl Clone + Into<crate::kernel::StoredConditionTerm>),
+    left: &SpecValue,
+    right: &SpecValue,
+) -> SpecValue {
     SpecValue::conditional(
         &Proposition::condition_is(condition.clone(), true),
         left,
@@ -126,7 +130,7 @@ fn conditional_arms_keep_shared_identity_and_native_observations() {
             .value,
         );
         let right = variable(format, 998101);
-        let guard = OldConditionTerm::Variable(Variable(998102));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(998102));
         let native = conditional_spec_value(
             &Proposition::condition_is(guard.clone(), true),
             left.clone().into_native(),
@@ -179,7 +183,7 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
     let _session = VerificationSession::enter();
     let left = variable(MachineIntegerType::Int32, 998120);
     let right = variable(MachineIntegerType::UInt32, 998121);
-    let guard = OldConditionTerm::Variable(Variable(998122));
+    let guard = crate::kernel::StoredConditionTerm::variable(Variable(998122));
     let result = join(&guard, &left, &right);
     assert_eq!(result.program_type(), ProgramType::UInt32);
     let expected = conditional_spec_value(
@@ -189,7 +193,7 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
     )
     .unwrap();
     assert_eq!(result.into_native(), expected);
-    let boolean = SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_cast(
+    let boolean = SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
         MachineIntegerType::UInt8,
         guard.clone(),
     )));
@@ -340,7 +344,10 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
             ),
         )),
     ));
-    let condition = Proposition::condition_is(OldConditionTerm::Variable(Variable(1026101)), true);
+    let condition = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(1026101)),
+        true,
+    );
     for left in [native.clone(), shared.clone()] {
         for right in [
             other_payload.clone(),

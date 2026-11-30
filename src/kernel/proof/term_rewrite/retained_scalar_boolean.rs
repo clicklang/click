@@ -3,18 +3,13 @@ use super::*;
 
 impl TermRewrite<'_> {
     pub(super) fn shared_boolean_scalar_leaf(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
-        if let KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) = root.node() {
-            if let Some(replacement) =
-                self.typed_boolean_replacement(BooleanOperandView::Shared(root))
-                && !scalar_boolean_profile(&replacement)
-            {
-                return None;
-            }
-            let native = match root.node() {
-                KernelTermNode::BoolLiteral(value) => OldConditionTerm::Constant(*value),
-                KernelTermNode::Variable(variable) => OldConditionTerm::Variable(*variable),
-                _ => unreachable!(),
-            };
+        if let KernelTermNode::Variable(variable) = root.node() {
+            let result = self.rewrite_boolean_variable(*variable);
+            return (!self.checked_work_exhausted() && scalar_boolean_profile(&result))
+                .then(|| result.kernel_operand());
+        }
+        if let KernelTermNode::BoolLiteral(value) = root.node() {
+            let native = OldConditionTerm::Constant(*value);
             let result = self.condition(&native);
             if self.checked_work_exhausted() {
                 return None;

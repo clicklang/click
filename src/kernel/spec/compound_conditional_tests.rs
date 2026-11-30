@@ -27,8 +27,8 @@ fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
 
 #[test]
 fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
-    let a = OldConditionTerm::Variable(Variable(701));
-    let b = OldConditionTerm::Variable(Variable(702));
+    let a = crate::kernel::StoredConditionTerm::variable(Variable(701));
+    let b = crate::kernel::StoredConditionTerm::variable(Variable(702));
     for conjunction in [false, true] {
         let left = Box::new(Proposition::condition_is(a.clone(), true));
         let right = Box::new(Proposition::condition_is(b.clone(), false));

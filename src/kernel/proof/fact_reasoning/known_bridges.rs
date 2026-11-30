@@ -63,7 +63,6 @@ fn written_guard(view: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
     }
     if let BooleanOperandView::Shared(root) = view {
         return match root.node() {
-            KernelTermNode::Variable(variable) => Some(OldConditionTerm::Variable(*variable)),
             KernelTermNode::BoolLiteral(value) => Some(OldConditionTerm::Constant(*value)),
             // These guards keep their exact scalar or pointer operands.
             KernelTermNode::IntegerCompare { .. }
@@ -81,6 +80,14 @@ fn guard_holds(
     truth: bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
+    if guard.variable().is_some()
+        && holds(
+            &Proposition::condition_is(guard.stored_field(), truth),
+            available,
+        )
+    {
+        return true;
+    }
     if let Some(condition) = written_guard(guard)
         && holds(&condition.truth_claim(truth), available)
     {
@@ -757,19 +764,21 @@ pub(crate) fn known_bridge_leaf(
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = super::closed_integer_if_comparison(condition.old_form())
+            if let Some(reduced) = condition
+                .try_old_form()
+                .and_then(super::closed_integer_if_comparison)
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = trivial_fold_comparison(condition.old_form())
+            if let Some(reduced) = condition.try_old_form().and_then(trivial_fold_comparison)
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
         }
         Proposition::ConditionIs(condition, true)
-            if let Some(wide) = pointer_projection_source(condition.old_form()) =>
+            if let Some(wide) = condition.try_old_form().and_then(pointer_projection_source) =>
         {
             comparison_holds(
                 OldConditionTerm::IntegerLessEqual(
@@ -781,8 +790,9 @@ pub(crate) fn known_bridge_leaf(
             )
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) =
-                super::reduce_known_int32_match_comparison(condition.old_form()) =>
+            if let Some(reduced) = condition
+                .try_old_form()
+                .and_then(super::reduce_known_int32_match_comparison) =>
         {
             comparison_holds(reduced, *truth, available)
         }
@@ -1181,7 +1191,7 @@ mod tests {
     #[test]
     fn known_conditional_equations_require_the_chosen_guard() {
         let _session = VerificationSession::enter();
-        let guard = OldConditionTerm::Variable(Variable(995707));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(995707));
         let a = IntegerTerm::var(Variable(995708));
         let b = IntegerTerm::var(Variable(995709));
         let value = IntegerTerm::If {
@@ -1204,7 +1214,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let a = IntegerTerm::var(Variable(995708));
         let value = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(995707)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(995707)),
             then_term: a.clone().into(),
             else_term: a.clone().into(),
         };

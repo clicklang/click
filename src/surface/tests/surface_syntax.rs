@@ -2470,7 +2470,10 @@ fn surface_lowering_map_forks_and_local_updates_scale_logarithmically() {
                 operator: ComparisonOperator::Equal,
                 right: current_int(index),
             },
-            Proposition::condition_is(OldConditionTerm::Variable(Variable(index.into())), true),
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(index.into())),
+                true,
+            ),
         )
     }
 

@@ -30,6 +30,9 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             continue;
         }
         let leaf = B::Shared(term);
+        if leaf.variable().is_some() {
+            continue;
+        }
         if let Some((_, operands)) = leaf.machine_arguments() {
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
@@ -105,6 +108,9 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
                 node.into_shared().map_err(|_| ())
             })?;
             return Ok(KernelTerm::address_offset_equal_raw(offsets));
+        }
+        if let KernelTermNode::Variable(variable) = leaf.node() {
+            return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
         }
         let native = B::Shared(leaf).native();
         let result = rewrite.condition(&native);

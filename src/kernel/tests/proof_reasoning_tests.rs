@@ -818,7 +818,10 @@ fn conjunction_builder_has_logarithmic_depth() {
 
     let propositions = (0..1_024)
         .map(|index| {
-            Proposition::condition_is(OldConditionTerm::Variable(Variable(300_000 + index)), true)
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(300_000 + index)),
+                true,
+            )
         })
         .collect();
     let conjunction = proposition_and_all(propositions);
@@ -7913,7 +7916,7 @@ fn required_obligation_connectives_use_graph_equalities_and_scoped_facts() {
     let goal = Proposition::Or(
         Box::new(eq(a, c)),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::Variable(Variable(97803)),
+            crate::kernel::StoredConditionTerm::variable(Variable(97803)),
             true,
         )),
     );

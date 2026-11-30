@@ -142,21 +142,23 @@ fn exact_propagation_is_idempotent_and_does_not_fire_cycles_without_a_seed() {
 
 #[test]
 fn exact_propagation_keeps_condition_polarity_and_restriction_support() {
-    let a = OldConditionTerm::Variable(crate::kernel::Variable(780_000));
+    let a = crate::kernel::StoredConditionTerm::variable(crate::kernel::Variable(780_000));
     let b = atom("result");
     let rule = or(Proposition::condition_is(a.clone(), true), b.clone());
     let parent = context(vec![rule.clone()]);
-    let child = parent.clone().assume_condition(a.clone(), false);
+    let child = parent
+        .clone()
+        .assume_proposition(crate::kernel::Proposition::condition_is(a.clone(), false));
     assert!(child.contains_known(&b));
     assert!(!parent.contains_known(&b));
     assert!(
         !child
-            .restricted_to_facts(&[(a.clone(), true)], std::slice::from_ref(&rule))
+            .restricted_to_stored_facts(&[(a.clone(), true)], std::slice::from_ref(&rule))
             .contains_known(&b)
     );
     assert!(
         child
-            .restricted_to_facts(&[(a, false)], &[rule])
+            .restricted_to_stored_facts(&[(a, false)], &[rule])
             .contains_known(&b)
     );
 }

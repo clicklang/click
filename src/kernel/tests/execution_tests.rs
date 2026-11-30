@@ -2503,8 +2503,8 @@ fn guard_operand_fact(variable: u64, nonzero: bool) -> Proposition {
 #[test]
 fn guard_path_disjunction_reads_in_short_circuit_order() {
     let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-        OldConditionTerm::Variable(Variable(2)),
-        OldConditionTerm::Variable(Variable(3)),
+        crate::kernel::StoredConditionTerm::variable(Variable(2)),
+        crate::kernel::StoredConditionTerm::variable(Variable(3)),
     );
     for (a_nonzero, a_zero) in [
         (guard_operand_fact(0, true), guard_operand_fact(0, false)),

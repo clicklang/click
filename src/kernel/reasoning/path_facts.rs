@@ -3204,8 +3204,12 @@ mod certified_merge_tests {
 
     #[test]
     fn certified_outputs_do_not_become_path_guards() {
-        let condition =
-            |id| Proposition::condition_is(OldConditionTerm::Variable(Variable(id)), true);
+        let condition = |id| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(id)),
+                true,
+            )
+        };
         let branch = condition(991_010);
         let produced = condition(991_011);
         let required = condition(991_012);

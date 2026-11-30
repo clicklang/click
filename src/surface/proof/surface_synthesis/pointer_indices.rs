@@ -206,9 +206,7 @@ mod tests {
             ),
             (
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        OldConditionTerm::Variable(Variable(1014002)),
-                    ),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1014002)),
                     then_term: Box::new(variable.clone()),
                     else_term: Box::new(load.clone()),
                 },

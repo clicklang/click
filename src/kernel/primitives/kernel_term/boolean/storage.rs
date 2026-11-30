@@ -60,7 +60,7 @@ impl<'a> BooleanOperandView<'a> {
             }
             let a = left.written_atom(&mut left_leaves);
             let b = right.written_atom(&mut right_leaves);
-            let order = a.cmp(b);
+            let order = a.cmp(&b);
             if !order.is_eq() {
                 return order;
             }
@@ -71,24 +71,37 @@ impl<'a> BooleanOperandView<'a> {
     fn written_atom<'b>(
         self,
         leaves: &'b mut std::collections::HashMap<u64, OldConditionTerm>,
-    ) -> &'b OldConditionTerm
+    ) -> ConditionIdentity<'b>
     where
         'a: 'b,
     {
         match self {
-            Self::Native(value) => value,
-            Self::Shared(root) => leaves
-                .entry(root.id())
-                .or_insert_with(|| match root.node() {
-                    KernelTermNode::BoolLiteral(value) => OldConditionTerm::Constant(*value),
-                    KernelTermNode::Variable(variable) => OldConditionTerm::Variable(*variable),
-                    _ => KernelTermExport::condition(root).expect("written Boolean leaf"),
-                }),
+            Self::Native(value) => value.identity(),
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::BoolLiteral(value) => ConditionIdentity::Constant(*value),
+                KernelTermNode::Variable(variable) => ConditionIdentity::Variable(variable),
+                _ => leaves
+                    .entry(root.id())
+                    .or_insert_with(|| {
+                        KernelTermExport::condition(root).expect("written Boolean leaf")
+                    })
+                    .identity(),
+            },
         }
     }
 }
 
 impl KernelTerm {
+    /// Preserve a binder or the exact written predicate used by machine guard readers.
+    pub(in crate::kernel) fn written_boolean_atom(&self) -> Option<StoredConditionTerm> {
+        if self.ty() == &KernelType::Bool && matches!(self.node(), KernelTermNode::Variable(_)) {
+            return StoredConditionTerm::from_root(self.clone());
+        }
+        KernelTermExport::condition(self)
+            .ok()
+            .map(StoredConditionTerm::from_native_input)
+    }
+
     /// A native constructor already produced this exact output. Reuse it in
     /// the existing compatibility slot; reading it must not export its operands
     /// again or change its canonical native spelling.
@@ -123,11 +136,12 @@ impl KernelTerm {
         Some(value)
     }
 
-    pub(crate) fn is_compound_boolean(&self) -> bool {
+    pub(crate) fn requires_stored_boolean(&self) -> bool {
         self.ty() == &KernelType::Bool
             && matches!(
                 self.node(),
-                KernelTermNode::Call { .. }
+                KernelTermNode::Variable(_)
+                    | KernelTermNode::Call { .. }
                     | KernelTermNode::BoolEqual { .. }
                     | KernelTermNode::BoolIf { .. }
             )
@@ -136,7 +150,7 @@ impl KernelTerm {
     pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {
         // This owned value may outlive its producer. Caching it on the node
         // itself would make the node own itself.
-        if self.is_compound_boolean() && self.cached_condition_output().is_none() {
+        if self.requires_stored_boolean() && self.cached_condition_output().is_none() {
             return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: StoredConditionTerm::from_root(self.clone()).expect("logical Bool"),

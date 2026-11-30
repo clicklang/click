@@ -2051,9 +2051,9 @@ fn abstract_execution_state_for_join_across_with_policy(
             match program_type {
                 ProgramType::Void => continue,
                 // A `Bool` the arms disagree on is a fresh `Bool` binder.
-                ProgramType::Bool => ProgramValue::of_bool(OldConditionTerm::Variable(
-                    join_variable(&mut variables, &mut budget)?,
-                )),
+                ProgramType::Bool => {
+                    ProgramValue::bool_variable(join_variable(&mut variables, &mut budget)?)
+                }
                 ProgramType::Int8 => int8(OldMachineTerm::Variable(join_variable(
                     &mut variables,
                     &mut budget,

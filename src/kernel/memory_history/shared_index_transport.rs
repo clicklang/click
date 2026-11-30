@@ -97,10 +97,10 @@ pub(in crate::kernel) fn map_index_with_fold_and_cache(
         descend,
         map_fold,
         |condition| {
-            let guard = OldMachineTerm::bool_cast_raw(
-                MachineIntegerType::UInt8,
-                crate::kernel::KernelTermExport::condition(condition).ok()?,
-            );
+            let guard = OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: condition.written_boolean_atom()?,
+            };
             let mapped = map_leaf(&guard)?;
             Some(if mapped == guard {
                 condition.clone()
@@ -791,7 +791,7 @@ mod tests {
                 right: y.clone().into(),
             };
             let opaque = OldMachineTerm::If {
-                condition: OldConditionTerm::Variable(Variable(1018962)).into(),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(1018962)),
                 then_term: x.clone().into(),
                 else_term: y.clone().into(),
             };
@@ -924,7 +924,7 @@ mod tests {
                     load.clone(),
                     OldMachineTerm::add(load.clone(), load.clone()),
                     OldMachineTerm::If {
-                        condition: OldConditionTerm::Variable(Variable(1018951)).into(),
+                        condition: crate::kernel::StoredConditionTerm::variable(Variable(1018951)),
                         then_term: load.clone().into(),
                         else_term: OldMachineTerm::constant(3).into(),
                     },

@@ -3816,6 +3816,7 @@ pub(in crate::kernel) fn collect_proposition_capture_variables(
 }
 
 pub(super) enum ConditionInput<'a> {
+    Variable(Variable),
     Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
@@ -3841,6 +3842,8 @@ pub(super) fn visit_checked_condition_inputs(
                 }
                 visit(ConditionInput::Argument(argument));
             }
+        } else if let Some(variable) = leaf.variable() {
+            visit(ConditionInput::Variable(*variable));
         } else {
             let written = leaf
                 .written_predicate_field()
@@ -3862,6 +3865,9 @@ fn collect_condition_capture_variables(
     integer_seen: &mut SeenTerms,
 ) {
     visit_checked_condition_inputs(view, |input| match input {
+        ConditionInput::Variable(variable) => {
+            variables.insert(variable);
+        }
         ConditionInput::Predicate(value) => {
             collect_predicate_capture_variables(value, variables, integer_seen)
         }
@@ -3887,9 +3893,6 @@ fn collect_predicate_capture_variables(
         }
 
         OldConditionTerm::Constant(_) => {}
-        OldConditionTerm::Variable(variable) => {
-            variables.insert(*variable);
-        }
         OldConditionTerm::AlgebraicEqual(left, right) => {
             collect_capture_variables_in_algebraic_term(left, variables, integer_seen);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -4977,6 +4980,7 @@ fn collect_condition_scope_summary(
     let mut result = IntegerScopeSummary::default();
     let complete = visit_checked_condition_inputs(view, |input| {
         result.merge(match input {
+            ConditionInput::Variable(variable) => IntegerScopeSummary::bitvector_variable(variable),
             ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
             ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
         });
@@ -5005,7 +5009,6 @@ fn collect_predicate_scope_summary(
         }
 
         OldConditionTerm::Constant(_) => IntegerScopeSummary::default(),
-        OldConditionTerm::Variable(variable) => IntegerScopeSummary::bitvector_variable(*variable),
         OldConditionTerm::AlgebraicEqual(left, right) => {
             let mut summary = collect_algebraic_scope_summary(left, summaries);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -5644,6 +5647,7 @@ fn collect_condition_binder_variables(
     integer_seen: &mut SeenTerms,
 ) {
     visit_checked_condition_inputs(view, |input| match input {
+        ConditionInput::Variable(_) => {}
         ConditionInput::Predicate(value) => collect_predicate_binder_variables(
             value,
             integer_variables,
@@ -5782,7 +5786,7 @@ fn collect_predicate_binder_variables(
                 integer_seen,
             );
         }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
+        OldConditionTerm::Constant(_) => {}
     }
 }
 

@@ -140,7 +140,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
     let mut previous = None;
     for depth in [8, 32, 128] {
         let _session = VerificationSession::enter();
-        let atom = OldConditionTerm::Variable(Variable(995955));
+        let atom = crate::kernel::StoredConditionTerm::variable(Variable(995955));
         let mut condition = crate::kernel::StoredConditionTerm::from(atom.clone());
         let variable = AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("T".into()),
@@ -156,7 +156,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
             algebraic = AlgebraicTerm {
                 algebraic_type: variable.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(atom.clone()),
+                    condition: atom.clone(),
                     then_term: Box::new(algebraic),
                     else_term: Box::new(variable.clone()),
                 },

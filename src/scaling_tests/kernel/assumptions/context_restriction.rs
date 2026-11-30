@@ -3,8 +3,10 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let selected =
-            Proposition::condition_is(OldConditionTerm::Variable(Variable(700_000)), true);
+        let selected = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(700_000)),
+            true,
+        );
         let mut context = PureFactContext::new().assume_proposition(selected.clone());
         for index in 0..size {
             context = context.assume_proposition(Proposition::Predicate {
@@ -22,8 +24,11 @@ fn selected_context_does_not_withdraw_ambient_pointer_facts() {
             });
         }
         let (restricted, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.restricted_to_facts(
-                &[(OldConditionTerm::Variable(Variable(700_000)), true)],
+            context.restricted_to_stored_facts(
+                &[(
+                    crate::kernel::StoredConditionTerm::variable(Variable(700_000)),
+                    true,
+                )],
                 &[],
             )
         });
@@ -427,7 +432,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                 false,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::Variable(Variable(880001)),
+                crate::kernel::StoredConditionTerm::variable(Variable(880001)),
                 true,
             )),
         );
@@ -451,7 +456,7 @@ fn numeric_comparison_view_queries_do_not_scan_supports() {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Variable(Variable(880001)),
+                    crate::kernel::StoredConditionTerm::variable(Variable(880001)),
                     true,
                 )),
             );

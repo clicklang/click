@@ -1441,7 +1441,6 @@ pub enum OverflowOperation {
 #[derive(Clone, Debug)]
 pub enum OldConditionTerm {
     Constant(bool),
-    Variable(Variable),
     /// Logical equality of immutable algebraic values, not a C comparison.
     AlgebraicEqual(Box<AlgebraicTerm>, Box<AlgebraicTerm>),
     /// `left REL right`, both operands read at `format`. A format of 8 to 32
@@ -1485,8 +1484,8 @@ pub enum OldConditionTerm {
 
 /// A condition's identity: the condition itself, with a 32-bit equality's
 /// format read as `int32` (rule K6). Borrowed, so building it is one match
-/// on the root: no scan, no clone. The variants follow [`OldConditionTerm`]'s
-/// order, so hashes and the derived order are unchanged elsewhere.
+/// on the root: no scan, no clone. Keep the original written order, including
+/// the position of Boolean binders now supplied by typed roots.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum ConditionIdentity<'a> {
     Constant(bool),
@@ -1523,6 +1522,7 @@ enum ConditionIdentity<'a> {
 #[derive(Debug)]
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
+    Variable(Variable),
     Call(Arc<PureApplicationIdentity>),
 }
 
@@ -1530,6 +1530,7 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::Variable(variable) => ConditionIdentity::Variable(variable),
             Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
         }
     }
@@ -1727,7 +1728,6 @@ impl OldConditionTerm {
         use ConditionIdentity as I;
         match self {
             Self::Constant(value) => I::Constant(*value),
-            Self::Variable(variable) => I::Variable(variable),
             Self::AlgebraicEqual(left, right) => I::AlgebraicEqual(left, right),
             Self::Compare {
                 format,

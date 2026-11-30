@@ -700,8 +700,7 @@ mod tests {
             OverflowOperation,
         };
         let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
-        for condition in [
-            OldConditionTerm::Variable(Variable(982814)),
+        for root in [
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
                 op: OverflowOperation::Add,
@@ -717,8 +716,11 @@ mod tests {
                 classification: FloatClassification::Nan,
                 value: word(),
             }),
-        ] {
-            let root = KernelTermImport::default().condition(&condition);
+        ]
+        .iter()
+        .map(|condition| KernelTermImport::default().condition(condition))
+        .chain([crate::kernel::StoredConditionTerm::variable(Variable(982814)).kernel_operand()])
+        {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());

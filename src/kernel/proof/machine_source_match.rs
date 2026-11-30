@@ -12,7 +12,7 @@ enum Shape {
     Atom(KernelTerm),
     Fold(Variable, Variable, [usize; 4]),
     Match(AlgebraicTerm, Vec<(String, Vec<AlgebraicValue>, usize)>),
-    If(OldConditionTerm, [usize; 2]),
+    If(StoredConditionTerm, [usize; 2]),
     Native(OldMachineTerm),
     Application(std::sync::Arc<PureApplicationIdentity>),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
@@ -128,7 +128,7 @@ impl<'a> MachineSourceMatcher<'a> {
                         .map(|child| self.nodes[&child.id()]),
                 ),
                 KernelTermNode::MachineIf { arguments } => Shape::If(
-                    KernelTermExport::condition(&arguments[0]).ok()?,
+                    arguments[0].written_boolean_atom()?,
                     [
                         self.nodes[&arguments[1].id()],
                         self.nodes[&arguments[2].id()],
@@ -263,7 +263,7 @@ mod tests {
         let later = intern_memory(memory.memory().clone().with_block("later", 16));
         let pointer = SymbolicMemory::global_pointer("opaque-source");
         let opaque = |memory: SharedMemory, name| OldMachineTerm::If {
-            condition: OldConditionTerm::Variable(Variable(name)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(name)),
             then_term: OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 pointer.clone(),

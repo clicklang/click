@@ -1050,9 +1050,9 @@ mod tests {
         };
         let address = Address::symbolic(Variable(983421));
         let word = OldMachineTerm::Variable(Variable(983422));
-        let cast = OldMachineTerm::bool_cast(
+        let cast = OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Variable(Variable(983423)),
+            crate::kernel::StoredConditionTerm::variable(Variable(983423)),
         );
         for before in [cast, word.clone()] {
             typed_reads::record_at(

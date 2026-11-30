@@ -13,8 +13,10 @@ fn promoted_divisor_guard_queries_ignore_unrelated_ambient_facts() {
             let expression = promoted_division_expression(ty, false);
             let mut context = PureFactContext::new().defer_non_exact_condition_reasoning();
             for index in 0..size {
-                context = context
-                    .assume_condition(OldConditionTerm::Variable(Variable(157_000 + index)), true);
+                context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(157_000 + index)),
+                    true,
+                ));
             }
             context = context
                 .assume_condition(native_divisor_equal(ty, 0), false)
@@ -53,8 +55,10 @@ fn wide_division_guard_queries_do_not_scan_unrelated_ambient_facts() {
                 let (nonzero, inequality_safe) = inequality_guards(MachineIntegerType::Int128);
                 let mut context = PureFactContext::new();
                 for i in 0..size {
-                    context = context
-                        .assume_condition(OldConditionTerm::Variable(Variable(156_000 + i)), true);
+                    context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(156_000 + i)),
+                        true,
+                    ));
                 }
                 context = if inequalities {
                     context

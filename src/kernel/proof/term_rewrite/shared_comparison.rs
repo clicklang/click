@@ -161,21 +161,15 @@ impl TermRewrite<'_> {
                 }
             }
             if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
-                let condition = KernelTermExport::condition(&arguments[0]).ok()?;
-                if let Some(collected) = &mut self.collected_conditions {
-                    collected.push(condition.clone().into());
-                }
-                let original = condition;
-                let preserve = self.preserves_machine_conditional(&original);
-                let condition = self.condition(&original);
-                let condition = if preserve {
-                    condition
-                } else {
-                    folded_stored_machine_condition(condition)
-                };
+                let original = arguments[0].written_boolean_atom()?;
+                let preserve = self.integer_exact.is_some()
+                    || original
+                        .try_old_form()
+                        .is_some_and(|guard| self.preserves_machine_conditional(guard));
+                let condition = self.rewrite_conditional_guard(&original, preserve);
                 let guard = if condition
                     .producer_view()
-                    .syntax_equal(BooleanOperandView::Native(&original))
+                    .syntax_equal(original.operand_view())
                 {
                     arguments[0].clone()
                 } else {

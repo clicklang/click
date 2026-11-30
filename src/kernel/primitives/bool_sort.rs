@@ -260,6 +260,14 @@ impl crate::kernel::ProgramValue {
         ))
     }
 
+    /// A Boolean program binder is the byte-sized cast of its logical variable.
+    pub(crate) fn bool_variable(variable: super::Variable) -> Self {
+        Self::Bool(super::OldMachineTerm::BoolCast {
+            to: super::MachineIntegerType::UInt8,
+            value: super::StoredConditionTerm::variable(variable),
+        })
+    }
+
     pub(crate) fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
         Self::Bool(super::OldMachineTerm::bool_cast_stored(
             super::MachineIntegerType::UInt8,

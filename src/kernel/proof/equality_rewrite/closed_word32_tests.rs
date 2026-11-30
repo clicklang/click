@@ -159,9 +159,9 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                 let literal =
                     crate::kernel::machine_integer::range::constant_word(format, &value.into())
                         .unwrap();
-                let flag = OldConditionTerm::Variable(Variable(992597));
+                let flag = crate::kernel::StoredConditionTerm::variable(Variable(992597));
                 let choice = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(flag.clone()),
+                    condition: flag.clone(),
                     then_term: Box::new(OldMachineTerm::Variable(Variable(992598))),
                     else_term: Box::new(literal.clone()),
                 };
@@ -177,9 +177,13 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                         left: Box::new(left),
                         right: Box::new(right),
                     };
-                    let result =
-                        TermRewrite::for_condition_exact(&flag, &OldConditionTerm::Constant(false))
-                            .condition(&input);
+                    let result = TermRewrite::for_condition_operands(
+                        flag.producer_view(),
+                        crate::kernel::BooleanOperandView::Native(&OldConditionTerm::Constant(
+                            false,
+                        )),
+                    )
+                    .condition(&input);
                     let expected = if format.format().bits() == 32 {
                         literal.clone().into_word32()
                     } else {

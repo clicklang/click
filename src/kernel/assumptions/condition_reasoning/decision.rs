@@ -459,20 +459,6 @@ impl PureFactContext {
         {
             return Some(value);
         }
-        // A `Bool` binder that an L-Eq merge gave a truth. A binder no
-        // `Bool` value names has no class and is decided as before.
-        if let OldConditionTerm::Variable(_) = condition {
-            for value in [true, false] {
-                if self.equality_graph.knows_condition(condition, value) {
-                    return Some(value);
-                }
-            }
-            if let Some(value) =
-                self.decide_by_bool_equation_partners(BooleanOperandView::Native(condition))
-            {
-                return Some(value);
-            }
-        }
         // Ordinary arithmetic range bounds can use the same bounded interval
         // calculation as execution. A nonoverflow result proves each bound;
         // an overflow result alone does not select which bound failed.
@@ -2252,7 +2238,6 @@ impl PureFactContext {
                 .map(OldConditionTerm::Constant)
                 .unwrap_or_else(|| condition.clone()),
             OldConditionTerm::Constant(value) => OldConditionTerm::Constant(*value),
-            OldConditionTerm::Variable(variable) => OldConditionTerm::Variable(*variable),
             OldConditionTerm::Float32(FloatCondition::Comparison {
                 operator,
                 left,

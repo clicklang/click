@@ -2007,7 +2007,7 @@ mod tests {
     fn retained_integer_handles_have_constant_work_across_sessions() {
         use crate::instrumentation::measure_deterministic_work;
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(87654329)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(87654329)),
             then_term: IntegerTerm::constant_i64(17).into(),
             else_term: IntegerTerm::constant_i64(18).into(),
         }
@@ -2047,7 +2047,7 @@ mod tests {
     #[test]
     fn integer_handles_share_the_same_root_without_a_native_view() {
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(87654321)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(87654321)),
             then_term: IntegerTerm::constant_i64(19).into(),
             else_term: IntegerTerm::constant_i64(20).into(),
         }
@@ -2379,7 +2379,7 @@ mod tests {
     fn integer_conditional_has_common_children_after_source_drop() {
         let _session = crate::kernel::VerificationSession::enter();
         let source: SharedIntegerTerm = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(993402)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(993402)),
             then_term: IntegerTerm::Variable(Variable(993403)).into(),
             else_term: IntegerTerm::constant_i64(-1).into(),
         }

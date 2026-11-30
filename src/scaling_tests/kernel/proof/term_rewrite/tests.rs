@@ -2469,7 +2469,7 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
 
 #[test]
 fn conditional_reduction_work_scales_with_selected_expression() {
-    let condition = OldConditionTerm::Variable(Variable(51));
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(51));
     let conditions = HashMap::from([(condition.clone(), true)]);
     for size in [16, 64, 256] {
         let input = Term::Bitvector32(
@@ -2478,9 +2478,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                 arguments: vec![
                     PureFunctionArgument::Value(ProgramValue::Int32(
                         OldMachineTerm::If {
-                            condition: crate::kernel::StoredConditionTerm::from_native_input(
-                                condition.clone()
-                            ),
+                            condition: condition.clone(),
                             then_term: Box::new(OldMachineTerm::constant(7)),
                             else_term: Box::new(OldMachineTerm::constant(0)),
                         },
@@ -2502,7 +2500,8 @@ fn conditional_reduction_work_scales_with_selected_expression() {
             }
             .into(),
         );
-        let mut rewrite = TermRewrite::for_conditions(&conditions);
+        let native = HashMap::new();
+        let mut rewrite = TermRewrite::for_decided_guards(&native, &conditions);
         assert_eq!(rewrite.term(&input), expected);
         assert_eq!(rewrite.visits, 2 + 3 * size);
     }

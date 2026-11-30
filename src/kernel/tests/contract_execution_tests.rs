@@ -2360,15 +2360,15 @@ fn exceptional_direct_rule_boundary_excludes_resource_transitions() {
 
 #[test]
 fn bool_cast_range_is_rule_c1_of_the_cast() {
-    let flag = OldConditionTerm::Variable(Variable(1));
-    let cast = OldMachineTerm::bool_cast(MachineIntegerType::Int32, flag.clone());
+    let flag = crate::kernel::StoredConditionTerm::variable(Variable(1));
+    let cast = OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, flag.clone());
     let equals = |constant| {
         Proposition::condition_is(
             OldConditionTerm::equal(cast.clone(), OldMachineTerm::constant(constant)),
             true,
         )
     };
-    let facts = program_bool_cast_range_facts(&ProgramValue::of_bool(flag.clone()))
+    let facts = program_bool_cast_range_facts(&ProgramValue::of_stored_bool(flag.clone()))
         .expect("a `Bool` binder's cast has a range");
     assert_eq!(
         facts.last(),

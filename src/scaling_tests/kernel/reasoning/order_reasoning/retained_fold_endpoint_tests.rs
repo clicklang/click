@@ -83,8 +83,12 @@ fn fold_endpoint_constant_spines_do_not_rewalk_growing_prefixes() {
                     KernelTerm::machine_binary_shared(format, Op::Add, [predecessor, one.clone()]);
                 let left = SharedMachineIntegerTerm::from_shared(format, wrapped).unwrap();
                 let right = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-                let context = PureFactContext::new()
-                    .assume_condition(OldConditionTerm::Variable(Variable(999600 + index)), true);
+                let context = PureFactContext::new().assume_proposition(
+                    crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(999600 + index)),
+                        true,
+                    ),
+                );
                 assert!(fold_endpoint_terms_proven_equal(&left, &right, &context));
             }
         });

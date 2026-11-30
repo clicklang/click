@@ -1681,14 +1681,18 @@ fn required_obligation_connective_work_scales_with_goal_not_ambient_facts() {
         let mut work_by_ambient = Vec::new();
         for ambient in [8, 32, 128, 512] {
             let _session = crate::kernel::VerificationSession::enter();
-            let known =
-                Proposition::condition_is(OldConditionTerm::Variable(Variable(98000)), true);
-            let unknown =
-                Proposition::condition_is(OldConditionTerm::Variable(Variable(98001)), true);
+            let known = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(98000)),
+                true,
+            );
+            let unknown = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(98001)),
+                true,
+            );
             let mut facts = PureFactContext::new().assume_proposition(known.clone());
             for i in 0..ambient {
                 facts = facts.assume_proposition(Proposition::condition_is(
-                    OldConditionTerm::Variable(Variable(99000 + i)),
+                    crate::kernel::StoredConditionTerm::variable(Variable(99000 + i)),
                     true,
                 ));
             }

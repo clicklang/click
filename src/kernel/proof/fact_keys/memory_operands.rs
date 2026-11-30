@@ -344,18 +344,18 @@ mod tests {
     fn conditional_keys_preserve_guard_policy_and_shared_arms() {
         let _session = crate::kernel::VerificationSession::enter();
         for condition in [
-            OldConditionTerm::Variable(Variable(998203)),
-            OldConditionTerm::equal(
+            crate::kernel::StoredConditionTerm::variable(Variable(998203)),
+            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::equal(
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
-            ),
-            OldConditionTerm::IntegerEqual(
+            )),
+            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::IntegerEqual(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),
-            ),
+            )),
         ] {
             let native = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+                condition,
                 then_term: Box::new(OldMachineTerm::Variable(Variable(998206))),
                 else_term: Box::new(OldMachineTerm::constant(1)),
             };

@@ -1681,7 +1681,10 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
             panic!("expected pointer")
         };
         assert!(!pointer.bounds_are_known());
-        let context = context.assume_condition(OldConditionTerm::Variable(Variable(989_703)), true);
+        let context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(989_703)),
+            true,
+        ));
         let (normalized, work) =
             crate::instrumentation::measure_deterministic_work(|| context.pointer_domain(&pointer));
         assert_eq!(normalized, PointerDomain::Unknown);

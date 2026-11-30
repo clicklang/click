@@ -12,13 +12,16 @@ fn opposite_assumption_closes_only_its_branch_and_survives_reconstruction() {
         arguments: vec![],
     };
     for condition in [
-        equality(),
-        OldConditionTerm::Variable(Variable(680_002)),
-        OldConditionTerm::Constant(false),
+        equality().into(),
+        crate::kernel::StoredConditionTerm::variable(Variable(680_002)),
+        StoredConditionTerm::constant(false),
     ] {
         for first in [false, true] {
-            let parent = PureFactContext::new().assume_condition(condition.clone(), first);
-            let child = parent.clone().assume_condition(condition.clone(), !first);
+            let parent = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(condition.clone(), first));
+            let child = parent
+                .clone()
+                .assume_proposition(Proposition::condition_is(condition.clone(), !first));
             assert!(
                 child.is_inconsistent(),
                 "lost contradiction: {condition:?}, {first}"
@@ -32,8 +35,8 @@ fn opposite_assumption_closes_only_its_branch_and_survives_reconstruction() {
             let proof = crate::kernel::search::ProofSearch::derive_proposition(&(child), &goal)
                 .expect("explosion proof");
             assert!(proof.check(&child));
-            assert_eq!(parent.condition_facts.get(&condition), Some(&first));
-            if !matches!(condition, OldConditionTerm::Constant(_)) {
+            assert_eq!(parent.condition_facts.stored_value(&condition), Some(first));
+            if condition.operand_view().constant().is_none() {
                 assert!(!parent.is_inconsistent());
                 assert!(!parent.proves_without_prop_facts(&goal));
                 assert!(!proof.check(&parent));

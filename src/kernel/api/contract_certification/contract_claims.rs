@@ -3629,7 +3629,7 @@ mod retained_contract_input_tests {
         let roots = vec![
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996802)),
             KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(996803)),
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(996804))),
+            crate::kernel::StoredConditionTerm::variable(Variable(996804)).kernel_operand(),
             KernelTerm::variable(
                 KernelType::Algebraic(AlgebraicType::parameter("T".into())),
                 Variable(996805),

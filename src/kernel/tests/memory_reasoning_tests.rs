@@ -1012,8 +1012,14 @@ fn target_directed_transport_preserves_pointer_field_across_disjoint_buffer_writ
 
 #[test]
 fn condition_transport_consumer_accepts_its_separately_proved_source() {
-    let source = Proposition::condition_is(OldConditionTerm::Variable(Variable(90_004)), true);
-    let target = Proposition::condition_is(OldConditionTerm::Variable(Variable(90_005)), true);
+    let source = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(90_004)),
+        true,
+    );
+    let target = Proposition::condition_is(
+        crate::kernel::StoredConditionTerm::variable(Variable(90_005)),
+        true,
+    );
     let theorem = program_condition_fact_transport_theorem(&source, target.clone(), []);
 
     assert_eq!(

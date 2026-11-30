@@ -15,7 +15,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
             let facts: ExecutionFacts = (0..count)
                 .map(|i| {
                     ExecutionPureFact::new(Proposition::condition_is(
-                        OldConditionTerm::Variable(Variable(1013400 + i)),
+                        crate::kernel::StoredConditionTerm::variable(Variable(1013400 + i)),
                         true,
                     ))
                 })
@@ -67,7 +67,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
         let facts: ExecutionFacts = (0..count)
             .map(|i| {
                 ExecutionPureFact::new(Proposition::condition_is(
-                    OldConditionTerm::Variable(Variable(1013800 + i)),
+                    crate::kernel::StoredConditionTerm::variable(Variable(1013800 + i)),
                     true,
                 ))
             })

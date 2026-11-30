@@ -579,7 +579,10 @@ mod tests {
         use crate::kernel::{KernelTermExport, OldConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let native = T::bool_cast(format, OldConditionTerm::Variable(Variable(999461)));
+            let native = T::bool_cast_stored(
+                format,
+                crate::kernel::StoredConditionTerm::variable(Variable(999461)),
+            );
             let root = KernelTermImport::default()
                 .machine_arithmetic(format, &native)
                 .unwrap();

@@ -117,7 +117,7 @@ fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
         let mut context = PureFactContext::new().assume_proposition(target.clone());
         for index in 0..size {
             context = context.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::Variable(Variable(10_000 + index)),
+                StoredConditionTerm::variable(Variable(10_000 + index)),
                 true,
             ));
         }

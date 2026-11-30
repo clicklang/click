@@ -1281,7 +1281,7 @@ mod tests {
         use crate::kernel::BooleanOperandView as V;
         let _session = crate::kernel::VerificationSession::enter();
         let argument = crate::kernel::StoredConditionTerm::boolean_if_raw(
-            OldConditionTerm::Variable(Variable(999560)),
+            crate::kernel::StoredConditionTerm::variable(Variable(999560)),
             OldConditionTerm::IntegerEqual(
                 IntegerTerm::Variable(Variable(999561)).into(),
                 IntegerTerm::Variable(Variable(999562)).into(),
@@ -1488,9 +1488,9 @@ mod tests {
         )));
         let call =
             SharedPureApplication::intern("boolean_dependency_call".into(), vec![argument.clone()]);
-        let binder = OldConditionTerm::Variable(Variable(970_003));
+        let binder = crate::kernel::StoredConditionTerm::variable(Variable(970_003));
         let root = KernelTerm::boolean_if_raw([
-            KernelTermImport::default().condition(&binder),
+            binder.kernel_operand(),
             KernelTermImport::default().condition(&comparison),
             StoredConditionTerm::from_written_call(&call).kernel_operand(),
         ]);
@@ -1504,8 +1504,8 @@ mod tests {
             let mut expected = BTreeSet::new();
             // The native Integer-free reader stops at the outer Boolean conditional.
             if mode != FoldVariableRead::IntegerFree {
-                for child in [&binder, &comparison] {
-                    collect_boolean_variables(V::Native(child), mode, &mut expected);
+                for child in [binder.operand_view(), V::Native(&comparison)] {
+                    collect_boolean_variables(child, mode, &mut expected);
                 }
                 if mode != FoldVariableRead::ExpressionFree || collecting_connection_variables() {
                     collect_argument(&argument, mode, &mut expected, &mut SeenTerms::default());
@@ -1522,7 +1522,7 @@ mod tests {
         let integer = |n| SharedIntegerTerm::from(IntegerTerm::Variable(Variable(n)));
         let comparison = OldConditionTerm::IntegerEqual(integer(62), integer(63));
         for (index, condition) in [
-            OldConditionTerm::Variable(Variable(61)).into(),
+            crate::kernel::StoredConditionTerm::variable(Variable(61)),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,

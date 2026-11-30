@@ -511,8 +511,11 @@ mod value_equality_tests {
             OldConditionTerm::pointer_equal(parameter.clone(), view.clone()),
             false,
         ));
-        let unrelated = OldConditionTerm::Variable(Variable(4_211_022));
-        assert_eq!(context.decide(&unrelated), None);
+        let unrelated = crate::kernel::StoredConditionTerm::variable(Variable(4_211_022));
+        assert_eq!(
+            context.decide_boolean_operand(unrelated.operand_view()),
+            None
+        );
         assert_eq!(
             context.decide(&OldConditionTerm::address_equal(
                 parameter.address().clone(),
