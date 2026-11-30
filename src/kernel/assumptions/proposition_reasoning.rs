@@ -3610,7 +3610,10 @@ impl PureFactContext {
                 (antecedent.as_ref().clone(), other, *truth),
                 (antecedent.as_ref().clone(), selected, true),
                 (
-                    Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                    Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
+                        true,
+                    ),
                     selected,
                     true,
                 ),
@@ -3677,7 +3680,7 @@ impl PureFactContext {
             (antecedent.clone(), expected, false, false, true),
             (antecedent, cell, true, false, false),
             (
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 cell,
                 true,
                 true,
@@ -5221,7 +5224,7 @@ impl PureFactContext {
         // Exact opposite assumptions construct this fact directly, without
         // deleting the original condition or invalidating derived indexes.
         if self.prop_facts.contains(&Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )) {
             return true;

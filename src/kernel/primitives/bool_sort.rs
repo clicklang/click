@@ -48,7 +48,7 @@ impl super::StoredConditionTerm {
 
     pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {
         let byte = super::MachineIntegerType::UInt8;
-        let zero = super::OldMachineTerm::bool_cast(byte, OldConditionTerm::Constant(false));
+        let zero = super::OldMachineTerm::bool_literal_word(byte, false);
         Self::from(OldConditionTerm::narrow_compare(
             byte,
             super::CompareRelation::Equal,
@@ -105,16 +105,21 @@ impl crate::kernel::OldMachineTerm {
         to: crate::kernel::MachineIntegerType,
         value: OldConditionTerm,
     ) -> Self {
-        crate::instrumentation::record_deterministic_work(1);
         match value {
-            // A constant is the word 1 or 0 at `to`'s carrier.
-            OldConditionTerm::Constant(value) => {
-                crate::kernel::MachineIntegerConstant::from_unsigned(to.format(), u128::from(value))
-                    .and_then(|constant| to.constant_term(constant))
-                    .expect("every format holds 0 and 1")
+            OldConditionTerm::Constant(value) => Self::bool_literal_word(to, value),
+            value => {
+                crate::instrumentation::record_deterministic_work(1);
+                Self::bool_cast_raw(to, value)
             }
-            value => Self::bool_cast_raw(to, value),
         }
+    }
+
+    /// A Boolean literal cast to its destination integer format.
+    pub(crate) fn bool_literal_word(to: super::MachineIntegerType, value: bool) -> Self {
+        crate::instrumentation::record_deterministic_work(1);
+        super::MachineIntegerConstant::from_unsigned(to.format(), u128::from(value))
+            .and_then(|constant| to.constant_term(constant))
+            .expect("every format holds 0 and 1")
     }
 
     /// Keep a producer's written cast, including a cast of a literal.
@@ -133,7 +138,7 @@ impl crate::kernel::OldMachineTerm {
         value: super::StoredConditionTerm,
     ) -> Self {
         if let Some(literal) = value.operand_view().constant() {
-            return Self::bool_cast(to, OldConditionTerm::Constant(literal));
+            return Self::bool_literal_word(to, literal);
         }
         crate::instrumentation::record_deterministic_work(1);
         Self::BoolCast { to, value }
@@ -251,15 +256,6 @@ impl super::StoredConditionTerm {
 }
 
 impl crate::kernel::ProgramValue {
-    /// The `ProgramValue::Bool` carrier of the `Bool` `value`: its cast to
-    /// `uint8` (rule C1), the byte a `bool` cell holds.
-    pub(crate) fn of_bool(value: OldConditionTerm) -> Self {
-        Self::Bool(crate::kernel::OldMachineTerm::bool_cast(
-            crate::kernel::MachineIntegerType::UInt8,
-            value,
-        ))
-    }
-
     /// A Boolean program binder is the byte-sized cast of its logical variable.
     pub(crate) fn bool_variable(variable: super::Variable) -> Self {
         Self::Bool(super::OldMachineTerm::BoolCast {
@@ -277,7 +273,10 @@ impl crate::kernel::ProgramValue {
 
     /// The C `bool` constant `value`: the `uint8` constant 1 or 0 (rule C1).
     pub(crate) fn bool_constant(value: bool) -> Self {
-        Self::of_bool(OldConditionTerm::Constant(value))
+        Self::Bool(super::OldMachineTerm::bool_literal_word(
+            super::MachineIntegerType::UInt8,
+            value,
+        ))
     }
 
     /// The scalar value of type `program_type` whose word is `term`; `None` for a

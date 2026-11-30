@@ -441,6 +441,14 @@ Width checks, proof rewrites, and memory queries read the binder directly.
 Removing the old variable leaves 15 condition variants. The constant is the
 last form in step 4b.
 
+Step 4b's constant migration starts at the producers. Propositions, stored
+guards and explicit Boolean casts can now receive a kernel Boolean literal
+directly. A literal cast that folds still produces the integer zero or one at
+the requested width. A written cast retains its cast node. Surface signed
+32-bit comparisons fold literal operands while preserving the written words
+in symbolic comparisons. The old constant still exists for the remaining
+predicate constructors and proof readers.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record

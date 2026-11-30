@@ -1337,7 +1337,7 @@ fn candidate_unresolved_return_obligation_refuses_recovery() {
     .expect("candidate transfer should be accepted");
     let callee = callee_state_with_resource_transfer(callee, &transfer);
     let unresolved = ProofObligation::verification_condition(Proposition::condition_is(
-        OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ))
     .with_context("callee postcondition");

@@ -2191,7 +2191,7 @@ fn exhausted_argument(argument: &PureFunctionArgument) -> PureFunctionArgument {
 
 fn exhausted_term(term: &Term) -> Term {
     match term {
-        Term::Condition(_) => Term::Condition(OldConditionTerm::Constant(false).into()),
+        Term::Condition(_) => Term::Condition(crate::kernel::StoredConditionTerm::constant(false)),
         Term::Bitvector32(_) => Term::Bitvector32(OldMachineTerm::constant(0).into()),
         Term::Integer(value) if value.root().is_some() => term.clone(),
         Term::Integer(value) => Term::Integer(exhausted_integer(value.old_form()).into()),
@@ -2210,7 +2210,7 @@ fn exhausted_term(term: &Term) -> Term {
 }
 
 fn exhausted_proposition() -> Proposition {
-    Proposition::condition_is(OldConditionTerm::Constant(false), true)
+    Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
 }
 
 struct IntegerVariableRewrite<'a> {
@@ -11079,7 +11079,7 @@ mod comparison_read_batch_tests {
                 assert_eq!(
                     TermRewrite::comparison_read_batch(&input, [(read.clone(), three.clone())]),
                     Some(Proposition::condition_is(
-                        OldConditionTerm::Constant(expected),
+                        crate::kernel::StoredConditionTerm::constant(expected),
                         true
                     )),
                 );

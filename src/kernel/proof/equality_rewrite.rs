@@ -3933,7 +3933,7 @@ mod tests {
             let goal = |value| {
                 Proposition::Implies(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Constant(truth),
+                        crate::kernel::StoredConditionTerm::constant(truth),
                         true,
                     )),
                     Box::new(Proposition::condition_is(
@@ -3958,7 +3958,10 @@ mod tests {
         assert!(
             facts
                 .check_equality_rewrite(
-                    &Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                    &Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
+                        true
+                    ),
                     &cited,
                 )
                 .is_err()
@@ -4316,9 +4319,7 @@ mod tests {
                 )),
             ),
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Constant(true),
-                ),
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: Box::new(OldMachineTerm::int64_constant(1)),
                 else_term: Box::new(OldMachineTerm::int64_constant(2)),
             },
@@ -4738,7 +4739,7 @@ mod tests {
             checked_rewrite(&capturing_goal, &safe, std::slice::from_ref(&safe),)
                 .expect("an unrelated equality may still rewrite under the binder"),
             quantified(Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true
             )),
         );

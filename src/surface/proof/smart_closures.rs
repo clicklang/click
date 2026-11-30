@@ -4351,10 +4351,15 @@ use crate::kernel::machine_integer::comparison::closed_condition_value;
 fn literal_requirement_matching_respects_both_truth_and_polarity() {
     for value in [false, true] {
         for polarity in [false, true] {
-            let requirement =
-                Proposition::condition_is(OldConditionTerm::Constant(value), polarity);
+            let requirement = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(value),
+                polarity,
+            );
             for written in [false, true] {
-                let spelling = Proposition::condition_is(OldConditionTerm::Constant(written), true);
+                let spelling = Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(written),
+                    true,
+                );
                 assert_eq!(
                     propositions_match_after_canonical_loads(&spelling, &requirement),
                     written == (value == polarity),

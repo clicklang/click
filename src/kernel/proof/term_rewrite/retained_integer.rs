@@ -802,8 +802,8 @@ mod conditional_tests {
         let other = Variable(995101);
         let guard = Variable(995102);
         for condition in [
-            OldConditionTerm::Constant(false).into(),
-            OldConditionTerm::Constant(true).into(),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
             crate::kernel::StoredConditionTerm::variable(guard),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 crate::kernel::StoredConditionTerm::variable(guard),
@@ -972,9 +972,9 @@ mod conditional_tests {
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 let program = BTreeMap::from([(
                     guard,
-                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
                         MachineIntegerType::UInt8,
-                        OldConditionTerm::Constant(truth),
+                        truth,
                     )),
                 )]);
                 let integer = BTreeMap::new();

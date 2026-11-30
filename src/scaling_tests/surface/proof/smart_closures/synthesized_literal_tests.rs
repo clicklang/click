@@ -99,7 +99,7 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             "reflexive pointer metadata",
             0,
             &facts,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ParameterBinding::default(),
             FixedStateFrame::new(&state, &state, None, &retained_states),
             Some(&anchor),

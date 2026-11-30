@@ -483,7 +483,7 @@ mod tests {
                     assert!(root.cached_condition_output().is_none());
                     let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                         native.clone(),
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                     );
                     let nested_root = nested.root().expect("shared float predicate equality");
                     assert!(!nested_root.has_cached_native_argument());

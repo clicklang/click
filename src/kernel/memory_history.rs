@@ -9241,8 +9241,8 @@ mod common_boolean_transport_tests {
             );
         }
         let equality = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
             crate::kernel::ProgramPoint::at(&memory),

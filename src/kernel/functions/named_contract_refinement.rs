@@ -549,7 +549,7 @@ pub(in crate::kernel) fn prepare_contract_refinement_obligations(
             .into_iter()
             .reduce(|a, b| Proposition::And(Box::new(a), Box::new(b)))
             .unwrap_or(Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             ))
     }

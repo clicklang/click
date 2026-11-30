@@ -90,8 +90,8 @@ mod tests {
     fn bool_word_truth_preserves_the_written_byte_test() {
         let _session = crate::kernel::VerificationSession::enter();
         for word in [
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(false)),
-            OldMachineTerm::bool_cast(MachineIntegerType::UInt8, OldConditionTerm::Constant(true)),
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, false),
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
             OldMachineTerm::Constant {
                 format: MachineIntegerType::UInt8,
                 bits: 255,

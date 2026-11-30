@@ -3416,7 +3416,7 @@ mod tests {
             "path".into(),
             Variable(7),
             Sort::Algebraic(path),
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         let rendered = render_proposition(&proposition);
         assert!(rendered.starts_with("∃path:Path<Integer>. "), "{rendered}");
@@ -3457,7 +3457,8 @@ mod tests {
 
     #[test]
     fn deep_dag_is_bounded_and_marks_truncation() {
-        let mut proposition = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let mut proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for _ in 0..128 {
             proposition = Proposition::Not(Box::new(proposition));
         }

@@ -5850,7 +5850,7 @@ mod ranking_member_tests {
         assert_eq!(
             members,
             vec![
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 Proposition::condition_is(
                     OldConditionTerm::unsigned_less_than(
                         canonical_ranking_term(&OldMachineTerm::subtract(
@@ -5887,11 +5887,11 @@ mod ranking_member_tests {
         };
         assert_eq!(
             decrease(0, 1),
-            Proposition::condition_is(OldConditionTerm::Constant(true), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             decrease(4, 5),
-            Proposition::condition_is(OldConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
@@ -5911,14 +5911,14 @@ mod ranking_member_tests {
         assert_eq!(
             down,
             vec![
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             ]
         );
         let wrapped = ranking_members(&state(u64::MAX), &state(0), x()).expect("uint64 measure");
         assert_eq!(
             wrapped[1],
-            Proposition::condition_is(OldConditionTerm::Constant(false), true)
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
         );
     }
 
@@ -5972,7 +5972,7 @@ mod ranking_member_tests {
         .expect("a pure uint32 value reads at both ends");
         assert_eq!(
             obligations[0].proposition(),
-            &Proposition::condition_is(OldConditionTerm::Constant(true), true)
+            &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert_eq!(
             obligations[1].proposition(),
@@ -5996,7 +5996,9 @@ mod ranking_member_tests {
             )
         };
         let x = || ProgramExpression::Variable(("x".to_string()).into());
-        let holds = |value| Proposition::condition_is(OldConditionTerm::Constant(value), true);
+        let holds = |value| {
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
+        };
         let down = ranking_members(&state(4), &state(5), x()).expect("int64 measure");
         assert_eq!(down, vec![holds(true), holds(true)]);
         let negative = ranking_members(&state(-1), &state(5), x()).expect("int64 measure");
@@ -6066,7 +6068,7 @@ mod local_descent_tests {
         crate::kernel::program_while(
             crate::kernel::program_expression::int32_literal(condition),
             vec![Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             )],
             ProgramStatement::Skip,
@@ -7127,7 +7129,7 @@ mod local_descent_tests {
                 ),
                 update: None,
                 invariant: vec![Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )],
                 invariant_checks: Vec::new(),

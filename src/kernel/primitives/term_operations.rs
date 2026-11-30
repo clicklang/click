@@ -77,6 +77,25 @@ fn alignment_words(pointer: &Address, alignment: u64) -> [OldMachineTerm; 2] {
 }
 
 impl StoredConditionTerm {
+    /// Fold two literal words and retain the written operands of a symbolic comparison.
+    pub(crate) fn signed_word32_comparison(
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        if let (bits32_constant!(a), bits32_constant!(b)) = (&left, &right) {
+            return Self::constant(
+                relation.holds(constant_u32(*a) as i32, constant_u32(*b) as i32),
+            );
+        }
+        Self::from(OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    }
+
     /// Logical lowering retains reflexive and bounded comparisons as written.
     /// Other word equalities use the same reductions as the native checker.
     pub(crate) fn logical_word64_equality(

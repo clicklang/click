@@ -147,7 +147,7 @@ mod tests {
         );
         let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
             equality.clone(),
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let root = written.root().expect("shared nested numeric equality");
         assert!(!root.has_cached_native_argument());
@@ -202,7 +202,7 @@ mod tests {
                     ],
                 }),
             ),
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let stored = StoredConditionTerm::from(written);
         let root = stored.root().expect("shared enclosing equality");

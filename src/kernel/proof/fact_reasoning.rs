@@ -2745,7 +2745,7 @@ mod tests {
         assert!(!quantified_binder_equivalent(&reflexive, &wrong_sort));
         let tautology = forall(
             2,
-            Proposition::condition_is(OldConditionTerm::Constant(true), true),
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
         );
         assert!(
             quantified_equivalent_available_fact(&tautology, &[reflexive]).is_none(),
@@ -4716,7 +4716,7 @@ mod annotated_address_condition_tests {
         let wrapped = |annotated, value| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(Proposition::condition_is(comparison(annotated), value)),
@@ -4782,7 +4782,7 @@ mod annotated_address_condition_tests {
             );
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(Proposition::condition_is(

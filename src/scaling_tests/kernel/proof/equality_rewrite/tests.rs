@@ -479,7 +479,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         });
         assert_eq!(
             rewritten.unwrap().proposition(),
-            &Proposition::condition_is(OldConditionTerm::Constant(true), true)
+            &Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
         );
         assert!(
             facts

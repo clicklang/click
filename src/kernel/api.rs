@@ -4809,7 +4809,7 @@ pub fn proposition_and(left: Proposition, right: Proposition) -> Proposition {
 
 pub fn proposition_and_all(mut propositions: Vec<Proposition>) -> Proposition {
     if propositions.is_empty() {
-        return Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        return Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     }
     while propositions.len() > 1 {
         let mut next = Vec::with_capacity(propositions.len().div_ceil(2));

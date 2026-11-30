@@ -2341,9 +2341,10 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 destination,
                 ..
             } => OldMachineTerm::cast_node(*encoding, *source, *destination, *zero()),
-            N::BoolCast { destination, .. } => {
-                OldMachineTerm::bool_cast_raw(*destination, OldConditionTerm::Constant(false))
-            }
+            N::BoolCast { destination, .. } => OldMachineTerm::BoolCast {
+                to: *destination,
+                value: crate::kernel::StoredConditionTerm::constant(false),
+            },
             N::IntegerToMachine { destination, .. } => OldMachineTerm::IntegerToMachine {
                 destination: *destination,
                 value: IntegerTerm::constant_i64(0).into(),
@@ -2353,9 +2354,7 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 arguments: Vec::new(),
             },
             N::MachineIf { .. } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Constant(false),
-                ),
+                condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: zero(),
                 else_term: zero(),
             },

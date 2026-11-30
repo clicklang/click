@@ -1794,7 +1794,10 @@ mod tests {
             &mut output,
             &[
                 TraceFact {
-                    kernel: Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                    kernel: Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::constant(true),
+                        true,
+                    ),
                 },
                 TraceFact { kernel: defining },
             ],
@@ -1839,7 +1842,7 @@ mod tests {
                             BranchId::ROOT,
                             vec![TraceFact {
                                 kernel: Proposition::condition_is(
-                                    OldConditionTerm::Constant(true),
+                                    crate::kernel::StoredConditionTerm::constant(true),
                                     true,
                                 ),
                             }],
@@ -1848,7 +1851,7 @@ mod tests {
                             BranchId::ROOT,
                             vec![TraceFact {
                                 kernel: Proposition::condition_is(
-                                    OldConditionTerm::Constant(false),
+                                    crate::kernel::StoredConditionTerm::constant(false),
                                     true,
                                 ),
                             }],
@@ -1871,7 +1874,10 @@ mod tests {
                         }],
                     ],
                     facts: vec![TraceFact {
-                        kernel: Proposition::condition_is(OldConditionTerm::Constant(true), true),
+                        kernel: Proposition::condition_is(
+                            crate::kernel::StoredConditionTerm::constant(true),
+                            true,
+                        ),
                     }],
                     more_facts: 0,
                     continuation_arm: None,
@@ -1922,7 +1928,8 @@ mod tests {
     #[test]
     fn completed_have_shows_only_its_exported_fact_unless_target_is_inside() {
         with_proof_trace("f", || {
-            let fact = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+            let fact =
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
             record(
                 1,
                 TraceStep {

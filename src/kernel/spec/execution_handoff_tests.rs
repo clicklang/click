@@ -263,10 +263,10 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
         ),
         (OldMachineTerm::Variable(Variable(999992)), false),
         (
-            OldMachineTerm::bool_cast_raw(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::Constant(true),
-            ),
+            OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: crate::kernel::StoredConditionTerm::constant(true),
+            },
             false,
         ),
         (

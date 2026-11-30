@@ -556,9 +556,9 @@ impl Comparison {
 
 fn boolean_argument_word(root: &KernelTerm) -> Option<OldMachineTerm> {
     if let Some(value) = crate::kernel::BooleanOperandView::Shared(root).constant() {
-        return Some(OldMachineTerm::bool_cast(
+        return Some(OldMachineTerm::bool_literal_word(
             MachineIntegerType::UInt8,
-            OldConditionTerm::Constant(value),
+            value,
         ));
     }
     if root.ty() == &KernelType::Program(ProgramType::Bool)
@@ -853,8 +853,8 @@ mod tests {
         ));
         let conditional = crate::kernel::StoredConditionTerm::boolean_if_raw(
             crate::kernel::StoredConditionTerm::variable(Variable(999983)),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         cases.push((
             conditional.kernel_operand(),

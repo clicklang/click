@@ -46,9 +46,9 @@ impl BooleanStorageKey {
         }
         Self(
             if let Some(value) = BooleanOperandView::Shared(root).constant() {
-                BooleanKeyKind::Word(OldMachineTerm::bool_cast(
+                BooleanKeyKind::Word(OldMachineTerm::bool_literal_word(
                     MachineIntegerType::UInt8,
-                    OldConditionTerm::Constant(value),
+                    value,
                 ))
             } else {
                 BooleanKeyKind::Cast(MachineIntegerType::UInt8, root.condition_storage_key())

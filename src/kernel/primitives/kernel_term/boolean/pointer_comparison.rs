@@ -175,7 +175,7 @@ mod tests {
                     let branch = crate::kernel::StoredConditionTerm::boolean_if_raw(
                         crate::kernel::StoredConditionTerm::variable(Variable(999012)),
                         source.clone(),
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                     );
                     let Proposition::ConditionIs(rewritten, true) =
                         crate::kernel::reasoning::substitute_pointer_variable_in_proposition(

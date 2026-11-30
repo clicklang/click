@@ -1511,7 +1511,8 @@ fn unrelated_non_comparison_conditions_are_not_polarity_equivalent() {
         },
         false,
     );
-    let constant = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let constant =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let equality = Proposition::condition_is(
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,

@@ -358,7 +358,7 @@ mod tests {
                     Box::new(operand(&variable)),
                     Box::new(operand(&other)),
                 ),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             let stored = StoredConditionTerm::from(written);
             let root = stored.root().expect("shared nested algebraic equality");
@@ -416,9 +416,7 @@ mod tests {
                 }],
             },
             AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Constant(false),
-                ),
+                condition: crate::kernel::StoredConditionTerm::constant(false),
                 then_term: Box::new(variable.clone()),
                 else_term: Box::new(variable.clone()),
             },

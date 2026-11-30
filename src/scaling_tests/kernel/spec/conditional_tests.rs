@@ -291,9 +291,7 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
                 condition: Box::new(SpecProposition::Comparison {
                     left: SpecExpression::Value(ProgramValue::of_stored_bool(guard.clone())),
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(ProgramValue::of_bool(
-                        OldConditionTerm::Constant(true),
-                    )),
+                    right: SpecExpression::Value(ProgramValue::bool_constant(true)),
                 }),
                 then_branch: Box::new(value(9)),
                 else_branch: Box::new(value(3)),
@@ -491,9 +489,7 @@ fn bitwise_arm_comparison(
                     crate::kernel::StoredConditionTerm::variable(Variable(1_020_000 + index)),
                 )),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(ProgramValue::of_bool(OldConditionTerm::Constant(
-                    true,
-                ))),
+                right: SpecExpression::Value(ProgramValue::bool_constant(true)),
             }),
             then_branch: Box::new(arm),
             else_branch: Box::new(word(3)),

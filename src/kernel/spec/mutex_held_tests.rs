@@ -30,7 +30,7 @@ fn held_observes_protocol_without_creating_ownership() {
         .unwrap();
     assert_eq!(
         observe(initial.state(), &PureFactContext::new()).proposition,
-        Proposition::condition_is(OldConditionTerm::Constant(false), true)
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
     );
     let locked = initial
         .acquire_current(&address(0), &PureFactContext::new())
@@ -49,7 +49,7 @@ fn held_observes_protocol_without_creating_ownership() {
     let path = observe(&missing, &PureFactContext::new());
     assert_eq!(
         path.proposition,
-        Proposition::condition_is(OldConditionTerm::Constant(true), true)
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
     );
     assert!(path.obligations.is_empty());
     assert!(

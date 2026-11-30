@@ -1282,7 +1282,8 @@ mod tests {
 
     #[test]
     fn source_capability_walk_is_iterative_and_bounded() {
-        let leaf = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let leaf =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         for depth in [1, 16, 128, 1024] {
             let supported =
                 (0..depth).fold(leaf.clone(), |body, _| Proposition::Not(Box::new(body)));
@@ -1447,7 +1448,7 @@ mod tests {
             Sort::ProgramInt32,
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Constant(true),
+                    crate::kernel::StoredConditionTerm::constant(true),
                     true,
                 )),
                 Box::new(range.clone()),
@@ -1629,7 +1630,7 @@ mod tests {
                 Box::new(Proposition::And(
                     Box::new(quantified.clone()),
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::Constant(true),
+                        crate::kernel::StoredConditionTerm::constant(true),
                         true,
                     )),
                 )),

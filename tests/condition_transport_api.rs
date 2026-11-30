@@ -2,13 +2,14 @@ use click::kernel::*;
 use click::kernel::{CompareRelation, MachineIntegerType};
 
 fn true_source() -> Proposition {
-    Proposition::condition_is(OldConditionTerm::Constant(true), true)
+    Proposition::condition_is(click::kernel::StoredConditionTerm::constant(true), true)
 }
 
 #[test]
 fn inconsistent_context_retains_its_false_premise() {
     let source = true_source();
-    let target = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+    let target =
+        Proposition::condition_is(click::kernel::StoredConditionTerm::constant(false), true);
     let context = PureFactContext::new().assume_proposition(target.clone());
 
     let theorem = prove_program_condition_fact_target_transport(&source, &target, &context)

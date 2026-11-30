@@ -9406,7 +9406,7 @@ mod assembly_fact_tests {
                 vec![pointer.clone()],
             )),
             fact: Box::new(Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             )),
             source: Some(Box::new(crate::kernel::ResourceBodyFactSource {

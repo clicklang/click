@@ -28,7 +28,7 @@ fn return_producer_ignores_unrelated_history_and_facts() {
         }
         let ancestor = core.clone();
         let delta = facts.with_fact(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             false,
         ));
         let (((), work), indexed) = crate::persistent::measure_persistent_work(|| {

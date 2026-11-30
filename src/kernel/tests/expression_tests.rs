@@ -1753,7 +1753,7 @@ fn spec_pointer_order_lowers_same_block_offsets() {
             &ProgramValue::pointer(right),
         ),
         Some(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         )),
     );

@@ -2772,7 +2772,10 @@ fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
 #[test]
 fn constant_integer_domain_requirements_round_trip() {
     for (condition, truth) in [(false, false), (false, true), (true, false), (true, true)] {
-        let requirement = Proposition::condition_is(OldConditionTerm::Constant(condition), truth);
+        let requirement = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::constant(condition),
+            truth,
+        );
         let state = ExecutionState::new();
         let surface =
             synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
@@ -7007,7 +7010,11 @@ fn common_float_predicates_round_trip_existing_spelling() {
                     &PureFactContext::new(),
                 )
                 .unwrap();
-            assert_eq!(value, ProgramValue::of_bool(condition), "{text}");
+            assert_eq!(
+                value,
+                ProgramValue::of_stored_bool(condition.into()),
+                "{text}"
+            );
             assert!(obligations.is_empty(), "{text}");
         }
     }
@@ -7334,8 +7341,8 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         int32(7),
         ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-        ProgramValue::of_bool(OldConditionTerm::Constant(true)),
-        ProgramValue::of_bool(OldConditionTerm::Constant(false)),
+        ProgramValue::bool_constant(true),
+        ProgramValue::bool_constant(false),
         ProgramValue::bool_variable(variable),
     ] {
         let mut native =
@@ -7724,7 +7731,10 @@ fn range_decided_machine_orders_fold_after_checked_rewrite() {
         match folded {
             Some(value) => assert_eq!(
                 produced,
-                Proposition::condition_is(OldConditionTerm::Constant(value), true),
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(value),
+                    true
+                ),
                 "{case}"
             ),
             None => assert!(
@@ -8705,7 +8715,10 @@ fn a_constant_condition_raises_as_a_bool_literal_that_lowers_back() {
     let state = ExecutionState::new();
     for constant in [false, true] {
         for held in [false, true] {
-            let kernel = Proposition::condition_is(OldConditionTerm::Constant(constant), held);
+            let kernel = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(constant),
+                held,
+            );
             let raised =
                 synthesize_surface_proposition(&kernel, ParameterBinding::default(), &state)
                     .unwrap();

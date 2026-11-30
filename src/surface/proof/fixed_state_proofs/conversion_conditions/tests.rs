@@ -244,7 +244,7 @@ fn every_refusal_says_no_span_is_available() {
     let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
         &unproved(Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )),
         &PureFactContext::new(),
@@ -468,7 +468,8 @@ fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
         &PureFactContext::new(),
         &integer_guard
     ));
-    let falsehood = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+    let falsehood =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
     assert!(!established_condition(
         &PureFactContext::new(),
         &guard(falsehood.clone())

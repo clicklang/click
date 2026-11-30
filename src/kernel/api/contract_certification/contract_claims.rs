@@ -311,7 +311,8 @@ mod cached_read_completion_tests {
         memory: SymbolicMemory,
         published: SymbolicMemory,
     ) -> Result<CheckedFunctionProposition, String> {
-        let proposition = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let proposition =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let state = ExecutionState::new().with_memory(published);
         let function = program_function(
             ProgramType::Int32,
@@ -393,7 +394,7 @@ mod cached_read_completion_tests {
             specification.state().clone(),
             specification.arguments().to_vec(),
             vec![Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             )],
             specification.outcome().clone(),
@@ -2733,7 +2734,7 @@ fn reflexive_completion_condition(condition: BooleanOperandView<'_>) -> bool {
 /// one form by exact structural rules: no fact is consulted.
 pub(crate) fn completion_key(proposition: &Proposition) -> Proposition {
     fn truth(value: bool) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::Constant(value), true)
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)
     }
     match proposition {
         Proposition::ConditionIs(condition, value) => {
@@ -3036,7 +3037,10 @@ mod checked_proposition_index_tests {
 
     fn lowering_candidate(marker: bool, facts: Vec<Proposition>) -> SpecPropositionPath {
         SpecPropositionPath {
-            proposition: Proposition::condition_is(OldConditionTerm::Constant(marker), true),
+            proposition: Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::constant(marker),
+                true,
+            ),
             facts: facts.into_iter().map(ExecutionPureFact::new).collect(),
             obligations: Vec::new(),
             introductions: LoweringIntroductions::new(),
@@ -3136,7 +3140,8 @@ mod checked_proposition_index_tests {
 
     #[test]
     fn completions_are_indexed_by_the_claim_they_closed() {
-        let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let checked = |claim: Option<FunctionContractClaimTarget>| {
             let function = ProgramFunction::new(
                 ProgramType::Void,
@@ -3463,7 +3468,8 @@ mod claim_requirement_tests {
             ),
             true,
         );
-        let truth = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let truth =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let empty = PureFactStore::from_ordered(std::slice::from_ref(&truth));
         let established = empty.with_kernel_checked_fact(domain.clone());
         for (target, is_exceptional) in [

@@ -3679,7 +3679,7 @@ pub(crate) fn memory_range_span_guards(range: &MemoryRange) -> Vec<Proposition> 
     ) {
         MemoryRangeSpan::ConstantValid => Vec::new(),
         MemoryRangeSpan::ConstantInvalid { .. } => vec![Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )],
         MemoryRangeSpan::Guards(guards) if range.element_width() == 1 => guards,
@@ -3870,7 +3870,7 @@ pub(crate) fn memory_range_byte_count_guards(
     match memory_range_byte_count_span(start, end, element_width) {
         MemoryRangeSpan::ConstantValid => Vec::new(),
         MemoryRangeSpan::ConstantInvalid { .. } => vec![Proposition::condition_is(
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
             true,
         )],
         MemoryRangeSpan::Guards(guards) => guards,

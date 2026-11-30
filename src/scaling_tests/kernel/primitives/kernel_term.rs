@@ -207,7 +207,7 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
                 condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
                     crate::kernel::StoredConditionTerm::variable(Variable(963_001)),
                     condition,
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                 );
             }
             let source =

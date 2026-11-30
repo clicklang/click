@@ -983,7 +983,8 @@ fn target_directed_transport_preserves_pointer_field_across_disjoint_buffer_writ
         right: Box::new(Resource::Memory(memory_range(written_pointer, 0, 1))),
     };
     let assumptions = PureFactContext::new().assume_proposition(separation.clone());
-    let source = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let source =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let target = Proposition::condition_is(
         OldConditionTerm::address_offset_equal(current_offset, old_offset),
         true,
@@ -5291,7 +5292,7 @@ mod constant_range_byte_count_guards {
     fn refuses(guards: &[Proposition]) -> bool {
         guards
             == [Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             )]
     }
@@ -5677,7 +5678,7 @@ mod stated_range_guard_derivation {
         );
         let implication = Proposition::Implies(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 true,
             )),
             Box::new(body),

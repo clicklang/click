@@ -536,7 +536,7 @@ fn member_body_facts_require_checked_birth_and_reject_forged_consumption_facts()
     )
     .unwrap();
     let forged_facts = exposed.with_fact(Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Constant(false),
+        crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     assert!(

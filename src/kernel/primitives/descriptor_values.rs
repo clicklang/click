@@ -1013,7 +1013,8 @@ impl StoredConditionTerm {
         )))
     }
 
-    pub(crate) fn constant(value: bool) -> Self {
+    /// A literal of the kernel Boolean sort.
+    pub fn constant(value: bool) -> Self {
         Self(StoredCondition::Shared(KernelTerm::boolean_literal(value)))
     }
 
@@ -1649,7 +1650,7 @@ mod protocol_value_tests {
                 left: Box::new(OldMachineTerm::Variable(Variable(10993644))),
                 right: Box::new(OldMachineTerm::uint32_constant(1)),
             },
-            OldConditionTerm::Constant(false),
+            crate::kernel::StoredConditionTerm::constant(false),
         );
         let retained = StoredConditionTerm::from_root(equality.kernel_operand()).unwrap();
         assert_eq!(hash(&equality), hash(&retained));
@@ -1897,11 +1898,11 @@ mod protocol_value_tests {
                 variable.clone(),
             ),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                OldConditionTerm::Constant(false),
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(false),
+                crate::kernel::StoredConditionTerm::constant(true),
             ),
             crate::kernel::StoredConditionTerm::boolean_if_raw(
-                OldConditionTerm::Constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
                 variable.clone(),
                 variable,
             )

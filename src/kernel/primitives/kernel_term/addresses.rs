@@ -770,7 +770,7 @@ mod tests {
             };
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 overflow.clone(),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             [StoredConditionTerm::from(overflow), nested]
         });
@@ -942,7 +942,7 @@ mod tests {
             }
             let nested = stored.each_ref().map(|term| {
                 StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                    OldConditionTerm::Constant(false),
+                    crate::kernel::StoredConditionTerm::constant(false),
                     term.old_form().clone(),
                 ))
             });
@@ -971,7 +971,7 @@ mod tests {
                 let nested = StoredConditionTerm::from(
                     crate::kernel::StoredConditionTerm::boolean_equal_raw(
                         equality,
-                        OldConditionTerm::Constant(false),
+                        crate::kernel::StoredConditionTerm::constant(false),
                     ),
                 );
                 let root = nested.root().expect("shared nested algebraic conditional");

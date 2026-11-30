@@ -685,9 +685,7 @@ mod tests {
     fn framed_index_transport_keeps_opaque_refusals() {
         let _session = VerificationSession::enter();
         let term = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from_native_input(
-                OldConditionTerm::Constant(true),
-            ),
+            condition: crate::kernel::StoredConditionTerm::constant(true),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };

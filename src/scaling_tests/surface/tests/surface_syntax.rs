@@ -41,7 +41,8 @@ fn indexed_surface_resolution_ignores_unrelated_available_facts() {
         operator: ComparisonOperator::Equal,
         right: current_int(1),
     };
-    let target = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+    let target =
+        Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
     let mut spellings = SurfacePropositionMap::default();
     spellings.record_lowering(&surface, &target).unwrap();
     let samples = [16, 32, 64, 128]

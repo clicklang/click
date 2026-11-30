@@ -7904,7 +7904,7 @@ impl PureFactContext {
         };
         if known != value {
             self.insert_proposition_fact(Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true,
             ));
         }
@@ -11262,7 +11262,7 @@ impl ExecutionPureFact {
         // need it register; assuming it with every path context would walk
         // the stored value at each publication.
         let proposition = std::sync::Arc::new(Proposition::condition_is(
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(true),
             true,
         ));
         Self {
@@ -11698,8 +11698,10 @@ mod stated_requirement_tests {
 
     #[test]
     fn stated_query_assembles_conjunction_but_not_disjunction() {
-        let left = Proposition::condition_is(OldConditionTerm::Constant(true), true);
-        let right = Proposition::condition_is(OldConditionTerm::Constant(false), false);
+        let left =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
+        let right =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), false);
         let context = PureFactContext::new()
             .assume_proposition(left.clone())
             .assume_proposition(right.clone());
@@ -11786,7 +11788,7 @@ mod dynamic_current_load_tests {
         // machine load still has producer-local identity and correctly stays
         // outside the shared arithmetic storage fragment.
         IntegerTerm::If {
-            condition: OldConditionTerm::Constant(true).into(),
+            condition: crate::kernel::StoredConditionTerm::constant(true),
             then_term: load,
             else_term: IntegerTerm::constant_i64(0).into(),
         }
@@ -14253,8 +14255,8 @@ mod shared_load_atom_comparison_tests {
         let [a, b] = [a, b].map(|guard| {
             crate::kernel::StoredConditionTerm::boolean_if_raw(
                 guard,
-                OldConditionTerm::Constant(true),
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(true),
+                crate::kernel::StoredConditionTerm::constant(false),
             )
         });
         assert!(!boolean_operands_equal_with_load_atoms(

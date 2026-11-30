@@ -151,7 +151,7 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
             condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
                 atom.clone(),
                 condition,
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
             );
             algebraic = AlgebraicTerm {
                 algebraic_type: variable.algebraic_type.clone(),

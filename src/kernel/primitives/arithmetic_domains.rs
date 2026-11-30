@@ -361,12 +361,16 @@ mod construction_tests {
         );
         assert_eq!(
             Proposition::arithmetic_domain([
-                Proposition::condition_is(OldConditionTerm::Constant(true), true),
-                Proposition::condition_is(OldConditionTerm::Constant(false), false),
+                Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::constant(false),
+                    false
+                ),
             ]),
             None
         );
-        let falsehood = Proposition::condition_is(OldConditionTerm::Constant(false), true);
+        let falsehood =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true);
         assert_eq!(
             Proposition::arithmetic_domain([falsehood.clone()]),
             Some(falsehood)

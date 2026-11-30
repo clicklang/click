@@ -2147,7 +2147,8 @@ mod condition_premise_tests {
             connected_condition_premises(&stated, &goal, true).unwrap(),
             selected
         );
-        let constant = Proposition::condition_is(OldConditionTerm::Constant(true), true);
+        let constant =
+            Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);
         let context = PureFactContext::new().assume_proposition(constant.clone());
         assert_eq!(
             connected_condition_premises(&context, &constant, false)

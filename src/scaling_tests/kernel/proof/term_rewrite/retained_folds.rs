@@ -328,9 +328,9 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
         ] {
             let program = BTreeMap::from([(
                 variable,
-                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_literal_word(
                     MachineIntegerType::UInt8,
-                    OldConditionTerm::Constant(truth),
+                    truth,
                 )),
             )]);
             let integers = BTreeMap::new();

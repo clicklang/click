@@ -683,9 +683,7 @@ mod tests {
             OldMachineTerm::uint64_constant(1),
             variable(1),
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Constant(true),
-                ),
+                condition: crate::kernel::StoredConditionTerm::constant(true),
                 then_term: Box::new(variable(1)),
                 else_term: Box::new(variable(2)),
             },

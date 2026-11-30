@@ -386,7 +386,7 @@ mod tests {
             assert!(query.root().unwrap().cached_condition_output().is_none());
             let opposite = repeated.assume_proposition(Proposition::ConditionIs(query, !truth));
             assert!(opposite.contains_assumed_exact(&Proposition::condition_is(
-                OldConditionTerm::Constant(false),
+                crate::kernel::StoredConditionTerm::constant(false),
                 true
             )));
         }
