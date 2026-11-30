@@ -518,7 +518,12 @@ The index changes merged at `dcf7134c90`. [PR 4763](https://github.com/clicklang
 
 With proof keys, repeat admission, variable indexing, narrowing diagnostics,
 and equality-premise selection migrated, the same deletion check flagged
-127 distinct production lines in 34 files.
+127 distinct production lines in 34 files. These changes merged in [PR 4767](https://github.com/clicklang/click/pull/4767).
+
+Moving equality and order premise spellings, exact sum lookup, and comparison
+import to shared operands brought the count to 91 production lines in 32
+files. The deletion check reported no remaining production sites in
+`fact_reasoning.rs` or `smart_closures.rs`.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
