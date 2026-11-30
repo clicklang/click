@@ -2537,6 +2537,9 @@ fn synthesize_surface_bool(
 ) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("bool")?;
     crate::instrumentation::record_deterministic_work(1);
+    if let Some(value) = view.constant() {
+        return Some(bool_literal(value));
+    }
     let operand = |child| synthesize_surface_bool(child, parameter_binding, state, bound_variables);
     if let Some([guard, yes, no]) = view.conditional() {
         if yes.constant() == Some(false)

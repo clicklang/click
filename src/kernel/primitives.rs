@@ -1522,6 +1522,7 @@ enum ConditionIdentity<'a> {
 #[derive(Debug)]
 pub(crate) enum AtomicConditionKey {
     Written(OldConditionTerm),
+    Constant(bool),
     Variable(Variable),
     Call(Arc<PureApplicationIdentity>),
 }
@@ -1530,6 +1531,7 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::Constant(value) => ConditionIdentity::Constant(*value),
             Self::Variable(variable) => ConditionIdentity::Variable(variable),
             Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
         }

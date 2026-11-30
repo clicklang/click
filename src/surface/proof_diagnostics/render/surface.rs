@@ -795,6 +795,9 @@ impl Printer<'_> {
             return elided;
         }
         let depth = depth + 1;
+        if let Some(value) = view.constant() {
+            return Some(atom((value == polarity).to_string()));
+        }
         if let Some(application) = view.written_call() {
             let call = self.call(application.name(), application.arguments(), depth)?;
             return Some(if polarity { call } else { negation(call) });
@@ -1429,8 +1432,8 @@ impl Printer<'_> {
         match term {
             Term::Bitvector32(value) => self.bitvector(value.old_form(), None, depth + 1),
             Term::Integer(value) => self.integer(value.old_form(), depth + 1),
-            term_source_0 @ Term::Condition(_)
-                if let Some(OldConditionTerm::Constant(value)) = term_source_0.old_condition() =>
+            Term::Condition(condition)
+                if let Some(value) = condition.producer_view().constant() =>
             {
                 Some(atom(value.to_string()))
             }

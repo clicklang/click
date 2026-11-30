@@ -449,6 +449,10 @@ the requested width. A written cast retains its cast node. Surface signed
 in symbolic comparisons. The old constant still exists for the remaining
 predicate constructors and proof readers.
 
+Storage keys, dependency collection, surface synthesis and diagnostic rendering
+now read Boolean literals directly. The storage key uses the existing constant
+identity so a literal and its old spelling still compare and hash alike.
+
 For subsequent variants, use the same repeatable batch.
 
 1. Delete the variant on the cutover branch and compile all targets. Record

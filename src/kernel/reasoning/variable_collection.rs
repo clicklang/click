@@ -3835,6 +3835,9 @@ pub(super) fn visit_checked_condition_inputs(
         }
     };
     let mut read = |leaf: BooleanOperandView<'_>| {
+        if leaf.constant().is_some() {
+            return Ok(());
+        }
         if let Some(call) = leaf.written_call() {
             for argument in call.arguments() {
                 if crate::instrumentation::checked_collection_exhausted() {

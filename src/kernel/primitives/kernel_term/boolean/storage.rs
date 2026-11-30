@@ -94,7 +94,12 @@ impl<'a> BooleanOperandView<'a> {
 impl KernelTerm {
     /// Preserve a binder or the exact written predicate used by machine guard readers.
     pub(in crate::kernel) fn written_boolean_atom(&self) -> Option<StoredConditionTerm> {
-        if self.ty() == &KernelType::Bool && matches!(self.node(), KernelTermNode::Variable(_)) {
+        if self.ty() == &KernelType::Bool
+            && matches!(
+                self.node(),
+                KernelTermNode::Variable(_) | KernelTermNode::BoolLiteral(_)
+            )
+        {
             return StoredConditionTerm::from_root(self.clone());
         }
         KernelTermExport::condition(self)
@@ -179,6 +184,18 @@ impl KernelTerm {
         }
         if let Some(value) = self.0.argument_leaf.get() {
             return Some(value);
+        }
+        if let KernelTermNode::BoolLiteral(value) = self.node() {
+            return Some(
+                self.0
+                    .argument_leaf
+                    .get_or_init(|| {
+                        Box::new(PureFunctionArgument::Value(ProgramValue::bool_constant(
+                            *value,
+                        )))
+                    })
+                    .as_ref(),
+            );
         }
         let condition = KernelTermExport::condition(self).ok()?;
         Some(
