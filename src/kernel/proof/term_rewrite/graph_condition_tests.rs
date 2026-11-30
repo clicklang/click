@@ -449,3 +449,36 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
         assert!(root.cached_condition_output().is_none());
     }
 }
+
+#[test]
+fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
+    let _session = VerificationSession::enter();
+    let from = crate::kernel::KernelMatch::test_scrutinee(vec![]);
+    let mut to = from.clone();
+    to.node = AlgebraicTermNode::Variable(Variable(93046));
+    let call = |argument: &AlgebraicTerm| {
+        let application = SharedPureApplication::intern(
+            "algebraic_equation_guard".into(),
+            vec![PureFunctionArgument::Algebraic(argument.clone())],
+        );
+        KernelTermImport::for_exact_field_inputs().boolean_call(&application)
+    };
+    let original = call(&from);
+    let flag = KernelTerm::variable(KernelType::Bool, Variable(93047));
+    let equation = |call: &KernelTerm| {
+        StoredConditionTerm::from_root(KernelTerm::boolean_equal_raw([call.clone(), flag.clone()]))
+            .unwrap()
+    };
+    let subject = equation(&original);
+    let expected = equation(&call(&to));
+    for polarity in [false, true] {
+        let rewritten = TermRewrite::new(&from, &to)
+            .proposition(&Proposition::condition_is(subject.clone(), polarity));
+        assert_eq!(
+            rewritten,
+            Proposition::condition_is(expected.clone(), polarity)
+        );
+        assert!(subject.root().unwrap().cached_condition_output().is_none());
+        assert!(original.cached_condition_output().is_none());
+    }
+}

@@ -234,12 +234,13 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let values = [pointer.clone(), pointer].map(|pointer| {
-            OldMachineTerm::bool_cast(
+            let application = SharedPureApplication::intern(
+                "bool_source".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            );
+            OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::Int32,
-                OldConditionTerm::BoolApplication(SharedPureApplication::intern(
-                    "bool_source".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
-                )),
+                StoredConditionTerm::from_written_call(&application),
             )
         });
         assert_eq!(values[0], values[1]);

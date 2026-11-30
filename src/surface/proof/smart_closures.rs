@@ -4249,14 +4249,14 @@ fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bo
 // Null comparisons may lower with the null operand on the other side.
 // Both operands must name the same canonical addresses at the same polarity.
 fn same_reversed_address_comparison(left: &Proposition, right: &Proposition) -> bool {
-    let (
-        Some((OldConditionTerm::AddressEqual(left_a, left_b), left_value)),
-        Some((OldConditionTerm::AddressEqual(right_a, right_b), right_value)),
-    ) = (left.old_condition(), right.old_condition())
-    else {
+    let (Proposition::ConditionIs(a, av), Proposition::ConditionIs(b, bv)) = (left, right) else {
         return false;
     };
-    left_value == right_value && left_a == right_b && left_b == right_a
+    av == bv
+        && matches!(
+            (a.producer_view().pointer_addresses(), b.producer_view().pointer_addresses()),
+            (Some([a1, a2]), Some([b1, b2])) if a1.syntax_equal(&b2) && a2.syntax_equal(&b1)
+        )
 }
 
 pub(super) fn propositions_match_after_canonical_loads(

@@ -804,6 +804,16 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
                 .same_source_payload(pointer.shared())
         );
         let old = evaluate(true);
+        if result_type == ProgramType::Bool {
+            let SpecValue::Native(ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })) =
+                &old.value
+            else {
+                panic!("expected a native Boolean result word");
+            };
+            let root = value.root().expect("retained call in the native result");
+            assert_eq!(value.producer_view().call_name(), Some("mixed_roots"));
+            assert!(root.cached_condition_output().is_none());
+        }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
         assert_eq!(

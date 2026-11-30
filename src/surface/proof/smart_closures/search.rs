@@ -1854,18 +1854,27 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let (Some(goal), Some(surface)) = (search_input.goal(), search_input.surface_goal()) else {
             return Ok(None);
         };
-        if !matches!(&goal, condition_source @ Proposition::ConditionIs(_, true)
-            if matches!(condition_source.old_condition(), Some((OldConditionTerm::IntegerEqual(..), _))))
-        {
-            return Ok(None);
+        fn integer_equation(
+            proposition: &Proposition,
+        ) -> Option<(
+            &crate::kernel::SharedIntegerTerm,
+            &crate::kernel::SharedIntegerTerm,
+        )> {
+            let Proposition::ConditionIs(field, true) = proposition else {
+                return None;
+            };
+            let OldConditionTerm::IntegerEqual(left, right) = field.written_numeric_comparison()?
+            else {
+                return None;
+            };
+            Some((left, right))
         }
+        let Some((c, d)) = integer_equation(goal) else {
+            return Ok(None);
+        };
         let direct = operation_identities(machine_observations(goal, &[]));
         let equivalent = |identity: &Proposition| {
-            let (
-                Some((OldConditionTerm::IntegerEqual(a, b), true)),
-                Some((OldConditionTerm::IntegerEqual(c, d), true)),
-            ) = (identity.old_condition(), goal.old_condition())
-            else {
+            let Some((a, b)) = integer_equation(identity) else {
                 return false;
             };
             let same = |left: &crate::kernel::SharedIntegerTerm,

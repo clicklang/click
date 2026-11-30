@@ -1115,6 +1115,11 @@ impl StoredConditionTerm {
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
         (root.ty() == &KernelType::Bool).then(|| Self(StoredCondition::Shared(root)))
     }
+    pub(in crate::kernel) fn from_written_call(application: &SharedPureApplication) -> Self {
+        let root = KernelTermImport::for_exact_field_inputs().boolean_call(application);
+        Self(StoredCondition::Shared(root))
+    }
+
     /// Already-evaluated scalar conditions produced by the loop guard checker.
     pub(crate) fn from_minted(value: OldConditionTerm) -> Self {
         let root = KernelTermImport::for_exact_field_inputs().condition(&value);
