@@ -25,12 +25,12 @@ int32 read_tag() {
     with(r) {
         observe(r.child);
         match r.child.model ensuring { fact result == 7; } {
+            Model::Missing => { close(); },
             Model::Here(value) => {
                 unfold(r.child);
                 fold(r.child);
                 have value == 7 by close();
             },
-            Model::Missing => { close(); },
         }
         have r.child.model == Model::Here(7) by close();
     }

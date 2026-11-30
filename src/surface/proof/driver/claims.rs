@@ -332,7 +332,6 @@ fn next_checked_post_execution_tactic<'a>(
     choices: &mut Vec<SurfacePathChoice>,
     surface_tactics: &mut Vec<ProofTactic>,
     path_index: usize,
-    in_open_scope: bool,
 ) -> Result<Option<&'a DeferredPostExecutionTactic>, ClickError> {
     while let Some(pending_tactic) = pending.pop() {
         let (deferred, call_depth, arm_scope) = match pending_tactic {
@@ -378,16 +377,8 @@ fn next_checked_post_execution_tactic<'a>(
                 if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
                     selected
                 } else {
-                    if !in_open_scope {
-                        return Err(root
-                            .clone()
-                            .at_source_tactic(deferred.source_index)
-                            .step_error(
-                                "this outcome path records no arm for the post-execution `match`",
-                            ));
-                    }
-                    // A match under a resource scope can only be lowered after
-                    // the scope body's prefix has run.
+                    // An unpartitioned match checks the state reached by
+                    // its preceding proof tactics.
                     let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
                     locals.enter(proof, deferred.source_index, enclosing);
                     let root = required_outcome(proof)?
@@ -4533,7 +4524,6 @@ pub(super) fn finish_ordered_proof<'a>(
                             &mut surface_post_choices,
                             &mut path_surface_post_tactics,
                             path_index,
-                            !outcome_open_scopes.is_empty(),
                         )?
                     } {
                         let post_execution_index = post_execution_count;

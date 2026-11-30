@@ -171,12 +171,7 @@ fn partition_outcome_match(
     let cases = match_cases(node.source, query, authority, bindings)?;
     let mut arms = Vec::new();
     for case in cases.partition.live_cases() {
-        let (written, (_, bindings)) = cases
-            .arms
-            .iter()
-            .enumerate()
-            .find(|(_, (arm_case, _))| *arm_case == case)
-            .ok_or_else(|| ClickError::new("a `match` constructor case has no written arm"))?;
+        let (written, bindings) = cases.arm(case)?;
         let arm_facts = cases
             .partition
             .facts_for_case(case)
@@ -191,7 +186,7 @@ fn partition_outcome_match(
         let mut child = outcome_evidence.clone();
         child.match_arms = child
             .match_arms
-            .with_inserted(node.occurrence, (written, bindings.clone()));
+            .with_inserted(node.occurrence, (written, bindings));
         let arm_query = added.iter().fold(query.clone(), |query, fact| {
             query.with_kernel_checked_fact(fact.clone())
         });

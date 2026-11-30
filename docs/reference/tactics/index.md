@@ -2710,6 +2710,9 @@ A `match` written inside an arm of an `if` or `cases` at function exit is
 decided the same way, with the arm's field bindings
 (`mdtests/a_match_in_a_post_execution_if_arm_takes_each_paths_arm.md`,
 `mdtests/a_match_in_a_post_execution_cases_arm_takes_each_paths_arm.md`).
+When a preceding proof tactic supplies a value the match uses, Click can
+select a constructor from the current return proof state
+(`mdtests/match_after_deferred_outcome_guard.md`).
 Tactics written after it in the same arm are part of that arm, so they
 continue each of its cases, as after a nested `if`
 (`mdtests/tactics_after_a_nested_post_execution_match_continue_each_path.md`).

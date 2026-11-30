@@ -132,14 +132,53 @@ fn attach_arm_lexical_scope(
     }
 }
 
-/// One outcome path's constructor cases for a `match` deferred after
-/// execution: the checked partition of the scrutinee's value on that path,
-/// and each written arm's case and field bindings.
+/// The inputs available when a return match is reached. Before the
+/// outcome is opened, the path's facts lower the expression and the
+/// partition's authority supplies its checked premises.
+pub(in crate::surface::proof) enum OutcomeMatchInput<'a> {
+    Candidate {
+        state: &'a ExecutionState,
+        query: &'a PureFactStore,
+        authority: &'a PureFactStore,
+        recorded_states: &'a RecordedStates,
+    },
+    Focused {
+        outcome: &'a OutcomeProofData,
+        facts: &'a PureFactStore,
+    },
+}
+
+/// A constructor partition and the written arm for each of its cases.
 pub(in crate::surface::proof) struct OutcomeMatchCases {
     pub(in crate::surface::proof) partition: Arc<CheckedProofCasePartition>,
-    pub(in crate::surface::proof) arms: Vec<(usize, PersistentBinderMap<SyntaxTerm>)>,
-    /// The first choice variable after this partition's witnesses.
+    arms: Vec<OutcomeMatchArm>,
     pub(in crate::surface::proof) next_variable: u64,
+}
+
+struct OutcomeMatchArm {
+    case: usize,
+    written: usize,
+    bindings: PersistentBinderMap<SyntaxTerm>,
+    binds_integer: bool,
+}
+
+impl OutcomeMatchCases {
+    pub(in crate::surface::proof) fn arm(
+        &self,
+        case: usize,
+    ) -> Result<(usize, PersistentBinderMap<SyntaxTerm>), ClickError> {
+        let arm = self
+            .arms
+            .get(case)
+            .ok_or_else(|| ClickError::new("a `match` constructor case has no written arm"))?;
+        if arm.binds_integer {
+            return Err(ClickError::new(
+                "a `match` after execution cannot yet bind an integer constructor field",
+            )
+            .with_failed_tactic("match"));
+        }
+        Ok((arm.written, arm.bindings.clone()))
+    }
 }
 
 impl<'a> Proof<'a> {
@@ -395,7 +434,7 @@ impl<'a> Proof<'a> {
 
     /// The value of a deferred `match`'s scrutinee on one outcome path:
     /// its datatype term over that path's return `state`, under `query`.
-    pub(in crate::surface::proof) fn outcome_match_scrutinee(
+    fn outcome_match_scrutinee(
         &self,
         source: &ProofMatch,
         state: &ExecutionState,
@@ -456,15 +495,12 @@ impl<'a> Proof<'a> {
         })
     }
 
-    /// Partitions one outcome path by the constructors of `value`, the
-    /// scrutinee of a `match` deferred after execution as that path lowers
-    /// it, under `authority`. Witnesses start at `next_variable`, so the
-    /// paths of one split never share them.
+    /// Prepare the same constructor cases and binders for both an original
+    /// return path and a match reached while its return proof is running.
     pub(in crate::surface::proof) fn outcome_match_cases(
         &self,
         source: &ProofMatch,
-        value: &crate::kernel::AlgebraicTerm,
-        authority: &PureFactStore,
+        input: OutcomeMatchInput<'_>,
         next_variable: u64,
     ) -> Result<OutcomeMatchCases, ClickError> {
         let execution = self
@@ -473,33 +509,78 @@ impl<'a> Proof<'a> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error("a `match` after execution requires a C execution proof"));
         };
-        let case_indices = self.match_case_indices(source, value, execution.core.state.locals())?;
+        let (state, query, authority, recorded_states, partition_state, field, definitions) =
+            match input {
+                OutcomeMatchInput::Candidate {
+                    state,
+                    query,
+                    authority,
+                    recorded_states,
+                } => (
+                    state,
+                    query,
+                    authority,
+                    recorded_states,
+                    &execution.core.state,
+                    None,
+                    context.function.composite_resource_definitions(),
+                ),
+                OutcomeMatchInput::Focused { outcome, facts } => {
+                    let state = &outcome.core.state;
+                    let field = Self::match_resource_projection(&source.scrutinee, state);
+                    let definitions = if field.is_some() {
+                        context.function.composite_resource_definitions()
+                    } else {
+                        &[]
+                    };
+                    (
+                        &**state,
+                        facts,
+                        facts,
+                        &outcome.recorded_states,
+                        state,
+                        field,
+                        definitions,
+                    )
+                }
+            };
+        let value = self.outcome_match_scrutinee(source, state, query, recorded_states)?;
+        let case_indices = self.match_case_indices(source, &value, partition_state.locals())?;
         let first = next_variable.max(self.state.locals().next_choice_variable);
-        let (partition, _, next) = execution
+        let (partition, _, next_variable) = execution
             .core
-            .algebraic_case_partition(
+            .algebraic_case_partition_at(
+                partition_state,
                 authority,
-                value,
+                &value,
                 context.function_environment,
-                context.function.composite_resource_definitions(),
-                None,
+                definitions,
+                field.as_ref(),
                 first,
             )
             .ok_or_else(|| {
                 self.step_error("a `match` after execution requires a supported ADT scrutinee")
             })?;
         let (bindings, integer_bindings) =
-            self.match_arm_bindings(source, &partition, &case_indices, value)?;
+            self.match_arm_bindings(source, &partition, &case_indices, &value)?;
         let base = self.state.locals().integer_values.len();
-        if integer_bindings.iter().any(|scope| scope.len() != base) {
-            return Err(self.step_error(
-                "a `match` after execution cannot yet bind an integer constructor field",
-            ));
-        }
+        let mut arms: Vec<_> = case_indices
+            .into_iter()
+            .zip(bindings)
+            .zip(integer_bindings)
+            .enumerate()
+            .map(|(written, ((case, bindings), integers))| OutcomeMatchArm {
+                case,
+                written,
+                bindings,
+                binds_integer: integers.len() != base,
+            })
+            .collect();
+        arms.sort_unstable_by_key(|arm| arm.case);
         Ok(OutcomeMatchCases {
             partition,
-            arms: case_indices.into_iter().zip(bindings).collect(),
-            next_variable: next,
+            arms,
+            next_variable,
         })
     }
 
@@ -546,60 +627,30 @@ impl<'a> Proof<'a> {
         let data = self.focused_outcome_data().ok_or_else(|| {
             self.step_error("post-execution `match` requires a focused outcome goal")
         })?;
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("post-execution `match` requires a C execution proof"));
-        };
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("a `match` after execution lost its execution"))?;
-        let state = &data.core.state;
-        let value =
-            self.outcome_match_scrutinee(source, state, self.facts(), &data.recorded_states)?;
-        let case_indices = self.match_case_indices(source, &value, state.locals())?;
-        let field = Self::match_resource_projection(&source.scrutinee, state);
-        let definitions = if field.is_some() {
-            context.function.composite_resource_definitions()
-        } else {
-            &[]
-        };
-        let (partition, _, next) = execution
-            .core
-            .algebraic_case_partition_at(
-                state,
-                self.facts(),
-                &value,
-                context.function_environment,
-                definitions,
-                field.as_ref(),
-                self.state.locals().next_choice_variable,
-            )
-            .ok_or_else(|| {
-                self.step_error("post-execution `match` requires a supported ADT scrutinee")
-            })?;
-        let (case, facts) = partition.sole_case_at(self.facts(), state).ok_or_else(|| {
-            self.step_error("a `match` that splits a return path cannot run inside a post-return `with`; use a fact-only `ensuring` join or split before entering the scope")
+        let cases = self.outcome_match_cases(
+            source,
+            OutcomeMatchInput::Focused {
+                outcome: data,
+                facts: self.facts(),
+            },
+            self.state.locals().next_choice_variable,
+        )?;
+        let (case, facts) = cases.partition.sole_case_at(self.facts(), &data.core.state).ok_or_else(|| {
+            self.step_error("this `match` needs to split the current return path, which Click cannot do here; use a fact-only `ensuring` join")
                 .with_failed_tactic("match")
         })?;
-        let arm = case_indices
-            .iter()
-            .position(|&index| index == case)
-            .expect("the checked match contains each constructor once");
-        let (bindings, integer_bindings) =
-            self.match_arm_bindings(source, &partition, &case_indices, &value)?;
-        if integer_bindings[arm].len() != self.state.locals().integer_values.len() {
-            return Err(self.step_error(
-                "a `match` after execution cannot yet bind an integer constructor field",
-            ));
-        }
+        let (arm, bindings) = cases
+            .arm(case)
+            .map_err(|error| self.attach_step_diagnostic(error))?;
         let additions = facts
             .introduced_since(self.facts())
             .expect("the selected case extends the current outcome facts");
         let mut locals = self.state.locals().clone();
-        locals.next_choice_variable = next;
+        locals.next_choice_variable = cases.next_variable;
         let transition =
             self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
         let successor = self.with_kernel_state(self.publish_checked_transition(transition)?);
-        Ok((successor, arm, bindings[arm].clone()))
+        Ok((successor, arm, bindings))
     }
 
     pub(in crate::surface::proof) fn plan_execution_match(

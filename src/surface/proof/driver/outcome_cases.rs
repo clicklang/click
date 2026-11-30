@@ -1,6 +1,7 @@
 //! Drives ordinary proposition obligations before deferred outcome splits.
 use super::*;
 use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
+use crate::surface::proof::proof_object::OutcomeMatchInput;
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn split_outcome_paths(
@@ -120,10 +121,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 let scoped = driver_proof.with_surface_local_scope(
                     bindings.unwrap_or(&driver_proof.state.locals().values),
                 );
-                let value =
-                    scoped.outcome_match_scrutinee(source, state, query, &retained_states)?;
-                let cases =
-                    scoped.outcome_match_cases(source, &value, authority, next_variable.get())?;
+                let cases = scoped.outcome_match_cases(
+                    source,
+                    OutcomeMatchInput::Candidate {
+                        state,
+                        query,
+                        authority,
+                        recorded_states: &retained_states,
+                    },
+                    next_variable.get(),
+                )?;
                 next_variable.set(cases.next_variable);
                 Ok(cases)
             };
