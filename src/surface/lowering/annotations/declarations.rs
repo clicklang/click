@@ -122,17 +122,19 @@ impl Declarations<'static> {
 }
 
 impl Declarations<'_> {
-    /// The struct the parameter or result `name` points to, where its
-    /// declaration states one and no source binding carries it.
+    /// The struct the parameter, or the result where it is in scope, spelled
+    /// `spelling` points to, as the function declares it: what no source
+    /// binding carries.
     pub(super) fn declared_pointer_struct(
         &self,
-        name: &crate::kernel::BindingName,
+        spelling: &str,
+        result_in_scope: bool,
     ) -> Option<&str> {
-        if *name == crate::kernel::CONTRACT_RESULT {
+        if spelling == "result" && result_in_scope {
             return self.result_pointer_struct.as_deref();
         }
-        name.named()
-            .and_then(|name| self.parameter_pointer_structs.get(name))
+        self.parameter_pointer_structs
+            .get(spelling)
             .map(String::as_str)
     }
 
