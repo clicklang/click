@@ -1,7 +1,9 @@
 # Pointers, loads and stores
 
 Status: approved (2026-11-23). Steps 0, 1, 2 and 3a-i of the migration, and
-PRs 1, 2 and 3 of step 3b, are implemented; the rest is not.
+PRs 1, 2 and 3 of step 3b, are implemented; the rest is not. Of "Calls are
+stores", acceptance cases 1 (an entry-value result, as the caller's load at
+the call) and 2 (a stated exit value) are implemented; case 3 is not.
 
 ## Scope
 

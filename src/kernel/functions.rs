@@ -597,6 +597,93 @@ fn population_transfer_frontier<'a>(
     Ok(frontier)
 }
 
+/// The value a call's contract states its result is, `ensures result ==
+/// old(*o)` of a parameter `o`: the caller's own load of `*o` at the call,
+/// as `t = *o` would read it, so the result is the term the caller already
+/// holds facts about (`design/loads.md`, "Calls are stores"). The shape is
+/// read from the contract's text alone, so the term is fact-stable. `None`
+/// when no ensure has that shape, the result is an aggregate or a new
+/// allocation, or the load is not one value of the result's type.
+fn contract_stated_result(
+    interface: &FunctionContractInterface,
+    caller_state: &ExecutionState,
+    arguments: &[ProgramValue],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<ProgramValue>> {
+    if interface.return_aggregate_layout().is_some()
+        || interface.fresh_result_allocation()
+        || interface.return_type() == ProgramType::Void
+    {
+        return Ok(None);
+    }
+    let is_result = |expression: &SpecExpression| {
+        matches!(
+            expression,
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                BindingName::ContractResult
+            ))
+        )
+    };
+    for ensure in interface.contract_ensures() {
+        crate::instrumentation::record_deterministic_work(1);
+        let SpecProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } = ensure
+        else {
+            continue;
+        };
+        let stated = match (is_result(left), is_result(right)) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => continue,
+        };
+        // `old(*o)`: a load at the function's entry through a parameter.
+        let SpecExpression::MemoryLoad {
+            point: SpecPoint::FunctionEntry,
+            pointer,
+            ..
+        } = stated
+        else {
+            continue;
+        };
+        let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) = pointer.as_ref()
+        else {
+            continue;
+        };
+        let Some(argument) = interface
+            .parameters()
+            .iter()
+            .position(|parameter| parameter.binding_name() == name)
+            .and_then(|index| arguments.get(index))
+        else {
+            continue;
+        };
+        let paths = super::eval::evaluate_expression_value_paths(
+            caller_state,
+            &ProgramExpression::Load(Box::new(ProgramExpression::Value(argument.clone()))),
+            assumptions,
+            budget,
+        )?;
+        let [path] = paths.as_slice() else {
+            continue;
+        };
+        let ExpressionOutcome::Value(read) = &path.outcome else {
+            continue;
+        };
+        if !path.facts.is_empty() || !path.obligations.is_empty() {
+            continue;
+        }
+        let value = read.native().into_owned();
+        if value.program_type() == interface.return_type() {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
 /// Mirror the checked owned contract partition in the population ledger.
 /// A composite outside a registered population follows ordinary resource
 /// transfer; authority itself must always name a registered population.
@@ -3861,7 +3948,19 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             // Only a modular call assumes the declared output guarantee.
             // The function's own proof still checks its actual returned value.
-            let result = symbolic_contract_result(interface, result_identity)
+            // A contract that states its result as the entry value of a place
+            // a parameter points at, `ensures result == old(*o)`, returns the
+            // caller's own load of that place (`design/loads.md`, "Calls are
+            // stores").
+            let stated = contract_stated_result(
+                interface,
+                caller_state,
+                argument_values.native_values().unwrap_or_default(),
+                &effective_assumptions,
+                budget,
+            )?;
+            let result = stated
+                .unwrap_or_else(|| symbolic_contract_result(interface, result_identity))
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
                 let arguments = argument_values
