@@ -687,6 +687,38 @@ fn a_field_of_a_pointer_parameter_is_the_read_the_front_end_resolved() {
 }
 
 #[test]
+fn a_field_of_a_type_parameter_value_is_the_read_the_front_end_resolved() {
+    // `x.value == 3` for `x: T`, as `Box::new<T>`'s `*result == x` reads
+    // at a struct `T`: a struct-valued parameter is the pointer to its
+    // storage, so the field is the load the front end resolved, as it is
+    // where the clause is lowered.
+    let parameter = crate::kernel::TypeParameterName::intern("FieldReadT");
+    let declared = Declared {
+        binders: vec![(
+            "x",
+            ClickType::Program(crate::languages::interface::InterfaceType::Parameter(
+                parameter,
+            )),
+        )],
+        c_parameters: vec![("x", ProgramType::Parameter(parameter))],
+    };
+    let read = ProgramExpression::Load(Box::new(ProgramExpression::Variable("x".into())));
+    let field = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(c_variable("x")),
+        field: "value".into(),
+        lowered: read.clone(),
+        offset_bytes: 0.into(),
+    };
+    let Ok(SurfaceProposition::Comparison { left, .. }) =
+        declared.elaborate_comparison(field, ComparisonOperator::Equal, literal("3"))
+    else {
+        panic!("a field comparison elaborates to a comparison");
+    };
+    assert_eq!(left, SurfaceTerm::Field { read });
+}
+
+#[test]
 fn a_conversion_to_integer_reads_its_operand_as_elaboration_types_it() {
     // `to_integer(x) <= n`: `x` an `int32` parameter is the machine integer
     // it reads, and `to_integer(n)` of the Integer `n` is `n` itself.
