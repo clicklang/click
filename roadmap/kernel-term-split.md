@@ -531,6 +531,13 @@ removing the six variants flagged 66 production lines in 29 files and 183
 additional test-only lines in 48 files. The preceding batch had 91 and 207,
 respectively. The modular projection checks all eight supported formats,
 preserves the 64-node limit, and leaves the input comparison unexported.
+[PR 4772](https://github.com/clicklang/click/pull/4772)
+
+With scalar evidence indexing, proof-search keys, transport matching and
+conversion bounds migrated, the deletion check flagged 46 production lines
+in 21 files and 169 additional test-only lines in 48 files. The operation
+bound tests now build shared comparisons for quantified antecedents, signed
+definedness and nonwrapping bounds.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

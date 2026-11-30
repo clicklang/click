@@ -1438,13 +1438,13 @@ fn integer_fold_endpoint_terms_proven_equal(
     right: &SharedIntegerTerm,
     assumptions: &PureFactContext,
 ) -> bool {
+    let known_equal = |a, b| {
+        let equality = crate::kernel::IntegerComparisonOperator::Equal.written_lookup(a, b);
+        assumptions.exact_written_condition_value(&equality) == Some(true)
+    };
     left == right
-        || assumptions
-            .exact_condition_value(&OldConditionTerm::IntegerEqual(left.clone(), right.clone()))
-            == Some(true)
-        || assumptions
-            .exact_condition_value(&OldConditionTerm::IntegerEqual(right.clone(), left.clone()))
-            == Some(true)
+        || known_equal(left, right)
+        || known_equal(right, left)
         || integer_affine_forms_equal(left.as_ref(), right.as_ref())
 }
 

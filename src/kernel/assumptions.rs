@@ -12454,10 +12454,8 @@ mod integer_observation_tests {
     #[test]
     fn folded_signed_add_overflow_cites_the_observed_literal_source() {
         let _session = crate::kernel::VerificationSession::enter();
-        let bound = OldConditionTerm::IntegerLessEqual(
-            observe(MachineIntegerType::UInt64, 1852),
-            uint64_max(),
-        );
+        let bound = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(observe(MachineIntegerType::UInt64, 1852), uint64_max());
         for truth in [false, true] {
             let source = Proposition::condition_is(bound.clone(), truth);
             let parent = PureFactContext::new();
@@ -12493,13 +12491,11 @@ mod integer_observation_tests {
             assert!(facts.is_inconsistent(), "{ty:?}");
             assert!(!native_only.is_inconsistent());
         }
-        let bound = OldConditionTerm::IntegerLessEqual(
-            observe(MachineIntegerType::UInt64, 1852),
-            uint64_max(),
-        );
+        let bound = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(observe(MachineIntegerType::UInt64, 1852), uint64_max());
         assert!(
             PureFactContext::new()
-                .assume_condition(bound, false)
+                .assume_condition_field(bound, false)
                 .is_inconsistent()
         );
     }
@@ -12900,12 +12896,11 @@ mod integer_observation_tests {
         // forall k { k < len + 1u64 implies ... } once len + 1 cannot wrap.
         let sum: SharedIntegerTerm =
             IntegerTerm::Add(observe(MachineIntegerType::UInt64, 831), constant(1)).into();
-        let reading = OldConditionTerm::IntegerLessThan(
-            observe(MachineIntegerType::UInt64, 830),
-            sum.clone(),
-        );
-        let (native, truth, _) = native_comparison_through_integer_operations(&reading, true)
-            .expect("the sum has a native reading");
+        let reading = crate::kernel::IntegerComparisonOperator::LessThan
+            .written(observe(MachineIntegerType::UInt64, 830), sum.clone());
+        let (native, truth, _) =
+            native_comparison_through_integer_operations(reading.producer_view(), true)
+                .expect("the sum has a native reading");
         let integer_fact = quantified_over_k(Proposition::condition_is(reading, true));
         let native_fact = quantified_over_k(Proposition::condition_is(native, truth));
         let unbounded = PureFactContext::new().assume_proposition(integer_fact.clone());
@@ -12925,12 +12920,11 @@ mod integer_observation_tests {
         // differs for each k, so no fact about the context supplies it.
         let sum: SharedIntegerTerm =
             IntegerTerm::Add(observe(MachineIntegerType::UInt64, 830), constant(1)).into();
-        let reading = OldConditionTerm::IntegerLessEqual(
-            sum.clone(),
-            observe(MachineIntegerType::UInt64, 831),
-        );
-        let (native, truth, _) = native_comparison_through_integer_operations(&reading, true)
-            .expect("the sum has a native reading");
+        let reading = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(sum.clone(), observe(MachineIntegerType::UInt64, 831));
+        let (native, truth, _) =
+            native_comparison_through_integer_operations(reading.producer_view(), true)
+                .expect("the sum has a native reading");
         let context = PureFactContext::new()
             .assume_condition_field(
                 crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
@@ -12946,13 +12940,14 @@ mod integer_observation_tests {
     fn an_integer_bound_through_an_in_range_difference_files_the_native_guard() {
         // to_integer(a) <= 4294967295 - to_integer(b) is a <= 4294967295u32 - b:
         // the difference cannot wrap, so no bound is needed.
-        let reading = OldConditionTerm::IntegerLessEqual(
+        let reading = crate::kernel::IntegerComparisonOperator::LessEqual.written(
             observe(MachineIntegerType::UInt32, 1),
             uint32_difference_from(4_294_967_295, 2),
         );
-        let (_, _, bounds) = native_comparison_through_integer_operations(&reading, true).unwrap();
+        let (_, _, bounds) =
+            native_comparison_through_integer_operations(reading.producer_view(), true).unwrap();
         assert!(bounds.is_empty());
-        let context = PureFactContext::new().assume_condition(reading, true);
+        let context = PureFactContext::new().assume_condition_field(reading, true);
         assert_eq!(
             context.decide_boolean_operand(uint32_guard(u32::MAX, 1, 2).producer_view()),
             Some(true)
@@ -12962,32 +12957,29 @@ mod integer_observation_tests {
     #[test]
     fn a_difference_that_may_wrap_files_the_native_guard_only_with_its_bound() {
         // 4294967294 - to_integer(b) is below zero for b == 4294967295.
-        let reading = OldConditionTerm::IntegerLessEqual(
+        let reading = crate::kernel::IntegerComparisonOperator::LessEqual.written(
             observe(MachineIntegerType::UInt32, 1),
             uint32_difference_from(4_294_967_294, 2),
         );
-        let (_, _, bounds) = native_comparison_through_integer_operations(&reading, true).unwrap();
+        let (_, _, bounds) =
+            native_comparison_through_integer_operations(reading.producer_view(), true).unwrap();
         assert_eq!(bounds.len(), 1);
         assert!(bounds[0].lower);
-        let unbounded = PureFactContext::new().assume_condition(reading.clone(), true);
+        let unbounded = PureFactContext::new().assume_condition_field(reading.clone(), true);
         assert_ne!(
             unbounded.decide_boolean_operand(uint32_guard(u32::MAX - 1, 1, 2).producer_view()),
             Some(true)
         );
         // The bound itself, in either spelling, then supplies the reading.
         for bound in [
-            OldConditionTerm::IntegerGreaterEqual(
-                uint32_difference_from(4_294_967_294, 2),
-                constant(0),
-            ),
-            OldConditionTerm::IntegerLessEqual(
-                constant(0),
-                uint32_difference_from(4_294_967_294, 2),
-            ),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .written(uint32_difference_from(4_294_967_294, 2), constant(0)),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(constant(0), uint32_difference_from(4_294_967_294, 2)),
         ] {
             let bounded = PureFactContext::new()
-                .assume_condition(bound, true)
-                .assume_condition(reading.clone(), true);
+                .assume_condition_field(bound, true)
+                .assume_condition_field(reading.clone(), true);
             assert_eq!(
                 bounded.decide_boolean_operand(uint32_guard(u32::MAX - 1, 1, 2).producer_view()),
                 Some(true)
@@ -13018,11 +13010,11 @@ mod integer_observation_tests {
             )
             .into()
         };
-        let reading =
-            OldConditionTerm::IntegerLessEqual(sum(), observe(MachineIntegerType::UInt32, 3));
+        let reading = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(sum(), observe(MachineIntegerType::UInt32, 3));
         let native =
             OldConditionTerm::unsigned_less_equal(OldMachineTerm::add(word(1), word(2)), word(3));
-        let unbounded = PureFactContext::new().assume_condition(reading.clone(), true);
+        let unbounded = PureFactContext::new().assume_condition_field(reading.clone(), true);
         assert_ne!(
             unbounded.decide_boolean_operand(native.producer_view()),
             Some(true)
@@ -13033,7 +13025,7 @@ mod integer_observation_tests {
                     .written(sum(), constant(4_294_967_295)),
                 true,
             )
-            .assume_condition(reading, true);
+            .assume_condition_field(reading, true);
         assert_eq!(
             bounded.decide_boolean_operand(native.producer_view()),
             Some(true)
@@ -13043,26 +13035,29 @@ mod integer_observation_tests {
     #[test]
     fn both_integer_bounds_of_a_signed_difference_file_its_definedness() {
         let overflow = OldConditionTerm::signed_subtract_overflows(word(1), word(2));
-        let upper = OldConditionTerm::IntegerLessEqual(difference(1, 2), constant(2_147_483_647));
+        let upper = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(difference(1, 2), constant(2_147_483_647));
         let lowers = [
-            OldConditionTerm::IntegerGreaterEqual(difference(1, 2), constant(-2_147_483_648)),
-            OldConditionTerm::IntegerLessEqual(constant(-2_147_483_648), difference(1, 2)),
+            crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .written(difference(1, 2), constant(-2_147_483_648)),
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(constant(-2_147_483_648), difference(1, 2)),
         ];
-        let one = PureFactContext::new().assume_condition(upper.clone(), true);
+        let one = PureFactContext::new().assume_condition_field(upper.clone(), true);
         assert_ne!(
             one.decide_boolean_operand(overflow.producer_view()),
             Some(false)
         );
         for lower in lowers {
-            let one = PureFactContext::new().assume_condition(lower.clone(), true);
+            let one = PureFactContext::new().assume_condition_field(lower.clone(), true);
             assert_ne!(
                 one.decide_boolean_operand(overflow.producer_view()),
                 Some(false)
             );
             for (first, second) in [(&upper, &lower), (&lower, &upper)] {
                 let both = PureFactContext::new()
-                    .assume_condition(first.clone(), true)
-                    .assume_condition(second.clone(), true);
+                    .assume_condition_field(first.clone(), true)
+                    .assume_condition_field(second.clone(), true);
                 assert_eq!(
                     both.decide_boolean_operand(overflow.producer_view()),
                     Some(false)
@@ -13290,10 +13285,8 @@ mod integer_observation_tests {
                     left: Box::new(word(1)),
                     right: Box::new(OldMachineTerm::uint64_constant(32)),
                 },
-                OldConditionTerm::IntegerLessEqual(
-                    constant(32),
-                    observe(MachineIntegerType::UInt64, 1),
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(constant(32), observe(MachineIntegerType::UInt64, 1)),
             ),
             (
                 OldConditionTerm::Compare {
@@ -13302,10 +13295,8 @@ mod integer_observation_tests {
                     left: Box::new(OldMachineTerm::uint64_constant(0)),
                     right: Box::new(word(1)),
                 },
-                OldConditionTerm::IntegerLessEqual(
-                    observe(MachineIntegerType::UInt64, 1),
-                    constant(0),
-                ),
+                crate::kernel::IntegerComparisonOperator::LessEqual
+                    .written(observe(MachineIntegerType::UInt64, 1), constant(0)),
             ),
         ] {
             let truth = matches!(

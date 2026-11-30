@@ -304,8 +304,11 @@ fn constant_residue_projection_preserves_the_operation_alias_route() {
     let exact = I::Subtract(x.clone().into(), x.into());
     let condition = OldConditionTerm::IntegerEqual(exact.into(), I::constant_i64(0).into());
     assert!(wrapped_equality_of_integer_equality(&condition, true).is_none());
-    let (native, truth, bounds) = native_comparison_through_integer_operations(&condition, true)
-        .expect("the old operation alias route");
+    let (native, truth, bounds) = native_comparison_through_integer_operations(
+        crate::kernel::BooleanOperandView::Native(&condition),
+        true,
+    )
+    .expect("the old operation alias route");
     let mut context = PureFactContext::new();
     for bound in bounds {
         for premise in bound.stating_facts() {

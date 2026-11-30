@@ -232,10 +232,7 @@ fn spell_condition(
             )),
         };
     }
-    if let Proposition::ConditionIs(condition, true) = condition
-        && let Some(written) = condition.written_numeric_comparison()
-        && let Some((side, value, bound)) = conversion_bound(written, labels)
-    {
+    if let Some((side, value, bound)) = conversion_bound(condition, labels) {
         // The bound remains actionable even when this lowering supplied no
         // exact source names for the converted Integer value.
         return SpelledCondition {
@@ -355,18 +352,21 @@ fn spelled_alone(expression: &SyntaxTerm) -> String {
 /// The side, converted value, and limit of a machine-range bound on an
 /// `Integer` conversion.
 fn conversion_bound(
-    condition: &OldConditionTerm,
+    condition: &Proposition,
     labels: &mut render::MemoryStateLabels,
 ) -> Option<(&'static str, String, String)> {
-    let (side, value, bound) = match condition {
-        OldConditionTerm::IntegerGreaterEqual(value, bound) => ("lower", value, bound),
-        OldConditionTerm::IntegerLessEqual(value, bound) => ("upper", value, bound),
+    let (operator, [value, bound], true) = condition.written_integer_comparison()? else {
+        return None;
+    };
+    let side = match operator {
+        crate::kernel::IntegerComparisonOperator::GreaterEqual => "lower",
+        crate::kernel::IntegerComparisonOperator::LessEqual => "upper",
         _ => return None,
     };
     Some((
         side,
-        render::render_integer_term_labeled(value, labels),
-        render::render_integer_term_labeled(bound, labels),
+        render::render_integer_term_labeled(&value, labels),
+        render::render_integer_term_labeled(&bound, labels),
     ))
 }
 

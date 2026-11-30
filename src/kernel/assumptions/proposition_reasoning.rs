@@ -4158,11 +4158,15 @@ impl PureFactContext {
             }
         }
 
+        use crate::kernel::IntegerComparisonOperator::Equal;
+        use crate::kernel::machine_integer::comparison::integer_comparison_operands;
+        if let (Some((Equal, [a, b])), Some((Equal, [c, d]))) = (
+            integer_comparison_operands(fact),
+            integer_comparison_operands(target),
+        ) {
+            return a == d && b == c;
+        }
         match (fact, target) {
-            (
-                OldConditionTerm::IntegerEqual(fact_left, fact_right),
-                OldConditionTerm::IntegerEqual(target_left, target_right),
-            ) => fact_left == target_right && fact_right == target_left,
             (
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,

@@ -194,22 +194,20 @@ impl PureFactContext {
         }
         let mut view = comparison(condition)?;
         // Keep native written directions, including greater-than spellings.
-        let relation = match condition {
-            OldConditionTerm::Compare {
-                relation: CompareRelation::GreaterThan,
-                ..
-            }
-            | OldConditionTerm::IntegerGreaterThan(..) => {
+        use crate::kernel::IntegerComparisonOperator as IntegerOp;
+        use crate::kernel::machine_integer::comparison::integer_comparison_operands;
+        let written_relation = match condition {
+            OldConditionTerm::Compare { relation, .. } => Some(*relation),
+            _ => match integer_comparison_operands(condition)?.0 {
+                IntegerOp::GreaterThan => Some(CompareRelation::GreaterThan),
+                IntegerOp::GreaterEqual => Some(CompareRelation::GreaterEqual),
+                _ => None,
+            },
+        };
+        let relation = match written_relation {
+            Some(relation @ (CompareRelation::GreaterThan | CompareRelation::GreaterEqual)) => {
                 view.operands.swap(0, 1);
-                CompareRelation::GreaterThan
-            }
-            OldConditionTerm::Compare {
-                relation: CompareRelation::GreaterEqual,
-                ..
-            }
-            | OldConditionTerm::IntegerGreaterEqual(..) => {
-                view.operands.swap(0, 1);
-                CompareRelation::GreaterEqual
+                relation
             }
             _ => match view.relation {
                 Relation::Equal | Relation::NotEqual => CompareRelation::Equal,

@@ -234,9 +234,6 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
             crate::kernel::SelectedFacts::from_propositions(&[])
                 .decide_selected_condition(condition)
         }
-        crate::kernel::integer_comparison_condition!(_, _) => {
-            normalize_integer_comparison(BooleanOperandView::Native(condition))
-        }
         // A closed comparison, native at any width or of two `bool`
         // literals, which lowering retains.
         condition @ OldConditionTerm::Compare { .. }
@@ -456,7 +453,7 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
         }
         // A bare function call has no truth assignment without facts.
         // Other unsupported scalar predicates and formats remain undecided.
-        _ => None,
+        _ => normalize_integer_comparison(BooleanOperandView::Native(condition)),
     }
 }
 
