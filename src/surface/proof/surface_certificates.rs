@@ -2395,39 +2395,41 @@ pub(super) fn spell_signed_goal(
         });
     }
     match goal {
-        Proposition::ConditionIs(condition, true) => match condition.old_form() {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::LessThan, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::LessEqual, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::GreaterThan, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::GreaterEqual, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => compare(left, ComparisonOperator::Equal, right),
-            _ => None,
-        },
+        Proposition::ConditionIs(condition, true) => {
+            match condition.written_numeric_comparison()? {
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessThan,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::LessThan, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::LessEqual,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::LessEqual, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::GreaterThan,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::GreaterThan, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::GreaterEqual,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::GreaterEqual, right),
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    relation: CompareRelation::Equal,
+                    left,
+                    right,
+                } => compare(left, ComparisonOperator::Equal, right),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

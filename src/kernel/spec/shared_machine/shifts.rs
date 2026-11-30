@@ -93,8 +93,8 @@ fn with_count_width(
         )
     };
     let mut domain = Vec::new();
-    let mut require_false = |condition| {
-        if PureFactContext::decide_intrinsically(&condition) != Some(false) {
+    let mut require_false = |condition: StoredConditionTerm| {
+        if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             domain.push(Proposition::condition_is(condition, false));
         }
     };

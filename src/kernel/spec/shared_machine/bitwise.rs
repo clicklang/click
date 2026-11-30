@@ -276,7 +276,7 @@ pub(super) fn not(value: &SpecValue) -> Option<KernelTerm> {
 pub(super) fn tag_equation(
     value: &KernelTerm,
     assumptions: &PureFactContext,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     use MachineBinaryOp as O;
     use MachineIntegerType as T;
     let view = MachineOperandView::Shared(value);
@@ -319,9 +319,10 @@ pub(super) fn tag_equation(
             };
             let low = and64(word.clone(), constant(T::UInt64, alignment - 1));
             let clear = compare(&low, &constant(T::UInt64, 0));
-            if clear != OldConditionTerm::Constant(true)
-                && assumptions
-                    .selected_comparison_source(&clear, true)
+            if clear.producer_view().constant() != Some(true)
+                && clear
+                    .try_old_form()
+                    .and_then(|condition| assumptions.selected_comparison_source(condition, true))
                     .is_none()
             {
                 continue;

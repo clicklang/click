@@ -2591,7 +2591,6 @@ fn synthesize_surface_bool(
     let written = view.native();
     let condition = written.as_ref();
     match condition {
-        OldConditionTerm::Constant(value) => Some(bool_literal(*value)),
         OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_) => raise_kernel_term(
             &crate::kernel::KernelTermImport::default().condition(condition),
             parameter_binding,
@@ -3748,10 +3747,14 @@ fn machine_spelling_lowers_to_integer(
     let operands = operands
         .each_ref()
         .map(crate::kernel::MachineOperandView::Shared);
-    !comparison::retains_int32_match(format, operands)
+    if comparison::retains_int32_match(format, operands) {
+        return false;
+    }
+    let condition = comparison::logical_condition_for_operand_views(format, relation, operands);
+    condition.producer_view().constant().is_none()
         && !matches!(
-            comparison::logical_condition_for_operand_views(format, relation, operands),
-            OldConditionTerm::Compare { .. } | OldConditionTerm::Constant(_)
+            condition.try_old_form(),
+            Some(OldConditionTerm::Compare { .. })
         )
 }
 

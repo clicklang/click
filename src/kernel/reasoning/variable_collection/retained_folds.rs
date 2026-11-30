@@ -1199,11 +1199,9 @@ mod tests {
         let conditional = AlgebraicTerm {
             algebraic_type: native.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::integer_equal(
-                        IntegerTerm::var(Variable(999717)),
-                        IntegerTerm::constant_i64(0),
-                    ),
+                condition: OldConditionTerm::integer_equal(
+                    IntegerTerm::var(Variable(999717)),
+                    IntegerTerm::constant_i64(0),
                 ),
                 then_term: Box::new(native.clone()),
                 else_term: Box::new(KernelMatch::test_scrutinee(vec![

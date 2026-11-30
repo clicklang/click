@@ -17,7 +17,10 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
         HashMap::from([(C::uint64_less_equal(n.clone(), d.clone()), true)]),
         HashMap::from([(C::signed_less_than(n.clone(), d.clone()), true)]),
     ] {
-        assert_eq!(TermRewrite::for_conditions(&facts).bits(&input), input);
+        assert_eq!(
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
+            input
+        );
     }
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
@@ -29,7 +32,7 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&facts).bits(&input)
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input)
         });
         assert_eq!(result, n);
         measured.push(work);
@@ -60,6 +63,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
         let mut facts: HashMap<_, _> = goal
+            .old_form()
             .nonnegative_division_bound_guards()
             .unwrap()
             .into_iter()
@@ -72,7 +76,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&facts).condition(&goal)
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
@@ -106,13 +110,14 @@ fn division_bound_work_scales_with_its_selected_expression() {
             B::constant(65535),
         );
         let facts: HashMap<_, _> = goal
+            .old_form()
             .nonnegative_division_bound_guards()
             .unwrap()
             .into_iter()
             .map(|guard| (guard, true))
             .collect();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&facts).condition(&goal)
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
@@ -138,7 +143,7 @@ fn remainder_guard_lookup_ignores_unrelated_conditions() {
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_conditions(&facts).bits(&input)
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input)
         });
         assert_eq!(result, B::remainder(n.clone(), B::constant(4)));
         measured.push(work);
@@ -184,7 +189,10 @@ fn division_guards_retain_shared_prefixes_in_linear_work() {
                         [V::Old(&zero), V::Shared(&q)],
                     );
                     assert_eq!(
-                        query.nonnegative_division_bound_guards().is_some(),
+                        query
+                            .try_old_form()
+                            .and_then(C::nonnegative_division_bound_guards)
+                            .is_some(),
                         expected
                     );
                 }
@@ -236,7 +244,14 @@ fn division_guard_casts_reuse_growing_composition_prefixes() {
                     CompareRelation::LessEqual,
                     [V::Old(&zero), V::Shared(&q)],
                 );
-                assert_eq!(query.nonnegative_division_bound_guards().unwrap().len(), 2);
+                assert_eq!(
+                    query
+                        .old_form()
+                        .nonnegative_division_bound_guards()
+                        .unwrap()
+                        .len(),
+                    2
+                );
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);

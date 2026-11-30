@@ -3000,6 +3000,9 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
 
     fn condition_contains(field: &crate::kernel::StoredConditionTerm, variable: Variable) -> bool {
         field.producer_view().any_dependency_leaf(|leaf| {
+            if leaf.constant().is_some() {
+                return false;
+            }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
                 || leaf
@@ -3028,7 +3031,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
             }
-            OldConditionTerm::Constant(_) => false,
             OldConditionTerm::Float32(float_condition)
             | OldConditionTerm::Float64(float_condition) => {
                 let mut found = false;
@@ -4996,7 +4998,7 @@ pub(crate) fn retained_sequence_equality_view(proposition: &Proposition) -> Opti
 pub(crate) fn checks_retained_sequence_comparison(
     proposition: &Proposition,
     expected: bool,
-    mut proves: impl FnMut(&OldConditionTerm, bool) -> bool,
+    mut proves: impl FnMut(&StoredConditionTerm, bool) -> bool,
 ) -> Option<bool> {
     let (equation, expected) = match proposition {
         Proposition::Not(equation) => (equation.as_ref(), !expected),
@@ -5006,7 +5008,7 @@ pub(crate) fn checks_retained_sequence_comparison(
         let Proposition::ConditionIs(condition, truth) = component else {
             unreachable!("machine integer component equality")
         };
-        proves(condition.old_form(), truth == expected)
+        proves(&condition, truth == expected)
     };
     if let Proposition::SequenceMembership { element, sequence } = equation {
         let mut components = sequence_member_comparisons(element.old_form(), sequence);
@@ -7099,8 +7101,10 @@ fn evaluate_resource_count_paths(
                             &OldMachineTerm::constant(symbolic.delta as u32),
                         );
                         if !path_assumptions.proves_exact(&no_overflow)
-                            && PureFactContext::decide_intrinsically(&overflow) != Some(false)
-                            && path_assumptions.decide(&overflow) != Some(false)
+                            && PureFactContext::decide_intrinsic_operand(overflow.producer_view())
+                                != Some(false)
+                            && path_assumptions.decide_boolean_operand(overflow.producer_view())
+                                != Some(false)
                         {
                             obligations.push(
                                 ProofObligation::verification_condition(no_overflow)
@@ -7124,8 +7128,11 @@ fn evaluate_resource_count_paths(
                             );
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&no_overflow)
-                                && PureFactContext::decide_intrinsically(&overflow) != Some(false)
-                                && bounded.decide(&overflow) != Some(false)
+                                && PureFactContext::decide_intrinsic_operand(
+                                    overflow.producer_view(),
+                                ) != Some(false)
+                                && bounded.decide_boolean_operand(overflow.producer_view())
+                                    != Some(false)
                                 && !crate::kernel::api::checked_int32_reassociated_add_domain(
                                     &bounded,
                                     &no_overflow,
@@ -8823,10 +8830,9 @@ pub(crate) fn refine_object_pointer_argument(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.decide(&OldConditionTerm::address_equal(
-                pointer.clone(),
-                Address::null(),
-            )) == Some(true)
+            facts.decide_boolean_operand(
+                OldConditionTerm::address_equal(pointer.clone(), Address::null()).producer_view(),
+            ) == Some(true)
         },
     )
 }
@@ -8845,7 +8851,7 @@ pub(crate) fn refine_object_pointer_argument_using_facts(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.exact_condition_value(&OldConditionTerm::address_equal(
+            facts.exact_written_condition_value(&OldConditionTerm::address_equal(
                 pointer.clone(),
                 Address::null(),
             )) == Some(true)
@@ -10253,9 +10259,8 @@ fn simple_algebraic_if_arm(expression: &SpecAlgebraicExpression) -> bool {
 }
 
 fn retains_closed_value_if(proposition: &Proposition) -> bool {
-    proposition.old_condition().is_some_and(|(condition, _)| {
-        crate::kernel::proof::fact_reasoning::literal_value_if_guard(condition).is_some()
-    })
+    matches!(proposition, Proposition::ConditionIs(condition, _)
+        if crate::kernel::proof::fact_reasoning::literal_value_if_guard(condition.producer_view()).is_some())
 }
 
 /// Preserve a closed guard over simple arms in a logical comparison.
@@ -10971,7 +10976,7 @@ fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredCon
             word,
             OldMachineTerm::if_then_else_stored,
         );
-        StoredConditionTerm::from_native_input(OldConditionTerm::equal(value, word(true)))
+        OldConditionTerm::equal(value, word(true))
     })
 }
 
@@ -11474,13 +11479,17 @@ pub(super) fn program_value_comparison_proposition(
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
                 OldConditionTerm::int64_equal(left, right)
             }
-            ComparisonOperator::LessThan => OldConditionTerm::int64_signed_less_than(left, right),
-            ComparisonOperator::LessEqual => OldConditionTerm::int64_signed_less_equal(left, right),
+            ComparisonOperator::LessThan => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            ComparisonOperator::LessEqual => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
             ComparisonOperator::GreaterThan => {
-                OldConditionTerm::int64_signed_greater_than(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_than(left, right)
             }
             ComparisonOperator::GreaterEqual => {
-                OldConditionTerm::int64_signed_greater_equal(left, right)
+                crate::kernel::StoredConditionTerm::int64_signed_greater_equal(left, right)
             }
         };
         return Some(Proposition::condition_is(

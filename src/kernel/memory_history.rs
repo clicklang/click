@@ -4733,7 +4733,7 @@ fn prove_program_condition_fact_transport_with_assumptions(
                 })
             });
             let transported = transported?;
-            if &transported == written {
+            if &transported == condition {
                 return None;
             }
             // As with target-directed transport, the recorded derivation is a candidate
@@ -4829,7 +4829,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
     const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
     enum Node<'a> {
         Term(&'a OldMachineTerm, usize),
-        Condition(&'a OldConditionTerm, usize),
+        Condition(&'a StoredConditionTerm, usize),
         Offset(&'a AddressOffset, usize),
     }
     let mut pending = vec![Node::Term(term, 1)];
@@ -4872,7 +4872,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     if value.root().is_some() && value.operand_view().is_bool_value_form() {
                         return false;
                     }
-                    pending.push(Node::Condition(value.old_form(), depth + 1));
+                    pending.push(Node::Condition(value, depth + 1));
                 }
                 OldMachineTerm::If {
                     condition,
@@ -4884,7 +4884,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     if condition.root().is_some() && condition.operand_view().is_bool_value_form() {
                         return false;
                     }
-                    pending.push(Node::Condition(condition.old_form(), depth + 1));
+                    pending.push(Node::Condition(condition, depth + 1));
                 }
                 OldMachineTerm::RangeFold {
                     start,
@@ -4910,8 +4910,8 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 | OldMachineTerm::AlgebraicMatch { .. }
                 | OldMachineTerm::IntegerToMachine { .. } => {}
             },
-            Node::Condition(condition, depth) => match condition {
-                OldConditionTerm::Constant(_) => {}
+            Node::Condition(condition, _) if condition.producer_view().constant().is_some() => {}
+            Node::Condition(condition, depth) => match condition.old_form() {
                 crate::kernel::binary_bitvector_condition!(left, right) => {
                     pending.push(Node::Term(right, depth + 1));
                     pending.push(Node::Term(left, depth + 1));
@@ -5547,15 +5547,17 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 }
             }
             AtomicCanonicalizationTask::VisitCondition(field)
-                if field.producer_view().is_bool_value_form() =>
+                if field.producer_view().is_bool_value_form()
+                    || field.producer_view().constant().is_some() =>
             {
                 condition_results.push(field.clone())
             }
             AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
                 OldConditionTerm::AlgebraicEqual(_, _)
                 | OldConditionTerm::PointerEqual(..)
-                | crate::kernel::integer_comparison_condition!(_, _)
-                | OldConditionTerm::Constant(_) => condition_results.push(field.clone()),
+                | crate::kernel::integer_comparison_condition!(_, _) => {
+                    condition_results.push(field.clone())
+                }
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
                         FloatCondition::Comparison { .. } => 2,
@@ -5972,7 +5974,7 @@ mod condition_fact_graph_equivalence_tests {
         let later = less_than(sum(load(&after, b.clone())), var(93));
         let premise = OldConditionTerm::equal(a, b.clone());
         let parent = PureFactContext::new();
-        let branch = parent.clone().assume_condition(premise.clone(), true);
+        let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
 
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -6005,7 +6007,7 @@ mod condition_fact_graph_equivalence_tests {
             &branch,
         ));
         let right_premise = OldConditionTerm::equal(var(93), var(94));
-        let both = branch.clone().assume_condition(right_premise, true);
+        let both = branch.clone().assume_condition_field(right_premise, true);
         let target_right = less_than(sum(load(&before, b.clone())), var(94));
         assert!(program_condition_facts_equivalent_for_memory_resolution(
             &source,
@@ -6496,11 +6498,11 @@ pub(in crate::kernel) fn transport_framed_common_condition(
         _ => {
             let native = crate::kernel::BooleanOperandView::Shared(condition).native();
             let mapped = transport_framed_atomic_condition(&native, after, assumptions)?;
-            Some(if mapped == *native {
+            Some(if mapped.try_old_form() == Some(native.as_ref()) {
                 // Match the existing index mapper's unchanged-guard rule.
                 condition.clone()
             } else {
-                crate::kernel::KernelTermImport::default().condition(&mapped)
+                crate::kernel::KernelTermImport::for_exact_field_inputs().stored_condition(&mapped)
             })
         }
     }
@@ -6510,7 +6512,7 @@ fn transport_framed_atomic_condition(
     condition: &OldConditionTerm,
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
@@ -6554,17 +6556,20 @@ fn transport_framed_atomic_condition(
                 after,
                 assumptions,
             )?),
-        ),
+        )
+        .into(),
         OldConditionTerm::AlgebraicEqual(_, _) => return None,
         OldConditionTerm::Float32(float_condition) => {
             OldConditionTerm::Float32(float_condition.try_map_bitvector_terms(|term| {
                 transport_framed_atomic_bitvector(term, after, assumptions)
             })?)
+            .into()
         }
         OldConditionTerm::Float64(float_condition) => {
             OldConditionTerm::Float64(float_condition.try_map_bitvector_terms(|term| {
                 transport_framed_atomic_bitvector(term, after, assumptions)
             })?)
+            .into()
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             OldConditionTerm::address_offset_equal(
@@ -6576,7 +6581,6 @@ fn transport_framed_atomic_condition(
             transport_framed_atomic_pointer(left, after, assumptions)?,
             transport_framed_atomic_pointer(right, after, assumptions)?,
         ),
-        OldConditionTerm::Constant(_) => return None,
         // Machine observations were handled above. Other mathematical integer
         // forms are outside this memory transport path.
         crate::kernel::integer_comparison_condition!(_, _) => return None,
@@ -6589,6 +6593,7 @@ fn transport_framed_atomic_condition(
                 transport_framed_atomic_bitvector(left, after, assumptions)?,
                 transport_framed_atomic_bitvector(right, after, assumptions)?,
             )
+            .into()
         }
     })
 }
@@ -6795,9 +6800,11 @@ fn transport_framed_atomic_bitvector(
             then_term,
             else_term,
         } => OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from_native_input(
-                transport_framed_atomic_condition(condition.try_old_form()?, after, assumptions)?,
-            ),
+            condition: transport_framed_atomic_condition(
+                condition.try_old_form()?,
+                after,
+                assumptions,
+            )?,
             then_term: Box::new(transport_framed_atomic_bitvector(
                 then_term,
                 after,
@@ -6841,10 +6848,10 @@ fn transport_framed_atomic_bitvector(
                     .collect::<Option<Vec<_>>>()?,
             )
         }
-        OldMachineTerm::BoolCast { to, value } => OldMachineTerm::bool_cast_raw(
-            *to,
-            transport_framed_atomic_condition(value.try_old_form()?, after, assumptions)?,
-        ),
+        OldMachineTerm::BoolCast { to, value } => OldMachineTerm::BoolCast {
+            to: *to,
+            value: transport_framed_atomic_condition(value.try_old_form()?, after, assumptions)?,
+        },
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. }
@@ -7355,7 +7362,7 @@ fn effect_pointer_equality_retains_exact_loads_and_explicit_offset_facts() {
 
     let left = AddressOffset::variable(Variable(901));
     let right = AddressOffset::variable(Variable(902));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
         true,
     );
@@ -7383,7 +7390,8 @@ fn effect_pointer_equality_does_not_use_general_context_inconsistency() {
 
     let left = AddressOffset::variable(Variable(911));
     let right = AddressOffset::variable(Variable(912));
-    let facts = PureFactContext::new().assume_condition(OldConditionTerm::Constant(false), true);
+    let facts = PureFactContext::new()
+        .assume_condition_field(crate::kernel::StoredConditionTerm::constant(false), true);
     let goal = Proposition::condition_is(
         OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
         true,
@@ -7603,11 +7611,11 @@ mod opaque_pointer_frame_tests {
             )
         };
         let numbers_only =
-            PureFactContext::new().assume_condition(address_equality(&left, &right), true);
+            PureFactContext::new().assume_condition_field(address_equality(&left, &right), true);
         assert!(!pointer_read_provenance_equal(&left, &right, &numbers_only));
         let mut same_storage = PureFactContext::new();
         for (a, b) in [(&a, &b), (&c, &d), (&b, &c)] {
-            same_storage = same_storage.assume_condition(address_equality(a, b), true);
+            same_storage = same_storage.assume_condition_field(address_equality(a, b), true);
         }
         assert!(pointer_read_provenance_equal(&left, &right, &same_storage));
         assert!(pointer_read_bounds_equal(&left, &right, &same_storage));
@@ -8441,7 +8449,7 @@ mod borrow_partition_tests {
         );
         assert!(!witness.checks(&step, read.base(), 4, &missing));
         assert!(!witness.checks(&step, read.base(), 8, &context));
-        let overlapping = context.assume_condition(
+        let overlapping = context.assume_condition_field(
             OldConditionTerm::address_equal(write.base().clone(), read.base().clone()),
             true,
         );
@@ -8549,7 +8557,7 @@ mod reversed_history_queries {
         crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let write = base.offset_by_elements(write_index.clone(), 4);
         let weak = PureFactContext::new();
-        let strong = weak.clone().assume_condition(
+        let strong = weak.clone().assume_condition_field(
             OldConditionTerm::signed_less_than(read_index, write_index),
             true,
         );
@@ -8839,7 +8847,7 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
     let context = equations
         .into_iter()
         .fold(PureFactContext::new(), PureFactContext::assume_proposition)
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::equal(variable(stored), variable(read)),
             true,
         );
@@ -8905,7 +8913,7 @@ mod retained_offset_evidence_tests {
         ];
         let contexts = [
             PureFactContext::new(),
-            PureFactContext::new().assume_condition(OldConditionTerm::equal(x, y), true),
+            PureFactContext::new().assume_condition_field(OldConditionTerm::equal(x, y), true),
         ];
         for context in contexts {
             let _scope = context.enter_id_scope();
@@ -9147,7 +9155,10 @@ mod common_boolean_transport_tests {
                 None,
             )
             .unwrap();
-            assert_eq!(KernelTermExport::condition(&actual).unwrap(), expected);
+            assert_eq!(
+                KernelTermExport::stored_condition(&actual).unwrap(),
+                expected
+            );
         }
     }
 
@@ -9174,7 +9185,7 @@ mod common_boolean_transport_tests {
                 &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
                 None
             ),
-            Some(source)
+            Some(source.into())
         );
     }
 
@@ -9204,7 +9215,7 @@ mod common_boolean_transport_tests {
         let source = OldConditionTerm::PointerEqual(Box::new(slice.clone()), Box::new(other));
         assert_eq!(
             transport_framed_atomic_condition(&source, &after, None),
-            Some(source)
+            Some(source.into())
         );
         let count = slice.len().expect("a slice has a count");
         assert_eq!(

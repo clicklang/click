@@ -220,7 +220,8 @@ fn spell_condition(
         crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(condition)
             .map(|query| Proposition::condition_is(query, false));
     if let Proposition::ConditionIs(condition, false) = ordinary_query.as_ref().unwrap_or(condition)
-        && let Some(operation) = overflowing_operation(condition.old_form())
+        && let Some(written) = condition.try_old_form()
+        && let Some(operation) = overflowing_operation(written)
         && let Some(operation) = site.spell_term(&operation)
     {
         return SpelledCondition {
@@ -232,7 +233,8 @@ fn spell_condition(
         };
     }
     if let Proposition::ConditionIs(condition, true) = condition
-        && let Some((side, value, bound)) = conversion_bound(condition.old_form(), labels)
+        && let Some(written) = condition.written_numeric_comparison()
+        && let Some((side, value, bound)) = conversion_bound(written, labels)
     {
         // The bound remains actionable even when this lowering supplied no
         // exact source names for the converted Integer value.

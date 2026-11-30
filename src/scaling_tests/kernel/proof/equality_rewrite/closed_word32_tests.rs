@@ -160,7 +160,7 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                 &Proposition::condition_is(
                     if format == MachineIntegerType::Int32 {
                         // The existing signed rewrite folds closed comparisons.
-                        OldConditionTerm::Constant(true)
+                        crate::kernel::StoredConditionTerm::constant(true)
                     } else {
                         OldConditionTerm::Compare {
                             format,
@@ -168,6 +168,7 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                             left: Box::new(OldMachineTerm::constant(3)),
                             right: Box::new(OldMachineTerm::constant(100)),
                         }
+                        .into()
                     },
                     true
                 )
@@ -209,7 +210,7 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                     result,
                     &Proposition::condition_is(
                         if format == MachineIntegerType::Int32 {
-                            OldConditionTerm::Constant(i <= 100)
+                            crate::kernel::StoredConditionTerm::constant(i <= 100)
                         } else {
                             OldConditionTerm::Compare {
                                 format,
@@ -217,6 +218,7 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                                 left: Box::new(OldMachineTerm::constant(i as u32)),
                                 right: Box::new(OldMachineTerm::constant(100)),
                             }
+                            .into()
                         },
                         true
                     )

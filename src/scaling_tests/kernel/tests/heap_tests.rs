@@ -296,7 +296,7 @@ fn heap_free_borrow_obligation_ignores_unrelated_aliases_and_borrows() {
             let mut assumptions = PureFactContext::new();
             if grow_aliases {
                 for i in 0..count {
-                    assumptions = assumptions.assume_condition(
+                    assumptions = assumptions.assume_condition_field(
                         OldConditionTerm::address_equal(
                             backing_base.clone(),
                             Address::symbolic(Variable(950_000 + i)),
@@ -368,7 +368,7 @@ fn realloc_borrow_requirement_work_is_bounded_by_the_pending_result() {
             let mut assumptions = PureFactContext::new();
             if grow_aliases {
                 for i in 0..count {
-                    assumptions = assumptions.assume_condition(
+                    assumptions = assumptions.assume_condition_field(
                         OldConditionTerm::address_equal(
                             borrow_base.clone(),
                             Address::symbolic(Variable(955_000 + i)),

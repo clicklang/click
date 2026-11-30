@@ -696,10 +696,10 @@ fn charge_proposition(proposition: &Proposition) -> bool {
     let Proposition::ConditionIs(condition, _) = proposition else {
         return true;
     };
-    if condition.producer_view().is_bool_value_form() {
+    let Some(written) = condition.try_old_form() else {
         return true;
-    }
-    match condition.old_form() {
+    };
+    match written {
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,

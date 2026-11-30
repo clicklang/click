@@ -15,8 +15,8 @@ fn checked_context_construction_attaches_address_candidates() {
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(at(0), at(1)), true)
-        .assume_condition(OldConditionTerm::address_equal(at(1), at(2)), true);
+        .assume_condition_field(OldConditionTerm::address_equal(at(0), at(1)), true)
+        .assume_condition_field(OldConditionTerm::address_equal(at(1), at(2)), true);
     let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         at(0),
         0u32.into(),
@@ -83,8 +83,8 @@ fn publication_in_one_branch_keeps_sibling_input_pairing() {
             }
         };
         let parent = PureFactContext::new();
-        let first = parent.clone().assume_condition(equality(0, 1), true);
-        let sibling = parent.clone().assume_condition(equality(0, 2), true);
+        let first = parent.clone().assume_condition_field(equality(0, 1), true);
+        let sibling = parent.clone().assume_condition_field(equality(0, 2), true);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
             MemoryRange::new_with_element_width(at(0), 0u32.into(), 4u32.into(), 1),
         ));
@@ -166,7 +166,7 @@ fn cell_index_follows_completed_pointer_reads_and_preserves_states() {
     let sibling = resources.clone();
     let connected = facts
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
     resources.synchronize_memory_equalities(&facts);
     // Resource lookup must register retained read definitions itself. A prior
     // pointer-equality query must not be needed to warm the graph.
@@ -274,7 +274,7 @@ fn typed_cell_candidates_follow_raw_offset_syntax_and_check_ownership() {
     let resources = ResourceContext::new().unchecked_with_fact(cell(owner.clone()));
     let empty = PureFactContext::new();
     resources.synchronize_memory_equalities(&empty);
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_offset_equal(raw, alias.offset.clone()),
         true,
     );
@@ -335,7 +335,7 @@ fn exact_address_classes_survive_unraisable_affine_shifts() {
     // by 2*x, which AffineOffset::to_offset_term does not spell.
     let mut facts = empty;
     for i in 3..8 {
-        facts = facts.assume_condition(
+        facts = facts.assume_condition_field(
             OldConditionTerm::address_equal(
                 alias.clone(),
                 Address::symbolic(Variable(855_000 + i)),
@@ -343,7 +343,7 @@ fn exact_address_classes_survive_unraisable_affine_shifts() {
             true,
         );
     }
-    facts = facts.assume_condition(
+    facts = facts.assume_condition_field(
         OldConditionTerm::address_equal(owner.clone(), displaced.clone()),
         true,
     );
@@ -375,7 +375,7 @@ fn offset_equalities_update_already_indexed_cells() {
     let empty = PureFactContext::new();
     let resources = ResourceContext::new().unchecked_with_fact(view(&owner, 0, 4));
     resources.synchronize_memory_equalities(&empty);
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_offset_equal(owner.offset.clone(), alias.offset.clone()),
         true,
     );
@@ -411,7 +411,7 @@ fn whole_cell_hits_remain_indexed_beside_other_read_shapes() {
         ));
     let empty = PureFactContext::new();
     resources.synchronize_memory_equalities(&empty);
-    let facts = empty.assume_condition(
+    let facts = empty.assume_condition_field(
         OldConditionTerm::address_offset_equal(owner.offset.clone(), alias.offset.clone()),
         true,
     );
@@ -450,7 +450,7 @@ fn cell_footprints_follow_merges_removals_and_normalization() {
     let empty = PureFactContext::new();
     resources.synchronize_memory_equalities(&empty);
     let sibling = resources.clone();
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_offset_equal(owner.offset.clone(), alias.offset.clone()),
         true,
     );
@@ -535,7 +535,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
     let sibling = before.clone();
     let branch = before
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true);
     // Ask the resource index first, without warming pointer equality or
     // invoking a spelling fallback. Producer definitions are term metadata.
     assert!(
@@ -561,7 +561,7 @@ fn logical_pointer_reads_reach_resource_index_without_equality_warmup() {
 #[test]
 fn interval_candidates_ignore_unrelated_scalar_equalities() {
     let base = Address::symbolic(Variable(895_000));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::equal(
             OldMachineTerm::Variable(Variable(895_001)),
             OldMachineTerm::Variable(Variable(895_002)),
@@ -590,7 +590,7 @@ fn interval_candidates_follow_loaded_pointer_origins_without_spelling_retry() {
     let initial = PureFactContext::new();
     let connected = initial
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(a, b), true);
+        .assume_condition_field(OldConditionTerm::address_equal(a, b), true);
     let resources = ResourceContext::new_with_equalities(&initial).unchecked_with_fact(
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             x.clone(),
@@ -665,7 +665,7 @@ fn interval_completeness_is_local_and_follows_late_offset_dependencies() {
     // Register an offset dependency before its later merge. It must taint
     // only this block, including existing interval payloads in the fork.
     let _ = resources.concrete_read_entries(&base.with_offset(offset.clone()), 4, &initial);
-    let connected = initial.clone().assume_condition(
+    let connected = initial.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.with_offset(offset), base.offset_by_bytes(8)),
         true,
     );
@@ -712,7 +712,7 @@ fn interval_alignment_retains_query_and_occurrence_checkpoint() {
     let base = Address::symbolic(Variable(895_040));
     let alias = Address::symbolic(Variable(895_041));
     let empty = PureFactContext::new();
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
         true,
     );
@@ -740,7 +740,7 @@ fn unpublished_loaded_intervals_do_not_claim_complete_supplier_coverage() {
     let x = Address::loaded_value(&memory, &a);
     let y = Address::loaded_value(&memory, &b);
     let facts =
-        PureFactContext::new().assume_condition(OldConditionTerm::address_equal(a, b), true);
+        PureFactContext::new().assume_condition_field(OldConditionTerm::address_equal(a, b), true);
     // The raw structural root has not registered x's defining load. A short
     // unrelated entry under y must not turn a missing supplier into a denial.
     let resources = ResourceContext::new()
@@ -762,15 +762,15 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
     let empty = PureFactContext::new();
     let bounds = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(1u32.into(), i.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(i.clone(), n.clone()),
             true,
         );
-    let facts = bounds.clone().assume_condition(
+    let facts = bounds.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
         true,
     );
@@ -793,7 +793,7 @@ fn sole_symbolic_write_owner_preserves_bounds_authority_and_forks() {
             .is_none()
     );
     assert!(resources.memory_write_range(&query, 2, &facts).is_none());
-    let no_bounds = empty.clone().assume_condition(
+    let no_bounds = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
         true,
     );
@@ -840,8 +840,8 @@ fn memory_support_returns_retained_occurrences_through_transitive_aliases() {
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(p.clone(), q.clone()), true)
-        .assume_condition(OldConditionTerm::address_equal(q, r.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true)
+        .assume_condition_field(OldConditionTerm::address_equal(q, r.clone()), true);
     let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         p,
         0u32.into(),
@@ -983,11 +983,11 @@ fn storage_ownership_follows_transitive_address_equality() {
         ));
     let facts = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(base.clone(), alias.clone()),
             true,
         )
-        .assume_condition(OldConditionTerm::address_equal(alias, last.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(alias, last.clone()), true);
     assert!(resources.owns_storage_access(&last.offset_by_bytes(8), 40, &facts));
     assert!(!resources.owns_storage_access(&last.offset_by_bytes(9), 40, &facts));
     assert!(!resources.owns_storage_access(&last, 40, &empty));
@@ -1011,7 +1011,7 @@ fn object_evidence_uses_provenance_classes_and_live_nonempty_occurrences() {
     let empty = PureFactContext::new();
     let fact = view(&source, 0, 4);
     let resources = ResourceContext::new_with_equalities(&empty).unchecked_with_fact(fact.clone());
-    let address_only = empty.clone().assume_condition(
+    let address_only = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(source.clone(), target.clone()),
         true,
     );
@@ -1020,7 +1020,7 @@ fn object_evidence_uses_provenance_classes_and_live_nonempty_occurrences() {
             .memory_object_evidence(&target, &address_only)
             .is_none()
     );
-    let shared_object = address_only.assume_condition(
+    let shared_object = address_only.assume_condition_field(
         OldConditionTerm::address_equal(source.object_identity(), target.object_identity()),
         true,
     );
@@ -1082,7 +1082,7 @@ fn typed_read_congruence_publishes_late_ownership_class_updates() {
     let resources =
         ResourceContext::new_with_equalities(&empty).unchecked_with_fact(view(&x, 0, 32));
     assert!(!resources.permits_memory_read(&y.offset_by_bytes(8), 4, &empty));
-    let joined = empty.clone().assume_condition(
+    let joined = empty.clone().assume_condition_field(
         OldConditionTerm::address_offset_equal(p.offset.clone(), q.offset.clone()),
         true,
     );
@@ -1096,7 +1096,7 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
     let base = Address::symbolic(Variable(989_000));
     let split = OldMachineTerm::Variable(Variable(989_001));
     let empty = PureFactContext::new();
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
         true,
     );
@@ -1160,14 +1160,14 @@ mod scaling_tests {
 fn captured_empty_caller_does_not_inherit_opening_equalities() {
     let base = Address::symbolic(Variable(987_800));
     let alias = Address::symbolic(Variable(987_801));
-    let caller = PureFactContext::new().assume_condition(
+    let caller = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(
             Address::symbolic(Variable(987_802)),
             Address::symbolic(Variable(987_803)),
         ),
         true,
     );
-    let opening = caller.clone().assume_condition(
+    let opening = caller.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
         true,
     );
@@ -1484,8 +1484,8 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
                 }
             };
             let facts = PureFactContext::new()
-                .assume_condition(less(c(2), end.clone()), true)
-                .assume_condition(less(end.clone(), c(64)), true);
+                .assume_condition_field(less(c(2), end.clone()), true)
+                .assume_condition_field(less(end.clone(), c(64)), true);
             let first = ResourceFact::own_memory(range(c(0), c(2)));
             let tail = range(
                 c(match case {

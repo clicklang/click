@@ -299,9 +299,9 @@ mod tests {
                     OldMachineTerm::Variable(pair[0]),
                     OldMachineTerm::Variable(pair[1]),
                 );
-                context = context.assume_condition(edge.clone(), true);
+                context = context.assume_condition_field(edge.clone(), true);
                 if pair[0] != variables[1] {
-                    broken = broken.assume_condition(edge, true);
+                    broken = broken.assume_condition_field(edge, true);
                 }
             }
             let first = context.signed_variable_chains.span(variables[0]).unwrap();
@@ -315,8 +315,11 @@ mod tests {
                 OldMachineTerm::Variable(variables[0]),
                 OldMachineTerm::Variable(variables[4]),
             );
-            assert_eq!(context.decide_from_variable_chain(&query), Some(true));
-            assert_eq!(broken.decide_from_variable_chain(&query), None);
+            assert_eq!(
+                context.decide_from_variable_chain(query.old_form()),
+                Some(true)
+            );
+            assert_eq!(broken.decide_from_variable_chain(query.old_form()), None);
         }
     }
 
@@ -324,26 +327,24 @@ mod tests {
     fn branching_orders_do_not_order_siblings() {
         let variable = |id| OldMachineTerm::Variable(Variable(id));
         let context = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(variable(1), variable(3)),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(variable(2), variable(3)),
                 true,
             );
         assert_eq!(
-            context.decide_from_variable_chain(&OldConditionTerm::signed_less_than(
-                variable(1),
-                variable(2)
-            )),
+            context.decide_from_variable_chain(
+                OldConditionTerm::signed_less_than(variable(1), variable(2)).old_form()
+            ),
             None
         );
         assert_eq!(
-            context.decide_from_variable_chain(&OldConditionTerm::signed_less_than(
-                variable(2),
-                variable(1)
-            )),
+            context.decide_from_variable_chain(
+                OldConditionTerm::signed_less_than(variable(2), variable(1)).old_form()
+            ),
             None
         );
     }
@@ -368,7 +369,7 @@ mod memory_tests {
         ];
         let mut context = PureFactContext::new();
         for pair in variables.windows(2) {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(pair[0]),
                     OldMachineTerm::Variable(pair[1]),
@@ -377,7 +378,7 @@ mod memory_tests {
             );
         }
         for (index, variable) in variables.iter().enumerate() {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(*variable),
                     OldMachineTerm::constant(index as u32 + 1),

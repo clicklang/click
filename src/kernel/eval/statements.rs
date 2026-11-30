@@ -2055,7 +2055,8 @@ fn execute_program_heap_allocate_to_paths(
             let enough_space =
                 bytes.unsigned_less_equal(bytes.constant(*size), bytes.bytes().clone());
             (*alignment as u64 <= crate::kernel::primitives::HEAP_ALLOCATION_ALIGNMENT
-                && effective_assumptions.decide(&enough_space) == Some(true))
+                && effective_assumptions.decide_boolean_operand(enough_space.producer_view())
+                    == Some(true))
             .then(|| class.clone())
         });
         // The allocation is a step of this region, which stores its result
@@ -2261,7 +2262,7 @@ impl RequestedAllocationSize {
     }
 
     /// `bytes <= self`, compared in the size's format and signedness.
-    fn at_least(&self, bytes: u32) -> OldConditionTerm {
+    fn at_least(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => uint64_size_at_least(&self.term, u64::from(bytes)),
             (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_equal(
@@ -2276,7 +2277,7 @@ impl RequestedAllocationSize {
     }
 
     /// `self < bytes`, compared in the size's format and signedness.
-    fn less_than(&self, bytes: u32) -> OldConditionTerm {
+    fn less_than(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => {
                 let (count, bound) =
@@ -2299,7 +2300,7 @@ impl RequestedAllocationSize {
 /// with a constant `k` is exact ([`uint64_allocation_size_bytes_are_exact`]), so
 /// the comparison is `ceil(bytes / k) <= n` over its element count, which
 /// the facts about `n` decide where the wrapping product would not.
-fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> OldConditionTerm {
+fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> StoredConditionTerm {
     let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size, bytes);
     OldConditionTerm::uint64_less_equal(bound, count.clone())
 }
@@ -2321,7 +2322,9 @@ fn realloc_zeroed_prefix(
         (Some(old), Some(new)) => old.min(new),
         (Some(old), None) => {
             let old = u32::try_from(old).ok()?;
-            (assumptions.decide(&new_size.at_least(old)) == Some(true)).then_some(u64::from(old))?
+            (assumptions.decide_boolean_operand(new_size.at_least(old).producer_view())
+                == Some(true))
+            .then_some(u64::from(old))?
         }
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
@@ -2334,7 +2337,8 @@ fn realloc_zeroed_prefix(
                     uint64_size_at_least(old_prefix.bytes(), u64::from(new))
                 }
             };
-            (assumptions.decide(&shrinks) == Some(true)).then_some(u64::from(new))?
+            (assumptions.decide_boolean_operand(shrinks.producer_view()) == Some(true))
+                .then_some(u64::from(new))?
         }
         (None, None) => return None,
     };
@@ -2538,7 +2542,7 @@ fn allocation_size_is_positive(
     } else {
         OldConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     };
-    assumptions.decide(&condition) == Some(true)
+    assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 /// Whether `size` elements of `element_width` bytes fit the checked signed
@@ -2556,7 +2560,7 @@ fn allocation_size_fits_element_width(
     } else {
         OldConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     };
-    assumptions.decide(&condition) == Some(true)
+    assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 /// Whether the facts decide that a 64-bit size is exact: an element count
@@ -2576,7 +2580,9 @@ fn uint64_allocation_size_is_exact(
     element_count: bool,
     assumptions: &PureFactContext,
 ) -> bool {
-    let holds = |condition: OldConditionTerm| assumptions.decide(&condition) == Some(true);
+    let holds = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
     let at_most = |term: &OldMachineTerm, width: u64| {
         holds(OldConditionTerm::uint64_less_equal(
             term.clone(),
@@ -2606,7 +2612,9 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
     bytes: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    let holds = |condition: OldConditionTerm| assumptions.decide(&condition) == Some(true);
+    let holds = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
     let at_most = |term: &OldMachineTerm, width: u64| {
         holds(OldConditionTerm::uint64_less_equal(
             term.clone(),
@@ -3038,11 +3046,14 @@ fn execute_program_realloc_result_paths(
                 };
                 let fits_condition = new_bytes.at_least(end);
                 let truncated_condition = new_bytes.less_than(end);
-                let fits = effective_assumptions.decide(&fits_condition);
+                let fits =
+                    effective_assumptions.decide_boolean_operand(fits_condition.producer_view());
                 if fits == Some(true) {
                     copied_cells.push((offset, value));
                 } else if fits == Some(false)
-                    || effective_assumptions.decide(&truncated_condition) == Some(true)
+                    || effective_assumptions
+                        .decide_boolean_operand(truncated_condition.producer_view())
+                        == Some(true)
                 {
                     // The initialized cell lies in the truncated tail and is
                     // intentionally not copied.
@@ -3062,7 +3073,10 @@ fn execute_program_realloc_result_paths(
                 let Ok(end_constant) = u32::try_from(end) else {
                     continue;
                 };
-                if effective_assumptions.decide(&new_bytes.at_least(end_constant)) == Some(true) {
+                if effective_assumptions
+                    .decide_boolean_operand(new_bytes.at_least(end_constant).producer_view())
+                    == Some(true)
+                {
                     initialized_prefix.push((start, length));
                 } else if let Some(new_size) = new_bytes
                     .constant_bytes()
@@ -3201,8 +3215,9 @@ fn execute_program_heap_free_paths(
         let effective_assumptions =
             assumptions_with_path_context(assumptions, &facts, &obligations);
         if pointer.is_null()
-            || effective_assumptions.decide(&pointer_is_null_condition(pointer.address().clone()))
-                == Some(true)
+            || effective_assumptions.decide_boolean_operand(
+                pointer_is_null_condition(pointer.address().clone()).producer_view(),
+            ) == Some(true)
         {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state.clone())),
@@ -3507,7 +3522,9 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
         .collect::<Vec<_>>();
     let mut state = state.clone();
     for (base, _) in pending {
-        let Some(is_null) = assumptions.decide(&pointer_is_null_condition(base.clone())) else {
+        let Some(is_null) = assumptions
+            .decide_boolean_operand(pointer_is_null_condition(base.clone()).producer_view())
+        else {
             continue;
         };
         // Resolution rewrites the local pointer binding from the pending
@@ -3822,7 +3839,7 @@ fn pending_allocation_outcome_paths(
     assumptions: &PureFactContext,
 ) -> Vec<TruthinessPath> {
     let is_null = pointer_is_null_condition(pointer);
-    match decide_with_facts(assumptions, &facts, &is_null) {
+    match decide_stored_with_facts(assumptions, &facts, &is_null) {
         Some(true) => vec![TruthinessPath {
             is_true: false,
             facts,

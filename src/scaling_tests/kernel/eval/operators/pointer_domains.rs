@@ -7,7 +7,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
             ProgramType::Int32Pointer,
         );
         let root = opaque.clone().with_root_bounds();
-        let cached = PureFactContext::new().assume_condition(
+        let cached = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(opaque.clone(), root.clone()),
             true,
         );

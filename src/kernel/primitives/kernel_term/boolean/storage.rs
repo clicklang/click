@@ -131,7 +131,7 @@ impl KernelTerm {
         else {
             return None;
         };
-        Some(value.old_form())
+        value.try_old_form()
     }
 
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {

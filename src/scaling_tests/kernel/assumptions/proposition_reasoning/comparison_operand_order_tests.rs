@@ -19,9 +19,9 @@ fn rejecting_comparison_bound_ignores_unrelated_getter_payload() {
             } else {
                 OldConditionTerm::signed_less_equal(x.clone(), y.clone())
             };
-            let context = PureFactContext::new().assume_condition(fact.clone(), true);
+            let context = PureFactContext::new().assume_condition_field(fact.clone(), true);
             let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
-                context.condition_matches(&fact, &goal)
+                context.stored_condition_matches(&fact, goal.producer_view())
             });
             assert!(!matched);
             if let Some(baseline) = baseline {

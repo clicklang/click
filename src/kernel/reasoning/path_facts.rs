@@ -1225,7 +1225,7 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
     count: &OldMachineTerm,
     strict: bool,
     assumptions: &PureFactContext,
-) -> Vec<OldConditionTerm> {
+) -> Vec<StoredConditionTerm> {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views as compare;
     use crate::kernel::{MachineIntegerType as Ty, MachineOperandView as View};
     let relation = if strict {
@@ -1238,7 +1238,7 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
         relation,
         [index.operand_view(), View::Old(count)],
     );
-    if !signed || assumptions.decide(&unsigned) == Some(true) {
+    if !signed || assumptions.decide_boolean_operand(unsigned.producer_view()) == Some(true) {
         return vec![unsigned];
     }
     let count = OldMachineTerm::int64_from_uint64_bits(count.clone());
@@ -1333,7 +1333,7 @@ fn add_path_fact_with_visibility_after_effect(
 pub(in crate::kernel) fn add_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, true, false)
@@ -1342,7 +1342,7 @@ pub(in crate::kernel) fn add_condition_path_fact(
 pub(in crate::kernel) fn add_internal_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, false, false)
@@ -1356,10 +1356,11 @@ pub(in crate::kernel) fn add_internal_condition_path_fact(
 pub(in crate::kernel) fn add_decided_condition_path_fact(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
 ) -> Option<()> {
-    if assumptions.exact_condition_value(&condition) == Some(value) {
+    let condition = condition.into();
+    if assumptions.exact_written_condition_value(&condition) == Some(value) {
         return Some(());
     }
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, true, true)
@@ -1368,7 +1369,7 @@ pub(in crate::kernel) fn add_decided_condition_path_fact(
 fn add_condition_path_fact_with_visibility(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     value: bool,
     public: bool,
     certified_after_effect: bool,
@@ -1377,7 +1378,8 @@ fn add_condition_path_fact_with_visibility(
     // public post-state, even when the pre-effect assumptions can derive the
     // same truth value. Dropping it here loses the exact state fact that a
     // later statement (and its surface certificate) may require.
-    if let Some(known) = assumptions.exact_condition_value(&condition) {
+    let condition = condition.into();
+    if let Some(known) = assumptions.exact_written_condition_value(&condition) {
         if known == value && !certified_after_effect {
             return Some(());
         }
@@ -1385,12 +1387,14 @@ fn add_condition_path_fact_with_visibility(
             return None;
         }
     }
-    if let Some(known) = PureFactContext::decide_intrinsically(&condition) {
+    if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.producer_view()) {
         return (known == value).then_some(());
     }
     // Only the fast decisions settle a path fact; one they leave open is
     // added (`docs/internals/verification-efficiency.md`).
-    let known = assumptions.difference_decision(&condition, &[]);
+    let known = condition
+        .try_old_form()
+        .and_then(|written| assumptions.difference_decision(written, &[]));
     if let Some(known) = known {
         if known == value && !certified_after_effect {
             return Some(());
@@ -2263,6 +2267,28 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     })
 }
 
+pub(in crate::kernel) fn decide_stored_with_facts(
+    assumptions: &PureFactContext,
+    facts: &(impl ExecutionFactSource + ?Sized),
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    if let Some(written) = condition.try_old_form() {
+        return decide_with_facts(assumptions, facts, written);
+    }
+    [true, false]
+        .into_iter()
+        .find(|value| {
+            assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
+        })
+        .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
+        .or_else(|| {
+            facts.fact_iter().find_map(|fact| match fact.proposition() {
+                Proposition::ConditionIs(existing, truth) if existing == condition => Some(*truth),
+                _ => None,
+            })
+        })
+}
+
 pub(in crate::kernel) fn decide_with_facts(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
@@ -2281,8 +2307,8 @@ pub(in crate::kernel) fn decide_with_facts(
                 condition, true,
             )?;
             let (reading, truth) = view.retained_condition();
-            if &reading == condition { return None; }
-            decide_with_facts(assumptions, facts, &reading).map(|value| value == truth)
+            if reading.try_old_form() == Some(condition) { return None; }
+            decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
         })
         .or_else(|| assumptions.decide_signed_byte_equality_from_exact_fact(condition))
         .or_else(|| PureFactContext::decide_intrinsically(condition))
@@ -2878,7 +2904,7 @@ mod native_observation_guard_tests {
         }
     }
 
-    fn equalities(ty: MachineIntegerType) -> (OldConditionTerm, OldConditionTerm) {
+    fn equalities(ty: MachineIntegerType) -> (StoredConditionTerm, StoredConditionTerm) {
         let value = OldMachineTerm::Variable(Variable(912_801));
         let native = match ty {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
@@ -2911,8 +2937,11 @@ mod native_observation_guard_tests {
             let (native, observed) = equalities(ty);
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
             let no_path_facts = ExecutionFacts::new();
-            assert_eq!(decide_with_facts(&empty, &no_path_facts, &observed), None);
-            let OldConditionTerm::IntegerEqual(left, right) = &observed else {
+            assert_eq!(
+                decide_stored_with_facts(&empty, &no_path_facts, &observed),
+                None
+            );
+            let OldConditionTerm::IntegerEqual(left, right) = observed.old_form() else {
                 unreachable!()
             };
             let not_equal =
@@ -2922,21 +2951,30 @@ mod native_observation_guard_tests {
                 IntegerTerm::constant_i64(0),
             );
             for truth in [false, true] {
-                let context = empty.clone().assume_condition(native.clone(), truth);
+                let context = empty.clone().assume_condition_field(native.clone(), truth);
                 assert_eq!(
-                    decide_with_facts(&context, &no_path_facts, &observed),
+                    decide_stored_with_facts(&context, &no_path_facts, &observed),
                     Some(truth)
                 );
                 assert_eq!(
-                    decide_with_facts(&context, &no_path_facts, &not_equal),
+                    decide_stored_with_facts(&context, &no_path_facts, &not_equal),
                     Some(!truth)
                 );
-                assert_eq!(decide_with_facts(&context, &no_path_facts, &other), None);
+                assert_eq!(
+                    decide_stored_with_facts(&context, &no_path_facts, &other),
+                    None
+                );
                 let path = ExecutionFacts::from(vec![ExecutionPureFact::new(
                     Proposition::condition_is(native.clone(), truth),
                 )]);
-                assert_eq!(decide_with_facts(&empty, &path, &observed), Some(truth));
-                assert_eq!(decide_with_facts(&empty, &path, &not_equal), Some(!truth));
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &observed),
+                    Some(truth)
+                );
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &not_equal),
+                    Some(!truth)
+                );
             }
         }
     }
@@ -2976,24 +3014,27 @@ mod native_observation_guard_tests {
             let empty = PureFactContext::new().defer_non_exact_condition_reasoning();
             let context = truth.map_or_else(
                 || empty.clone(),
-                |truth| empty.clone().assume_condition(source.clone(), truth),
+                |truth| empty.clone().assume_condition_field(source.clone(), truth),
             );
             let no_path = ExecutionFacts::new();
             assert_eq!(
-                decide_with_facts(&context, &no_path, &goal),
+                decide_stored_with_facts(&context, &no_path, &goal),
                 truth,
                 "{ty:?}"
             );
             assert_eq!(
-                decide_with_facts(&context, &no_path, &opposite),
+                decide_stored_with_facts(&context, &no_path, &opposite),
                 truth.map(|x| !x)
             );
             if let Some(truth) = truth {
                 let path = ExecutionFacts::from(vec![ExecutionPureFact::new(
                     Proposition::condition_is(source, truth),
                 )]);
-                assert_eq!(decide_with_facts(&empty, &path, &goal), Some(truth));
-                assert_eq!(decide_with_facts(&empty, &path, &opposite), Some(!truth));
+                assert_eq!(decide_stored_with_facts(&empty, &path, &goal), Some(truth));
+                assert_eq!(
+                    decide_stored_with_facts(&empty, &path, &opposite),
+                    Some(!truth)
+                );
             }
             if require_unexported {
                 assert_eq!(KernelTermExport::machine_export_count(), exports, "{ty:?}");
@@ -3140,7 +3181,7 @@ mod shared_reconstruction_tests {
             [V::Shared(&root), V::Old(&limit)],
         );
         let empty = PureFactContext::new();
-        let bounded = empty.clone().assume_condition(bound.clone(), true);
+        let bounded = empty.clone().assume_condition_field(bound.clone(), true);
         let low = root.checking_legacy_machine_conversion(T::UInt64, T::UInt32);
         let low_bound = crate::kernel::machine_integer::comparison::condition_for_operand_views(
             T::UInt32,
@@ -3150,7 +3191,7 @@ mod shared_reconstruction_tests {
                 V::Old(&OldMachineTerm::constant(i32::MAX as u32)),
             ],
         );
-        let low_only = empty.clone().assume_condition(low_bound, true);
+        let low_only = empty.clone().assume_condition_field(low_bound, true);
         let exports = KernelTermExport::machine_export_count();
         assert!(shared_element_index_from_offset_with_facts(&offset, 8, &bounded).is_some());
         for facts in [&empty, &low_only] {
@@ -3173,11 +3214,11 @@ mod shared_reconstruction_tests {
         let mut bounded = empty.clone();
         for v in [x, y] {
             bounded = bounded
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_equal(v.clone(), OldMachineTerm::constant(0)),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
                     true,
                 );
@@ -3251,7 +3292,7 @@ mod certified_merge_tests {
             OldMachineTerm::constant(7),
         );
         let proposition = Proposition::condition_is(condition.clone(), true);
-        let context = PureFactContext::new().assume_condition(condition, true);
+        let context = PureFactContext::new().assume_condition_field(condition, true);
         let prefix: ExecutionFacts = vec![ExecutionPureFact::new(proposition.clone())].into();
         let produced: ExecutionFacts = vec![ExecutionPureFact::certified(proposition)].into();
         let (merged, changed) = merge_facts_with_changes(&prefix, &produced, &context).unwrap();

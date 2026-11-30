@@ -13,7 +13,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     let alias = Address::symbolic(Variable(920_001));
     let n = OldMachineTerm::Variable(Variable(920_002));
     let empty = PureFactContext::new();
-    let facts = empty.clone().assume_condition(
+    let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
         true,
     );
@@ -82,15 +82,15 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::address_equal(base.clone(), alias.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(0u32.into(), m.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(m.clone(), n.clone()),
             true,
         );

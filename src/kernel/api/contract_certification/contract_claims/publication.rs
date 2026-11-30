@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn publication_keeps_return_and_exception_operands_and_storage_identity() {
-        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermImport, KernelType};
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
         let (execution, _) = fixture();
         let seed = execution.published_outcome(0);

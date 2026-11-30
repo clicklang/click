@@ -14,7 +14,7 @@ fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
 fn product_and_bounds(
     left: MachineIntegerType,
     right: MachineIntegerType,
-) -> (IntegerTerm, [OldConditionTerm; 2]) {
+) -> (IntegerTerm, [StoredConditionTerm; 2]) {
     let product = IntegerTerm::multiply(
         IntegerTerm::from_machine(left, OldMachineTerm::Variable(Variable(150_001))).unwrap(),
         IntegerTerm::from_machine(right, OldMachineTerm::Variable(Variable(150_002))).unwrap(),
@@ -145,7 +145,7 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
     for provided in 0..=2 {
         let mut assumptions = PureFactContext::new();
         for bound in &bounds[..provided] {
-            assumptions = assumptions.assume_condition(bound.clone(), true);
+            assumptions = assumptions.assume_condition_field(bound.clone(), true);
         }
         let paths = crate::kernel::eval::apply_program_multiply(
             ProgramValue::Int128(OldMachineTerm::Variable(Variable(150_001))),

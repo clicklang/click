@@ -46,7 +46,7 @@ fn kept_frame_misses_do_not_walk_aliases_or_unrelated_ranges() {
             let mut ranges = ResourceContext::new();
             for index in 1..=size {
                 if aliases {
-                    context = context.assume_condition(
+                    context = context.assume_condition_field(
                         OldConditionTerm::address_equal(query.clone(), pointer(index)),
                         true,
                     );
@@ -103,7 +103,7 @@ fn selected_read_validity_and_kept_frames_ignore_large_alias_classes() {
         let mut query = source.clone();
         for index in 0..size {
             query = Address::symbolic(Variable(900_001 + index));
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(source.clone(), query.clone()),
                 true,
             );

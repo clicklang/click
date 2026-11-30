@@ -200,7 +200,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     assert!(!resource_body_fact_is_established(&context, &needed_parent));
     // A pure pointer argument observes the complete value; a numeric address
     // alias suffices for nonnull above, but cannot rewrite this argument.
-    let context = context.assume_condition(
+    let context = context.assume_condition_field(
         OldConditionTerm::pointer_equal(
             Pointer::new(model.clone(), ProgramType::Int32Pointer),
             Pointer::new(program.clone(), ProgramType::Int32Pointer),

@@ -10,11 +10,11 @@ fn partition() -> (PureFactContext, ResourceFact, ResourceFact) {
     let p = Address::symbolic(Variable(8_915_000));
     let n = OldMachineTerm::Variable(Variable(8_915_001));
     let facts = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(1u32.into(), n.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
             true,
         );
@@ -167,7 +167,7 @@ fn selected_frontier_returns_keep_output_carriers_and_refuse_reuse() {
     let p = Address::symbolic(Variable(8_915_100));
     let q = Address::symbolic(Variable(8_915_101));
     let alias = Address::symbolic(Variable(8_915_102));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(p.clone(), alias.clone()),
         true,
     );

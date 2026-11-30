@@ -35,7 +35,7 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
                     pointer(9_885_001 + 2 * index),
                 ));
                 if aliases {
-                    context = context.assume_condition(
+                    context = context.assume_condition_field(
                         OldConditionTerm::address_equal(model.clone(), pointer(9_886_000 + index)),
                         true,
                     );
@@ -43,7 +43,7 @@ fn separation_class_lookup_visits_only_the_selected_payload() {
             }
             let selected = separation(model.offset_by_bytes(8), node.offset_by_bytes(16));
             context = context.assume_proposition(selected.clone());
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(model, program.clone()),
                 true,
             );
@@ -103,7 +103,7 @@ fn exact_separation_lookup_ignores_related_widths_and_alias_history() {
                 source.clone(),
                 i as u32 + 5,
             ));
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(model.clone(), pointer(9_943_000 + i)),
                 true,
             );
@@ -111,7 +111,7 @@ fn exact_separation_lookup_ignores_related_widths_and_alias_history() {
         context = context.assume_proposition(separated(model.clone(), 1, source.clone(), 4));
         let branch = context
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(copied.clone(), model), true);
+            .assume_condition_field(OldConditionTerm::address_equal(copied.clone(), model), true);
         let before = SOURCE_VISITS.with(Cell::get);
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
             branch.contains_known(&Proposition::ResourceSeparate {

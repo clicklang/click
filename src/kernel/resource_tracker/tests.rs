@@ -1257,7 +1257,7 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
     let left = intern_memory(before.clone().store(at(block("local:f:i"), 0), one()));
     let right = intern_memory(before.store(alias.clone(), one()));
     let bare = PureFactContext::new();
-    let separated = bare.clone().assume_condition(
+    let separated = bare.clone().assume_condition_field(
         OldConditionTerm::address_equal(alias, at(cell.base.clone(), 8)),
         true,
     );

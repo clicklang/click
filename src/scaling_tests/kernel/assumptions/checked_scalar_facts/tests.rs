@@ -88,7 +88,7 @@ fn scalar_sources_preserve_truth_and_format() {
     );
     let wide = OldConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
     let mut index = CheckedScalarFacts::default();
-    index.adjust(&wide, true);
+    index.adjust(wide.old_form(), true);
     assert!(index.literals.is_empty());
 }
 

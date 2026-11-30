@@ -468,7 +468,13 @@ For subsequent variants, use the same repeatable batch.
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
-diff before merging. Report the last passing end-to-end case, the outstanding
+diff before merging. Build the test executable once per batch and reuse it for
+the failure list. Group panics by the first caller above the compatibility
+export. For a changed proof result or work budget, run the same named test on
+the pre-cutover executable. After a repair, rerun the previous failures for
+fast feedback and the whole gate to catch failures outside that list.
+
+Report the last passing end-to-end case, the outstanding
 export boundary and the remaining direct-use counts. Site counts alone do
 not measure work remaining.
 

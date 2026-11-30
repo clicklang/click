@@ -7,7 +7,7 @@ fn shared_pointer_transport_walks_offset_dags_once_beside_unrelated_state() {
         let (before, field, other) = tests::fixture();
         let mut context = PureFactContext::new();
         for i in 0..unrelated {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(1008000 + i)),
                     OldMachineTerm::constant(1),

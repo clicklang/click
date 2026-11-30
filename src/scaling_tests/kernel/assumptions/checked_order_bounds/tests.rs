@@ -26,7 +26,7 @@ fn signed_wide_shared_prefix_bounds_do_not_materialize_operands() {
                     IntegerTerm::Machine(observation.clone()),
                     IntegerTerm::constant(7.into()),
                 );
-                index.adjust(&condition, true);
+                index.adjust(condition.old_form(), true);
                 assert_eq!(
                     index.signed_wide_interval_view(observation.operand_view()),
                     Some((i64::MIN, 7))
@@ -67,7 +67,7 @@ fn shared_word_prefix_bounds_do_not_materialize_operands() {
                         IntegerTerm::Machine(observation.clone()),
                         IntegerTerm::constant(7.into()),
                     );
-                    index.adjust(&condition, true);
+                    index.adjust(condition.old_form(), true);
                     assert_eq!(
                         index.interval_view(
                             observation.operand_view(),

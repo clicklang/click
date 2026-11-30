@@ -24,7 +24,6 @@ impl KernelTerm {
     ) -> Self {
         use CompareRelation as R;
         use MachineIntegerType as T;
-        let boolean = |value| Self::intern(KernelType::Bool, KernelTermNode::BoolLiteral(value));
         let stored_format = match (relation, format) {
             (R::Equal, T::UInt64) => T::Int64,
             (R::Equal, T::UInt128) => T::Int128,
@@ -69,7 +68,7 @@ impl KernelTerm {
                 _ => None,
             };
             if let Some(value) = folded {
-                return boolean(value);
+                return Self::boolean_literal(value);
             }
         }
         if format == T::Int64
@@ -80,7 +79,7 @@ impl KernelTerm {
                 |a, b| relation.holds(a, b),
             )
         {
-            return boolean(value);
+            return Self::boolean_literal(value);
         }
         if format == T::UInt64 && relation != R::Equal {
             let [left, right] = views.map(|view| view.uint64_constant());
@@ -92,7 +91,7 @@ impl KernelTerm {
                     .or_else(|| operands[1].uint64_constant())
                 && mask < bound
             {
-                return boolean(true);
+                return Self::boolean_literal(true);
             }
             let folded = match relation {
                 R::LessThan if right == Some(0) || left == Some(u64::MAX) => Some(false),
@@ -102,12 +101,12 @@ impl KernelTerm {
                 _ => None,
             };
             if let Some(value) = folded {
-                return boolean(value);
+                return Self::boolean_literal(value);
             }
         }
         if relation == R::Equal && format.format().bits() >= 64 {
             if crate::kernel::machine_operand_syntax_cmp(views[0], views[1]).is_eq() {
-                return boolean(true);
+                return Self::boolean_literal(true);
             }
             if format.format().bits() == 64 {
                 for (address, other) in [(views[0], views[1]), (views[1], views[0])] {
@@ -216,11 +215,11 @@ mod tests {
                         {
                             assert_eq!(
                                 actual,
-                                import.condition(&expected),
+                                expected.kernel_operand(),
                                 "{format:?} {relation:?} {left:?} {right:?}"
                             );
                         }
-                        let restored = KernelTermExport::condition(&actual).unwrap();
+                        let restored = KernelTermExport::stored_condition(&actual).unwrap();
                         assert_eq!(
                             format!("{restored:?}"),
                             format!("{expected:?}"),
@@ -304,7 +303,7 @@ mod tests {
                     );
                     let root = stored.root().unwrap();
                     assert!(!root.has_cached_native_argument());
-                    let actual = KernelTermExport::condition(root).unwrap();
+                    let actual = KernelTermExport::stored_condition(root).unwrap();
                     assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                 }
             }
@@ -349,10 +348,14 @@ mod tests {
                         let arguments =
                             [import.machine(format, left), import.machine(format, right)];
                         let result = KernelTerm::boolean_comparison(format, relation, arguments);
-                        if expected.as_pointer_alignment().is_some() {
-                            assert_eq!(result, import.condition(&expected));
+                        if expected
+                            .try_old_form()
+                            .and_then(OldConditionTerm::as_pointer_alignment)
+                            .is_some()
+                        {
+                            assert_eq!(result, expected.kernel_operand());
                         }
-                        let actual = KernelTermExport::condition(&result).unwrap();
+                        let actual = KernelTermExport::stored_condition(&result).unwrap();
                         assert_eq!(
                             format!("{actual:?}"),
                             format!("{expected:?}"),
@@ -405,7 +408,7 @@ mod tests {
                         &root, variable, &one,
                     )
                     .unwrap();
-                let actual = KernelTermExport::condition(&actual).unwrap();
+                let actual = KernelTermExport::stored_condition(&actual).unwrap();
                 assert_eq!(
                     format!("{actual:?}"),
                     format!("{expected:?}"),

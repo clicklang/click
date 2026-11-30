@@ -18,9 +18,9 @@ fn object_class_origin_lookup_is_independent_of_unrelated_facts() {
     );
     let mut costs = Vec::new();
     for size in [4, 16, 64, 256] {
-        let mut context = PureFactContext::new().assume_condition(premise.clone(), true);
+        let mut context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(970000 + index)),
                     OldMachineTerm::uint64_constant(index),
@@ -77,7 +77,7 @@ fn compound_word_address_lookup_skips_unrelated_equalities() {
         for size in [16, 64, 256, 1024] {
             let mut assumptions = PureFactContext::new().assume_proposition(fact.clone());
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::uint64_equal(
                         OldMachineTerm::Variable(Variable(970000 + index)),
                         OldMachineTerm::uint64_constant(index),
@@ -123,17 +123,17 @@ fn bounded_symbolic_tag_lookup_ignores_unrelated_facts() {
         let tag = OldMachineTerm::Variable(Variable(980_021));
         let pointer = Address::symbolic(Variable(980_022));
         let mut context = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(0u32.into(), tag.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into()),
                 true,
             )
-            .assume_condition(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(990_000 + index)),
                     OldMachineTerm::uint64_constant(index),
@@ -284,7 +284,7 @@ fn cited_shared_tag_bounds_retain_growing_prefixes_and_selected_sources() {
                         MachineOperandView::Old(&OldMachineTerm::constant(3)),
                     ],
                 );
-                context = context.clone().assume_condition(upper.clone(), true);
+                context = context.clone().assume_condition_field(upper.clone(), true);
                 let mut used = UsedFacts::new();
                 assert_eq!(
                     tag_bound_citing(MachineOperandView::Shared(&converted), &context, &mut used),
@@ -316,7 +316,7 @@ fn retained_tag_forms_visit_shared_nodes_once_and_reuse_prefixes() {
         let x = OldMachineTerm::Variable(Variable(986020));
         // Keep a pointer source present, but unrelated: a missing root must
         // traverse its DAG once, not once per occurrence of a shared child.
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::uint64_equal(
                 OldMachineTerm::Variable(Variable(986021)),
                 OldMachineTerm::integer_address(Address::symbolic(Variable(986022))),

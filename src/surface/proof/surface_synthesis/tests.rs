@@ -3166,13 +3166,15 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             relation: CompareRelation::Equal,
             left: Box::new(quotient.clone()),
             right: Box::new(unsigned(result.clone())),
-        },
+        }
+        .into(),
         OldConditionTerm::Compare {
             format: MachineIntegerType::UInt32,
             relation: CompareRelation::Equal,
             left: Box::new(remainder),
             right: Box::new(unsigned(result)),
-        },
+        }
+        .into(),
         OldConditionTerm::unsigned_less_equal(unsigned(x), quotient),
     ] {
         for polarity in [true, false] {
@@ -3183,9 +3185,11 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             let Proposition::ConditionIs(lowered, lowered_truth) = lowered else {
                 panic!("comparison")
             };
-            let expected =
-                crate::kernel::machine_integer::comparison::comparison_view(&condition, polarity)
-                    .unwrap();
+            let expected = crate::kernel::machine_integer::comparison::comparison_view(
+                condition.old_form(),
+                polarity,
+            )
+            .unwrap();
             let actual = crate::kernel::machine_integer::comparison::comparison_view(
                 lowered.old_form(),
                 lowered_truth,
@@ -7261,7 +7265,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
     ));
     let parent = PureFactContext::new();
     assert!(!parent.contains_assumed_exact(&raw_signed_bound));
-    let small = parent.clone().assume_condition(
+    let small = parent.clone().assume_condition_field(
         OldConditionTerm::unsigned_less_equal(word.clone(), OldMachineTerm::constant(256)),
         true,
     );
@@ -7292,7 +7296,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
             "{text}"
         );
     }
-    let beyond_sign_bit = parent.assume_condition(
+    let beyond_sign_bit = parent.assume_condition_field(
         OldConditionTerm::unsigned_less_equal(word, OldMachineTerm::constant(0x8000_0000)),
         true,
     );
@@ -7308,7 +7312,7 @@ fn unsigned_small_bound_recovers_an_already_converted_signed_source() {
         MachineIntegerType::UInt32,
         signed.clone(),
     );
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::unsigned_less_equal(unsigned, OldMachineTerm::constant(256)),
         true,
     );
@@ -9652,10 +9656,7 @@ fn identical_word_comparisons_keep_their_comparison_through_lowering() {
     let Proposition::ConditionIs(range, true) = lower("0u64 <= w") else {
         panic!("a held comparison")
     };
-    assert!(
-        matches!(range.old_form(), OldConditionTerm::Constant(true)),
-        "{range:?}"
-    );
+    assert!(range.producer_view().constant() == Some(true), "{range:?}");
 }
 
 #[test]

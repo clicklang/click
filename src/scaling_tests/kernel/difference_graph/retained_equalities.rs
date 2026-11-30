@@ -30,10 +30,10 @@ fn retained_equality_aliases_reuse_one_coordinate_across_growing_prefixes() {
                         CompareRelation::Equal,
                         [V::Shared(&root), V::Old(&y)],
                     );
-                    assert_eq!(facts.decide(&alias), None);
-                    facts.assume_condition(&alias, true);
+                    assert_eq!(facts.decide_stored(&alias), None);
+                    facts.assume_stored_condition(&alias, true);
                     assert_eq!(
-                        facts.decide(&alias),
+                        facts.decide_stored(&alias),
                         Some(true),
                         "{format:?} {size} step {step}"
                     );

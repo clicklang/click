@@ -68,14 +68,22 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                             };
                         }
                         let (l, r) = (condition(left.clone()), condition(right.clone()));
-                        assert!(conditions_equal_with_load_atoms(&l, &r, &|_, _| {
-                            calls.set(calls.get() + 1);
-                            true
-                        }));
-                        assert!(!conditions_equal_with_load_atoms(&l, &r, &|_, _| {
-                            calls.set(calls.get() + 1);
-                            false
-                        }));
+                        assert!(boolean_operands_equal_with_load_atoms(
+                            l.producer_view(),
+                            r.producer_view(),
+                            &|_, _| {
+                                calls.set(calls.get() + 1);
+                                true
+                            }
+                        ));
+                        assert!(!boolean_operands_equal_with_load_atoms(
+                            l.producer_view(),
+                            r.producer_view(),
+                            &|_, _| {
+                                calls.set(calls.get() + 1);
+                                false
+                            }
+                        ));
                     }
                 });
                 // Guard imports carry structural read descriptors. A bare named

@@ -46,7 +46,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
             panic!("int32 conditional");
         };
         let is_seven = OldConditionTerm::equal(bits, OldMachineTerm::constant(7));
-        assert_eq!(PureFactContext::new().decide(&is_seven), None);
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(is_seven.producer_view()),
+            None
+        );
         for left in [false, true] {
             for right in [false, true] {
                 let facts = PureFactContext::new()
@@ -57,7 +60,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
                 } else {
                     left || !right
                 };
-                assert_eq!(facts.decide(&is_seven), Some(expected));
+                assert_eq!(
+                    facts.decide_boolean_operand(is_seven.producer_view()),
+                    Some(expected)
+                );
             }
         }
     }

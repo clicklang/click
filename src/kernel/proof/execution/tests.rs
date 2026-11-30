@@ -22,7 +22,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
         assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
@@ -39,7 +39,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
             .enumerate()
             .filter(|(i, _)| *i != missing)
             .fold(PureFactContext::new(), |facts, (_, condition)| {
-                facts.assume_condition(condition.clone(), false)
+                facts.assume_condition_field(condition.clone(), false)
             });
         assert_eq!(facts.settles_exactly(&goal), missing == 3);
     }
@@ -3135,7 +3135,7 @@ fn common_arm_effects_read_only_the_two_deltas() {
 #[test]
 fn retained_condition_theorem_preserves_the_standalone_premises() {
     let ambient = PureFactContext::new()
-        .assume_condition(crate::kernel::OldConditionTerm::Constant(true), true)
+        .assume_condition_field(crate::kernel::StoredConditionTerm::constant(true), true)
         .assume_proposition(Proposition::Predicate {
             name: "ambient".into(),
             arguments: vec![],

@@ -1440,7 +1440,6 @@ pub enum OverflowOperation {
 /// order as equal. The `uint32` format is kept for presentation.
 #[derive(Clone, Debug)]
 pub enum OldConditionTerm {
-    Constant(bool),
     /// Logical equality of immutable algebraic values, not a C comparison.
     AlgebraicEqual(Box<AlgebraicTerm>, Box<AlgebraicTerm>),
     /// `left REL right`, both operands read at `format`. A format of 8 to 32
@@ -1729,7 +1728,6 @@ impl OldConditionTerm {
     fn identity(&self) -> ConditionIdentity<'_> {
         use ConditionIdentity as I;
         match self {
-            Self::Constant(value) => I::Constant(*value),
             Self::AlgebraicEqual(left, right) => I::AlgebraicEqual(left, right),
             Self::Compare {
                 format,
@@ -9898,7 +9896,7 @@ impl AllocationSize {
         &self,
         left: OldMachineTerm,
         right: OldMachineTerm,
-    ) -> OldConditionTerm {
+    ) -> crate::kernel::StoredConditionTerm {
         match self.kind {
             AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(left, right),
             AllocationSizeKind::UInt64 => OldConditionTerm::uint64_less_equal(left, right),
@@ -14842,6 +14840,7 @@ impl Term {
 
     /// Selected native payload views. Storage and producers retain their own
     /// carriers; structural consumers name the compatibility reading explicitly.
+    #[cfg(test)]
     pub(crate) fn old_condition(&self) -> Option<&OldConditionTerm> {
         match self {
             Self::Condition(value) => value.try_old_form(),

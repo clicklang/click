@@ -2270,7 +2270,6 @@ impl Renderer<'_> {
             return;
         }
         match c {
-            OldConditionTerm::Constant(v) => self.push(if *v { "true" } else { "false" }),
             crate::kernel::integer_comparison_condition!(a, b) => {
                 self.push("integer-condition(");
                 self.integer_shared(a);

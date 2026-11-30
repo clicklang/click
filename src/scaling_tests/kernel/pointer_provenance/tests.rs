@@ -31,7 +31,7 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
     let b = value(870_002);
     let mut samples = Vec::new();
     for size in [4u64, 16, 64, 256] {
-        let mut context = PureFactContext::new().assume_condition(
+        let mut context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(a.address().clone(), b.address().clone()),
             true,
         );
@@ -40,7 +40,7 @@ fn typed_access_does_not_search_unrelated_address_equalities_or_ranges() {
         ));
         for index in 0..size {
             let unrelated = value(880_000 + index * 2);
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::address_equal(
                     unrelated.address().clone(),
                     value(880_001 + index * 2).address().clone(),
@@ -94,7 +94,7 @@ fn pointer_integer_round_trips_ignore_unrelated_facts() {
     for size in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(993_000 + index)),
                     OldMachineTerm::uint64_constant(index),

@@ -259,7 +259,11 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
     };
     // The smart constructor never builds a decided or branch-equal conditional.
     assert_eq!(
-        AlgebraicTerm::if_then_else(OldConditionTerm::Constant(true), empty(), var(1)),
+        AlgebraicTerm::if_then_else_stored(
+            crate::kernel::StoredConditionTerm::constant(true),
+            empty(),
+            var(1)
+        ),
         empty()
     );
     assert_eq!(

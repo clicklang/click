@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn common_boolean_cast_registration_matches_native_classes() {
-        use crate::kernel::{KernelTermExport, OldConditionTerm};
+        use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
             let native = T::bool_cast_stored(

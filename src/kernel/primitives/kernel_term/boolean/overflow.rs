@@ -97,7 +97,7 @@ impl KernelTerm {
             _ => false,
         };
         if no_overflow {
-            Self::intern(KernelType::Bool, KernelTermNode::BoolLiteral(false))
+            Self::boolean_literal(false)
         } else {
             Self::boolean_overflow_raw(format, operation, arguments)
         }
@@ -176,7 +176,7 @@ mod tests {
                             b.clone(),
                         );
                         assert_eq!(
-                            format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
+                            format!("{:?}", KernelTermExport::stored_condition(&actual).unwrap()),
                             format!("{expected:?}"),
                             "{format:?} {operation:?} {a:?} {b:?}"
                         );
@@ -216,14 +216,14 @@ mod tests {
                     OldConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
                 assert_eq!(
                     KernelTerm::boolean_overflow(format, op, args.clone()),
-                    KernelTermImport::default().condition(&expected),
+                    expected.kernel_operand(),
                     "{format:?} {op:?}"
                 );
             }
             let expected = OldConditionTerm::machine_compare(format, CompareRelation::Equal, a, b);
             assert_eq!(
                 KernelTerm::boolean_comparison(format, CompareRelation::Equal, args),
-                KernelTermImport::default().condition(&expected),
+                expected.kernel_operand(),
                 "{format:?}"
             );
         }

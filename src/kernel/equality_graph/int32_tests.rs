@@ -6,7 +6,7 @@ fn var(id: u64) -> OldMachineTerm {
     OldMachineTerm::Variable(Variable(id))
 }
 
-fn eq(left: &OldMachineTerm, right: &OldMachineTerm) -> OldConditionTerm {
+fn eq(left: &OldMachineTerm, right: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::equal(left.clone(), right.clone())
 }
 
@@ -130,13 +130,14 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
     };
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert_eq!(
         branch.decide_bitvector_equality_shallow(&plus_one(a.clone()), &plus_one(b.clone())),
         Some(true)
     );
     assert_eq!(
-        branch.decide(&eq(&plus_one(a.clone()), &plus_one(b.clone()))),
+        branch
+            .decide_boolean_operand(eq(&plus_one(a.clone()), &plus_one(b.clone())).producer_view()),
         Some(true)
     );
     assert_ne!(
@@ -144,7 +145,8 @@ fn shallow_scalar_decision_uses_graph_congruence_and_keeps_branch_scope() {
         Some(true)
     );
     assert_ne!(
-        parent.decide(&eq(&plus_one(a.clone()), &plus_one(b.clone()))),
+        parent
+            .decide_boolean_operand(eq(&plus_one(a.clone()), &plus_one(b.clone())).producer_view()),
         Some(true)
     );
 }
@@ -156,13 +158,13 @@ fn fact_transport_uses_graph_int32_congruence_without_the_legacy_index() {
     let source = OldConditionTerm::signed_less_than(sum(a.clone()), limit.clone());
     let target = OldConditionTerm::signed_less_than(sum(b.clone()), limit);
     let premise = eq(&a, &b);
-    let parent = PureFactContext::new().assume_condition(source.clone(), true);
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let parent = PureFactContext::new().assume_condition_field(source.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
-    assert!(branch.condition_matches(&source, &target));
+    assert!(branch.stored_condition_matches(&source, target.producer_view()));
     assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
-    assert!(!parent.condition_matches(&source, &target));
+    assert!(!parent.stored_condition_matches(&source, target.producer_view()));
 }
 
 #[test]
@@ -190,9 +192,9 @@ fn fact_transport_uses_registered_load_congruence_only_in_one_state() {
     let fact = OldConditionTerm::signed_less_than(left, OldMachineTerm::constant(20));
     let target = OldConditionTerm::signed_less_than(right, OldMachineTerm::constant(20));
     let later_target = OldConditionTerm::signed_less_than(later, OldMachineTerm::constant(20));
-    let context = PureFactContext::new().assume_condition(eq(&a, &b), true);
-    assert!(context.condition_matches(&fact, &target));
-    assert!(!context.condition_matches(&fact, &later_target));
+    let context = PureFactContext::new().assume_condition_field(eq(&a, &b), true);
+    assert!(context.stored_condition_matches(&fact, target.producer_view()));
+    assert!(!context.stored_condition_matches(&fact, later_target.producer_view()));
 }
 
 #[test]
@@ -244,7 +246,7 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     let target = sum(b.clone());
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert_eq!(
         branch.resolve_memory_load_term(&old_load),
         Some(sum(a.clone()))
@@ -314,7 +316,7 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
     let byte_load = load(&byte_memory, &right_pointer, 1);
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert_eq!(branch.resolve_memory_load_term(&left), Some(sum(a)));
     assert_eq!(branch.resolve_memory_load_term(&right), Some(sum(b)));
     assert!(branch.resolve_memory_load_term(&byte_load).is_some());
@@ -361,7 +363,7 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     let later = resource(load(&after, b.clone()));
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
     assert!(crate::kernel::memory_history::resources_directly_match(
@@ -422,7 +424,7 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
     let later = instance(load(&after, b.clone()));
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
     assert!(crate::kernel::memory_history::resources_directly_match(
@@ -471,7 +473,7 @@ fn certification_uses_graph_int32_equality_with_state_scope() {
     };
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
     PureFactContext::reset_bitvector_equality_index_fact_visits();
     assert!(certifies(&branch, &goal(right.clone())));
@@ -506,10 +508,13 @@ fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
     let later = sum(fixed, load(&after, b.clone()));
     let premise = eq(&a, &b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     assert!(!branch.equality_graph.are_int32_equal(&left, &right));
     assert!(branch.bitvector_add_terms_proven_equal(&left, &right));
-    assert_eq!(branch.decide(&eq(&left, &right)), Some(true));
+    assert_eq!(
+        branch.decide_boolean_operand(eq(&left, &right).producer_view()),
+        Some(true)
+    );
     assert!(!branch.bitvector_add_terms_proven_equal(&left, &later));
     assert!(!parent.bitvector_add_terms_proven_equal(&left, &right));
 }
@@ -570,15 +575,15 @@ fn int32_restriction_and_contradiction_preserve_support() {
     );
     let xy = OldConditionTerm::address_offset_equal(offset(30), offset(31));
     let context = PureFactContext::new()
-        .assume_condition(ab.clone(), true)
-        .assume_condition(bc.clone(), true)
-        .assume_condition(pq.clone(), true)
-        .assume_condition(xy.clone(), true);
+        .assume_condition_field(ab.clone(), true)
+        .assume_condition_field(bc.clone(), true)
+        .assume_condition_field(pq.clone(), true)
+        .assume_condition_field(xy.clone(), true);
     assert!(context.equality_graph.are_int32_equal(&a, &c));
-    let restricted = context.restricted_to_facts(&[(ab, true)], &[]);
+    let restricted = context.restricted_to_stored_facts(&[(ab, true)], &[]);
     assert!(restricted.equality_graph.are_int32_equal(&a, &b));
     assert!(!restricted.equality_graph.are_int32_equal(&a, &c));
-    let replaced = context.clone().assume_condition(bc, false);
+    let replaced = context.clone().assume_condition_field(bc, false);
     assert!(replaced.is_inconsistent());
     assert!(replaced.equality_graph.are_int32_equal(&a, &c));
     assert!(context.equality_graph.are_int32_equal(&a, &c));
@@ -609,8 +614,8 @@ fn int32_load_identity_keeps_states_separate() {
     ));
     let a = var(41);
     let context = PureFactContext::new()
-        .assume_condition(eq(&load(&before), &a), true)
-        .assume_condition(eq(&named, &a), true);
+        .assume_condition_field(eq(&load(&before), &a), true)
+        .assume_condition_field(eq(&named, &a), true);
     assert!(context.equality_graph.are_int32_equal(&load(&before), &a));
     assert!(!context.equality_graph.are_int32_equal(&load(&after), &a));
     let scale = |value| AddressOffset::scale_int32(value, 4);
@@ -650,16 +655,16 @@ fn offset_premises_support_scalar_graph_edges() {
     let direct = eq(&a, &b);
     let bc = eq(&b, &c);
     let context = PureFactContext::new()
-        .assume_condition(scaled.clone(), true)
-        .assume_condition(direct.clone(), true)
-        .assume_condition(bc.clone(), true);
+        .assume_condition_field(scaled.clone(), true)
+        .assume_condition_field(direct.clone(), true)
+        .assume_condition_field(bc.clone(), true);
     assert!(context.equality_graph.are_int32_equal(&a, &c));
-    let restricted = context.restricted_to_facts(&[(scaled, true)], &[]);
+    let restricted = context.restricted_to_stored_facts(&[(scaled, true)], &[]);
     assert!(restricted.equality_graph.are_int32_equal(&a, &b));
     assert!(!restricted.equality_graph.are_int32_equal(&a, &c));
     let mut context = PureFactContext::new();
     for width in [0, 1, 8] {
-        context = context.assume_condition(
+        context = context.assume_condition_field(
             OldConditionTerm::address_offset_equal(
                 AddressOffset::scaled_int32_node(a.clone(), width),
                 AddressOffset::scaled_int32_node(b.clone(), width),
@@ -714,7 +719,7 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
     let (left, right) = (pointer(941_001), pointer(941_002));
     let equality = OldConditionTerm::pointer_equal(left.clone(), right.clone());
     assert!(equality.pointer_offset_sides().is_none());
-    let context = PureFactContext::new().assume_condition(equality.clone(), true);
+    let context = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert!(
         context
             .recorded_equality_class(&var(941_001))
@@ -725,13 +730,14 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
             .equality_graph
             .offset_has_source_dependencies(&left.offset)
     );
-    let negative = PureFactContext::new().assume_condition(equality, false);
+    let negative = PureFactContext::new().assume_condition_field(equality, false);
     assert!(
         !negative
             .recorded_equality_class(&var(941_001))
             .contains(&var(941_002))
     );
-    let numeric = PureFactContext::new().assume_condition(eq(&var(941_001), &var(941_002)), true);
+    let numeric =
+        PureFactContext::new().assume_condition_field(eq(&var(941_001), &var(941_002)), true);
     assert!(!numeric.pointer_provenance_match(&left, &right));
 }
 

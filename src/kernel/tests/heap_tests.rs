@@ -992,7 +992,7 @@ fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
         length,
     ));
     let assumptions = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(held_start, required_start), true);
+        .assume_condition_field(OldConditionTerm::equal(held_start, required_start), true);
     let remaining = ResourceContext::new()
         .unchecked_with_fact(held)
         .without_fact(&required, &assumptions)
@@ -1537,7 +1537,7 @@ fn realloc_failure_preserves_a_borrow_and_success_requires_call_entry_separation
         panic!("pending realloc must name its result");
     };
     let success_assumptions = PureFactContext::new()
-        .assume_condition(pointer_is_null_condition(result.address().clone()), false);
+        .assume_condition_field(pointer_is_null_condition(result.address().clone()), false);
     let checked =
         crate::kernel::resolve_pending_heap_allocations_with(&pending, &success_assumptions, Err);
     assert_eq!(checked.unwrap_err().proposition(), obligation.proposition());
@@ -1913,7 +1913,7 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
             .live_heap_block_size(base.address())
             .unwrap()
             .clone();
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(
                 alias.clone(),
                 base.address().offset_by_bytes(if interior { 4 } else { 0 }),
@@ -2591,11 +2591,11 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
     let base = pointer.address().clone();
     let index = OldMachineTerm::Variable(Variable(925_001));
     let assumptions = PureFactContext::new()
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
-        .assume_condition(
+        .assume_condition_field(
             OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
             true,
         );
@@ -2686,7 +2686,7 @@ fn fresh_heap_struct_binding_checks_size_alignment_and_resolution() {
             for succeeds in [false, true] {
                 let resolved = resolve_pending_heap_allocations(
                     pending,
-                    &PureFactContext::new().assume_condition(null.clone(), !succeeds),
+                    &PureFactContext::new().assume_condition_field(null.clone(), !succeeds),
                 );
                 assert!(resolved.memory.heap.pending_object_classes.is_empty());
                 let local_native_output_2400 = resolved.locals().get_native("p");
@@ -2749,7 +2749,10 @@ fn an_allocation_that_ends_the_program_on_failure_continues_only_on_success() {
         facts,
         &[],
     );
-    assert_eq!(context.decide(&null), Some(false));
+    assert_eq!(
+        context.decide_boolean_operand(null.producer_view()),
+        Some(false)
+    );
     let resolved = resolve_pending_heap_allocations(pending, &context);
     let local_native_output_2460 = resolved.locals().get_native("p");
     let Some(ProgramValue::Pointer(value)) = local_native_output_2460.as_deref() else {
@@ -2764,7 +2767,7 @@ mod free_base_alias_tests;
 /// `p = malloc(n * 4)` with a `size_t` count `n`, under `facts`: its paths
 /// and, for its one pending outcome, the success state.
 fn size_t_heap_allocation(
-    facts: &[OldConditionTerm],
+    facts: &[StoredConditionTerm],
 ) -> (Vec<StatementExecutionPath>, Option<ExecutionState>) {
     size_t_heap_allocation_with_zeroed(facts, false)
 }
@@ -2773,7 +2776,7 @@ fn size_t_heap_allocation(
 /// `size_t` `n` under `facts`; with its success resolved when it has one
 /// normal path.
 fn size_t_heap_allocation_with_zeroed(
-    facts: &[OldConditionTerm],
+    facts: &[StoredConditionTerm],
     zeroed: bool,
 ) -> (Vec<StatementExecutionPath>, Option<ExecutionState>) {
     let n = OldMachineTerm::Variable(Variable(1 << 40));

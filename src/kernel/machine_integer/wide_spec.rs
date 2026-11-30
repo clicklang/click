@@ -70,8 +70,8 @@ pub(in crate::kernel) fn result_and_domain(
                 OldConditionTerm::integer_equal(right.clone(), IntegerTerm::constant_i64(-1));
             // Either operand excludes MIN / -1. Keep this disjunction scoped
             // with the other domain debts, never as an assumed path fact.
-            if !matches!(min, OldConditionTerm::Constant(false))
-                && !matches!(minus_one, OldConditionTerm::Constant(false))
+            if min.producer_view().constant() != Some(false)
+                && minus_one.producer_view().constant() != Some(false)
             {
                 require(Proposition::Or(
                     Box::new(Proposition::condition_is(min, false)),

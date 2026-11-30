@@ -34,10 +34,12 @@ fn integer(value: &SharedIntegerTerm) -> IntegerTerm {
 }
 fn native_term(term: &OldMachineTerm) -> OldMachineTerm {
     match term {
-        OldMachineTerm::IntegerToMachine { value, destination } => OldMachineTerm::IntegerToMachine {
-            value: integer(value).into(),
-            destination: *destination,
-        },
+        OldMachineTerm::IntegerToMachine { value, destination } => {
+            OldMachineTerm::IntegerToMachine {
+                value: integer(value).into(),
+                destination: *destination,
+            }
+        }
         term => term.clone(),
     }
 }
@@ -45,21 +47,23 @@ fn domain(value: &Proposition) -> Proposition {
     match value {
         Proposition::And(a, b) => Proposition::And(Box::new(domain(a)), Box::new(domain(b))),
         Proposition::Or(a, b) => Proposition::Or(Box::new(domain(a)), Box::new(domain(b))),
-        Proposition::ConditionIs(c, t) => Proposition::condition_is(
-            match c.old_form() {
-                OldConditionTerm::IntegerEqual(a, b) => {
-                    OldConditionTerm::integer_equal(integer(a), integer(b))
-                }
-                OldConditionTerm::IntegerLessEqual(a, b) => {
-                    OldConditionTerm::integer_less_equal(integer(a), integer(b))
-                }
-                OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                    OldConditionTerm::integer_greater_equal(integer(a), integer(b))
-                }
-                c => c.clone(),
-            },
-            *t,
-        ),
+        Proposition::ConditionIs(c, t) if let Some(native) = c.try_old_form() => {
+            Proposition::condition_is(
+                match native {
+                    OldConditionTerm::IntegerEqual(a, b) => {
+                        OldConditionTerm::integer_equal(integer(a), integer(b))
+                    }
+                    OldConditionTerm::IntegerLessEqual(a, b) => {
+                        OldConditionTerm::integer_less_equal(integer(a), integer(b))
+                    }
+                    OldConditionTerm::IntegerGreaterEqual(a, b) => {
+                        OldConditionTerm::integer_greater_equal(integer(a), integer(b))
+                    }
+                    c => c.clone().into(),
+                },
+                *t,
+            )
+        }
         p => p.clone(),
     }
 }

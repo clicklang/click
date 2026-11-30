@@ -415,7 +415,7 @@ fn consumed_scalar_transfer_preserves_output_spelling_and_partial_residual() {
         } else {
             original.clone()
         };
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             OldConditionTerm::address_equal(original.clone(), returned.clone()),
             true,
         );
@@ -1554,7 +1554,7 @@ pub(super) fn constructed_flat_return(
 fn flat_body_admission_keeps_selected_alias_diagnostics_and_branch_isolation() {
     let pointer = Address::symbolic(Variable(8_819_100));
     let alias = Address::symbolic(Variable(8_819_101));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_equal(pointer.clone(), alias.clone()),
         true,
     );
@@ -2546,7 +2546,7 @@ fn cached_composite_expansion_reuses_symbolic_endpoint_fragments() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::symbolic(Variable(9_831_200));
     let end = OldMachineTerm::Variable(Variable(9_831_201));
-    let facts = PureFactContext::new().assume_condition(
+    let facts = PureFactContext::new().assume_condition_field(
         OldConditionTerm::signed_less_than(2u32.into(), end.clone()),
         true,
     );

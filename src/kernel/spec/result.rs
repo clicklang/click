@@ -729,15 +729,12 @@ mod condition_output_tests {
                         unreachable!()
                     };
                     assert!(condition.root().is_some());
-                    assert_eq!(condition.old_form(), &expected);
-                    assert_eq!(
-                        condition.root(),
-                        Some(&KernelTermImport::for_exact_field_inputs().condition(&expected))
-                    );
+                    assert_eq!(condition, expected);
+                    assert_eq!(condition.root(), Some(&expected.kernel_operand()));
                     assert_eq!(truth, operator != ComparisonOperator::NotEqual);
                     let exports = KernelTermExport::machine_export_count();
                     for _ in 0..4 {
-                        assert_eq!(condition.old_form(), &expected);
+                        assert_eq!(condition, expected);
                     }
                     assert_eq!(KernelTermExport::machine_export_count(), exports);
                 }
@@ -774,7 +771,7 @@ mod condition_output_tests {
                         panic!("expected a retained comparison")
                     };
                     assert!(!stored.root().unwrap().has_cached_native_argument());
-                    assert_eq!(stored.old_form(), &expected);
+                    assert_eq!(stored, expected);
                     assert_eq!(truth, operator != ComparisonOperator::NotEqual);
                 }
             }
@@ -909,8 +906,8 @@ mod condition_output_tests {
                         }
                     };
                     let expected = match crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(&native, true) {
-                        Some((OldConditionTerm::Constant(_), _)) | None => (native, true),
-                        Some(result) => result,
+                        Some((field, value)) if field.producer_view().constant().is_none() => (field.old_form().clone(), value),
+                        _ => (native, true),
                     };
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(
@@ -1041,17 +1038,14 @@ mod condition_output_tests {
             for _ in 0..depth {
                 root = KernelTerm::boolean_if_raw([
                     root,
-                    KernelTermImport::default().condition(&OldConditionTerm::Constant(false)),
-                    KernelTermImport::default().condition(&OldConditionTerm::Constant(true)),
+                    KernelTerm::boolean_literal(false),
+                    KernelTerm::boolean_literal(true),
                 ]);
             }
             for literal in [false, true] {
                 for shared_literal in [false, true] {
                     let value = if shared_literal {
-                        SpecValue::Shared(
-                            KernelTermImport::default()
-                                .condition(&OldConditionTerm::Constant(literal)),
-                        )
+                        SpecValue::Shared(KernelTerm::boolean_literal(literal))
                     } else {
                         SpecValue::Native(ProgramValue::bool_constant(literal))
                     };

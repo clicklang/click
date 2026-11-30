@@ -496,15 +496,15 @@ mod tests {
         let empty = PureFactContext::new();
         let facts = empty
             .clone()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(base.clone(), alias.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(0u32.into(), k.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(k.clone(), n.clone()),
                 true,
             );
@@ -574,17 +574,17 @@ mod tests {
         let n = OldMachineTerm::Variable(Variable(962_002));
         let k = OldMachineTerm::Variable(Variable(962_003));
         let empty = PureFactContext::new();
-        let equal = empty.clone().assume_condition(
+        let equal = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(base.clone(), alias.clone()),
             true,
         );
         let bounded = equal
             .clone()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(0u32.into(), k.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(k.clone(), n.clone()),
                 true,
             );
@@ -691,13 +691,13 @@ mod tests {
         let loaded = Address::loaded_value(&retained_state, &slot);
         let loaded_alias = Address::loaded_value(&retained_state, &alias);
         let empty = PureFactContext::new();
-        let equal_base = empty.clone().assume_condition(
+        let equal_base = empty.clone().assume_condition_field(
             OldConditionTerm::address_equal(slot.clone(), alias.clone()),
             true,
         );
         let facts = equal_base
             .clone()
-            .assume_condition(OldConditionTerm::equal(n.clone(), m.clone()), true);
+            .assume_condition_field(OldConditionTerm::equal(n.clone(), m.clone()), true);
         let held = ResourceFact::view_memory(range(&loaded, 0u32.into(), n.clone()));
         let other = ResourceFact::view_memory(range(
             &loaded,
@@ -767,7 +767,7 @@ mod wide_range_reader_tests {
             1,
         );
         let facts = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(base, alias.clone()), true);
+            .assume_condition_field(OldConditionTerm::address_equal(base, alias.clone()), true);
         let held = ResourceFact::view_memory(wide.clone());
         let resources = ResourceContext::new().unchecked_with_fact(held.clone());
         // Register the resource input at publication, before bounded queries.

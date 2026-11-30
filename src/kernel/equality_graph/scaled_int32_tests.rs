@@ -78,14 +78,14 @@ fn scaled_int32_restriction_removes_only_unsupported_consequences() {
     let equality = OldConditionTerm::equal(scalar(1), scalar(2));
     let explicit = OldConditionTerm::address_offset_equal(scaled(2, 4), offset(10));
     let context = PureFactContext::new()
-        .assume_condition(equality.clone(), true)
-        .assume_condition(explicit.clone(), true);
+        .assume_condition_field(equality.clone(), true)
+        .assume_condition_field(explicit.clone(), true);
     assert!(
         context
             .equality_graph
             .are_offsets_equal(&scaled(1, 4).clone(), &offset(10).clone())
     );
-    let restricted = context.restricted_to_facts(&[(equality, true)], &[]);
+    let restricted = context.restricted_to_stored_facts(&[(equality, true)], &[]);
     assert!(
         restricted
             .equality_graph
@@ -109,7 +109,7 @@ fn byte_product(id: u64, stride: u32, product_first: bool) -> AddressOffset {
     AddressOffset::scale_int32(OldMachineTerm::multiply(left, right), 1)
 }
 
-fn no_overflow(id: u64, stride: u32, product_first: bool) -> OldConditionTerm {
+fn no_overflow(id: u64, stride: u32, product_first: bool) -> crate::kernel::StoredConditionTerm {
     if product_first {
         OldConditionTerm::signed_multiply_overflows(scalar(id), OldMachineTerm::constant(stride))
     } else {
@@ -128,7 +128,7 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
         for fact_first in [true, false] {
             let mut graph = EqualityGraph::default();
             if fact_first {
-                assert!(graph.add_condition(&no_overflow(1, 4, product_first), false));
+                assert!(graph.add_condition(no_overflow(1, 4, product_first).old_form(), false));
             }
             graph.add_offset_equality(
                 &(nested(byte_product(1, 4, product_first))).clone(),
@@ -138,7 +138,7 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
             let before = graph.clone();
             if !fact_first {
                 assert!(!graph.are_offsets_equal(&offset(10).clone(), &offset(11).clone()));
-                assert!(graph.add_condition(&no_overflow(1, 4, product_first), false));
+                assert!(graph.add_condition(no_overflow(1, 4, product_first).old_form(), false));
             }
             assert!(
                 graph.are_offsets_equal(&offset(10).clone(), &offset(11).clone()),
@@ -162,10 +162,10 @@ fn a_byte_product_joins_its_element_offset_in_either_registration_order() {
 /// index, a stride of one, or two symbolic operands.
 #[test]
 fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
-    let unrelated = |condition: Option<(OldConditionTerm, bool)>| {
+    let unrelated = |condition: Option<(crate::kernel::StoredConditionTerm, bool)>| {
         let mut graph = EqualityGraph::default();
         if let Some((condition, value)) = condition {
-            graph.add_condition(&condition, value);
+            graph.add_condition(condition.old_form(), value);
         }
         graph.are_offsets_equal(&byte_product(1, 4, true).clone(), &scaled(1, 4).clone())
     };
@@ -174,15 +174,18 @@ fn a_byte_product_stays_apart_without_its_no_overflow_fact() {
     assert!(!unrelated(Some((no_overflow(1, 8, true), false))));
     assert!(!unrelated(Some((no_overflow(2, 4, true), false))));
     let mut graph = EqualityGraph::default();
-    graph.add_condition(&no_overflow(1, 8, true), false);
+    graph.add_condition(no_overflow(1, 8, true).old_form(), false);
     assert!(!graph.are_offsets_equal(&byte_product(1, 8, true).clone(), &scaled(1, 4).clone()));
     assert!(graph.are_offsets_equal(&byte_product(1, 8, true).clone(), &scaled(1, 8).clone()));
     assert!(
-        crate::kernel::equality_graph::byte_product_offsets(&no_overflow(1, 1, true)).is_none()
+        no_overflow(1, 1, true)
+            .try_old_form()
+            .and_then(crate::kernel::equality_graph::byte_product_offsets)
+            .is_none()
     );
     assert!(
         crate::kernel::equality_graph::byte_product_offsets(
-            &OldConditionTerm::signed_multiply_overflows(scalar(1), scalar(2))
+            OldConditionTerm::signed_multiply_overflows(scalar(1), scalar(2)).old_form()
         )
         .is_none()
     );

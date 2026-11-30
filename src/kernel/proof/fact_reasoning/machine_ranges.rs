@@ -73,7 +73,6 @@ impl Check {
     fn condition(&mut self, condition: &OldConditionTerm, depth: usize) -> Option<bool> {
         use CompareRelation::*;
         let (relation, left, right, negated) = match condition {
-            OldConditionTerm::Constant(value) => return Some(*value),
             OldConditionTerm::Compare {
                 format,
                 relation,

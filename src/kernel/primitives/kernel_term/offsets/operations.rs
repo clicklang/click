@@ -368,7 +368,7 @@ mod tests {
                 let root = KernelTerm::address_offset_equal([shared.clone(), b.shared().clone()]);
                 let expected = OldConditionTerm::address_offset_equal(a.clone(), b.clone());
                 assert_eq!(
-                    KernelTermExport::condition(&root).unwrap(),
+                    KernelTermExport::stored_condition(&root).unwrap(),
                     expected,
                     "a={a:?}, b={b:?}"
                 );
@@ -386,13 +386,13 @@ mod tests {
         }
         assert_eq!(
             OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            OldConditionTerm::Constant(false)
+            crate::kernel::StoredConditionTerm::constant(false)
         );
         // The extra sum and its zero bring the walk from 63 occurrences to 65.
         let left = AddressOffset::raw_add(left, AddressOffset::constant(0));
         assert_eq!(
             OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
-            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right))
+            OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)).into()
         );
     }
 
@@ -425,7 +425,7 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&shared).unwrap()),
+                    format!("{:?}", KernelTermExport::stored_condition(&shared).unwrap()),
                     format!("{native:?}")
                 );
             }

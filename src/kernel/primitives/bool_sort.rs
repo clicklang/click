@@ -98,20 +98,13 @@ impl super::StoredConditionTerm {
 }
 
 impl crate::kernel::OldMachineTerm {
-    /// Rule C1: the integer value of the `Bool` `value` at format `to`,
-    /// `value as to`. A constant folds to its word, 1 or 0; nothing else is
-    /// read.
+    /// Cast a native predicate to its destination integer format.
     pub(crate) fn bool_cast(
         to: crate::kernel::MachineIntegerType,
         value: OldConditionTerm,
     ) -> Self {
-        match value {
-            OldConditionTerm::Constant(value) => Self::bool_literal_word(to, value),
-            value => {
-                crate::instrumentation::record_deterministic_work(1);
-                Self::bool_cast_raw(to, value)
-            }
-        }
+        crate::instrumentation::record_deterministic_work(1);
+        Self::bool_cast_raw(to, value)
     }
 
     /// A Boolean literal cast to its destination integer format.
@@ -177,12 +170,6 @@ impl crate::kernel::OldMachineTerm {
     }
 }
 
-impl OldConditionTerm {
-    pub(crate) fn truth_claim(&self, value: bool) -> Proposition {
-        Proposition::condition_is(self.clone(), value)
-    }
-}
-
 impl super::StoredConditionTerm {
     pub(crate) fn negated(self) -> Self {
         let view = self.producer_view();
@@ -193,8 +180,14 @@ impl super::StoredConditionTerm {
             return guard.stored_field();
         }
         let mut import = super::KernelTermImport::for_exact_field_inputs();
+        let guard = import.stored_condition(&self);
+        if self.root().is_none()
+            && let OldConditionTerm::Compare { .. } = self.old_form()
+        {
+            guard.retain_old_condition_output(self.old_form().clone());
+        }
         let root = super::KernelTerm::boolean_if([
-            import.stored_condition(&self),
+            guard,
             super::KernelTerm::boolean_literal(false),
             super::KernelTerm::boolean_literal(true),
         ]);

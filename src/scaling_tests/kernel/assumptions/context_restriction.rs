@@ -93,7 +93,7 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
         let term = |id| OldMachineTerm::Variable(Variable(id));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::add(term(740_000 + index * 2), OldMachineTerm::constant(1)),
                     term(740_001 + index * 2),
@@ -104,7 +104,9 @@ fn atom_memory_condition_miss_does_not_scan_open_fact_family() {
         let query = OldConditionTerm::signed_less_than(term(750_000), term(750_001));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
-                assert!(!context.has_matching_condition_fact_for_memory_resolution(&query, true));
+                assert!(
+                    !context.has_matching_stored_condition_fact_for_memory_resolution(&query, true)
+                );
             }
         });
         samples.push(work);

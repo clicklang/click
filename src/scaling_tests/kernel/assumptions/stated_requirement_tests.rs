@@ -199,14 +199,14 @@ fn arithmetic_evaluation_domains_do_not_force_unrelated_stated_facts() {
             let mut context = PureFactContext::new();
             if mode == 1 {
                 context = context
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_less_equal(
                             OldMachineTerm::constant(0),
                             index.clone(),
                         ),
                         true,
                     )
-                    .assume_condition(
+                    .assume_condition_field(
                         OldConditionTerm::signed_less_equal(
                             index.clone(),
                             OldMachineTerm::constant(64),

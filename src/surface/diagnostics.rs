@@ -806,7 +806,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         return "Bool equality";
     }
     match view.native().as_ref() {
-        OldConditionTerm::Constant(_) => "constant condition",
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
@@ -9111,7 +9110,6 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         OldConditionTerm::IntegerNotEqual(left, right) => {
             describe_integer_comparison(left, "!=", right)
         }
-        OldConditionTerm::Constant(value) => value.to_string(),
         OldConditionTerm::Float32(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::Float64(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::AddressOffsetEqual(left, right) => format!(

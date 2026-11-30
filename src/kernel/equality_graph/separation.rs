@@ -55,7 +55,10 @@ impl EqualityGraph {
             );
             // Equal anchors and literal addresses can simplify to a constant.
             // They need no indexed application (and grant no new conclusion).
-            let Some(node) = state.terms.condition_node(&condition) else {
+            let Some(node) = condition
+                .try_old_form()
+                .and_then(|written| state.terms.condition_node(written))
+            else {
                 continue;
             };
             state.terms.adjust_pointer_fact(
@@ -93,13 +96,14 @@ impl EqualityGraph {
         if state.separation_sources.is_empty() {
             return None;
         }
-        self.prepare_condition(&mut state, &numeric);
+        let numeric = numeric.try_old_form()?;
+        self.prepare_condition(&mut state, numeric);
         let a = state.terms.numeric_address(a);
         let b = state.terms.numeric_address(b);
         if state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b) {
             return None;
         }
-        let node = state.terms.condition_node(&numeric)?;
+        let node = state.terms.condition_node(numeric)?;
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)

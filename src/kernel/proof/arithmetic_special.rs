@@ -3345,7 +3345,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
     format: MachineIntegerType,
     divisor: crate::kernel::MachineOperandView<'_>,
     minus_one: bool,
-    mut holds: impl FnMut(OldConditionTerm, bool) -> bool,
+    mut holds: impl FnMut(crate::kernel::StoredConditionTerm, bool) -> bool,
 ) -> bool {
     use crate::kernel::MachineOperandView as View;
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
@@ -3415,7 +3415,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
 
 pub(super) fn bitwise_division_disequality(
     goal: &Proposition,
-    mut holds: impl FnMut(OldConditionTerm, bool) -> bool,
+    mut holds: impl FnMut(crate::kernel::StoredConditionTerm, bool) -> bool,
 ) -> bool {
     use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
     let Proposition::ConditionIs(condition, truth) = goal else {
@@ -4301,19 +4301,7 @@ fn float_endpoint_compare(
     high: u64,
     operator: ComparisonOperator,
 ) -> bool {
-    let comparison = match format {
-        KernelFloatType::Float32 => OldConditionTerm::float32_compare(
-            OldMachineTerm::constant(low as u32),
-            OldMachineTerm::constant(high as u32),
-            operator,
-        ),
-        KernelFloatType::Float64 => OldConditionTerm::float64_compare(
-            OldMachineTerm::uint64_constant(low),
-            OldMachineTerm::uint64_constant(high),
-            operator,
-        ),
-    };
-    comparison == OldConditionTerm::Constant(true)
+    format.compare_bits(low, high, operator)
 }
 
 fn float_infinity(format: KernelFloatType) -> u64 {

@@ -246,14 +246,15 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
 /// `uint64`: a chain, a chain to a constant bound, and a chain with a gap.
 #[test]
 fn order_chains_decide_alike_at_every_width() {
-    type Less = fn(OldMachineTerm, OldMachineTerm) -> OldConditionTerm;
+    type Less = fn(OldMachineTerm, OldMachineTerm) -> crate::kernel::StoredConditionTerm;
     let widths: [(Less, fn(u64) -> OldMachineTerm); 3] = [
         (OldConditionTerm::signed_less_than, |n| {
             OldMachineTerm::constant(n as u32)
         }),
-        (OldConditionTerm::int64_signed_less_than, |n| {
-            OldMachineTerm::int64_constant(n as i64)
-        }),
+        (
+            crate::kernel::StoredConditionTerm::int64_signed_less_than,
+            |n| OldMachineTerm::int64_constant(n as i64),
+        ),
         (
             OldConditionTerm::uint64_less_than,
             OldMachineTerm::uint64_constant,
@@ -263,29 +264,33 @@ fn order_chains_decide_alike_at_every_width() {
         let v = |n: u64| OldMachineTerm::Variable(Variable(997_000 + 100 * base as u64 + n));
         let mut facts = PureFactContext::new();
         for i in 0..3 {
-            facts = facts.assume_condition(less(v(i), v(i + 1)), true);
+            facts = facts.assume_condition_field(less(v(i), v(i + 1)), true);
         }
-        facts = facts.assume_condition(less(v(3), constant(100)), true);
+        facts = facts.assume_condition_field(less(v(3), constant(100)), true);
         // A second chain with a gap: v(10) < v(11), v(12) < v(13).
         facts = facts
-            .assume_condition(less(v(10), v(11)), true)
-            .assume_condition(less(v(12), v(13)), true);
+            .assume_condition_field(less(v(10), v(11)), true)
+            .assume_condition_field(less(v(12), v(13)), true);
         assert_eq!(
-            facts.decide(&less(v(0), v(3))),
+            facts.decide_boolean_operand(less(v(0), v(3)).producer_view()),
             Some(true),
             "chain at {base}"
         );
         assert_eq!(
-            facts.decide(&less(v(0), constant(100))),
+            facts.decide_boolean_operand(less(v(0), constant(100)).producer_view()),
             Some(true),
             "bound at {base}"
         );
         assert_eq!(
-            facts.decide(&less(v(3), v(0))),
+            facts.decide_boolean_operand(less(v(3), v(0)).producer_view()),
             Some(false),
             "reversed at {base}"
         );
-        assert_eq!(facts.decide(&less(v(10), v(13))), None, "gap at {base}");
+        assert_eq!(
+            facts.decide_boolean_operand(less(v(10), v(13)).producer_view()),
+            None,
+            "gap at {base}"
+        );
     }
 }
 

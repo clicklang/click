@@ -406,19 +406,19 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
         .into_iter()
         .map(|size| {
             let mut assumptions = PureFactContext::new()
-                .assume_condition(bound.clone(), true)
-                .assume_condition(equality.clone(), true)
-                .assume_condition(refuted.clone(), false)
-                .assume_condition(size_invariant.clone(), true);
+                .assume_condition_field(bound.clone(), true)
+                .assume_condition_field(equality.clone(), true)
+                .assume_condition_field(refuted.clone(), false)
+                .assume_condition_field(size_invariant.clone(), true);
             for index in 0..size {
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::integer_equal(
                         integer(72_000 + index as u64),
                         IntegerTerm::Constant(num_bigint::BigInt::from(index)),
                     ),
                     true,
                 );
-                assumptions = assumptions.assume_condition(
+                assumptions = assumptions.assume_condition_field(
                     OldConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(71_000 + index as u64)),
                         OldMachineTerm::constant(index as u32 + 1),
@@ -474,7 +474,7 @@ fn established_callback_frame_rule_ignores_unrelated_owners_and_aliases() {
                 .assume_proposition(named_contract_fact(&contract, callback.clone()));
             if aliases {
                 for i in 0..count {
-                    facts = facts.assume_condition(
+                    facts = facts.assume_condition_field(
                         OldConditionTerm::address_equal(
                             Address::symbolic(Variable(8_960_000)),
                             Address::symbolic(Variable(8_962_000 + i)),

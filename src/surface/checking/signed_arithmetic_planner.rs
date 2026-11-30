@@ -3201,7 +3201,10 @@ mod tests {
         OldMachineTerm::constant(value as u32)
     }
 
-    fn proposition(condition: OldConditionTerm, value: bool) -> Proposition {
+    fn proposition(
+        condition: impl Into<crate::kernel::StoredConditionTerm>,
+        value: bool,
+    ) -> Proposition {
         Proposition::condition_is(condition, value)
     }
 

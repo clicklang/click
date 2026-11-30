@@ -122,11 +122,11 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(base, start, end, 4))
         };
         let facts = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
                 true,
             )
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::signed_less_than(index.clone(), 100u32.into()),
                 true,
             );

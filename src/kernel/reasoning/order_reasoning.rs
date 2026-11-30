@@ -107,7 +107,7 @@ pub(in crate::kernel) fn order_condition(
     lower: OldMachineTerm,
     upper: OldMachineTerm,
     strict: bool,
-) -> OldConditionTerm {
+) -> crate::kernel::StoredConditionTerm {
     if strict {
         OldConditionTerm::signed_less_than(lower, upper)
     } else {
@@ -951,14 +951,14 @@ pub(in crate::kernel) fn count_fold_split_parts_match(
         // [lo, hi] makes one side empty and the other over-count, so without
         // these bound checks the rule proves false equalities (e.g.
         // lo=0, mid=5, hi=2 gives 2 == 3).
-        && assumptions.decide(&OldConditionTerm::signed_less_equal(
+        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
             first.start.clone(),
             first.end.clone(),
-        )) == Some(true)
-        && assumptions.decide(&OldConditionTerm::signed_less_equal(
+        ).producer_view()) == Some(true)
+        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
             second.start.clone(),
             second.end.clone(),
-        )) == Some(true)
+        ).producer_view()) == Some(true)
 }
 
 /// Congruence for two int32-carrier range folds.
@@ -1811,8 +1811,8 @@ mod retained_fold_endpoint_tests {
             ));
             assert_eq!(KernelTermExport::machine_export_count(), cold_exports);
             let original = Proposition::condition_is(source.clone(), true);
-            let known = empty.clone().assume_condition(source.clone(), true);
-            let refuted = empty.clone().assume_condition(source, false);
+            let known = empty.clone().assume_condition_field(source.clone(), true);
+            let refuted = empty.clone().assume_condition_field(source, false);
             let exports = KernelTermExport::machine_export_count();
             let equal = |context: &PureFactContext| {
                 exact_fold_endpoint_equality(

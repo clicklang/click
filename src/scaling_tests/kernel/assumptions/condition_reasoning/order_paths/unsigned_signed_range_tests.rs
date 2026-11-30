@@ -8,7 +8,7 @@ fn signed_range_admission_ignores_unrelated_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut parent = PureFactContext::new();
         for id in 0..size {
-            parent = parent.assume_condition(
+            parent = parent.assume_condition_field(
                 OldConditionTerm::equal(
                     OldMachineTerm::Variable(Variable(740_000 + id)),
                     OldMachineTerm::constant(7),
@@ -23,7 +23,7 @@ fn signed_range_admission_ignores_unrelated_facts() {
             true,
         );
         let (child, work) = crate::instrumentation::measure_deterministic_work(|| {
-            parent.clone().assume_condition(query, true)
+            parent.clone().assume_condition_field(query, true)
         });
         assert!(child.contains_assumed_exact(&expected));
         assert!(!parent.contains_assumed_exact(&expected));
@@ -54,7 +54,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
                     MachineBinaryOp::Multiply,
                     [root.clone(), root],
                 );
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(770_000 + id)),
                         OldMachineTerm::constant(7),
@@ -66,7 +66,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
             let signed = source.checking_cast_operand(MachineIntegerType::Int32);
             let zero = OldMachineTerm::constant(0);
             let maximum = OldMachineTerm::constant(256);
-            facts = facts.assume_condition(
+            facts = facts.assume_condition_field(
                 condition_for_operand_views(
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
@@ -75,7 +75,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
                 true,
             );
             if hit {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     condition_for_operand_views(
                         MachineIntegerType::Int32,
                         CompareRelation::LessEqual,
@@ -93,7 +93,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..3 {
                     assert_eq!(
-                        facts.decide_unsigned_small_bound(&query),
+                        facts.decide_unsigned_small_bound(query.old_form()),
                         if hit { Some(true) } else { None }
                     );
                 }

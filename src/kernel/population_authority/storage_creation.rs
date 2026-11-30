@@ -54,7 +54,7 @@ fn numerical_batch_quantity(
                 .map(|value| value as u32)
         })
         .or_else(|| {
-            (assumptions.exact_condition_value(&crate::kernel::OldConditionTerm::equal(
+            (assumptions.exact_written_condition_value(&crate::kernel::OldConditionTerm::equal(
                 quantity.clone(),
                 OldMachineTerm::constant(held),
             )) == Some(true))
@@ -2247,11 +2247,12 @@ impl CreationEvents {
                     .clone()
                     .ok_or(CreationRefusal::UnknownTotal)?;
                 let delta = i64::from(import.owned_members) - i64::from(import.entry_owned_members);
-                let zero_entry =
-                    assumptions.exact_condition_value(&crate::kernel::OldConditionTerm::equal(
+                let zero_entry = assumptions.exact_written_condition_value(
+                    &crate::kernel::OldConditionTerm::equal(
                         entry.clone(),
                         OldMachineTerm::constant(0),
-                    )) == Some(true);
+                    ),
+                ) == Some(true);
                 let upper = entry
                     .as_const()
                     .map(|value| i64::from(value as i32))
@@ -2824,11 +2825,12 @@ impl CreationEvents {
                                 .is_some_and(|(_, high)| {
                                     high + i64::from(amount) <= i64::from(i32::MAX)
                                 })
-                            || PureFactContext::decide_intrinsically(
-                                &crate::kernel::OldConditionTerm::signed_add_overflows(
+                            || PureFactContext::decide_intrinsic_operand(
+                                crate::kernel::OldConditionTerm::signed_add_overflows(
                                     current.clone(),
                                     amount_word,
-                                ),
+                                )
+                                .producer_view(),
                             ) == Some(false)
                     }) {
                         return Err(CreationRefusal::InvalidQuantity);

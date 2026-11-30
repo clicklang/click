@@ -18,7 +18,7 @@ fn refused_integer_equality_does_not_rebuild_connected_order_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             let sum = IntegerTerm::add(left.clone(), IntegerTerm::var(Variable(792_000 + index)));
-            context = context.assume_condition(
+            context = context.assume_condition_field(
                 OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), sum),
                 true,
             );

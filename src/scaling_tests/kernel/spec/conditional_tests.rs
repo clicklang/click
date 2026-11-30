@@ -47,7 +47,10 @@ fn selected_conditional_checks_retain_arms_at_every_machine_format() {
             );
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(facts.decide(&condition), Some(true));
+                assert_eq!(
+                    facts.decide_boolean_operand(condition.producer_view()),
+                    Some(true)
+                );
             });
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             (size, work)
@@ -91,7 +94,10 @@ fn identical_conditional_arms_normalize_without_revisiting_shared_suffixes() {
         );
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert_eq!(PureFactContext::new().decide(&condition), Some(true));
+            assert_eq!(
+                PureFactContext::new().decide_boolean_operand(condition.producer_view()),
+                Some(true)
+            );
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         (size, work)
@@ -697,10 +703,10 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                 let OldMachineTerm::If { condition, .. } = left.as_ref() else {
                     panic!("retained conditional");
                 };
-                let guard = condition.as_ref().clone();
+                let guard = condition.clone();
                 let mut facts = PureFactContext::new();
                 for index in 0..size {
-                    facts = facts.assume_condition(
+                    facts = facts.assume_condition_field(
                         crate::kernel::StoredConditionTerm::variable(Variable(1_050_000 + index)),
                         true,
                     );
@@ -709,7 +715,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                     for alias in [false, true] {
                         let mut selected = facts.clone();
                         if let Some(truth) = truth {
-                            selected = selected.assume_condition(guard.clone(), truth);
+                            selected = selected.assume_condition_field(guard.clone(), truth);
                         }
                         if alias {
                             selected = selected.assume_condition(
@@ -747,7 +753,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(),OldMachineTerm::If { condition, .. } if matches!(condition.as_ref(), OldConditionTerm::Compare { .. })))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_,true) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { left, .. }, _)) if (matches!(left.as_ref(),OldMachineTerm::If { condition, .. } if condition.producer_view().comparison().is_some()))))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);

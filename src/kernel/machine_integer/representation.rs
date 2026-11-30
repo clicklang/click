@@ -233,7 +233,7 @@ pub(crate) fn comparison(
     relation: Relation,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> Option<(OldConditionTerm, bool)> {
+) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
     let compare = match relation {
         Relation::Less => CompareRelation::LessThan,
         Relation::LessEqual => CompareRelation::LessEqual,

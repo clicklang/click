@@ -882,10 +882,10 @@ fn call_passes_witness_child(
             let expected = expected.address();
             let actual = actual.address();
             if expected != actual
-                && assumptions.decide(&OldConditionTerm::address_equal(
-                    actual.clone(),
-                    expected.clone(),
-                )) != Some(true)
+                && assumptions.decide_boolean_operand(
+                    OldConditionTerm::address_equal(actual.clone(), expected.clone())
+                        .producer_view(),
+                ) != Some(true)
             {
                 continue 'children;
             }
@@ -2619,15 +2619,17 @@ pub(super) fn ranking_nonnegative_proposition(value: &RankingMeasureValue) -> Pr
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone())
             }
             // A signed 64-bit reading owes its lower bound as an int32 does.
-            RankingMeasureValue::Signed64(term) => OldConditionTerm::int64_signed_less_equal(
-                OldMachineTerm::int64_constant(0),
-                term.clone(),
-            ),
+            RankingMeasureValue::Signed64(term) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                    OldMachineTerm::int64_constant(0),
+                    term.clone(),
+                )
+            }
             RankingMeasureValue::Unsigned32(_) | RankingMeasureValue::Unsigned64(_) => {
-                OldConditionTerm::Constant(true)
+                crate::kernel::StoredConditionTerm::constant(true)
             }
             RankingMeasureValue::Integer(term) if crate::kernel::is_nat_integer_image(term) => {
-                OldConditionTerm::Constant(true)
+                crate::kernel::StoredConditionTerm::constant(true)
             }
             RankingMeasureValue::Integer(term) => {
                 OldConditionTerm::integer_less_equal(IntegerTerm::constant_i64(0), term.clone())
@@ -2668,7 +2670,10 @@ pub(super) fn ranking_decrease_proposition(
             // on the nonnegative int64 values is well founded, and the
             // bundle's `0 <= m` member keeps each reading among them.
             (RankingMeasureValue::Signed64(post), RankingMeasureValue::Signed64(pre)) => {
-                OldConditionTerm::int64_signed_less_than(post.clone(), pre.clone())
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(
+                    post.clone(),
+                    pre.clone(),
+                )
             }
             (RankingMeasureValue::Integer(post), RankingMeasureValue::Integer(pre)) => {
                 OldConditionTerm::integer_less_than(post.clone(), pre.clone())
@@ -3080,7 +3085,7 @@ fn ranking_measure_term_unfolded(
             Ok(RankingMachineTerm {
                 machine_type,
                 term: OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },
@@ -3257,7 +3262,7 @@ fn ranking_measure_condition_term(
     expression: &ProgramExpression,
     state: &ExecutionState,
     reader: &mut RankingMeasureReader<'_>,
-) -> Result<(OldConditionTerm, bool), String> {
+) -> Result<(crate::kernel::StoredConditionTerm, bool), String> {
     use ProgramExpression::*;
     use RankingMachineType::*;
     /// The relation `left < right` (or `<=`, or `==`) at the operands' common
@@ -3276,7 +3281,7 @@ fn ranking_measure_condition_term(
         state: &ExecutionState,
         reader: &mut RankingMeasureReader<'_>,
         relation: Relation,
-    ) -> Result<OldConditionTerm, String> {
+    ) -> Result<crate::kernel::StoredConditionTerm, String> {
         let left = ranking_measure_term_unfolded(left, state, reader)?;
         let right = ranking_measure_term_unfolded(right, state, reader)?;
         let machine_type = RankingMachineTerm::common_type(&left, &right);
@@ -3296,11 +3301,17 @@ fn ranking_measure_condition_term(
             (UInt64, Relation::Greater) => OldConditionTerm::uint64_less_than(right, left),
             (UInt64, Relation::GreaterEqual) => OldConditionTerm::uint64_less_equal(right, left),
             (UInt64, Relation::Equal) => OldConditionTerm::uint64_equal(left, right),
-            (Int64, Relation::Less) => OldConditionTerm::int64_signed_less_than(left, right),
-            (Int64, Relation::LessEqual) => OldConditionTerm::int64_signed_less_equal(left, right),
-            (Int64, Relation::Greater) => OldConditionTerm::int64_signed_less_than(right, left),
+            (Int64, Relation::Less) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)
+            }
+            (Int64, Relation::LessEqual) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(left, right)
+            }
+            (Int64, Relation::Greater) => {
+                crate::kernel::StoredConditionTerm::int64_signed_less_than(right, left)
+            }
             (Int64, Relation::GreaterEqual) => {
-                OldConditionTerm::int64_signed_less_equal(right, left)
+                crate::kernel::StoredConditionTerm::int64_signed_less_equal(right, left)
             }
             (Int64, Relation::Equal) => OldConditionTerm::int64_equal(left, right),
         })

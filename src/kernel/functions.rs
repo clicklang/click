@@ -1476,16 +1476,22 @@ fn candidate_memory_ranges_proven_separate(
             base_delta.operand_view(),
             MachineOperandView::Old(other.end()),
         );
-        assumptions.decide(&crate::kernel::assumptions::index_comparison(
-            CompareRelation::LessEqual,
-            MachineOperandView::Old(anchor.end()),
-            other_start.operand_view(),
-        )) == Some(true)
-            || assumptions.decide(&crate::kernel::assumptions::index_comparison(
+        assumptions.decide_boolean_operand(
+            crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
-                other_end.operand_view(),
-                MachineOperandView::Old(anchor.start()),
-            )) == Some(true)
+                MachineOperandView::Old(anchor.end()),
+                other_start.operand_view(),
+            )
+            .producer_view(),
+        ) == Some(true)
+            || assumptions.decide_boolean_operand(
+                crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    other_end.operand_view(),
+                    MachineOperandView::Old(anchor.start()),
+                )
+                .producer_view(),
+            ) == Some(true)
     };
     separate_in_frame(left, right) || separate_in_frame(right, left)
 }
@@ -1675,7 +1681,7 @@ enum AllocationContinuity {
     Distinct,
     /// The blocks may be one, but the sizes have different formats (D5).
     CrossKind,
-    Undecided(OldConditionTerm),
+    Undecided(StoredConditionTerm),
     Inconsistent,
 }
 
@@ -6752,9 +6758,8 @@ fn prepare_verified_function_call<'a>(
                             Proposition::ConditionIs(condition, value) => {
                                 path_assumptions.proves_exact(&requirement_path.proposition)
                                     || path_assumptions
-                                        .has_matching_condition_fact_for_memory_resolution(
-                                            condition.old_form(),
-                                            *value,
+                                        .has_matching_stored_condition_fact_for_memory_resolution(
+                                            condition, *value,
                                         )
                             }
                             Proposition::ResourceSeparate { .. }
@@ -6865,7 +6870,7 @@ fn prepare_verified_function_call<'a>(
             Some((start, end)) => OldConditionTerm::uint64_less_equal(start.clone(), end.clone()),
             None => OldConditionTerm::signed_less_equal(range.start().clone(), range.end().clone()),
         };
-        match guard_context.decide(&order) {
+        match guard_context.decide_boolean_operand(order.producer_view()) {
             Some(true) => {}
             Some(false) => {
                 return Ok(Err(FunctionPath::new(
@@ -7888,7 +7893,7 @@ fn separation_requirement_parts_are_established(
         Proposition::ConditionIs(condition, value) => {
             required_obligation_is_exactly_discharged(assumptions, proposition)
                 || assumptions
-                    .has_matching_condition_fact_for_memory_resolution(condition.old_form(), *value)
+                    .has_matching_stored_condition_fact_for_memory_resolution(condition, *value)
         }
         Proposition::ResourceSeparate { .. } if proposition.memory_separation().is_some() => {
             let (left, right) = proposition
@@ -8222,7 +8227,9 @@ fn storage_write_within_owned_elements(
             && let Some(index) = pointer.shared_wide_element_index_from_base(range.base(), width)
             && index.operand_view().uint64_constant().is_none()
         {
-            let holds = |condition: OldConditionTerm| assumptions.decide(&condition) == Some(true);
+            let holds = |condition: StoredConditionTerm| {
+                assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+            };
             if (start == 0
                 || holds(crate::kernel::assumptions::wide_index_comparison(
                     CompareRelation::LessEqual,
@@ -8248,7 +8255,9 @@ fn storage_write_within_owned_elements(
     };
     let elements = i64::from(write_bytes / width);
     let index = delta.index.clone();
-    let holds = |condition: OldConditionTerm| assumptions.decide(&condition) == Some(true);
+    let holds = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
     // `constant <= index` (lower) or `index < constant` (upper), for a
     // constant computed exactly: a constant outside the int32 range is
     // decided by the range itself.
@@ -8588,7 +8597,7 @@ fn matched_instance_body_ownership(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Option<(Vec<MemoryRange>, Vec<(OldConditionTerm, bool)>)> {
+) -> Option<Vec<MemoryRange>> {
     let ResourceFact::Own(Resource::Instance(instance), _) = fact else {
         return None;
     };
@@ -8647,26 +8656,18 @@ fn matched_instance_body_ownership(
     {
         return None;
     }
-    let ranges = projection
-        .into_iter()
-        .filter_map(|fact| match fact {
-            Proposition::ResourceContains { child, .. } => match *child {
-                Resource::Memory(range) => Some(range),
+    Some(
+        projection
+            .into_iter()
+            .filter_map(|fact| match fact {
+                Proposition::ResourceContains { child, .. } => match *child {
+                    Resource::Memory(range) => Some(range),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    let premises = clauses
-        .into_iter()
-        .filter_map(|clause| match clause.proposition {
-            Proposition::ConditionIs(condition, value) => {
-                Some((condition.old_form().clone(), value))
-            }
-            _ => None,
-        })
-        .collect();
-    Some((ranges, premises))
+            })
+            .collect(),
+    )
 }
 
 /// Opens an owned instance one body layer at `state`, exactly as `unfold`
@@ -10155,7 +10156,7 @@ fn allocation_continuity(
         ) {
             AllocationContinuity::Inconsistent
         } else {
-            AllocationContinuity::Undecided(condition)
+            AllocationContinuity::Undecided(condition.into())
         }
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
@@ -13573,7 +13574,7 @@ fn evaluate_contract_return_resource_context(
                 .resources()
                 .directly_supporting_fact(&checked.fact, assumptions)
                 .filter(|fact| fact.is_own())
-                && let Some((ranges, _)) = matched_instance_body_ownership(
+                && let Some(ranges) = matched_instance_body_ownership(
                     owned,
                     interface.composite_resource_definitions(),
                     entry_state,
@@ -14705,10 +14706,10 @@ fn held_child_witness(
         .filter(|pointer| {
             own_pointers.iter().all(|own| {
                 own.base != pointer.base
-                    || assumptions.decide(&OldConditionTerm::address_equal(
-                        pointer.clone(),
-                        own.clone(),
-                    )) == Some(false)
+                    || assumptions.decide_boolean_operand(
+                        OldConditionTerm::address_equal(pointer.clone(), own.clone())
+                            .producer_view(),
+                    ) == Some(false)
             })
         });
     let first = candidates.next()?;
@@ -17094,13 +17095,13 @@ pub(crate) fn evaluate_guarded_contract_condition_with_loop_entry(
     let assumptions = &guard_assumptions;
     let proves_body_condition = |proposition: &Proposition| match proposition {
         Proposition::ConditionIs(condition, value) => {
-            assumptions.proves_condition_exact(condition.old_form(), *value)
+            assumptions.proves_condition_exact(condition, *value)
                 || assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
                 || assumptions.proves_atomic_without_search(proposition)
         }
         Proposition::Not(body) => match body.as_ref() {
             Proposition::ConditionIs(condition, value) => {
-                assumptions.proves_condition_exact(condition.old_form(), !*value)
+                assumptions.proves_condition_exact(condition, !*value)
                     || assumptions.decide_boolean_operand(condition.producer_view())
                         == Some(!*value)
                     || assumptions.proves_atomic_without_search(&Proposition::condition_is(
@@ -23261,9 +23262,9 @@ impl From<u32> for OldMachineTerm {
     }
 }
 
-impl From<bool> for OldConditionTerm {
+impl From<bool> for StoredConditionTerm {
     fn from(value: bool) -> Self {
-        Self::Constant(value)
+        Self::constant(value)
     }
 }
 

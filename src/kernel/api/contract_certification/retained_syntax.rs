@@ -145,7 +145,6 @@ impl Comparison {
                     && self.machine(Operand::Old(al), Operand::Old(bl))
                     && self.machine(Operand::Old(av), Operand::Old(bv))
             }
-            (C::Constant(a), C::Constant(b)) => a == b,
             // Other logical domains retain the existing certification route.
             _ => false,
         }
@@ -347,6 +346,9 @@ impl Comparison {
                     let equal = match (ac.producer_view().variable(), bc.producer_view().variable())
                     {
                         (Some(a), Some(b)) => a == b,
+                        (None, None) if ac.producer_view().constant().is_some() => {
+                            ac.producer_view().constant() == bc.producer_view().constant()
+                        }
                         (None, None) => ac
                             .try_old_form()
                             .zip(bc.try_old_form())
@@ -830,17 +832,18 @@ mod tests {
         let _session = VerificationSession::enter();
         let mut cases = Vec::new();
         for condition in [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::constant(true),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
                 left: Box::new(OldMachineTerm::Variable(Variable(999983))),
                 right: Box::new(OldMachineTerm::constant(4)),
-            },
+            }
+            .into(),
         ] {
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
-            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+            let root = condition.kernel_operand();
+            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 condition,
             )));

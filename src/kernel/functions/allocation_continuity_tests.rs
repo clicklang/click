@@ -66,11 +66,7 @@ fn continuity_refuses_allocation_sizes_of_different_formats() {
     );
     assert!(matches!(
         allocation_continuity(&base, &wide, &base, &other_wide, &assumptions),
-        AllocationContinuity::Undecided(OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::Equal,
-            ..
-        }),
+        AllocationContinuity::Undecided(field) if matches!(field.producer_view().comparison(), Some((MachineIntegerType::UInt64, CompareRelation::Equal, _))),
     ));
 }
 
@@ -365,7 +361,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     let base = external_pointer(930_012);
     let premise = OldConditionTerm::equal(a, b);
     let parent = PureFactContext::new();
-    let branch = parent.clone().assume_condition(premise.clone(), true);
+    let branch = parent.clone().assume_condition_field(premise.clone(), true);
     let _scope = branch.enter_id_scope();
 
     PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -377,12 +373,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     for (size, context) in [(&later_size, &branch), (&output_size, &parent)] {
         assert!(matches!(
             int32_continuity(&base, &input_size, &base, size, context),
-            AllocationContinuity::Undecided(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: _,
-                right: _
-            }),
+            AllocationContinuity::Undecided(field) if matches!(field.producer_view().comparison(), Some((MachineIntegerType::Int32, CompareRelation::Equal, _))),
         ));
     }
     assert_ne!(
@@ -442,7 +433,7 @@ fn allocation_companion_returns_through_a_proven_alias_only() {
     let missing = PureFactContext::new();
     let proven = missing
         .clone()
-        .assume_condition(OldConditionTerm::address_equal(alias, base.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(alias, base.clone()), true);
     let caller_events = caller.population_effects.creation.as_ref().unwrap();
     for (facts, accepted) in [(&missing, false), (&proven, true)] {
         let returned = transfer_population_call_facts(
@@ -480,7 +471,7 @@ fn a_return_alias_does_not_recreate_a_retired_cleanup_anchor() {
     let alias = Address::symbolic(Variable(984_002));
     let output = ResourceFact::own_allocation(alias.clone(), 4);
     let facts = PureFactContext::new()
-        .assume_condition(OldConditionTerm::address_equal(alias, base.clone()), true);
+        .assume_condition_field(OldConditionTerm::address_equal(alias, base.clone()), true);
     let returned = transfer_population_call_facts(
         callee.clone(),
         &callee,
@@ -528,7 +519,7 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
     ]
     .into_iter()
     .fold(PureFactContext::new(), |context, condition| {
-        context.assume_condition(condition, true)
+        context.assume_condition_field(condition, true)
     });
 
     assert_eq!(

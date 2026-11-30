@@ -909,10 +909,9 @@ pub(super) fn initialization_storage_refusal(
             resource: Box::new(ResourceFact::own_memory(range)),
         });
     }
-    if assumptions.decide(&OldConditionTerm::pointer_aligned(
-        mutex.clone(),
-        u64::from(alignment),
-    )) != Some(true)
+    if assumptions.decide_boolean_operand(
+        OldConditionTerm::pointer_aligned(mutex.clone(), u64::from(alignment)).producer_view(),
+    ) != Some(true)
     {
         return Some(super::RuntimeError::MissingMutexStorageAlignment {
             mutex: mutex.clone(),
@@ -3716,7 +3715,7 @@ mod tests {
         use super::super::*;
         let pointer = Address::symbolic(Variable(91_000));
         let aligned = PureFactContext::new()
-            .assume_condition(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+            .assume_condition_field(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
         let state_for = |bytes, owned| {
             let range = allocation_range(pointer.clone(), bytes);
             ExecutionState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(

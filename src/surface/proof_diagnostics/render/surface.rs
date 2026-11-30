@@ -857,9 +857,6 @@ impl Printer<'_> {
             }
         };
         match condition {
-            OldConditionTerm::Constant(value) => {
-                return Some(atom((value == &polarity).to_string()));
-            }
             OldConditionTerm::PointerEqual(left, right) => {
                 if self.source_mode()
                     && !left.is_wide()

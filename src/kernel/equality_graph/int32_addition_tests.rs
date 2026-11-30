@@ -6,7 +6,7 @@ fn var(id: u64) -> OldMachineTerm {
 fn add(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     binary_node!(Int32, Add, Box::new(left), Box::new(right))
 }
-fn eq(left: OldMachineTerm, right: OldMachineTerm) -> OldConditionTerm {
+fn eq(left: OldMachineTerm, right: OldMachineTerm) -> crate::kernel::StoredConditionTerm {
     OldConditionTerm::equal(left, right)
 }
 
@@ -97,11 +97,11 @@ fn int32_addition_restriction_preserves_only_supported_equalities() {
     let premise = eq(var(1), var(2));
     let explicit = eq(add(var(2), var(3)), var(10));
     let context = PureFactContext::new()
-        .assume_condition(premise.clone(), true)
-        .assume_condition(explicit.clone(), true);
+        .assume_condition_field(premise.clone(), true)
+        .assume_condition_field(explicit.clone(), true);
     let query = add(var(1), var(3));
     assert!(context.equality_graph.are_int32_equal(&query, &var(10)));
-    let restricted = context.restricted_to_facts(&[(premise, true)], &[]);
+    let restricted = context.restricted_to_stored_facts(&[(premise, true)], &[]);
     assert!(
         restricted
             .equality_graph

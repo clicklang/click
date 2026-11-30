@@ -33,9 +33,9 @@ fn value(ty: MachineIntegerType, variable: Variable) -> ProgramValue {
 fn guards(
     ty: MachineIntegerType,
 ) -> (
-    OldConditionTerm,
-    OldConditionTerm,
-    OldConditionTerm,
+    StoredConditionTerm,
+    StoredConditionTerm,
+    StoredConditionTerm,
     Proposition,
 ) {
     let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
@@ -243,7 +243,7 @@ fn wide_division_each_missing_guard_retains_its_undefined_path() {
     let (zero, min, minus_one, safe) = guards(ty);
     for remainder in [false, true] {
         let none = PureFactContext::new();
-        let nonzero = none.clone().assume_condition(zero.clone(), false);
+        let nonzero = none.clone().assume_condition_field(zero.clone(), false);
         let safe_only = none.clone().assume_proposition(safe.clone());
         let both = nonzero.clone().assume_proposition(safe.clone());
         assert_eq!(paths(ty, remainder, &none).len(), 3);
@@ -253,18 +253,18 @@ fn wide_division_each_missing_guard_retains_its_undefined_path() {
         assert_eq!(normal.len(), 1);
         assert!(matches!(normal[0].outcome, ExpressionOutcome::Value(_)));
         for condition in [min.clone(), minus_one.clone()] {
-            let sufficient = nonzero.clone().assume_condition(condition, false);
+            let sufficient = nonzero.clone().assume_condition_field(condition, false);
             assert_eq!(paths(ty, remainder, &sufficient).len(), 1);
         }
         let overflow = nonzero
             .clone()
-            .assume_condition(min.clone(), true)
-            .assume_condition(minus_one.clone(), true);
+            .assume_condition_field(min.clone(), true)
+            .assume_condition_field(minus_one.clone(), true);
         assert_eq!(
             paths(ty, remainder, &overflow)[0].outcome,
             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)
         );
-        let zero_context = none.clone().assume_condition(zero.clone(), true);
+        let zero_context = none.clone().assume_condition_field(zero.clone(), true);
         assert_eq!(
             paths(ty, remainder, &zero_context)[0].outcome,
             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
@@ -281,7 +281,7 @@ fn wide_division_minimum_dividend_still_checks_minus_one_for_remainder() {
             remainder,
         );
         let (zero, _, minus_one, _) = guards(MachineIntegerType::Int128);
-        let assumptions = PureFactContext::new().assume_condition(zero, false);
+        let assumptions = PureFactContext::new().assume_condition_field(zero, false);
         let output = evaluate_program_expression_paths(
             &ExecutionState::new(),
             &expression,
@@ -388,7 +388,7 @@ fn wide_division_unknown_guards_cannot_produce_an_unconditional_theorem() {
     }
 }
 
-fn inequality_guards(ty: MachineIntegerType) -> (OldConditionTerm, Proposition) {
+fn inequality_guards(ty: MachineIntegerType) -> (StoredConditionTerm, Proposition) {
     let a = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(LEFT)).unwrap();
     let b = IntegerTerm::from_machine(ty, OldMachineTerm::Variable(RIGHT)).unwrap();
     let nonzero = OldConditionTerm::integer_not_equal(b.clone(), IntegerTerm::constant_i64(0));
@@ -410,14 +410,14 @@ fn wide_division_accepts_inequality_guards_without_erasing_native_failures() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {
             let (nonzero, safe) = inequality_guards(ty);
-            let zero = PureFactContext::new().assume_condition(nonzero.clone(), false);
+            let zero = PureFactContext::new().assume_condition_field(nonzero.clone(), false);
             let output = paths(ty, remainder, &zero);
             assert_eq!(output.len(), 1);
             assert_eq!(
                 output[0].outcome,
                 ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)
             );
-            let context = PureFactContext::new().assume_condition(nonzero, true);
+            let context = PureFactContext::new().assume_condition_field(nonzero, true);
             if ty == MachineIntegerType::Int128 {
                 assert!(
                     paths(ty, remainder, &context)
@@ -439,7 +439,7 @@ fn wide_division_accepts_inequality_guards_without_erasing_native_failures() {
                     let Proposition::ConditionIs(condition, _) = guard else {
                         unreachable!()
                     };
-                    context.assume_condition(condition.old_form().clone(), false)
+                    context.assume_condition_field(condition.clone(), false)
                 });
                 assert_eq!(
                     paths(ty, remainder, &context)[0].outcome,
@@ -460,8 +460,8 @@ fn wide_division_full_disjunction_survives_known_endpoint_simplification() {
         for safe in [equality_safe, inequality_safe] {
             for known in [min.clone(), minus_one.clone()] {
                 let context = PureFactContext::new()
-                    .assume_condition(zero.clone(), false)
-                    .assume_condition(known, true)
+                    .assume_condition_field(zero.clone(), false)
+                    .assume_condition_field(known, true)
                     .assume_proposition(safe.clone());
                 let output = paths(MachineIntegerType::Int128, remainder, &context);
                 assert_eq!(output.len(), 1);
@@ -476,7 +476,7 @@ fn wide_division_checked_function_artifacts_recheck_exactly() {
     for ty in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for remainder in [false, true] {
             let (zero, _, _, safe) = guards(ty);
-            let mut assumptions = PureFactContext::new().assume_condition(zero, false);
+            let mut assumptions = PureFactContext::new().assume_condition_field(zero, false);
             if ty == MachineIntegerType::Int128 {
                 assumptions = assumptions.assume_proposition(safe);
             }
@@ -555,7 +555,7 @@ fn promoted_division_expression(ty: MachineIntegerType, remainder: bool) -> Prog
     )
 }
 
-fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> OldConditionTerm {
+fn native_divisor_equal(ty: MachineIntegerType, constant: i64) -> StoredConditionTerm {
     let divisor = OldMachineTerm::Variable(RIGHT);
     match ty {
         MachineIntegerType::Int32 => {
@@ -601,7 +601,7 @@ fn wide_promoted_divisors_keep_native_guards_and_overflow_disjunctions() {
             let base = PureFactContext::new().defer_non_exact_condition_reasoning();
             let nonzero = base
                 .clone()
-                .assume_condition(native_divisor_equal(ty, 0), false);
+                .assume_condition_field(native_divisor_equal(ty, 0), false);
             let safe = nonzero
                 .clone()
                 .assume_proposition(promoted_division_safe_guard(ty));
@@ -613,7 +613,7 @@ fn wide_promoted_divisors_keep_native_guards_and_overflow_disjunctions() {
                 == ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero)));
             assert!(evaluate(&nonzero).iter().any(|path| path.outcome
                 == ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow)));
-            let zero = base.assume_condition(native_divisor_equal(ty, 0), true);
+            let zero = base.assume_condition_field(native_divisor_equal(ty, 0), true);
             let output = evaluate(&zero);
             assert_eq!(output.len(), 1);
             assert_eq!(
@@ -626,8 +626,8 @@ fn wide_promoted_divisors_keep_native_guards_and_overflow_disjunctions() {
             )
             .unwrap();
             let overflow = nonzero
-                .assume_condition(native_divisor_equal(ty, -1), true)
-                .assume_condition(
+                .assume_condition_field(native_divisor_equal(ty, -1), true)
+                .assume_condition_field(
                     OldConditionTerm::integer_equal(
                         dividend,
                         IntegerTerm::constant(i128::MIN.into()),

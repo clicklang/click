@@ -48,6 +48,7 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
         let promoted =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(&native)
                 .expect("a native narrow comparison has a promoted spelling");
+        let promoted = promoted.old_form();
         assert!(
             matches!(
                 promoted,
@@ -59,14 +60,14 @@ fn narrow_comparison_identity_is_constant_in_operand_size() {
             "depth={depth}: {promoted:?}"
         );
         COMPARISON_IDENTITY_VISITS.with(|visits| visits.set(0));
-        assert_eq!(native, promoted, "depth={depth}");
+        assert_eq!(&native, promoted, "depth={depth}");
         assert_eq!(
-            native.cmp(&promoted),
+            native.cmp(promoted),
             std::cmp::Ordering::Equal,
             "depth={depth}"
         );
         let visits = COMPARISON_IDENTITY_VISITS.with(std::cell::Cell::get);
-        assert_eq!(hash(&native), hash(&promoted), "depth={depth}");
+        assert_eq!(hash(&native), hash(promoted), "depth={depth}");
         let (native_operator, native_left, native_right) =
             native.as_fact_comparison().expect("a comparison");
         let (promoted_operator, promoted_left, promoted_right) =

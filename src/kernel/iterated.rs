@@ -37,12 +37,18 @@ pub(crate) enum IteratedStep {
 
 /// Decides one condition from the fact context: `Some(true)`, `Some(false)`,
 /// or `None` when neither is established.
-fn decide(assumptions: &PureFactContext, condition: OldConditionTerm) -> Option<bool> {
+fn decide(
+    assumptions: &PureFactContext,
+    condition: impl Into<crate::kernel::StoredConditionTerm>,
+) -> Option<bool> {
     crate::instrumentation::record_deterministic_work(1);
-    assumptions.decide(&condition)
+    assumptions.decide_boolean_operand(condition.into().producer_view())
 }
 
-fn proves(assumptions: &PureFactContext, condition: OldConditionTerm) -> bool {
+fn proves(
+    assumptions: &PureFactContext,
+    condition: impl Into<crate::kernel::StoredConditionTerm>,
+) -> bool {
     decide(assumptions, condition) == Some(true)
 }
 
@@ -556,10 +562,9 @@ fn every_guard(
     if equal {
         Ok(guard_holds_for(&hypotheses, iterated, &value))
     } else {
-        Ok((hypotheses.decide(&OldConditionTerm::equal(
-            value,
-            iterated.guard().value().clone(),
-        )) == Some(true))
+        Ok((hypotheses.decide_boolean_operand(
+            OldConditionTerm::equal(value, iterated.guard().value().clone()).producer_view(),
+        ) == Some(true))
         .then_some(!iterated.guard().holds_when_equal()))
     }
 }

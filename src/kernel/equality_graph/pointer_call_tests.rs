@@ -186,7 +186,7 @@ fn pointer_call_address_equality_does_not_merge_result_domains() {
     let right = Pointer::new(b.clone(), ProgramType::Int32Pointer);
     let context = PureFactContext::new().assume_proposition(equal(&a, &b));
     assert!(!context.pointer_provenance_match(&left, &right));
-    let complete = context.clone().assume_condition(
+    let complete = context.clone().assume_condition_field(
         OldConditionTerm::pointer_equal(left.clone(), right.clone()),
         true,
     );

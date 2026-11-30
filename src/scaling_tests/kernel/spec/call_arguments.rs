@@ -157,8 +157,11 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     assert!(
         proof_facts.introduced_goal_available(&Proposition::condition_is(required.clone(), true))
     );
-    let facts = PureFactContext::new().assume_condition(known, true);
-    assert_eq!(facts.decide(&required), Some(true));
+    let facts = PureFactContext::new().assume_condition_field(known, true);
+    assert_eq!(
+        facts.decide_boolean_operand(required.producer_view()),
+        Some(true)
+    );
 }
 
 #[test]

@@ -124,11 +124,11 @@ mod tests {
         OldMachineTerm::Variable(crate::kernel::Variable(998100 + n))
     }
     fn range(graph: &mut DifferenceGraph, value: &OldMachineTerm, lo: u32, hi: u32) {
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(lo.into(), value.clone()),
             true,
         );
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(value.clone(), hi.into()),
             true,
         );
@@ -156,7 +156,7 @@ mod tests {
         range(&mut child, &x, 0, 4);
         assert_eq!(interval(&child, &sum), (1, 5));
         assert_eq!(interval(&parent, &sum), (1, 11));
-        child.assume_condition(&OldConditionTerm::equal(x, 2u32.into()), true);
+        child.assume_stored_condition(&OldConditionTerm::equal(x, 2u32.into()), true);
         assert_eq!(interval(&child, &sum), (3, 3));
     }
     #[test]
@@ -169,12 +169,12 @@ mod tests {
         range(&mut parent, &y, 0, 100);
         assert_eq!(interval(&parent, &difference), (-100, 100));
         let mut child = parent.clone();
-        child.assume_condition(
+        child.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(x.clone(), y.clone()),
             true,
         );
         assert_eq!(interval(&child, &difference), (-100, 0));
-        child.assume_condition(&OldConditionTerm::signed_less_than(x, y), true);
+        child.assume_stored_condition(&OldConditionTerm::signed_less_than(x, y), true);
         assert_eq!(interval(&child, &difference), (-100, -1));
         assert_eq!(interval(&parent, &difference), (-100, 100));
     }
@@ -187,7 +187,7 @@ mod tests {
         range(&mut graph, &x, 0, 10);
         range(&mut graph, &y, 0, 10);
         assert_eq!(interval(&graph, &product), (0, 100));
-        graph.assume_condition(
+        graph.assume_stored_condition(
             &OldConditionTerm::signed_less_equal(product.clone(), 7u32.into()),
             true,
         );
@@ -204,7 +204,7 @@ mod tests {
         range(&mut parent, &source, 0, 100);
         for leaf in &leaves {
             range(&mut parent, leaf, 0, 100);
-            parent.assume_condition(
+            parent.assume_stored_condition(
                 &OldConditionTerm::signed_less_equal(leaf.clone(), source.clone()),
                 true,
             );
@@ -233,15 +233,15 @@ mod tests {
         };
         let mut parent = DifferenceGraph::new();
         assert_eq!(read(&parent), Domain::UInt64.range());
-        parent.assume_condition(
-            &OldConditionTerm::int64_signed_less_equal(
+        parent.assume_stored_condition(
+            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 OldMachineTerm::int64_constant(0),
                 x.clone(),
             ),
             true,
         );
-        parent.assume_condition(
-            &OldConditionTerm::int64_signed_less_equal(
+        parent.assume_stored_condition(
+            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 x.clone(),
                 OldMachineTerm::int64_constant(10),
             ),
@@ -249,8 +249,8 @@ mod tests {
         );
         assert_eq!(read(&parent), (0, 10));
         let mut child = parent.clone();
-        child.assume_condition(
-            &OldConditionTerm::int64_signed_less_equal(
+        child.assume_stored_condition(
+            &crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 x.clone(),
                 OldMachineTerm::int64_constant(4),
             ),

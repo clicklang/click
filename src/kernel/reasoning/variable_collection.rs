@@ -2514,7 +2514,6 @@ fn collect_predicate_bitvector_variables(
             collect_integer_variables(left, variables);
             collect_integer_variables(right, variables);
         }
-        _ => unreachable!("expected a scalar predicate"),
     }
 }
 
@@ -3895,7 +3894,6 @@ fn collect_predicate_capture_variables(
             }
         }
 
-        OldConditionTerm::Constant(_) => {}
         OldConditionTerm::AlgebraicEqual(left, right) => {
             collect_capture_variables_in_algebraic_term(left, variables, integer_seen);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -5011,7 +5009,6 @@ fn collect_predicate_scope_summary(
             summary
         }
 
-        OldConditionTerm::Constant(_) => IntegerScopeSummary::default(),
         OldConditionTerm::AlgebraicEqual(left, right) => {
             let mut summary = collect_algebraic_scope_summary(left, summaries);
             if crate::instrumentation::checked_collection_exhausted() {
@@ -5789,7 +5786,6 @@ fn collect_predicate_binder_variables(
                 integer_seen,
             );
         }
-        OldConditionTerm::Constant(_) => {}
     }
 }
 

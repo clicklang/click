@@ -1018,7 +1018,7 @@ mod tests {
         IntegerTerm::Variable(Variable(id))
     }
 
-    fn proposition(condition: OldConditionTerm) -> Proposition {
+    fn proposition(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
         Proposition::condition_is(condition, true)
     }
 

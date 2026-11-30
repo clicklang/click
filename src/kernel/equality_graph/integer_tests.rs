@@ -411,16 +411,17 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let query = bound(retained);
     let selected =
         PureFactContext::new().assume_proposition(Proposition::condition_is(premise.clone(), true));
-    let widened = crate::kernel::machine_integer::comparison::narrow_fact_widening(&query)
-        .expect("narrow comparison");
+    let widened =
+        crate::kernel::machine_integer::comparison::narrow_fact_widening(query.old_form())
+            .expect("narrow comparison");
     assert_eq!(
-        selected.decide(&query),
+        selected.decide_boolean_operand(query.producer_view()),
         Some(true),
         "native narrow authority"
     );
     assert_eq!(selected.decide(&widened), Some(true), "widened authority");
     let mut graph = EqualityGraph::default();
-    graph.add_condition(&premise, true);
+    graph.add_condition(premise.old_form(), true);
     assert!(
         graph.knows_condition(&widened, true),
         "widened graph authority"

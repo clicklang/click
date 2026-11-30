@@ -3131,49 +3131,53 @@ impl MemoryRange {
                     pending.push(left);
                     pending.push(right);
                 }
-                Proposition::ConditionIs(condition, true) => match (kind, condition.old_form()) {
-                    (
-                        RangeIndexKind::Int32,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::LessEqual,
-                            left: lo,
-                            right: v,
-                        },
-                    )
-                    | (
-                        RangeIndexKind::UInt64,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::UInt64,
-                            relation: CompareRelation::LessEqual,
-                            left: lo,
-                            right: v,
-                        },
-                    ) if matches!(v.as_ref(), OldMachineTerm::Variable(actual) if *actual == variable) => {
-                        lower = Some(lo.as_ref().clone())
+                Proposition::ConditionIs(condition, true)
+                    if let Some(written) = condition.written_numeric_comparison() =>
+                {
+                    match (kind, written) {
+                        (
+                            RangeIndexKind::Int32,
+                            OldConditionTerm::Compare {
+                                format: MachineIntegerType::Int32,
+                                relation: CompareRelation::LessEqual,
+                                left: lo,
+                                right: v,
+                            },
+                        )
+                        | (
+                            RangeIndexKind::UInt64,
+                            OldConditionTerm::Compare {
+                                format: MachineIntegerType::UInt64,
+                                relation: CompareRelation::LessEqual,
+                                left: lo,
+                                right: v,
+                            },
+                        ) if matches!(v.as_ref(), OldMachineTerm::Variable(actual) if *actual == variable) => {
+                            lower = Some(lo.as_ref().clone())
+                        }
+                        (
+                            RangeIndexKind::Int32,
+                            OldConditionTerm::Compare {
+                                format: MachineIntegerType::Int32,
+                                relation: CompareRelation::LessThan,
+                                left: v,
+                                right: hi,
+                            },
+                        )
+                        | (
+                            RangeIndexKind::UInt64,
+                            OldConditionTerm::Compare {
+                                format: MachineIntegerType::UInt64,
+                                relation: CompareRelation::LessThan,
+                                left: v,
+                                right: hi,
+                            },
+                        ) if matches!(v.as_ref(), OldMachineTerm::Variable(actual) if *actual == variable) => {
+                            upper = Some(hi.as_ref().clone())
+                        }
+                        _ => {}
                     }
-                    (
-                        RangeIndexKind::Int32,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::LessThan,
-                            left: v,
-                            right: hi,
-                        },
-                    )
-                    | (
-                        RangeIndexKind::UInt64,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::UInt64,
-                            relation: CompareRelation::LessThan,
-                            left: v,
-                            right: hi,
-                        },
-                    ) if matches!(v.as_ref(), OldMachineTerm::Variable(actual) if *actual == variable) => {
-                        upper = Some(hi.as_ref().clone())
-                    }
-                    _ => {}
-                },
+                }
                 _ => {}
             }
         }

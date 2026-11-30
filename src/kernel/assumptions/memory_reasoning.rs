@@ -530,10 +530,13 @@ impl PureFactContext {
             && (bytes
                 .uint64_as_const()
                 .is_some_and(|count| count <= u64::from(held))
-                || self.decide(&OldConditionTerm::uint64_less_equal(
-                    bytes.clone(),
-                    OldMachineTerm::uint64_constant(u64::from(held)),
-                )) == Some(true))
+                || self.decide_boolean_operand(
+                    OldConditionTerm::uint64_less_equal(
+                        bytes.clone(),
+                        OldMachineTerm::uint64_constant(u64::from(held)),
+                    )
+                    .producer_view(),
+                ) == Some(true))
             && self.proves_memory_loadable(memory, point, base, &OldMachineTerm::constant(held))
         {
             return true;
@@ -554,10 +557,13 @@ impl PureFactContext {
                 crate::instrumentation::record_deterministic_work(1);
                 source_base == base
                     && (source_bytes.old_form() == bytes
-                        || self.decide(&OldConditionTerm::uint64_less_equal(
-                            bytes.clone(),
-                            source_bytes.old_form().clone(),
-                        )) == Some(true))
+                        || self.decide_boolean_operand(
+                            OldConditionTerm::uint64_less_equal(
+                                bytes.clone(),
+                                source_bytes.old_form().clone(),
+                            )
+                            .producer_view(),
+                        ) == Some(true))
                     && before.read_region_identity(source_base) == memory.read_region_identity(base)
                     && memory_range_still_available(before, memory, source_base, self)
             });
@@ -625,16 +631,22 @@ impl PureFactContext {
         let Some(delta) = self.shared_wide_element_index_of_access(&aligned, source, 1) else {
             return false;
         };
-        self.decide(&wide_index_comparison(
-            CompareRelation::LessEqual,
-            delta.operand_view(),
-            MachineOperandView::Old(&OldMachineTerm::uint64_constant(i64::MAX as u64)),
-        )) == Some(true)
-            && self.decide(&wide_index_comparison(
+        self.decide_boolean_operand(
+            wide_index_comparison(
                 CompareRelation::LessEqual,
                 delta.operand_view(),
-                held.operand_view(),
-            )) == Some(true)
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(i64::MAX as u64)),
+            )
+            .producer_view(),
+        ) == Some(true)
+            && self.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    delta.operand_view(),
+                    held.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true)
             && self.window_fits_after(delta.operand_view(), bytes, held.old_form())
             && before.read_region_identity(source) == memory.read_region_identity(source)
             && memory_range_still_available(before, memory, source, self)
@@ -654,11 +666,14 @@ impl PureFactContext {
             MachineOperandView::Old(held),
             delta,
         );
-        if self.decide(&wide_index_comparison(
-            CompareRelation::LessEqual,
-            MachineOperandView::Old(bytes),
-            remaining.operand_view(),
-        )) == Some(true)
+        if self.decide_boolean_operand(
+            wide_index_comparison(
+                CompareRelation::LessEqual,
+                MachineOperandView::Old(bytes),
+                remaining.operand_view(),
+            )
+            .producer_view(),
+        ) == Some(true)
         {
             return true;
         }
@@ -673,15 +688,18 @@ impl PureFactContext {
         };
         MachineOperandView::Old(start).retain(MachineIntegerType::UInt64)
             == delta.retain(MachineIntegerType::UInt64)
-            && self.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                delta,
-                MachineOperandView::Old(end),
-            )) == Some(true)
-            && self.decide(&OldConditionTerm::uint64_less_equal(
-                end.as_ref().clone(),
-                held.clone(),
-            )) == Some(true)
+            && self.decide_boolean_operand(
+                wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    delta,
+                    MachineOperandView::Old(end),
+                )
+                .producer_view(),
+            ) == Some(true)
+            && self.decide_boolean_operand(
+                OldConditionTerm::uint64_less_equal(end.as_ref().clone(), held.clone())
+                    .producer_view(),
+            ) == Some(true)
     }
 
     pub(crate) fn proves_memory_loadable(
@@ -817,15 +835,18 @@ impl PureFactContext {
                 };
                 let limit = OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width));
                 memory_range_still_available(range_memory, memory, range_base, self)
-                    && self.decide(&wide_index_comparison(
-                        CompareRelation::LessThan,
-                        index.operand_view(),
-                        MachineOperandView::Old(elements),
-                    )) == Some(true)
-                    && self.decide(&OldConditionTerm::uint64_less_equal(
-                        elements.clone(),
-                        limit,
-                    )) == Some(true)
+                    && self.decide_boolean_operand(
+                        wide_index_comparison(
+                            CompareRelation::LessThan,
+                            index.operand_view(),
+                            MachineOperandView::Old(elements),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
+                    && self.decide_boolean_operand(
+                        OldConditionTerm::uint64_less_equal(elements.clone(), limit)
+                            .producer_view(),
+                    ) == Some(true)
             })
         {
             return true;
@@ -1226,8 +1247,9 @@ impl PureFactContext {
             right.operand_view(),
             sum.operand_view(),
             |lower, upper| {
-                self.decide(&index_comparison(CompareRelation::LessEqual, lower, upper))
-                    == Some(true)
+                self.decide_boolean_operand(
+                    index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+                ) == Some(true)
             },
         )
         .then_some(sum)
@@ -1315,8 +1337,8 @@ impl PureFactContext {
                 index.operand_view(),
                 MachineOperandView::Old(&element_count),
             );
-            if self.selected_comparison_value(&lower) == Some(true)
-                && self.selected_comparison_value(&upper) == Some(true)
+            if self.selected_stored_comparison_value(&lower) == Some(true)
+                && self.selected_stored_comparison_value(&upper) == Some(true)
             {
                 return true;
             }
@@ -1370,11 +1392,14 @@ impl PureFactContext {
         else {
             return false;
         };
-        self.decide(&index_comparison(
-            CompareRelation::LessEqual,
-            access_end.operand_view(),
-            MachineOperandView::Old(range_bytes),
-        )) == Some(true)
+        self.decide_boolean_operand(
+            index_comparison(
+                CompareRelation::LessEqual,
+                access_end.operand_view(),
+                MachineOperandView::Old(range_bytes),
+            )
+            .producer_view(),
+        ) == Some(true)
     }
 
     /// Range narrowing: a goal range the stated order facts place inside an
@@ -1692,7 +1717,7 @@ impl PureFactContext {
             return true;
         }
         let condition = index_comparison(CompareRelation::LessEqual, lower, upper);
-        if self.selected_comparison_value(&condition) == Some(true)
+        if self.selected_stored_comparison_value(&condition) == Some(true)
             || self.has_exact_order_path_views(lower, upper, false)
         {
             return true;
@@ -1754,11 +1779,14 @@ impl PureFactContext {
             else {
                 return false;
             };
-            return self.decide(&index_comparison(
-                CompareRelation::LessEqual,
-                access_end.operand_view(),
-                MachineOperandView::Old(range_bytes),
-            )) == Some(true);
+            return self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessEqual,
+                    access_end.operand_view(),
+                    MachineOperandView::Old(range_bytes),
+                )
+                .producer_view(),
+            ) == Some(true);
         }
 
         false
@@ -1817,11 +1845,11 @@ impl PureFactContext {
                 MachineOperandView::Old(&element_count),
             );
             let lower = self
-                .selected_comparison_value(&lower_condition)
-                .or_else(|| self.decide(&lower_condition));
+                .selected_stored_comparison_value(&lower_condition)
+                .or_else(|| self.decide_boolean_operand(lower_condition.producer_view()));
             let upper = self
-                .selected_comparison_value(&upper_condition)
-                .or_else(|| self.decide(&upper_condition));
+                .selected_stored_comparison_value(&upper_condition)
+                .or_else(|| self.decide_boolean_operand(upper_condition.producer_view()));
             if lower == Some(true) && upper == Some(true) {
                 return true;
             }
@@ -1842,8 +1870,8 @@ impl PureFactContext {
                     left,
                     right,
                 );
-                self.selected_comparison_value(&condition)
-                    .or_else(|| self.decide(&condition))
+                self.selected_stored_comparison_value(&condition)
+                    .or_else(|| self.decide_boolean_operand(condition.producer_view()))
                     == Some(true)
             },
         )
@@ -1974,11 +2002,14 @@ impl PureFactContext {
             else {
                 return false;
             };
-            return self.decide(&index_comparison(
-                CompareRelation::LessEqual,
-                access_end.operand_view(),
-                MachineOperandView::Old(bytes),
-            )) == Some(true);
+            return self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessEqual,
+                    access_end.operand_view(),
+                    MachineOperandView::Old(bytes),
+                )
+                .producer_view(),
+            ) == Some(true);
         }
 
         false
@@ -2652,12 +2683,12 @@ impl PureFactContext {
         // The exact bounds arm still wants the index as one term, which is what
         // a wholly symbolic or wholly constant delta already is.
         if let Some(index) = delta.as_index_term()
-            && self.selected_comparison_value(&index_comparison(
+            && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessEqual,
                 MachineOperandView::Old(start),
                 index.operand_view(),
             )) == Some(true)
-            && self.selected_comparison_value(&index_comparison(
+            && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
                 MachineOperandView::Old(end),
@@ -2715,12 +2746,12 @@ impl PureFactContext {
         let Some(index) = index else {
             return false;
         };
-        self.selected_comparison_value(&index_comparison(
+        self.selected_stored_comparison_value(&index_comparison(
             CompareRelation::LessEqual,
             MachineOperandView::Old(range.start()),
             index.operand_view(),
         )) == Some(true)
-            && self.selected_comparison_value(&index_comparison(
+            && self.selected_stored_comparison_value(&index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
                 MachineOperandView::Old(range.end()),
@@ -3135,10 +3166,9 @@ impl PureFactContext {
         }
 
         let offsets_equal = |left: &AddressOffset, right: &AddressOffset| {
-            self.decide(&OldConditionTerm::address_offset_equal(
-                left.clone(),
-                right.clone(),
-            )) == Some(true)
+            self.decide_boolean_operand(
+                OldConditionTerm::address_offset_equal(left.clone(), right.clone()).producer_view(),
+            ) == Some(true)
         };
         if let OffsetView::Add(left, right) = pointer.offset.view() {
             if offsets_equal(left, &base.offset) {
@@ -3249,11 +3279,14 @@ impl PureFactContext {
 
     /// One endpoint bound of a range-membership question, by the exact
     /// routes first and the decision procedure last.
-    fn proves_range_bound(&self, condition: OldConditionTerm) -> bool {
-        self.selected_comparison_value(&condition) == Some(true)
-            || self.exact_ordering_modulo_canonical_atoms(&condition)
-            || self.nonnegative_successor_by_exact_facts(&condition)
-            || self.decide(&condition) == Some(true)
+    fn proves_range_bound(&self, field: StoredConditionTerm) -> bool {
+        let Some(condition) = field.try_old_form() else {
+            return field.producer_view().constant() == Some(true);
+        };
+        self.selected_comparison_value(condition) == Some(true)
+            || self.exact_ordering_modulo_canonical_atoms(condition)
+            || self.nonnegative_successor_by_exact_facts(condition)
+            || self.decide(condition) == Some(true)
     }
 
     pub(in crate::kernel) fn pointer_in_range_with_width(
@@ -3282,7 +3315,7 @@ impl PureFactContext {
         {
             return true;
         }
-        let proves = |condition: OldConditionTerm| self.proves_range_bound(condition);
+        let proves = |condition| self.proves_range_bound(condition);
         let range_base = base.offset_by_elements(start.clone(), element_width);
         if let Some(index) =
             self.pointer_element_index_from_base_with_width(pointer, &range_base, element_width)
@@ -3402,8 +3435,8 @@ impl PureFactContext {
         forms.iter().any(|form| {
             let nonnegative =
                 OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
-            (self.selected_comparison_value(&nonnegative) == Some(true)
-                || self.exact_ordering_modulo_canonical_atoms(&nonnegative))
+            (self.selected_stored_comparison_value(&nonnegative) == Some(true)
+                || nonnegative.try_old_form().is_some_and(|guard| self.exact_ordering_modulo_canonical_atoms(guard)))
                 // A true `left < _` fact is an order fact filed under the
                 // canonical form of `left` (`OrderFactsByLower`).
                 && self
@@ -3536,26 +3569,32 @@ impl PureFactContext {
             else {
                 return true;
             };
-            return !(self.decide(&wide_index_comparison(
-                CompareRelation::LessEqual,
-                left_end.operand_view(),
-                right_start.operand_view(),
-            )) == Some(true)
-                || self.decide(&wide_index_comparison(
+            return !(self.decide_boolean_operand(
+                wide_index_comparison(
                     CompareRelation::LessEqual,
-                    right_end.operand_view(),
-                    left_start.operand_view(),
-                )) == Some(true));
+                    left_end.operand_view(),
+                    right_start.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true)
+                || self.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::LessEqual,
+                        right_end.operand_view(),
+                        left_start.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true));
         }
         if left.element_width() == right.element_width()
-            && (self.decide(&OldConditionTerm::signed_less_equal(
-                left.end().clone(),
-                right.start().clone(),
-            )) == Some(true)
-                || self.decide(&OldConditionTerm::signed_less_equal(
-                    right.end().clone(),
-                    left.start().clone(),
-                )) == Some(true))
+            && (self.decide_boolean_operand(
+                OldConditionTerm::signed_less_equal(left.end().clone(), right.start().clone())
+                    .producer_view(),
+            ) == Some(true)
+                || self.decide_boolean_operand(
+                    OldConditionTerm::signed_less_equal(right.end().clone(), left.start().clone())
+                        .producer_view(),
+                ) == Some(true))
         {
             return false;
         }
@@ -4605,11 +4644,14 @@ impl PureFactContext {
                 .or_else(|| symbolic_index(second).zip(whole_elements(first)));
             // Advancing a native index requires the same complete no-wrap bound.
             if let Some((index, elements)) = stepped
-                && self.decide(&wide_index_comparison(
-                    CompareRelation::LessEqual,
-                    index.operand_view(),
-                    literal(u64::MAX - elements).operand_view(),
-                )) == Some(true)
+                && self.decide_boolean_operand(
+                    wide_index_comparison(
+                        CompareRelation::LessEqual,
+                        index.operand_view(),
+                        literal(u64::MAX - elements).operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
             {
                 return Some(wide_index_binary(
                     MachineBinaryOp::Add,
@@ -4619,11 +4661,14 @@ impl PureFactContext {
             }
             if let (Some(outer), Some(inner)) = (symbolic_index(first), symbolic_index(second)) {
                 let small = |index: &SharedMachineIntegerTerm| {
-                    self.decide(&wide_index_comparison(
-                        CompareRelation::LessEqual,
-                        index.operand_view(),
-                        literal(i64::MAX as u64).operand_view(),
-                    )) == Some(true)
+                    self.decide_boolean_operand(
+                        wide_index_comparison(
+                            CompareRelation::LessEqual,
+                            index.operand_view(),
+                            literal(i64::MAX as u64).operand_view(),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
                 };
                 if small(&outer) && small(&inner) {
                     return Some(wide_index_binary(
@@ -4691,11 +4736,9 @@ impl PureFactContext {
         };
         let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
             lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
-                || self.decide(&wide_index_comparison(
-                    CompareRelation::LessEqual,
-                    lower,
-                    upper,
-                )) == Some(true)
+                || self.decide_boolean_operand(
+                    wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
+                ) == Some(true)
         };
         holds(
             MachineOperandView::Old(end),
@@ -4793,7 +4836,9 @@ impl PureFactContext {
             return false;
         };
         let bytes = i64::from(byte_width);
-        let holds = |condition: OldConditionTerm| self.decide(&condition) == Some(true);
+        let holds = |condition: StoredConditionTerm| {
+            self.decide_boolean_operand(condition.producer_view()) == Some(true)
+        };
         let exact = || {
             holds(OldConditionTerm::uint64_less_equal(
                 count.clone(),
@@ -4903,7 +4948,9 @@ impl PureFactContext {
         };
         let limit = i64::MAX as u64 / u64::from(element_width);
         let holds = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
-            self.decide(&wide_index_comparison(relation, left, right)) == Some(true)
+            self.decide_boolean_operand(
+                wide_index_comparison(relation, left, right).producer_view(),
+            ) == Some(true)
         };
         let end_view = MachineOperandView::Old(end);
         let below_equal_spelling = || {
@@ -5058,10 +5105,13 @@ impl PureFactContext {
                             && (bytes > 0
                                 || contains(address, 0)
                                 || contains(position, 1)
-                                || self.decide(&OldConditionTerm::signed_less_than(
-                                    OldMachineTerm::constant(0),
-                                    count,
-                                )) == Some(true))
+                                || self.decide_boolean_operand(
+                                    OldConditionTerm::signed_less_than(
+                                        OldMachineTerm::constant(0),
+                                        count,
+                                    )
+                                    .producer_view(),
+                                ) == Some(true))
                     })
                 };
                 if covered {
@@ -5123,8 +5173,11 @@ impl PureFactContext {
                 } else {
                     index_comparison(CompareRelation::LessEqual, left, right)
                 };
-                self.selected_comparison_value(&condition) == Some(true)
-                    || self.decide_from_variable_chain(&condition) == Some(true)
+                self.selected_stored_comparison_value(&condition) == Some(true)
+                    || condition
+                        .try_old_form()
+                        .and_then(|guard| self.decide_from_variable_chain(guard))
+                        == Some(true)
                     || crate::instrumentation::measure_operation(
                         "kernel",
                         "resource read",
@@ -5135,9 +5188,12 @@ impl PureFactContext {
                         "kernel",
                         "resource read",
                         "resource read: fallback order decision",
-                        || self.decide(&condition) == Some(true),
+                        || self.decide_boolean_operand(condition.producer_view()) == Some(true),
                     )
-                    || !strict && self.nonnegative_successor_by_exact_facts(&condition)
+                    || !strict
+                        && condition
+                            .try_old_form()
+                            .is_some_and(|guard| self.nonnegative_successor_by_exact_facts(guard))
             };
         // Ranges count logical elements, while accesses are measured in
         // bytes. A pointer-sized field is therefore two int32-width
@@ -5210,16 +5266,22 @@ impl PureFactContext {
                 byte_offset.operand_view(),
                 MachineOperandView::Old(&OldMachineTerm::constant(byte_width)),
             );
-            if self.decide(&index_comparison(
-                CompareRelation::GreaterEqual,
-                byte_offset.operand_view(),
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            )) == Some(true)
-                && self.decide(&index_comparison(
-                    CompareRelation::LessEqual,
-                    access_end.operand_view(),
-                    MachineOperandView::Old(&range_bytes),
-                )) == Some(true)
+            if self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::GreaterEqual,
+                    byte_offset.operand_view(),
+                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                )
+                .producer_view(),
+            ) == Some(true)
+                && self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        access_end.operand_view(),
+                        MachineOperandView::Old(&range_bytes),
+                    )
+                    .producer_view(),
+                ) == Some(true)
             {
                 return true;
             }
@@ -5253,16 +5315,22 @@ impl PureFactContext {
                     index.operand_view(),
                     MachineOperandView::Old(&access_length),
                 );
-                if self.decide(&index_comparison(
-                    CompareRelation::LessEqual,
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    index.operand_view(),
-                )) == Some(true)
-                    && self.decide(&index_comparison(
+                if self.decide_boolean_operand(
+                    index_comparison(
                         CompareRelation::LessEqual,
-                        access_end.operand_view(),
-                        MachineOperandView::Old(&range_length),
-                    )) == Some(true)
+                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        index.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
+                    && self.decide_boolean_operand(
+                        index_comparison(
+                            CompareRelation::LessEqual,
+                            access_end.operand_view(),
+                            MachineOperandView::Old(&range_length),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
                 {
                     return true;
                 }
@@ -5273,16 +5341,22 @@ impl PureFactContext {
             let Some(index) = shared_pointer_byte_offset_from_base(pointer, base) else {
                 return false;
             };
-            return self.decide(&index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(start),
-                index.operand_view(),
-            )) == Some(true)
-                && self.decide(&index_comparison(
-                    CompareRelation::LessThan,
+            return self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Old(start),
                     index.operand_view(),
-                    MachineOperandView::Old(end),
-                )) == Some(true);
+                )
+                .producer_view(),
+            ) == Some(true)
+                && self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessThan,
+                        index.operand_view(),
+                        MachineOperandView::Old(end),
+                    )
+                    .producer_view(),
+                ) == Some(true);
         }
 
         false
@@ -5706,16 +5780,22 @@ impl PureFactContext {
                 range.element_width(),
             ) == Some(1);
             if single_element
-                && self.decide(&index_comparison(
-                    CompareRelation::LessThan,
-                    index.operand_view(),
-                    MachineOperandView::Old(range.start()),
-                )) == Some(true)
-                || self.decide(&index_comparison(
-                    CompareRelation::LessEqual,
-                    MachineOperandView::Old(range.end()),
-                    index.operand_view(),
-                )) == Some(true)
+                && self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessThan,
+                        index.operand_view(),
+                        MachineOperandView::Old(range.start()),
+                    )
+                    .producer_view(),
+                ) == Some(true)
+                || self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Old(range.end()),
+                        index.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
             {
                 return true;
             }
@@ -5735,16 +5815,16 @@ impl PureFactContext {
         // decides only what the layers above could not name, and each
         // attempt costs two decisions.
         if let OffsetView::Add(left, right) = range.base.offset.view() {
-            let forward_offset = if self.decide(&OldConditionTerm::address_offset_equal(
-                pointer.offset.clone(),
-                left.clone(),
-            )) == Some(true)
+            let forward_offset = if self.decide_boolean_operand(
+                OldConditionTerm::address_offset_equal(pointer.offset.clone(), left.clone())
+                    .producer_view(),
+            ) == Some(true)
             {
                 shared_element_index_from_offset(right, range.element_width())
-            } else if self.decide(&OldConditionTerm::address_offset_equal(
-                pointer.offset.clone(),
-                right.clone(),
-            )) == Some(true)
+            } else if self.decide_boolean_operand(
+                OldConditionTerm::address_offset_equal(pointer.offset.clone(), right.clone())
+                    .producer_view(),
+            ) == Some(true)
             {
                 shared_element_index_from_offset(left, range.element_width())
             } else {
@@ -5756,11 +5836,14 @@ impl PureFactContext {
                     forward_offset.operand_view(),
                     MachineOperandView::Old(range.start()),
                 );
-                if self.decide(&index_comparison(
-                    CompareRelation::LessThan,
-                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                    range_start.operand_view(),
-                )) == Some(true)
+                if self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessThan,
+                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        range_start.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
                 {
                     return true;
                 }
@@ -5796,28 +5879,37 @@ impl PureFactContext {
             let range_length = OldMachineTerm::subtract(range.end().clone(), range.start().clone());
             let fact_length = OldMachineTerm::subtract(end.clone(), start.clone());
             let end_is_covered = if range_length == OldMachineTerm::constant(1) {
-                self.decide(&index_comparison(
-                    CompareRelation::LessThan,
-                    base_delta.operand_view(),
-                    MachineOperandView::Old(&fact_length),
-                )) == Some(true)
+                self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessThan,
+                        base_delta.operand_view(),
+                        MachineOperandView::Old(&fact_length),
+                    )
+                    .producer_view(),
+                ) == Some(true)
             } else {
                 let range_end = index_binary(
                     MachineBinaryOp::Add,
                     base_delta.operand_view(),
                     MachineOperandView::Old(&range_length),
                 );
-                self.decide(&index_comparison(
-                    CompareRelation::LessEqual,
-                    range_end.operand_view(),
-                    MachineOperandView::Old(&fact_length),
-                )) == Some(true)
+                self.decide_boolean_operand(
+                    index_comparison(
+                        CompareRelation::LessEqual,
+                        range_end.operand_view(),
+                        MachineOperandView::Old(&fact_length),
+                    )
+                    .producer_view(),
+                ) == Some(true)
             };
-            if self.decide(&index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                base_delta.operand_view(),
-            )) == Some(true)
+            if self.decide_boolean_operand(
+                index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                    base_delta.operand_view(),
+                )
+                .producer_view(),
+            ) == Some(true)
                 && end_is_covered
             {
                 return true;
@@ -5854,16 +5946,22 @@ impl PureFactContext {
                 "fact range coverage",
                 "fact range coverage: shifted bounds",
                 || {
-                    self.decide(&index_comparison(
-                        CompareRelation::LessEqual,
-                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                        base_delta.operand_view(),
-                    )) == Some(true)
-                        && self.decide(&index_comparison(
+                    self.decide_boolean_operand(
+                        index_comparison(
                             CompareRelation::LessEqual,
-                            range_end.operand_view(),
-                            MachineOperandView::Old(&fact_length),
-                        )) == Some(true)
+                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                            base_delta.operand_view(),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
+                        && self.decide_boolean_operand(
+                            index_comparison(
+                                CompareRelation::LessEqual,
+                                range_end.operand_view(),
+                                MachineOperandView::Old(&fact_length),
+                            )
+                            .producer_view(),
+                        ) == Some(true)
                 },
             ) {
                 return true;
@@ -5901,16 +5999,22 @@ impl PureFactContext {
             "fact range coverage",
             "fact range coverage: direct bounds",
             || {
-                self.decide(&index_comparison(
-                    CompareRelation::LessEqual,
-                    MachineOperandView::Old(start),
-                    range_start.operand_view(),
-                )) == Some(true)
-                    && self.decide(&index_comparison(
+                self.decide_boolean_operand(
+                    index_comparison(
                         CompareRelation::LessEqual,
-                        range_end.operand_view(),
-                        MachineOperandView::Old(end),
-                    )) == Some(true)
+                        MachineOperandView::Old(start),
+                        range_start.operand_view(),
+                    )
+                    .producer_view(),
+                ) == Some(true)
+                    && self.decide_boolean_operand(
+                        index_comparison(
+                            CompareRelation::LessEqual,
+                            range_end.operand_view(),
+                            MachineOperandView::Old(end),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
             },
         )
     }
@@ -6150,12 +6254,12 @@ mod nonnegative_successor_tests {
         let work = [16_u64, 64, 256]
             .into_iter()
             .map(|unrelated| {
-                let mut context = PureFactContext::new().assume_condition(
+                let mut context = PureFactContext::new().assume_condition_field(
                     OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
                     true,
                 );
                 for index in 0..unrelated {
-                    context = context.assume_condition(
+                    context = context.assume_condition_field(
                         OldConditionTerm::signed_less_than(
                             OldMachineTerm::Variable(Variable(96_100 + index)),
                             OldMachineTerm::Variable(Variable(96_600 + index)),
@@ -6164,7 +6268,7 @@ mod nonnegative_successor_tests {
                     );
                 }
                 let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    context.nonnegative_successor_by_exact_facts(&goal)
+                    context.nonnegative_successor_by_exact_facts(goal.old_form())
                 });
                 assert!(!proved, "no fact bounds the term above");
                 work
@@ -6564,11 +6668,14 @@ impl PureFactContext {
         let left = self.simplify_machine_operand_under_assumptions(left, MachineIntegerType::Int32);
         let right =
             self.simplify_machine_operand_under_assumptions(right, MachineIntegerType::Int32);
-        self.decide(&index_comparison(
-            CompareRelation::Equal,
-            left.operand_view(),
-            right.operand_view(),
-        )) == Some(true)
+        self.decide_boolean_operand(
+            index_comparison(
+                CompareRelation::Equal,
+                left.operand_view(),
+                right.operand_view(),
+            )
+            .producer_view(),
+        ) == Some(true)
             || crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
                 left.operand_view(),
                 right.operand_view(),
@@ -6611,14 +6718,14 @@ mod shared_range_index_tests {
         let root =
             crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &narrow);
         let empty = PureFactContext::new();
-        let bounded = empty.clone().assume_condition(
+        let bounded = empty.clone().assume_condition_field(
             OldConditionTerm::uint64_less_equal(
                 wide.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
             ),
             true,
         );
-        let truncated = empty.clone().assume_condition(
+        let truncated = empty.clone().assume_condition_field(
             OldConditionTerm::unsigned_less_equal(
                 OldMachineTerm::uint32_from_64(wide.clone()),
                 OldMachineTerm::constant(i32::MAX as u32 - 1),
@@ -6671,8 +6778,8 @@ mod shared_range_index_tests {
             MachineOperandView::Old(&OldMachineTerm::constant(8)),
         );
         let empty = PureFactContext::new();
-        let lower = empty.clone().assume_condition(low, true);
-        let both = lower.clone().assume_condition(high, true);
+        let lower = empty.clone().assume_condition_field(low, true);
+        let both = lower.clone().assume_condition_field(high, true);
         let exports = KernelTermExport::machine_export_count();
         for (facts, expected) in [(&empty, false), (&lower, false), (&both, true)] {
             assert_eq!(
@@ -6682,7 +6789,7 @@ mod shared_range_index_tests {
                     &pointer,
                     4,
                     &|a, b, strict| {
-                        facts.selected_comparison_value(&index_comparison(
+                        facts.selected_stored_comparison_value(&index_comparison(
                             if strict {
                                 CompareRelation::LessThan
                             } else {
@@ -6719,8 +6826,10 @@ mod shared_range_index_tests {
             MachineOperandView::Old(&end),
         );
         let parent = PureFactContext::new();
-        let lower_only = parent.clone().assume_condition(lower.clone(), true);
-        let bounded = lower_only.clone().assume_condition(upper.clone(), true);
+        let lower_only = parent.clone().assume_condition_field(lower.clone(), true);
+        let bounded = lower_only
+            .clone()
+            .assume_condition_field(upper.clone(), true);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             pointer
@@ -6752,8 +6861,8 @@ mod shared_range_index_tests {
         let range = MemoryRange::new(base.clone(), start.clone(), end.clone());
         let lower = OldConditionTerm::signed_less_equal(start.clone(), absolute.clone());
         let upper = OldConditionTerm::signed_less_than(absolute, end.clone());
-        let lower_only = PureFactContext::new().assume_condition(lower, true);
-        let facts = lower_only.clone().assume_condition(upper, true);
+        let lower_only = PureFactContext::new().assume_condition_field(lower, true);
+        let facts = lower_only.clone().assume_condition_field(upper, true);
         let delta = pointer
             .exact_element_delta_from_base(&base, 4, Some(&facts))
             .unwrap();
@@ -6812,7 +6921,7 @@ mod shared_range_index_tests {
             exact_affine_index_difference_views(shifted.operand_view(), index.operand_view(), None),
             None
         );
-        let facts = PureFactContext::new().assume_condition(
+        let facts = PureFactContext::new().assume_condition_field(
             index_comparison(
                 CompareRelation::LessEqual,
                 MachineOperandView::Old(&zero),
@@ -6866,7 +6975,7 @@ mod separation_pointer_copy_tests {
         let root = PureFactContext::new().assume_proposition(stated);
         let branch = root
             .clone()
-            .assume_condition(OldConditionTerm::address_equal(copied.clone(), p), true);
+            .assume_condition_field(OldConditionTerm::address_equal(copied.clone(), p), true);
         assert!(branch.proves_resource_separate(&bytes(copied.clone(), 1), &bytes(q.clone(), 4)));
         assert!(branch.contains_known(&Proposition::ResourceSeparate {
             left: Box::new(bytes(copied.clone(), 1)),
@@ -6883,7 +6992,7 @@ mod separation_pointer_copy_tests {
         let p = Address::symbolic(Variable(9_924_002));
         let q = Address::symbolic(Variable(9_924_003));
         let context = PureFactContext::new()
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(
                     early.clone(),
                     Address::symbolic(Variable(9_924_004)),
@@ -6895,7 +7004,7 @@ mod separation_pointer_copy_tests {
                 right: Box::new(bytes(q.clone(), 4)),
             });
         let branch =
-            context.assume_condition(OldConditionTerm::address_equal(q, early.clone()), true);
+            context.assume_condition_field(OldConditionTerm::address_equal(q, early.clone()), true);
         assert!(branch.proves_resource_separate(&bytes(p.clone(), 1), &bytes(early.clone(), 4)));
         assert!(branch.proves_resource_separate(&bytes(early, 4), &bytes(p, 1)));
     }
@@ -6920,14 +7029,14 @@ mod separation_pointer_copy_tests {
                     8,
                 ))),
             })
-            .assume_condition(
+            .assume_condition_field(
                 OldConditionTerm::address_equal(copied.clone(), p.clone()),
                 true,
             );
         assert!(context.proves_resource_separate(&bytes(copied.clone(), 4), &bytes(q.clone(), 8)));
         assert!(!context.proves_resource_separate(&bytes(copied, 5), &bytes(q.clone(), 8)));
-        let conflicting =
-            context.assume_condition(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
+        let conflicting = context
+            .assume_condition_field(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
         assert!(!conflicting.proves_resource_separate(&bytes(p, 4), &bytes(q, 8)));
     }
 }

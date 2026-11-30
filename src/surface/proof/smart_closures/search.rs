@@ -1614,12 +1614,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 else {
                     return true;
                 };
-                assumptions.decide(&OldConditionTerm::machine_compare(
-                    machine.ty(),
-                    CompareRelation::Equal,
-                    machine.value().clone(),
-                    constant,
-                )) == Some(false)
+                assumptions.decide_boolean_operand(
+                    OldConditionTerm::machine_compare(
+                        machine.ty(),
+                        CompareRelation::Equal,
+                        machine.value().clone(),
+                        constant,
+                    )
+                    .producer_view(),
+                ) == Some(false)
             });
             let refuted = affine_refuted
                 || incompatible_machine_offsets(left, right)
@@ -5984,11 +5987,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 vec![
                     (
                         (
-                            OldConditionTerm::int64_signed_less_equal(left.clone(), right.clone()),
+                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                                left.clone(),
+                                right.clone(),
+                            ),
                             false,
                         ),
                         (
-                            OldConditionTerm::int64_signed_less_equal(right.clone(), left.clone()),
+                            crate::kernel::StoredConditionTerm::int64_signed_less_equal(
+                                right.clone(),
+                                left.clone(),
+                            ),
                             false,
                         ),
                     ),
@@ -6006,7 +6015,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             _ => return None,
         };
-        let available = |condition: OldConditionTerm| {
+        let available = |condition: crate::kernel::StoredConditionTerm| {
             let fact = Proposition::condition_is(condition, true);
             std::iter::once(fact.clone())
                 .chain(crate::surface::proof::order_claim_forms(&fact))
@@ -11864,7 +11873,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // The goal from one comparison read the other way round, by
         // Integer arithmetic: the premise's operands, compared the goal's
         // way. `arithmetic() using` reads such a premise itself.
-        let reversed_fact = |condition: OldConditionTerm, operator: ComparisonOperator| {
+        let reversed_fact = |condition: crate::kernel::StoredConditionTerm,
+                             operator: ComparisonOperator| {
             if !reversals {
                 return None;
             }

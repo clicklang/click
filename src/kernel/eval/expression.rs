@@ -869,9 +869,10 @@ fn converted_term(value: &ProgramValue) -> Option<&OldMachineTerm> {
 fn add_narrowing_bound_obligation(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     context: &'static str,
 ) -> Option<()> {
+    let condition = condition.into();
     if add_proof_obligation_with_context(
         obligations,
         assumptions,
@@ -1061,10 +1062,13 @@ fn cast_program_value_to_type_with_integer_origin(
                 if !matches!(target_type, ProgramType::FunctionPointer(_)) =>
             {
                 if term.uint64_as_const() == Some(0)
-                    || assumptions.decide(&OldConditionTerm::uint64_equal(
-                        term.clone(),
-                        OldMachineTerm::uint64_constant(0),
-                    )) == Some(true)
+                    || assumptions.decide_boolean_operand(
+                        OldConditionTerm::uint64_equal(
+                            term.clone(),
+                            OldMachineTerm::uint64_constant(0),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
                 {
                     return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
                 }
@@ -1919,7 +1923,7 @@ fn evaluate_bool_value_paths(
                                 crate::kernel::machine_integer::comparison::native_narrow_comparison
                             )
                         {
-                            return crate::kernel::StoredConditionTerm::from_native_input(narrow);
+                            return narrow;
                         }
                             condition
                         })
@@ -2101,10 +2105,13 @@ fn evaluate_program_cast_paths(
                         if target_type.is_pointer() =>
                     {
                         bits.uint64_as_const() != Some(0)
-                            && effective_assumptions.decide(&OldConditionTerm::uint64_equal(
-                                bits.clone(),
-                                OldMachineTerm::uint64_constant(0),
-                            )) != Some(true)
+                            && effective_assumptions.decide_boolean_operand(
+                                OldConditionTerm::uint64_equal(
+                                    bits.clone(),
+                                    OldMachineTerm::uint64_constant(0),
+                                )
+                                .producer_view(),
+                            ) != Some(true)
                     }
                     _ => false,
                 };
@@ -2269,10 +2276,13 @@ fn evaluate_program_cast_paths(
                     let (Some(bits), ProgramValue::Pointer(pointer)) = (&word_bits, &value) else {
                         return Ok(value);
                     };
-                    if effective_assumptions.decide(&OldConditionTerm::uint64_equal(
-                        bits.clone(),
-                        OldMachineTerm::uint64_constant(0),
-                    )) == Some(true)
+                    if effective_assumptions.decide_boolean_operand(
+                        OldConditionTerm::uint64_equal(
+                            bits.clone(),
+                            OldMachineTerm::uint64_constant(0),
+                        )
+                        .producer_view(),
+                    ) == Some(true)
                     {
                         return Ok(ProgramValue::typed_pointer(Address::null(), target_type));
                     }
@@ -4323,7 +4333,7 @@ pub(in crate::kernel) fn program_expression_pointer_step_width(
 /// The C `int` a condition evaluates to: `1` when it holds, `0` when it does
 /// not, one path per outcome the facts leave open.
 pub(in crate::kernel) fn condition_as_program_int32_paths(
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -4334,7 +4344,7 @@ pub(in crate::kernel) fn condition_as_program_int32_paths(
 /// [`condition_as_program_int32_paths`] for the condition's negation: `0` when it
 /// holds, `1` when it does not.
 pub(in crate::kernel) fn condition_as_program_int32_not_paths(
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
@@ -4343,14 +4353,14 @@ pub(in crate::kernel) fn condition_as_program_int32_not_paths(
 }
 
 pub(in crate::kernel) fn condition_as_program_int32_paths_valued(
-    condition: OldConditionTerm,
+    condition: impl Into<StoredConditionTerm>,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     negated: bool,
 ) -> Vec<ExpressionPath> {
     stored_condition_as_program_int32_paths(
-        StoredConditionTerm::from_native_input(condition),
+        condition.into(),
         facts,
         obligations,
         assumptions,
@@ -4426,9 +4436,7 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
             obligations,
         }],
         None => {
-            let condition = reading
-                .map(StoredConditionTerm::from_native_input)
-                .unwrap_or(condition);
+            let condition = reading.unwrap_or(condition);
             let mut true_facts = facts.clone();
             add_path_fact(
                 &mut true_facts,
@@ -4467,7 +4475,7 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
 fn checked_max_minus_comparison(
     assumptions: &PureFactContext,
     condition: &OldConditionTerm,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     use crate::kernel::machine_integer::comparison::{
         condition_for_operand_views, structural_comparison_view,
     };
@@ -4493,7 +4501,7 @@ fn checked_max_minus_comparison(
         }
         let nonnegative =
             condition_for_operand_views(format, R::GreaterEqual, [subtracted, View::Old(&zero)]);
-        if assumptions.known_condition_value(&nonnegative) != Some(true)
+        if assumptions.known_stored_condition_value(&nonnegative) != Some(true)
             && !assumptions.proves_exact(&Proposition::condition_is(nonnegative, true))
         {
             return None;
@@ -4588,7 +4596,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         }
         ProgramValue::Int8(bits) => {
             let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
-            match decide_with_facts(assumptions, &facts, &is_zero) {
+            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
                     facts,
@@ -4629,7 +4637,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits) => {
             let is_zero = OldConditionTerm::equal(bits, OldMachineTerm::constant(0));
-            match decide_with_facts(assumptions, &facts, &is_zero) {
+            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
                     facts,
@@ -4666,7 +4674,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         }
         ProgramValue::Int64(bits) => {
             let is_zero = OldConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
-            match decide_with_facts(assumptions, &facts, &is_zero) {
+            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
                     facts,
@@ -4696,7 +4704,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         }
         ProgramValue::UInt64(bits) => {
             let is_zero = OldConditionTerm::uint64_equal(bits, OldMachineTerm::uint64_constant(0));
-            match decide_with_facts(assumptions, &facts, &is_zero) {
+            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
                     facts,
@@ -4733,7 +4741,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             };
             let integer = IntegerTerm::from_machine(ty, bits).expect("typed wide integer");
             let is_zero = OldConditionTerm::integer_equal(integer, IntegerTerm::constant(0.into()));
-            match decide_with_facts(assumptions, &facts, &is_zero) {
+            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(is_zero) => vec![TruthinessPath {
                     is_true: !is_zero,
                     facts,
@@ -4781,7 +4789,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 "internal error: a truth test of a slice is refused before it is tested"
             );
             let is_null = pointer_is_null_condition(pointer.address().clone());
-            match decide_with_facts(assumptions, &facts, &is_null) {
+            match decide_stored_with_facts(assumptions, &facts, &is_null) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
                     facts,
@@ -4825,12 +4833,12 @@ pub(in crate::kernel) fn program_truthiness_paths(
 }
 
 fn program_float_truthiness_paths(
-    is_zero: OldConditionTerm,
+    is_zero: StoredConditionTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<TruthinessPath> {
-    match decide_with_facts(assumptions, &facts, &is_zero) {
+    match decide_stored_with_facts(assumptions, &facts, &is_zero) {
         Some(is_zero) => vec![TruthinessPath {
             is_true: !is_zero,
             facts,
@@ -4997,7 +5005,7 @@ mod pointer_integer_tests {
             ProgramValue::Pointer(member.with_type(ProgramType::VoidPointer))
         );
         let variable = OldMachineTerm::Variable(Variable(991_003));
-        let context = context.assume_condition(
+        let context = context.assume_condition_field(
             OldConditionTerm::uint64_equal(
                 variable.clone(),
                 program_value_bitvector_term(&member_word).unwrap(),
@@ -5080,8 +5088,8 @@ mod pointer_integer_cast_identity_tests {
             panic!("pointer")
         };
         assert_eq!(first.address(), second.address());
-        let context =
-            context.assume_condition(OldConditionTerm::pointer_equal(first, source.clone()), true);
+        let context = context
+            .assume_condition_field(OldConditionTerm::pointer_equal(first, source.clone()), true);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::from_pointer_value(&source, 0u32.into(), 1u32.into(), 4),
         ));
@@ -5138,7 +5146,7 @@ mod packed_word_contract_tests {
     #[test]
     fn complete_word_narrowing_uses_its_numeric_equality() {
         let bits = OldMachineTerm::Variable(Variable(997_020));
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::uint64_equal(bits.clone(), OldMachineTerm::uint64_constant(41)),
             true,
         );
@@ -5148,7 +5156,9 @@ mod packed_word_contract_tests {
                 .unwrap();
         let term = crate::kernel::spec::program_value_bitvector_term(&narrowed).unwrap();
         assert_eq!(
-            context.decide(&OldConditionTerm::equal(term, OldMachineTerm::constant(41))),
+            context.decide_boolean_operand(
+                OldConditionTerm::equal(term, OldMachineTerm::constant(41)).producer_view()
+            ),
             Some(true)
         );
     }
@@ -5173,7 +5183,7 @@ mod packed_word_contract_tests {
             Address::symbolic(Variable(997_004)),
             4u32.into(),
         )));
-        let numeric = empty.assume_condition(
+        let numeric = empty.assume_condition_field(
             OldConditionTerm::address_equal(
                 reconstructed.address().clone(),
                 target.address().clone(),

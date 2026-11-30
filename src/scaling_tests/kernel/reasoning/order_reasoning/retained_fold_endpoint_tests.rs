@@ -146,7 +146,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
             let anchor = Variable(1001000);
             let mut context = PureFactContext::new();
             for index in 0..count {
-                context = context.assume_condition(
+                context = context.assume_condition_field(
                     OldConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
@@ -176,7 +176,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                     &context
                 ));
                 if format == MachineIntegerType::UInt64 {
-                    let low_word = PureFactContext::new().assume_condition(
+                    let low_word = PureFactContext::new().assume_condition_field(
                         OldConditionTerm::equal(
                             OldMachineTerm::Variable(anchor),
                             OldMachineTerm::Variable(Variable(1001500)),

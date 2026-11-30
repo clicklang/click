@@ -208,11 +208,10 @@ fn exact_propagation_preserves_models_of_nested_boolean_formulas() {
             Proposition::Predicate { name, .. } => {
                 assignment & (1 << name.parse::<usize>().unwrap()) != 0
             }
-            condition_source_0 @ Proposition::ConditionIs(_, b)
-                if let Some((OldConditionTerm::Constant(a), _)) =
-                    condition_source_0.old_condition() =>
+            Proposition::ConditionIs(field, b)
+                if let Some(a) = field.producer_view().constant() =>
             {
-                a == b
+                a == *b
             }
             Proposition::Not(p) => !eval(p, assignment),
             Proposition::And(a, b) => eval(a, assignment) && eval(b, assignment),
@@ -339,8 +338,8 @@ fn exact_propagation_does_not_use_equality_derived_guards() {
     let guard = OldConditionTerm::equal(b.clone(), OldMachineTerm::constant(0));
     let result = atom("result");
     let ctx = PureFactContext::new()
-        .assume_condition(OldConditionTerm::equal(a.clone(), b), true)
-        .assume_condition(
+        .assume_condition_field(OldConditionTerm::equal(a.clone(), b), true)
+        .assume_condition_field(
             OldConditionTerm::equal(a, OldMachineTerm::constant(0)),
             true,
         )
@@ -348,9 +347,15 @@ fn exact_propagation_does_not_use_equality_derived_guards() {
             Proposition::condition_is(guard.clone(), true),
             result.clone(),
         ));
-    assert_eq!(ctx.decide(&guard), Some(true));
+    assert_eq!(
+        ctx.decide_boolean_operand(guard.producer_view()),
+        Some(true)
+    );
     assert!(!ctx.contains_known(&result));
-    assert!(ctx.assume_condition(guard, true).contains_known(&result));
+    assert!(
+        ctx.assume_condition_field(guard, true)
+            .contains_known(&result)
+    );
 }
 
 #[test]

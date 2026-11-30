@@ -237,7 +237,6 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
         crate::kernel::integer_comparison_condition!(_, _) => {
             normalize_integer_comparison(BooleanOperandView::Native(condition))
         }
-        OldConditionTerm::Constant(value) => Some(*value),
         // A closed comparison, native at any width or of two `bool`
         // literals, which lowering retains.
         condition @ OldConditionTerm::Compare { .. }

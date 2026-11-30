@@ -2056,6 +2056,21 @@ pub enum IntegerComparisonOperator {
 }
 
 impl IntegerComparisonOperator {
+    pub(super) fn written_condition(
+        self,
+        left: SharedIntegerTerm,
+        right: SharedIntegerTerm,
+    ) -> OldConditionTerm {
+        match self {
+            Self::LessThan => OldConditionTerm::IntegerLessThan(left, right),
+            Self::LessEqual => OldConditionTerm::IntegerLessEqual(left, right),
+            Self::GreaterThan => OldConditionTerm::IntegerGreaterThan(left, right),
+            Self::GreaterEqual => OldConditionTerm::IntegerGreaterEqual(left, right),
+            Self::Equal => OldConditionTerm::IntegerEqual(left, right),
+            Self::NotEqual => OldConditionTerm::IntegerNotEqual(left, right),
+        }
+    }
+
     fn compare_literals(self, left: &BigInt, right: &BigInt) -> bool {
         charge_binary_bits(left, right);
         match self {
@@ -2458,6 +2473,17 @@ fn fmt_integer_shared(
 }
 
 impl StoredConditionTerm {
+    fn from_integer_comparison(
+        operator: IntegerComparisonOperator,
+        left: IntegerTerm,
+        right: IntegerTerm,
+    ) -> Self {
+        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
+            return Self::constant(operator.compare_literals(a, b));
+        }
+        operator.written_condition(left.into(), right.into()).into()
+    }
+
     pub(crate) fn integer_comparison(
         operator: IntegerComparisonOperator,
         left: SharedIntegerTerm,
@@ -2477,58 +2503,54 @@ impl StoredConditionTerm {
 }
 
 impl OldConditionTerm {
-    pub(crate) fn integer_less_than(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                Self::Constant(IntegerComparisonOperator::LessThan.compare_literals(left, right))
-            }
-            _ => Self::IntegerLessThan(left.into(), right.into()),
-        }
+    pub(crate) fn integer_less_than(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(
+            IntegerComparisonOperator::LessThan,
+            left,
+            right,
+        )
     }
 
-    pub(crate) fn integer_less_equal(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                Self::Constant(IntegerComparisonOperator::LessEqual.compare_literals(left, right))
-            }
-            _ => Self::IntegerLessEqual(left.into(), right.into()),
-        }
+    pub(crate) fn integer_less_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(
+            IntegerComparisonOperator::LessEqual,
+            left,
+            right,
+        )
     }
 
-    pub(crate) fn integer_greater_than(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                Self::Constant(IntegerComparisonOperator::GreaterThan.compare_literals(left, right))
-            }
-            _ => Self::IntegerGreaterThan(left.into(), right.into()),
-        }
+    pub(crate) fn integer_greater_than(
+        left: IntegerTerm,
+        right: IntegerTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(
+            IntegerComparisonOperator::GreaterThan,
+            left,
+            right,
+        )
     }
 
-    pub(crate) fn integer_greater_equal(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => Self::Constant(
-                IntegerComparisonOperator::GreaterEqual.compare_literals(left, right),
-            ),
-            _ => Self::IntegerGreaterEqual(left.into(), right.into()),
-        }
+    pub(crate) fn integer_greater_equal(
+        left: IntegerTerm,
+        right: IntegerTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(
+            IntegerComparisonOperator::GreaterEqual,
+            left,
+            right,
+        )
     }
 
-    pub(crate) fn integer_equal(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                Self::Constant(IntegerComparisonOperator::Equal.compare_literals(left, right))
-            }
-            _ => Self::IntegerEqual(left.into(), right.into()),
-        }
+    pub(crate) fn integer_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(IntegerComparisonOperator::Equal, left, right)
     }
 
-    pub(crate) fn integer_not_equal(left: IntegerTerm, right: IntegerTerm) -> Self {
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                Self::Constant(IntegerComparisonOperator::NotEqual.compare_literals(left, right))
-            }
-            _ => Self::IntegerNotEqual(left.into(), right.into()),
-        }
+    pub(crate) fn integer_not_equal(left: IntegerTerm, right: IntegerTerm) -> StoredConditionTerm {
+        StoredConditionTerm::from_integer_comparison(
+            IntegerComparisonOperator::NotEqual,
+            left,
+            right,
+        )
     }
 }
 
@@ -3424,12 +3446,12 @@ mod tests {
                 IntegerTerm::constant_i64(2),
                 IntegerTerm::constant_i64(3)
             ),
-            OldConditionTerm::Constant(true)
+            StoredConditionTerm::constant(true)
         );
         let x = IntegerTerm::var(Variable(17));
         assert!(matches!(
-            OldConditionTerm::integer_equal(x.clone(), x),
-            OldConditionTerm::IntegerEqual(_, _)
+            OldConditionTerm::integer_equal(x.clone(), x).try_old_form(),
+            Some(OldConditionTerm::IntegerEqual(_, _))
         ));
     }
 

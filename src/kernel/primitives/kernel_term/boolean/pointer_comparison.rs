@@ -106,7 +106,10 @@ mod tests {
                 let shared = [a.shared().clone(), b.shared().clone()];
                 let expected = OldConditionTerm::address_equal(a.clone(), b.clone());
                 let actual = KernelTerm::address_equal(shared);
-                assert_eq!(KernelTermExport::condition(&actual).unwrap(), expected);
+                assert_eq!(
+                    KernelTermExport::stored_condition(&actual).unwrap(),
+                    expected
+                );
                 let raw = OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone()));
                 let root = KernelTermImport::default().condition(&raw);
                 assert!(matches!(root.node(), KernelTermNode::AddressEqual { .. }));

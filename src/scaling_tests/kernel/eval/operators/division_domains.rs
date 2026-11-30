@@ -12,7 +12,7 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
             let right = OldMachineTerm::Variable(Variable(970_002 + size * 4));
             let mut facts = PureFactContext::new();
             for index in 0..size {
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::equal(
                         OldMachineTerm::Variable(Variable(971_000 + index)),
                         OldMachineTerm::constant(index as u32),
@@ -67,7 +67,7 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
                 } else {
                     OldMachineTerm::Variable(Variable(972_100 + u64::from(index)))
                 };
-                facts.assume_condition(
+                facts.assume_condition_field(
                     OldConditionTerm::signed_greater_equal(value, OldMachineTerm::constant(!index)),
                     true,
                 )
@@ -106,18 +106,18 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::equal(word.clone(), literal.clone()),
                     false,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_than(
                         positive.clone(),
                         OldMachineTerm::constant(0),
                     ),
                     true,
                 )
-                .assume_condition(
+                .assume_condition_field(
                     OldConditionTerm::signed_greater_equal(
                         word.clone(),
                         OldMachineTerm::constant(0),
@@ -130,7 +130,7 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
                 } else {
                     OldMachineTerm::var(Variable(973_100 + u64::from(index)))
                 };
-                facts = facts.assume_condition(
+                facts = facts.assume_condition_field(
                     OldConditionTerm::signed_less_equal(
                         value,
                         OldMachineTerm::constant(100 + index),

@@ -246,7 +246,7 @@ mod tests {
             [a, b],
         )
     }
-    fn bound(root: KernelTerm, n: i64) -> OldConditionTerm {
+    fn bound(root: KernelTerm, n: i64) -> StoredConditionTerm {
         OldConditionTerm::integer_less_equal(
             IntegerTerm::Machine(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
@@ -265,7 +265,7 @@ mod tests {
             OldMachineTerm::Variable(Variable(994700)),
             OldMachineTerm::constant(10),
         );
-        let parent = PureFactContext::new().assume_condition(first.clone(), true);
+        let parent = PureFactContext::new().assume_condition_field(first.clone(), true);
         let call =
             KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
         let query = StoredConditionTerm::from_root(call.clone()).unwrap();
@@ -275,18 +275,18 @@ mod tests {
             parent
                 .singleton_condition_variable(Variable(994700))
                 .map(|(c, v)| (c.old_form(), v)),
-            Some((&first, true))
+            Some((first.old_form(), true))
         );
         let branch = parent
             .clone()
-            .assume_condition(second.clone(), false)
-            .assume_condition(third.clone(), true)
-            .assume_condition(native.clone(), true);
+            .assume_condition_field(second.clone(), false)
+            .assume_condition_field(third.clone(), true)
+            .assume_condition_field(native.clone(), true);
         let sources = [
-            (&first, true),
-            (&second, false),
-            (&third, true),
-            (&native, true),
+            (first.old_form(), true),
+            (second.old_form(), false),
+            (third.old_form(), true),
+            (native.old_form(), true),
         ];
         for id in 994700..994704 {
             let variable = Variable(id);
@@ -336,7 +336,7 @@ mod tests {
             parent
                 .singleton_condition_variable(Variable(994700))
                 .map(|(c, v)| (c.old_form(), v)),
-            Some((&first, true))
+            Some((first.old_form(), true))
         );
         assert!(!parent.has_condition_variable(Variable(994702)));
     }
@@ -350,8 +350,8 @@ mod tests {
             OldMachineTerm::constant(10),
         );
         for stored in [
-            StoredConditionTerm::from(condition.clone()),
-            StoredConditionTerm::from_native_input(condition.clone()),
+            condition.clone(),
+            StoredConditionTerm::from_native_input(condition.old_form().clone()),
         ] {
             let context = PureFactContext::new()
                 .assume_proposition(Proposition::condition_is(stored.clone(), false));
@@ -386,8 +386,8 @@ mod tests {
             OldMachineTerm::Variable(Variable(994811)),
         );
         for stored in [
-            StoredConditionTerm::from(condition.clone()),
-            StoredConditionTerm::from_native_input(condition.clone()),
+            condition.clone(),
+            StoredConditionTerm::from_native_input(condition.old_form().clone()),
         ] {
             for truth in [true, false] {
                 let context = PureFactContext::new()
@@ -412,7 +412,7 @@ mod tests {
             4,
         );
         let condition = bound(product(variable(load.0), variable(994801)), 7);
-        let facts = PureFactContext::new().assume_condition(condition.clone(), true);
+        let facts = PureFactContext::new().assume_condition_field(condition.clone(), true);
         assert!(
             !facts
                 .shared_condition_variables
@@ -422,7 +422,7 @@ mod tests {
             facts
                 .condition_facts_mentioning_variable(Variable(994800))
                 .unwrap()
-                .any(|(c, v)| c == &condition && v)
+                .any(|(c, v)| c == condition.old_form() && v)
         );
     }
 

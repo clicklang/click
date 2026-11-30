@@ -3729,12 +3729,12 @@ mod tests {
                 .are_offsets_equal(&reordered.clone(), &nested.clone())
         );
         assert_eq!(
-            context.selected_for_test().decide_selected_condition(
-                &OldConditionTerm::address_equal(
+            context
+                .selected_for_test()
+                .decide_selected_field(&OldConditionTerm::address_equal(
                     at_offset(base.clone(), nested.clone()),
                     at_offset(base.clone(), reordered.clone()),
-                )
-            ),
+                )),
             Some(true)
         );
         assert!(
@@ -3743,12 +3743,12 @@ mod tests {
                 .are_offsets_equal(&nested.clone(), &wrong)
         );
         assert_ne!(
-            context.selected_for_test().decide_selected_condition(
-                &OldConditionTerm::address_equal(
+            context
+                .selected_for_test()
+                .decide_selected_field(&OldConditionTerm::address_equal(
                     at_offset(base.clone(), nested),
                     at_offset(base, wrong),
-                )
-            ),
+                )),
             Some(true)
         );
     }
@@ -3780,8 +3780,10 @@ mod tests {
         let middle = at_offset(block, y.clone());
         let pointer_fact = OldConditionTerm::address_equal(left.clone(), middle.clone());
         let offset_fact = OldConditionTerm::address_offset_equal(y.clone(), z.clone());
-        let trunk = PureFactContext::new().assume_condition(offset_fact.clone(), true);
-        let branch = trunk.clone().assume_condition(pointer_fact.clone(), true);
+        let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
+        let branch = trunk
+            .clone()
+            .assume_condition_field(pointer_fact.clone(), true);
         assert!(
             !trunk
                 .equality_graph
@@ -3802,7 +3804,7 @@ mod tests {
                 AddressOffset::add(z.clone(), AddressOffset::constant(8))
             ),
         ));
-        let restricted = branch.restricted_to_facts(&[(offset_fact, true)], &[]);
+        let restricted = branch.restricted_to_stored_facts(&[(offset_fact, true)], &[]);
         assert!(
             !restricted
                 .equality_graph
@@ -3824,16 +3826,16 @@ mod tests {
         let offset_fact = OldConditionTerm::address_offset_equal(x.clone(), y.clone());
         let ab = OldConditionTerm::address_equal(at(a.clone(), 0), at(b.clone(), 0));
         let bc = OldConditionTerm::address_equal(at(b.clone(), 0), at(c.clone(), 0));
-        let trunk = PureFactContext::new().assume_condition(offset_fact.clone(), true);
+        let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
         let branch = trunk
             .clone()
-            .assume_condition(ab.clone(), true)
-            .assume_condition(bc.clone(), true);
+            .assume_condition_field(ab.clone(), true)
+            .assume_condition_field(bc.clone(), true);
         let left = at_offset(a.clone(), x.clone());
         let right = at_offset(c.clone(), y.clone());
         assert!(!trunk.equality_graph.are_equal(&left, &right));
         assert!(branch.equality_graph.are_equal(&left, &right));
-        let restricted = branch.restricted_to_facts(&[(offset_fact, true)], &[]);
+        let restricted = branch.restricted_to_stored_facts(&[(offset_fact, true)], &[]);
         assert!(!restricted.equality_graph.are_equal(&left, &right));
 
         let mut displaced = EqualityGraph::default();
@@ -3851,18 +3853,19 @@ mod tests {
         let translated = AddressOffset::add(x.clone(), AddressOffset::constant(8));
         let offset_fact = OldConditionTerm::address_offset_equal(translated, y.clone());
         let pointer_fact = OldConditionTerm::address_equal(at(a.clone(), 0), at(b.clone(), 8));
-        let trunk = PureFactContext::new().assume_condition(offset_fact.clone(), true);
-        let branch = trunk.clone().assume_condition(pointer_fact.clone(), true);
+        let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
+        let branch = trunk
+            .clone()
+            .assume_condition_field(pointer_fact.clone(), true);
         let left = at_offset(a.clone(), x.clone());
         let right = at_offset(b.clone(), y.clone());
         assert!(!trunk.equality_graph.are_equal(&left, &right));
         assert!(branch.equality_graph.are_equal(&left, &right));
         assert!(branch.equality_graph.are_equal(&right, &left));
         assert_eq!(
-            branch.decide(&OldConditionTerm::address_equal(
-                left.clone(),
-                right.clone()
-            )),
+            branch.decide_boolean_operand(
+                OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view()
+            ),
             Some(true)
         );
         assert!(
@@ -3870,7 +3873,7 @@ mod tests {
                 .equality_graph
                 .are_equal(&left, &at_offset(b.clone(), x.clone()))
         );
-        let restricted = branch.restricted_to_facts(&[(offset_fact, true)], &[]);
+        let restricted = branch.restricted_to_stored_facts(&[(offset_fact, true)], &[]);
         assert!(!restricted.equality_graph.are_equal(&left, &right));
 
         let mut other_spelling = EqualityGraph::default();
@@ -4300,7 +4303,7 @@ mod tests {
         // separate frame derivation could prove the cell unchanged.
         assert!(!classes.are_equal(&left, &right));
         let separated = PureFactContext::new()
-            .assume_condition(OldConditionTerm::address_equal(other, cell.clone()), false);
+            .assume_condition_field(OldConditionTerm::address_equal(other, cell.clone()), false);
         let load = |pointer: &Address| {
             let AddressBase::Symbolic(variable) = &pointer.base else {
                 unreachable!()
@@ -4318,8 +4321,8 @@ mod tests {
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
-        let supplied =
-            separated.assume_condition(OldConditionTerm::equal(load(&left), load(&right)), true);
+        let supplied = separated
+            .assume_condition_field(OldConditionTerm::equal(load(&left), load(&right)), true);
         assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
             &load(&left), &load(&right), &supplied,
         ));
@@ -4450,12 +4453,12 @@ mod tests {
             (OldConditionTerm::address_equal(lp, x.clone()), true),
             (OldConditionTerm::address_equal(lq, y.clone()), true),
         ];
-        let mut context = PureFactContext::new().assume_condition(address.clone(), true);
+        let mut context = PureFactContext::new().assume_condition_field(address.clone(), true);
         for (condition, value) in &selected {
-            context = context.assume_condition(condition.clone(), *value);
+            context = context.assume_condition_field(condition.clone(), *value);
         }
         assert!(context.pointers_known_equal(&x, &y));
-        let restricted = context.restricted_to_facts(&selected, &[]);
+        let restricted = context.restricted_to_stored_facts(&selected, &[]);
         assert!(!restricted.pointers_known_equal(&x, &y));
         assert!(context.pointers_known_equal(&x, &y));
     }

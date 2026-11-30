@@ -184,7 +184,7 @@ fn exact_predecessor_equal_zero_base(
 
 pub(super) fn normalized_contradiction_condition(
     condition: &OldConditionTerm,
-) -> Option<OldConditionTerm> {
+) -> Option<StoredConditionTerm> {
     fn ordered<T: Ord + Clone>(left: &T, right: &T) -> (T, T) {
         if left <= right {
             (left.clone(), right.clone())
@@ -205,11 +205,30 @@ pub(super) fn normalized_contradiction_condition(
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
-            OldConditionTerm::address_offset_equal(left, right)
+            crate::kernel::WrittenPointerEquality::Offset([&left, &right])
+                .written_constant()
+                .map_or_else(
+                    || {
+                        StoredConditionTerm::from_native_input(
+                            OldConditionTerm::AddressOffsetEqual(left.into(), right.into()),
+                        )
+                    },
+                    StoredConditionTerm::constant,
+                )
         }
         OldConditionTerm::AddressEqual(left, right) => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
-            OldConditionTerm::address_equal(left, right)
+            crate::kernel::WrittenPointerEquality::Address([&left, &right])
+                .written_constant()
+                .map_or_else(
+                    || {
+                        StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
+                            left.into(),
+                            right.into(),
+                        ))
+                    },
+                    StoredConditionTerm::constant,
+                )
         }
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
@@ -228,8 +247,11 @@ pub(super) fn normalized_contradiction_condition(
 }
 
 #[cfg(test)]
-fn canonical_contradiction_condition(condition: &OldConditionTerm) -> OldConditionTerm {
-    normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone())
+fn canonical_contradiction_condition(condition: &StoredConditionTerm) -> StoredConditionTerm {
+    condition
+        .try_old_form()
+        .and_then(normalized_contradiction_condition)
+        .unwrap_or_else(|| condition.clone())
 }
 
 /// Lazily instantiate a constant-bounded universal. Each requested instance
@@ -521,7 +543,8 @@ impl PureFactContext {
         }
         match proposition {
             Proposition::ConditionIs(condition, value)
-                if condition.producer_view().is_bool_value_form() =>
+                if condition.producer_view().is_bool_value_form()
+                    || condition.producer_view().constant().is_some() =>
             {
                 self.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     || if premises {
@@ -1110,16 +1133,16 @@ impl PureFactContext {
         };
         let le_holds = |x: &OldMachineTerm, y: &OldMachineTerm| {
             let condition = OldConditionTerm::signed_less_equal(x.clone(), y.clone());
-            self.decide(&condition) == Some(true)
-                || self.condition_facts.get(&condition) == Some(&true)
+            self.decide_boolean_operand(condition.producer_view()) == Some(true)
+                || self.condition_facts.stored_value(&condition) == Some(true)
         };
         let terms_equal = |x: &OldMachineTerm, y: &OldMachineTerm| {
             x == y
-                || self.decide(&OldConditionTerm::equal(x.clone(), y.clone())) == Some(true)
+                || self.decide_boolean_operand(OldConditionTerm::equal(x.clone(), y.clone()).producer_view()) == Some(true)
                 || self
                     .condition_facts
-                    .get(&OldConditionTerm::equal(x.clone(), y.clone()))
-                    == Some(&true)
+                    .stored_value(&OldConditionTerm::equal(x.clone(), y.clone()))
+                    == Some(true)
                 // Antisymmetry: mutual non-strict bounds prove equality.
                 || (le_holds(x, y) && le_holds(y, x))
         };
@@ -3018,7 +3041,7 @@ impl PureFactContext {
                     unreachable!()
                 };
                 let view = crate::kernel::machine_integer::comparison::comparison_view(
-                    condition.old_form(),
+                    condition.written_numeric_comparison()?,
                     *truth,
                 )?;
                 let [left, right] = view
@@ -3084,11 +3107,13 @@ impl PureFactContext {
             let Proposition::ConditionIs(condition, truth) = &step.premise else {
                 return false;
             };
-            if self.exact_condition_value(condition.old_form()) != Some(*truth) {
+            let Some(condition) = condition.try_old_form() else {
+                return false;
+            };
+            if self.exact_condition_value(condition) != Some(*truth) {
                 return false;
             }
-            let Some(view) =
-                order_view_at_format(condition.old_form(), *truth, MachineIntegerType::Int32)
+            let Some(view) = order_view_at_format(condition, *truth, MachineIntegerType::Int32)
             else {
                 return false;
             };
@@ -3142,21 +3167,21 @@ impl PureFactContext {
                     false,
                 ),
                 (
-                    OldConditionTerm::Compare {
+                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::GreaterThan,
                         left: Box::new(upper.clone()),
                         right: Box::new(lower.clone()),
-                    },
+                    }),
                     true,
                 ),
                 (
-                    OldConditionTerm::Compare {
+                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::GreaterEqual,
                         left: Box::new(lower.clone()),
                         right: Box::new(upper.clone()),
-                    },
+                    }),
                     false,
                 ),
             ]
@@ -3171,21 +3196,21 @@ impl PureFactContext {
                     false,
                 ),
                 (
-                    OldConditionTerm::Compare {
+                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::GreaterEqual,
                         left: Box::new(upper.clone()),
                         right: Box::new(lower.clone()),
-                    },
+                    }),
                     true,
                 ),
                 (
-                    OldConditionTerm::Compare {
+                    StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::GreaterThan,
                         left: Box::new(lower.clone()),
                         right: Box::new(upper.clone()),
-                    },
+                    }),
                     false,
                 ),
             ]
@@ -3193,10 +3218,9 @@ impl PureFactContext {
         candidates.into_iter().find_map(|(condition, truth)| {
             crate::instrumentation::record_deterministic_work(1);
             // This temporary query already has its exact written operands.
-            let key = crate::kernel::StoredConditionTerm::from_native_input(condition);
             let fact = self
                 .execution_fact_projection
-                .get(&ContextFactKey::Condition(key))?;
+                .get(&ContextFactKey::Condition(condition))?;
             let premise = fact.proposition();
             let Proposition::ConditionIs(_, polarity) = premise else {
                 return None;
@@ -3248,9 +3272,12 @@ impl PureFactContext {
             let Proposition::ConditionIs(condition, true) = &step.premise else {
                 return false;
             };
-            let Some(view) = crate::kernel::machine_integer::comparison::structural_comparison_view(
-                condition.old_form(),
-            ) else {
+            let Some(condition) = condition.try_old_form() else {
+                return false;
+            };
+            let Some(view) =
+                crate::kernel::machine_integer::comparison::structural_comparison_view(condition)
+            else {
                 return false;
             };
             if view.negated
@@ -3267,7 +3294,7 @@ impl PureFactContext {
                 .each_ref()
                 .map(|operand| operand.operand_view().retain(MachineIntegerType::Int32));
             if current != &step.source
-                || self.exact_condition_value(condition.old_form()) != Some(true)
+                || self.exact_condition_value(condition) != Some(true)
                 || !((step.source == a && step.target == b)
                     || (step.source == b && step.target == a))
             {
@@ -3356,10 +3383,13 @@ impl PureFactContext {
         let Proposition::ConditionIs(condition, truth) = &step.premise else {
             return false;
         };
-        if self.exact_condition_value(condition.old_form()) != Some(*truth) {
+        let Some(condition) = condition.try_old_form() else {
+            return false;
+        };
+        if self.exact_condition_value(condition) != Some(*truth) {
             return false;
         }
-        let Some(view) = comparison_view(condition.old_form(), *truth) else {
+        let Some(view) = comparison_view(condition, *truth) else {
             return false;
         };
         view.format == MachineIntegerType::Int32
@@ -3458,8 +3488,9 @@ impl PureFactContext {
                 .prop_facts
                 .scan_for_search(&permission)
                 .any(|proposition| self.proposition_proves_condition(proposition, condition, value))
-            || (!condition.is_bool_value_form()
-                && self.proves_condition_from_derived_order_facts(&condition.native(), value))
+            || condition.written_predicate_field().is_some_and(|written| {
+                self.proves_condition_from_derived_order_facts(&written, value)
+            })
     }
 
     /// [`Self::proves_condition_from_facts`] over a step's explicit premises.
@@ -3477,8 +3508,9 @@ impl PureFactContext {
                 .prop_facts
                 .scan_explicit_input()
                 .any(|proposition| self.proposition_proves_condition(proposition, condition, value))
-            || (!condition.is_bool_value_form()
-                && self.proves_condition_from_derived_order_facts(&condition.native(), value))
+            || condition.written_predicate_field().is_some_and(|written| {
+                self.proves_condition_from_derived_order_facts(&written, value)
+            })
     }
 
     pub(in crate::kernel) fn proves_condition_from_derived_order_facts(
@@ -3771,6 +3803,9 @@ impl PureFactContext {
         body: &Proposition,
         target: BooleanOperandView<'_>,
     ) -> BTreeSet<OldMachineTerm> {
+        if target.constant().is_some() {
+            return BTreeSet::new();
+        }
         if target.is_bool_value_form() {
             let mut variables = BTreeSet::new();
             crate::kernel::reasoning::collect_boolean_bitvector_variables(target, &mut variables);
@@ -4215,22 +4250,28 @@ impl PureFactContext {
                     if pattern.producer_view().is_bool_value_form() {
                         return;
                     }
-                    collect_condition_candidates(pattern.old_form(), target, bound, candidates);
+                    let Some(pattern) = pattern.try_old_form() else {
+                        return;
+                    };
+                    collect_condition_candidates(pattern, target, bound, candidates);
                     // A native 8- or 16-bit comparison and the `int32`
                     // comparison of its widenings are one fact (rule K8):
                     // match the two in their common 32-bit spelling.
                     let widened =
                         crate::kernel::machine_integer::comparison::narrow_comparison_as_int32;
-                    if let (Some(_), _) | (_, Some(_)) =
-                        (widened(pattern.old_form()), widened(target))
-                    {
-                        collect_condition_candidates(
-                            &widened(pattern.old_form())
-                                .unwrap_or_else(|| (pattern.clone()).old_form().clone()),
-                            &widened(target).unwrap_or_else(|| target.clone()),
-                            bound,
-                            candidates,
-                        );
+                    let (left, right) = (widened(pattern), widened(target));
+                    if left.is_some() || right.is_some() {
+                        let native = |field: Option<&StoredConditionTerm>| {
+                            field.is_none_or(|f| f.try_old_form().is_some())
+                        };
+                        if native(left.as_ref()) && native(right.as_ref()) {
+                            collect_condition_candidates(
+                                left.as_ref().map_or(pattern, StoredConditionTerm::old_form),
+                                right.as_ref().map_or(target, StoredConditionTerm::old_form),
+                                bound,
+                                candidates,
+                            );
+                        }
                     }
                 }
                 Proposition::And(left, right) => {
@@ -4265,11 +4306,28 @@ impl PureFactContext {
         candidates
     }
 
-    pub(super) fn stored_condition_matches(
+    pub(in crate::kernel) fn stored_condition_matches(
         &self,
         fact: &crate::kernel::StoredConditionTerm,
         target: BooleanOperandView<'_>,
     ) -> bool {
+        // Widening a narrow comparison can fold it to the queried literal.
+        let view = fact.producer_view();
+        let literal_and_other = view
+            .constant()
+            .map(|v| (v, target))
+            .or_else(|| target.constant().map(|v| (v, view)));
+        if let Some((literal, other)) = literal_and_other
+            && other
+                .comparison()
+                .is_some_and(|(format, _, _)| format.format().bits() < 32)
+        {
+            return crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+                &other.native(),
+            )
+            .and_then(|field| field.producer_view().constant())
+                == Some(literal);
+        }
         fact.logical_syntax_match(target)
             .unwrap_or_else(|| self.condition_matches(fact.old_form(), &target.native()))
     }
@@ -4289,10 +4347,18 @@ impl PureFactContext {
         match (widened(fact), widened(target)) {
             (None, None) => {}
             (fact_widened, target_widened) => {
-                return self.condition_matches(
-                    fact_widened.as_ref().unwrap_or(fact),
-                    target_widened.as_ref().unwrap_or(target),
+                let left = fact_widened.as_ref().map_or(
+                    BooleanOperandView::Native(fact),
+                    StoredConditionTerm::producer_view,
                 );
+                let right = target_widened.as_ref().map_or(
+                    BooleanOperandView::Native(target),
+                    StoredConditionTerm::producer_view,
+                );
+                if left.constant().is_some() || right.constant().is_some() {
+                    return left.constant() == right.constant();
+                }
+                return self.condition_matches(&left.native(), &right.native());
             }
         }
 
@@ -5003,7 +5069,7 @@ impl PureFactContext {
                 .condition_facts
                 .scan_stored_for_upkeep()
                 .any(|(condition, value)| {
-                    *value && matches!(condition.old_form(), OldConditionTerm::AddressOffsetEqual(a, b) if matches(a, b))
+                    *value && matches!(condition.try_old_form(), Some(OldConditionTerm::AddressOffsetEqual(a, b)) if matches(a, b))
                 });
             assert_eq!(
                 indexed, scanned,
@@ -5180,7 +5246,9 @@ impl PureFactContext {
         if crate::kernel::spec::checks_retained_sequence_comparison(
             proposition,
             true,
-            |condition, truth| self.decide(condition) == Some(truth),
+            |condition, truth| {
+                self.decide_boolean_operand(condition.producer_view()) == Some(truth)
+            },
         ) == Some(true)
         {
             return true;
@@ -5273,11 +5341,14 @@ impl PureFactContext {
         let mut exact_order_pairs = BTreeMap::<(OldMachineTerm, OldMachineTerm), bool>::new();
         let mut condition_polarities = BTreeMap::new();
         for (condition, value) in self.condition_facts.iter_stored() {
-            let condition = condition.old_form();
             crate::instrumentation::record_deterministic_work(1);
             let key = canonical_contradiction_condition(condition);
             // Canonicalization folds a comparison of constants to its value.
-            if matches!(&key, OldConditionTerm::Constant(actual) if actual != value) {
+            if key
+                .producer_view()
+                .constant()
+                .is_some_and(|actual| actual != *value)
+            {
                 return true;
             }
             if condition_polarities
@@ -5286,6 +5357,9 @@ impl PureFactContext {
             {
                 return true;
             }
+            let Some(condition) = condition.try_old_form() else {
+                continue;
+            };
             // Full pointer equality entails address equality, while its
             // negation makes no claim about addresses.
             if let OldConditionTerm::PointerEqual(left, right) = condition
@@ -5302,9 +5376,6 @@ impl PureFactContext {
                 }
             }
             match (condition, value) {
-                (OldConditionTerm::Constant(actual), expected) if actual != expected => {
-                    return true;
-                }
                 (
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -5678,7 +5749,7 @@ mod constant_prefix_certificate_tests {
     fn order_path_checks_normalized_constant_prefix_and_live_premise() {
         let upper = OldMachineTerm::Variable(Variable(999_481));
         let premise = OldConditionTerm::signed_less_equal(2u32.into(), upper.clone());
-        let context = PureFactContext::new().assume_condition(premise.clone(), true);
+        let context = PureFactContext::new().assume_condition_field(premise.clone(), true);
         let path = context
             .exact_signed_order_path_evidence(&1u32.into(), &upper, true)
             .unwrap();
@@ -5762,7 +5833,7 @@ mod guided_condition_instantiation_tests {
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
                 &body(),
-                crate::kernel::BooleanOperandView::Native(&target)
+                target.producer_view()
             ),
             BTreeSet::from([variable(998_101)])
         );
@@ -5772,7 +5843,7 @@ mod guided_condition_instantiation_tests {
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
                 &body(),
-                crate::kernel::BooleanOperandView::Native(&wrong_kind)
+                wrong_kind.producer_view()
             )
             .is_empty()
         );
@@ -5935,7 +6006,7 @@ mod comparison_operand_order_tests {
         let bound_alias =
             Proposition::condition_is(OldConditionTerm::equal(bound.clone(), limit.clone()), true);
         let fact = OldConditionTerm::signed_less_equal(value, limit);
-        let parent = PureFactContext::new().assume_condition(fact.clone(), true);
+        let parent = PureFactContext::new().assume_condition_field(fact.clone(), true);
         let child = parent
             .clone()
             .assume_proposition(value_alias.clone())
@@ -5944,11 +6015,11 @@ mod comparison_operand_order_tests {
             OldConditionTerm::signed_less_equal(x.clone(), bound.clone()),
             OldConditionTerm::signed_greater_equal(bound.clone(), x.clone()),
         ] {
-            assert!(child.condition_matches(&fact, &goal));
-            assert!(!parent.condition_matches(&fact, &goal));
+            assert!(child.stored_condition_matches(&fact, goal.producer_view()));
+            assert!(!parent.stored_condition_matches(&fact, goal.producer_view()));
             for alias in [&value_alias, &bound_alias] {
                 let partial = parent.clone().assume_proposition(alias.clone());
-                assert!(!partial.condition_matches(&fact, &goal));
+                assert!(!partial.stored_condition_matches(&fact, goal.producer_view()));
             }
         }
     }

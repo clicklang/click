@@ -15,7 +15,7 @@ pub(super) fn word(id: u64) -> OldMachineTerm {
 }
 
 /// `x > 0` over the `int32` word `x`.
-pub(super) fn positive(id: u64) -> OldConditionTerm {
+pub(super) fn positive(id: u64) -> StoredConditionTerm {
     OldConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
 }
 
@@ -117,7 +117,7 @@ fn a_conditional_is_decided_by_its_condition_or_by_branches_that_agree() {
 
     let selected = context
         .clone()
-        .assume_condition(c.clone(), true)
+        .assume_condition_field(c.clone(), true)
         .assume_proposition(Proposition::condition_is(a.clone(), true));
     assert_eq!(
         selected.decide_boolean_operand(conditional.operand_view()),
@@ -125,7 +125,7 @@ fn a_conditional_is_decided_by_its_condition_or_by_branches_that_agree() {
     );
     let other = context
         .clone()
-        .assume_condition(c.clone(), false)
+        .assume_condition_field(c.clone(), false)
         .assume_proposition(Proposition::condition_is(b.clone(), false));
     assert_eq!(
         other.decide_boolean_operand(conditional.operand_view()),
@@ -154,7 +154,7 @@ fn a_conditional_is_decided_by_its_condition_or_by_branches_that_agree() {
         assumed.decide_boolean_operand(conditional.operand_view()),
         Some(true)
     );
-    assert_eq!(assumed.decide(&c), None);
+    assert_eq!(assumed.decide_boolean_operand(c.producer_view()), None);
     assert_eq!(assumed.decide_boolean_operand(a.operand_view()), None);
 }
 
@@ -186,6 +186,24 @@ fn a_true_equality_carries_truth_between_its_operands_in_either_order() {
         from_application.decide_boolean_operand(flag.operand_view()),
         Some(true)
     );
+}
+
+#[test]
+fn restricted_context_preserves_the_selected_literal_and_its_stated_polarity() {
+    let _session = VerificationSession::enter();
+    for literal in [false, true] {
+        let selected = StoredConditionTerm::constant(literal);
+        let omitted = StoredConditionTerm::constant(!literal);
+        let parent = PureFactContext::new().assume_condition_field(omitted.clone(), !literal);
+        for stated in [false, true] {
+            let restricted = parent.restricted_to_stored_facts(&[(selected.clone(), stated)], &[]);
+            assert_eq!(
+                restricted.exact_written_condition_value(&selected),
+                Some(stated)
+            );
+            assert_eq!(restricted.exact_written_condition_value(&omitted), None);
+        }
+    }
 }
 
 #[test]
@@ -235,7 +253,8 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
         let partners = context
             .bool_equation_partners
             .get_by(|operand| {
-                BooleanOperandView::Native(&OldConditionTerm::Constant(true))
+                crate::kernel::StoredConditionTerm::constant(true)
+                    .producer_view()
                     .cmp_written(operand.view())
             })
             .unwrap();
@@ -292,10 +311,9 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
         read(&hidden),
     )));
     let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
-    let comparison = import.condition(&OldConditionTerm::float32_classification(
-        read(&visible),
-        FloatClassification::Finite,
-    ));
+    let comparison =
+        OldConditionTerm::float32_classification(read(&visible), FloatClassification::Finite)
+            .kernel_operand();
     let equality = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
     let stored = StoredConditionTerm::from_root(equality.clone()).unwrap();
     let mut context = PureFactContext::new();
@@ -423,7 +441,7 @@ fn applications_to_equal_arguments_are_congruent() {
         None
     );
     let equal_arguments =
-        context.assume_condition(OldConditionTerm::equal(word(50), word(51)), true);
+        context.assume_condition_field(OldConditionTerm::equal(word(50), word(51)), true);
     assert_eq!(
         equal_arguments.decide_boolean_operand(
             StoredConditionTerm::boolean_equal_raw(left.clone(), right.clone()).operand_view()
@@ -456,13 +474,13 @@ fn an_unfolded_application_has_its_body_s_truth() {
     assert_eq!(
         context
             .clone()
-            .assume_condition(positive(60), true)
+            .assume_condition_field(positive(60), true)
             .decide_boolean_operand(applied_value.operand_view()),
         Some(true)
     );
     assert_eq!(
         context
-            .assume_condition(positive(60), false)
+            .assume_condition_field(positive(60), false)
             .decide_boolean_operand(applied_value.operand_view()),
         Some(false)
     );
@@ -523,7 +541,7 @@ pub(super) fn cast(condition: impl Into<StoredConditionTerm>) -> OldMachineTerm 
     OldMachineTerm::bool_cast_stored(MachineIntegerType::Int32, condition.into())
 }
 
-fn word_equal(left: OldMachineTerm, right: OldMachineTerm) -> OldConditionTerm {
+fn word_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
     OldConditionTerm::equal(left, right)
 }
 
@@ -537,8 +555,8 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     let (b, x) = (applied("member", 60), word(61));
     let with = |value: u32, truth: bool| {
         PureFactContext::new()
-            .assume_condition(word_equal(x.clone(), cast(b.clone())), true)
-            .assume_condition(
+            .assume_condition_field(word_equal(x.clone(), cast(b.clone())), true)
+            .assume_condition_field(
                 word_equal(x.clone(), OldMachineTerm::constant(value)),
                 truth,
             )
@@ -561,11 +579,13 @@ fn rule_c1_links_a_cast_with_its_bool_in_both_directions() {
     );
     let decided = PureFactContext::new().assume_stored_condition(b.clone(), true, None);
     assert_eq!(
-        decided.decide(&word_equal(cast(b.clone()), OldMachineTerm::constant(1))),
+        decided.decide_boolean_operand(
+            word_equal(cast(b.clone()), OldMachineTerm::constant(1)).producer_view()
+        ),
         Some(true)
     );
     let two = PureFactContext::new()
-        .assume_condition(word_equal(cast(b), OldMachineTerm::constant(2)), true);
+        .assume_condition_field(word_equal(cast(b), OldMachineTerm::constant(2)), true);
     assert!(two.is_inconsistent());
 }
 
@@ -575,7 +595,7 @@ fn two_casts_in_one_class_have_equal_bools() {
     let _session = VerificationSession::enter();
     let (a, b) = (binder(70), applied("p", 71));
     let context = PureFactContext::new()
-        .assume_condition(word_equal(cast(a.clone()), cast(b.clone())), true)
+        .assume_condition_field(word_equal(cast(a.clone()), cast(b.clone())), true)
         .assume_proposition(Proposition::condition_is(a, true));
     assert_eq!(context.decide_boolean_operand(b.operand_view()), Some(true));
 }

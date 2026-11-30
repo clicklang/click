@@ -1894,8 +1894,11 @@ pub(super) fn stored_condition_is_decided(
         .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
 }
 
-fn condition_is_decided_true(assumptions: &PureFactContext, condition: &OldConditionTerm) -> bool {
-    condition_is_decided(assumptions, condition) == Some(true)
+fn condition_is_decided_true(
+    assumptions: &PureFactContext,
+    condition: &StoredConditionTerm,
+) -> bool {
+    stored_condition_is_decided(assumptions, condition) == Some(true)
 }
 
 fn condition_value_is_proven(
@@ -1911,7 +1914,7 @@ fn condition_value_is_proven(
                 .is_some_and(|complement| condition_is_decided_true(assumptions, &complement)))
 }
 
-fn condition_complement(condition: &OldConditionTerm) -> Option<OldConditionTerm> {
+fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionTerm> {
     match condition {
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
@@ -10109,7 +10112,9 @@ fn range_bounds_refusal(
         return refusal();
     };
     let element_width = i64::from(element_width);
-    let proves = |condition: OldConditionTerm| assumptions.decide(&condition) == Some(true);
+    let proves = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
     let offset = offset.checking_cast_operand(MachineIntegerType::Int64);
     let compare = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
         crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -10122,7 +10127,7 @@ fn range_bounds_refusal(
         RangeIndexKind::Int32 => {
             let start = OldMachineTerm::int64_from_32(start.clone());
             let end = OldMachineTerm::int64_from_32(end.clone());
-            if proves(OldConditionTerm::int64_signed_less_equal(
+            if proves(crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 end.clone(),
                 start.clone(),
             )) {
@@ -10196,7 +10201,7 @@ mod pointer_domain_clause_tests {
             base.address().clone(),
             4u32.into(),
         )));
-        let context = PureFactContext::new().assume_condition(
+        let context = PureFactContext::new().assume_condition_field(
             OldConditionTerm::pointer_equal(base.clone(), selected),
             true,
         );

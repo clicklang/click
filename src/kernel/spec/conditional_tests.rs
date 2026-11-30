@@ -256,7 +256,9 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
         assert_eq!(
             retained.value,
             evaluate(
-                &empty.clone().assume_condition(condition.clone(), truth),
+                &empty
+                    .clone()
+                    .assume_condition_field(condition.clone(), truth),
                 false
             )
             .value

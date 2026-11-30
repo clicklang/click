@@ -53,14 +53,16 @@ fn shallow_scalar_decision_uses_only_registered_loads_in_one_state() {
             .store(address(1), ProgramValue::Int32(OldMachineTerm::constant(9))),
     );
     let changed = load(&after, &address(2), 4);
-    let context =
-        PureFactContext::new().assume_condition(OldConditionTerm::equal(var(1), var(2)), true);
+    let context = PureFactContext::new()
+        .assume_condition_field(OldConditionTerm::equal(var(1), var(2)), true);
     assert_eq!(
         context.decide_bitvector_equality_shallow(&left, &right),
         Some(true)
     );
     assert_eq!(
-        context.decide(&OldConditionTerm::equal(left.clone(), right.clone())),
+        context.decide_boolean_operand(
+            OldConditionTerm::equal(left.clone(), right.clone()).producer_view()
+        ),
         Some(true)
     );
     assert_ne!(
@@ -68,7 +70,7 @@ fn shallow_scalar_decision_uses_only_registered_loads_in_one_state() {
         Some(true)
     );
     assert_ne!(
-        context.decide(&OldConditionTerm::equal(left, changed)),
+        context.decide_boolean_operand(OldConditionTerm::equal(left, changed).producer_view()),
         Some(true)
     );
 }
@@ -112,7 +114,9 @@ fn int32_load_congruence_is_branch_local() {
     let parent = PureFactContext::new();
     assert!(!parent.equality_graph.are_int32_equal(&left, &right));
     let sibling = parent.clone();
-    let context = parent.clone().assume_condition(equality.clone(), true);
+    let context = parent
+        .clone()
+        .assume_condition_field(equality.clone(), true);
     assert!(context.equality_graph.are_int32_equal(&left, &right));
     assert!(!parent.equality_graph.are_int32_equal(&left, &right));
     assert!(!sibling.equality_graph.are_int32_equal(&left, &right));
@@ -209,23 +213,23 @@ fn explicit_cross_state_load_equality_composes_without_merging_states() {
     // graph must compose it, but must not itself infer that a store is disjoint.
     let bridge = OldConditionTerm::equal(old_i.clone(), new_i.clone());
     let indices = OldConditionTerm::equal(var(1), var(2));
-    let parent = PureFactContext::new().assume_condition(indices.clone(), true);
+    let parent = PureFactContext::new().assume_condition_field(indices.clone(), true);
     assert!(parent.equality_graph.are_int32_equal(&old_i, &old_j));
     assert!(!parent.equality_graph.are_int32_equal(&old_j, &new_j));
     let sibling = parent.clone();
-    let context = parent.clone().assume_condition(bridge.clone(), true);
+    let context = parent.clone().assume_condition_field(bridge.clone(), true);
     assert!(context.equality_graph.are_int32_equal(&old_j, &new_j));
     assert!(!sibling.equality_graph.are_int32_equal(&old_j, &new_j));
     assert!(!context.equality_graph.are_int32_equal(
         &load(&before, &address(3), 4),
         &load(&after, &address(3), 4)
     ));
-    let restricted = context.restricted_to_facts(&[(bridge.clone(), true)], &[]);
+    let restricted = context.restricted_to_stored_facts(&[(bridge.clone(), true)], &[]);
     assert!(restricted.equality_graph.are_int32_equal(&old_i, &new_i));
     assert!(!restricted.equality_graph.are_int32_equal(&old_j, &new_j));
     let reverse_order = PureFactContext::new()
-        .assume_condition(bridge, true)
-        .assume_condition(indices, true);
+        .assume_condition_field(bridge, true)
+        .assume_condition_field(indices, true);
     assert!(reverse_order.equality_graph.are_int32_equal(&old_j, &new_j));
 }
 
@@ -346,13 +350,16 @@ fn a_late_zero_index_alias_transfers_an_admitted_read_order() {
     );
     let known = OldConditionTerm::signed_less_than(next.clone(), indexed);
     let target = OldConditionTerm::signed_less_than(next, direct);
-    let root = PureFactContext::new().assume_condition(known, true);
-    assert_eq!(root.decide(&target), None);
+    let root = PureFactContext::new().assume_condition_field(known, true);
+    assert_eq!(root.decide_boolean_operand(target.producer_view()), None);
     let zero = Proposition::condition_is(OldConditionTerm::equal(index, 0u32.into()), true);
     let equal = root.assume_proposition(zero.clone());
-    assert_eq!(equal.decide(&target), Some(true));
     assert_eq!(
-        crate::kernel::reasoning::decide_with_facts(&equal, &ExecutionFacts::new(), &target),
+        equal.decide_boolean_operand(target.producer_view()),
+        Some(true)
+    );
+    assert_eq!(
+        crate::kernel::reasoning::decide_stored_with_facts(&equal, &ExecutionFacts::new(), &target),
         Some(true),
     );
 }

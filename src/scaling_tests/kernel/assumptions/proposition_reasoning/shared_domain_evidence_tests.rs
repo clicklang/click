@@ -30,7 +30,7 @@ fn domain_source_selection_ignores_unrelated_prefix_and_preserves_branches() {
         let query = crate::kernel::machine_integer::definedness::range_domain_query(&goal).unwrap();
         let mut base = PureFactContext::new();
         for i in 0..size {
-            base = base.assume_condition(
+            base = base.assume_condition_field(
                 OldConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(980000 + i)),
                     OldMachineTerm::constant(i as u32),

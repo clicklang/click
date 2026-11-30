@@ -177,7 +177,7 @@ fn retained_conditional_sums_normalize_from_selected_conditions() {
     for size in [32, 64, 128] {
         let mut sum = OldMachineTerm::uint64_constant(0);
         for i in 0..size {
-            let term = OldMachineTerm::if_then_else(
+            let term = OldMachineTerm::if_then_else_stored(
                 OldConditionTerm::uint64_equal(
                     selected_index.clone(),
                     OldMachineTerm::uint64_constant(i),
@@ -188,7 +188,7 @@ fn retained_conditional_sums_normalize_from_selected_conditions() {
             sum = OldMachineTerm::uint64_add(sum, term);
         }
         let native = OldConditionTerm::uint64_equal(sum, OldMachineTerm::uint64_constant(high));
-        let retained = retained_arithmetic_comparison(&native).unwrap();
+        let retained = retained_arithmetic_comparison(native.old_form()).unwrap();
         let facts = PureFactStore::from_ordered(std::slice::from_ref(&guard));
         let goal = Proposition::condition_is(retained, true);
         let exports = KernelTermExport::machine_export_count();
