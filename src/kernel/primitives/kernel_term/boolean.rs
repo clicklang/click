@@ -231,12 +231,28 @@ impl<'a> BooleanOperandView<'a> {
         Proposition::condition_is(self.stored_field(), value)
     }
 
-    /// Exact argument descriptors of this call as it occurs in its enclosing field.
-    pub(in crate::kernel) fn written_call(self) -> Option<SharedPureApplication> {
+    fn native_call(self) -> Option<&'a SharedPureApplication> {
         match self {
-            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.clone()),
-            Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
+            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call),
             _ => None,
+        }
+    }
+
+    pub(crate) fn call_name(self) -> Option<&'a str> {
+        match self {
+            Self::Shared(root) if root.ty() == &KernelType::Bool => match root.node() {
+                KernelTermNode::Call { name, .. } => Some(name),
+                _ => None,
+            },
+            _ => self.native_call().map(|call| call.name()),
+        }
+    }
+
+    /// Exact argument descriptors of this call as it occurs in its enclosing field.
+    pub(crate) fn written_call(self) -> Option<SharedPureApplication> {
+        match self {
+            Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
+            _ => self.native_call().cloned(),
         }
     }
 
@@ -248,8 +264,7 @@ impl<'a> BooleanOperandView<'a> {
             {
                 Some(root.condition_storage_key().call_identity())
             }
-            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.identity()),
-            _ => None,
+            _ => self.native_call().map(|call| call.identity()),
         }
     }
 

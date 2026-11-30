@@ -491,7 +491,7 @@ impl Printer<'_> {
             // value has the public source-region spelling read_event(i).result.
             Proposition::VolatileAccess(_) => None,
             Proposition::ConditionIs(condition, polarity) => {
-                self.condition(condition.old_form(), *polarity, depth)
+                self.condition_operand(condition.producer_view(), *polarity, depth)
             }
             Proposition::And(left, right) => {
                 let left = self.proposition(left, depth)?;
@@ -791,10 +791,56 @@ impl Printer<'_> {
         polarity: bool,
         depth: usize,
     ) -> Option<Spelled> {
+        self.condition_operand(
+            crate::kernel::BooleanOperandView::Native(condition),
+            polarity,
+            depth,
+        )
+    }
+
+    fn condition_operand(
+        &mut self,
+        view: crate::kernel::BooleanOperandView<'_>,
+        polarity: bool,
+        depth: usize,
+    ) -> Option<Spelled> {
         if let Err(elided) = self.enter(depth) {
             return elided;
         }
         let depth = depth + 1;
+        if let Some(application) = view.written_call() {
+            let call = self.call(application.name(), application.arguments(), depth)?;
+            return Some(if polarity { call } else { negation(call) });
+        }
+        if let Some([guard, yes, no]) = view.conditional() {
+            if yes.constant() == Some(false) && no.constant() == Some(true) {
+                return self.condition_operand(guard, !polarity, depth);
+            }
+            let guard = self.condition_operand(guard, true, depth)?;
+            let yes = self.condition_operand(yes, true, depth)?;
+            let no = self.condition_operand(no, true, depth)?;
+            let spelled_if = atom(format!(
+                "if {} {{ {} }} else {{ {} }}",
+                guard.text, yes.text, no.text
+            ));
+            return Some(if polarity {
+                spelled_if
+            } else {
+                negation(spelled_if)
+            });
+        }
+        if let Some([left, right]) = view.equality() {
+            let left = self.condition_operand(left, true, depth)?;
+            let right = self.condition_operand(right, true, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, ATOM),
+                if polarity { "==" } else { "!=" },
+                operand(right, ATOM)
+            )));
+        }
+        let written = view.native();
+        let condition = written.as_ref();
         let negate = |text: String, polarity: bool| {
             if polarity {
                 atom(text)
@@ -992,48 +1038,6 @@ impl Printer<'_> {
                         ))
                     }
                 };
-            }
-            // The `Bool` value forms (`design/machine-integers.md`, Stage 5)
-            // in their Surface spellings: an application `f(x)`, a
-            // conditional `if c { a } else { b }`, an equality `a == b`, a
-            // read the place it reads.
-            OldConditionTerm::BoolApplication(application) => {
-                let call = self.call(application.name(), application.arguments(), depth)?;
-                return Some(if polarity { call } else { negation(call) });
-            }
-            // A negation, `if c { false } else { true }`, is `not c`: an
-            // integer converted to `Bool` prints `x != 0`.
-            OldConditionTerm::BoolIf { .. } if condition.bool_negation_operand().is_some() => {
-                let operand = condition.bool_negation_operand()?;
-                return self.condition(operand, !polarity, depth);
-            }
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => {
-                let condition = self.condition(condition, true, depth)?;
-                let then_condition = self.condition(then_condition, true, depth)?;
-                let else_condition = self.condition(else_condition, true, depth)?;
-                let spelled_if = atom(format!(
-                    "if {} {{ {} }} else {{ {} }}",
-                    condition.text, then_condition.text, else_condition.text
-                ));
-                return Some(if polarity {
-                    spelled_if
-                } else {
-                    negation(spelled_if)
-                });
-            }
-            OldConditionTerm::BoolEqual(left, right) => {
-                let left = self.condition(left, true, depth)?;
-                let right = self.condition(right, true, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, ATOM),
-                    if polarity { "==" } else { "!=" },
-                    operand(right, ATOM)
-                )));
             }
             _ => {}
         }
@@ -1447,7 +1451,9 @@ impl Printer<'_> {
             Term::Algebraic(value) => self.algebraic(value.old_form(), depth + 1),
             Term::Sequence(value) => self.sequence(value, depth + 1),
             _ if !self.source_mode() => None,
-            Term::Condition(condition) => self.condition(condition.old_form(), true, depth + 1),
+            Term::Condition(condition) => {
+                self.condition_operand(condition.producer_view(), true, depth + 1)
+            }
             Term::PointerOffset(offset) => Some(atom(self.offset(offset.old_form(), depth + 1))),
             Term::ArrayReadPoint(point) => Some(atom(self.state_phrase(point.memory()))),
             Term::ExecutionState(state) => Some(atom(self.state_phrase(state.memory()))),
@@ -1763,18 +1769,17 @@ impl Printer<'_> {
             // `uint8`, which reads as the `Bool` itself; any other format is
             // the written cast `b as F`.
             B::BoolCast { to, value } => {
-                let condition = self.condition(value.old_form(), true, depth)?;
+                let condition = self.condition_operand(value.producer_view(), true, depth)?;
                 if *to == crate::kernel::MachineIntegerType::UInt8 {
                     Some(condition)
                 } else {
                     // A cast of a comparison, `(x != 0) as int32`, keeps the
                     // comparison together.
-                    let condition = if matches!(
-                        value.old_form(),
-                        OldConditionTerm::Variable(_)
-                            | OldConditionTerm::Constant(_)
-                            | OldConditionTerm::BoolApplication(_)
-                    ) {
+                    let view = value.producer_view();
+                    let condition = if view.variable().is_some()
+                        || view.constant().is_some()
+                        || view.call_name().is_some()
+                    {
                         condition
                     } else {
                         atom(format!("({})", condition.text))

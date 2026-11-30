@@ -5,7 +5,6 @@
 //! shared DAG, include whole memory states, and grow without relation to
 //! the useful part of a diagnostic.
 
-use crate::kernel::MachineCastSpelling;
 use crate::kernel::ResourceFact;
 #[cfg(test)]
 use crate::kernel::binary_node;
@@ -16,6 +15,7 @@ use crate::kernel::{
     OldMachineTerm, ProgramValue, Proposition, PureFunctionArgument, Resource, Sort,
     SpecCaptureRefusal, SymbolicMemory, Term, Variable,
 };
+use crate::kernel::{BooleanOperandView, MachineCastSpelling};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{
@@ -1743,7 +1743,7 @@ impl Renderer<'_> {
                 self.push(" in sequence(<bounded opaque value>)");
             }
             Proposition::ConditionIs(condition, value) => {
-                self.condition(condition.old_form());
+                self.condition_operand(condition.producer_view());
                 self.push(if *value { " is true" } else { " is false" });
             }
             Proposition::Predicate { name, arguments } => {
@@ -2045,7 +2045,7 @@ impl Renderer<'_> {
             return;
         }
         match term {
-            Term::Condition(c) => self.condition(c.old_form()),
+            Term::Condition(c) => self.condition_operand(c.producer_view()),
             Term::Bitvector32(v) => self.bitvector(v.old_form()),
             Term::Integer(i) => self.integer(i.old_form()),
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
@@ -2213,6 +2213,44 @@ impl Renderer<'_> {
         self.depth -= 1;
     }
     fn condition(&mut self, c: &OldConditionTerm) {
+        self.condition_operand(BooleanOperandView::Native(c));
+    }
+
+    fn condition_operand(&mut self, view: BooleanOperandView<'_>) {
+        if !self.visit() {
+            return;
+        }
+        self.depth += 1;
+        self.condition_body(view);
+        self.depth -= 1;
+    }
+
+    fn condition_body(&mut self, view: BooleanOperandView<'_>) {
+        if let Some(name) = view.call_name() {
+            self.push(name);
+            self.push("(...)");
+            return;
+        }
+        if let Some([guard, yes, no]) = view.conditional() {
+            self.push("if ");
+            self.condition_operand(guard);
+            self.push(" { ");
+            self.condition_operand(yes);
+            self.push(" } else { ");
+            self.condition_operand(no);
+            self.push(" }");
+            return;
+        }
+        if let Some([a, b]) = view.equality() {
+            self.push("bool(");
+            self.condition_operand(a);
+            self.push(" = ");
+            self.condition_operand(b);
+            self.push(")");
+            return;
+        }
+        let written = view.native();
+        let c = written.as_ref();
         // Definedness of a partial machine operation is the condition a
         // capture or evaluation refusal most often names, so print the
         // operation instead of a placeholder.
@@ -2278,30 +2316,6 @@ impl Renderer<'_> {
                 self.pointer(a);
                 self.push(" = ");
                 self.pointer(b);
-            }
-            OldConditionTerm::BoolApplication(application) => {
-                self.push(application.name());
-                self.push("(...)");
-            }
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => {
-                self.push("if ");
-                self.condition(condition);
-                self.push(" { ");
-                self.condition(then_condition);
-                self.push(" } else { ");
-                self.condition(else_condition);
-                self.push(" }");
-            }
-            OldConditionTerm::BoolEqual(a, b) => {
-                self.push("bool(");
-                self.condition(a);
-                self.push(" = ");
-                self.condition(b);
-                self.push(")");
             }
             _ => self.push("condition(<bounded operation>)"),
         }
@@ -2510,10 +2524,10 @@ impl Renderer<'_> {
         // which reads as the `Bool` itself.
         if let OldMachineTerm::BoolCast { to, value } = v {
             if *to == crate::kernel::MachineIntegerType::UInt8 {
-                self.condition(value.old_form());
+                self.condition_operand(value.producer_view());
             } else {
                 self.push("(");
-                self.condition(value.old_form());
+                self.condition_operand(value.producer_view());
                 self.fmt(format_args!(") as {to:?}"));
             }
             self.depth -= 1;
@@ -3189,6 +3203,36 @@ mod tests {
 
     fn render_proposition(proposition: &Proposition) -> String {
         render_proposition_labeled(proposition, &mut MemoryStateLabels::ambient())
+    }
+
+    #[test]
+    fn rendering_stored_boolean_calls_preserves_spelling_and_leaves_outputs_cold() {
+        use crate::kernel::{KernelTerm, KernelType, StoredConditionTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
+        let negated = KernelTerm::boolean_if_raw([
+            call.clone(),
+            KernelTerm::boolean_literal(false),
+            KernelTerm::boolean_literal(true),
+        ]);
+        let equation = KernelTerm::boolean_equal_raw([negated.clone(), call.clone()]);
+        let goal = Proposition::condition_is(
+            StoredConditionTerm::from_root(equation.clone()).unwrap(),
+            false,
+        );
+        let mut labels = MemoryStateLabels::ambient();
+        let source = surface::source(&goal, &mut labels);
+        assert!(
+            source.contains("guard()") && source.contains("!=") && source.contains("not"),
+            "{source}"
+        );
+        assert_eq!(
+            render_proposition(&goal),
+            "bool(if guard(...) { false } else { true } = guard(...)) is false"
+        );
+        for root in [call, negated, equation] {
+            assert!(root.cached_condition_output().is_none());
+        }
     }
 
     #[test]

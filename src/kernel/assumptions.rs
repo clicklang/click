@@ -4237,17 +4237,8 @@ impl PureFactContext {
     }
 
     fn adjust_algebraic_graph_equality(&mut self, proposition: &Proposition) {
-        let (left, right) = match proposition {
-            Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
-                (a.old_form(), b.old_form())
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::AlgebraicEqual(a, b), _)) =
-                    condition_source_0.old_condition() =>
-            {
-                (a.as_ref(), b.as_ref())
-            }
-            _ => return,
+        let Some((left, right)) = proposition.written_algebraic_sides() else {
+            return;
         };
         if left.algebraic_type != right.algebraic_type
             || !left.is_well_formed()
@@ -4958,6 +4949,9 @@ impl PureFactContext {
         self.equality_graph.admitted.exact_constant_equalities =
             crate::persistent::PersistentMap::default();
         for (stored, value) in conditions.scan_stored_for_upkeep() {
+            if stored.producer_view().is_bool_value_form() {
+                continue;
+            }
             let source = Proposition::condition_is(stored.clone(), *value);
             let condition = stored.old_form();
             self.adjust_scalar_evidence_input(condition, *value, Some(&source));
@@ -5025,6 +5019,12 @@ impl PureFactContext {
         self.equality_graph.admitted.pointer_equalities = Default::default();
         let conditions = self.condition_facts.clone();
         for (stored, value) in conditions.scan_stored_for_upkeep() {
+            let view = stored.producer_view();
+            if view.is_bool_value_form() {
+                crate::instrumentation::record_deterministic_work(1);
+                self.index_retained_boolean(stored, view.written_call(), *value);
+                continue;
+            }
             let source = Proposition::condition_is(stored.clone(), *value);
             let condition = stored.old_form();
             self.adjust_pointer_class_fact(&source);
@@ -5044,7 +5044,7 @@ impl PureFactContext {
         // Restore typing support by the selected equations' load variables,
         // rather than walking every pointer read in the ambient context.
         for (condition, value) in conditions.scan_stored_for_upkeep() {
-            if !*value {
+            if !*value || condition.producer_view().is_bool_value_form() {
                 continue;
             }
             let OldConditionTerm::Compare {
@@ -7725,21 +7725,10 @@ impl PureFactContext {
             }
             if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
                 self.file_condition_source(&source);
-                self.contradictions.adjust(stored, value);
                 self.adjust_atomic_connection_fact(&source);
-                if let Some(call) = call {
-                    self.equality_graph.add_bool_call(&call, value);
-                } else {
-                    let mut variables = BTreeSet::new();
-                    let deferred = super::reasoning::variable_collection::collect_stored_condition_index_variables(stored, &mut variables);
-                    self.file_condition_variables(
-                        WrittenConditionKey(stored.clone()),
-                        variables,
-                        value,
-                        deferred,
-                    );
-                    self.adjust_bool_equation_partners(stored, value);
-                    self.equality_graph.add_bool_connective(view, value);
+                let connective = call.is_none();
+                self.index_retained_boolean(stored, call, value);
+                if connective {
                     self.admit_bool_binder_truths(view);
                 }
                 self.content_fingerprint ^= Self::fingerprint(1, &(stored, value));
@@ -7750,6 +7739,34 @@ impl PureFactContext {
             self = self.assume_proposition_uncharged(reduced);
         }
         self
+    }
+
+    fn index_retained_boolean(
+        &mut self,
+        stored: &StoredConditionTerm,
+        call: Option<SharedPureApplication>,
+        value: bool,
+    ) {
+        self.contradictions.adjust(stored, value);
+        if let Some(call) = call {
+            self.equality_graph.add_bool_call(&call, value);
+        } else {
+            let mut variables = BTreeSet::new();
+            let deferred =
+                super::reasoning::variable_collection::collect_stored_condition_index_variables(
+                    stored,
+                    &mut variables,
+                );
+            self.file_condition_variables(
+                WrittenConditionKey(stored.clone()),
+                variables,
+                value,
+                deferred,
+            );
+            self.adjust_bool_equation_partners(stored, value);
+            self.equality_graph
+                .add_bool_connective(stored.producer_view(), value);
+        }
     }
 
     fn assume_condition_with_source(

@@ -1136,7 +1136,7 @@ impl StoredConditionTerm {
 
     /// Inspect a stored condition at its producer boundary. Prefer its exact
     /// supplied spelling and leave an unwritten shared root intact.
-    pub(in crate::kernel) fn producer_view(&self) -> BooleanOperandView<'_> {
+    pub(crate) fn producer_view(&self) -> BooleanOperandView<'_> {
         self.available_written()
             .map(BooleanOperandView::Native)
             .unwrap_or_else(|| self.operand_view())

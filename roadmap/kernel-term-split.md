@@ -353,6 +353,12 @@ pass, including `shared_heap_two_parent_caller.md`. Six of the remaining
 fixtures first request a Boolean call while rebuilding memory-load fact
 indexes.
 
+The diagnostic printers now traverse stored calls, conditionals and equalities.
+The deletion build reports 29 production sites and 21 additional test sites
+in 28 files. Rendering a negated call in a Boolean disequality exercises both
+printers and leaves the legacy output caches empty. The memory-load index
+change moved six fixture failures to the condition-match index rebuild.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding
