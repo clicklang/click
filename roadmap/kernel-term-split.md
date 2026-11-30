@@ -525,6 +525,13 @@ import to shared operands brought the count to 91 production lines in 32
 files. The deletion check reported no remaining production sites in
 `fact_reasoning.rs` or `smart_closures.rs`.
 
+After migrating the assumption and overflow-bound readers, reflexive
+comparisons, pointer regrouping guards, and modular equality rewriting,
+removing the six variants flagged 66 production lines in 29 files and 183
+additional test-only lines in 48 files. The preceding batch had 91 and 207,
+respectively. The modular projection checks all eight supported formats,
+preserves the 64-node limit, and leaves the input comparison unexported.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
