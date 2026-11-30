@@ -381,6 +381,9 @@ An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,
 such as a natural number, stays `Untyped`, so lowering converts it.
+An Integer `if c { a } else { b }` elaborates to `SurfaceTerm::IntegerIf`:
+the condition elaborated as a clause where the term is, and owned, since a
+term owns its parts, and Integer branches.
 `truncating_quotient(a, b)` and `truncating_remainder(a, b)` elaborate to
 `SurfaceTerm::Truncating` over Integer operands; lowering folds a constant
 nonzero divisor as the Syntax lowering does (`integer_truncation`).

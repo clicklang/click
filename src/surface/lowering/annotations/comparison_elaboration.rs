@@ -585,7 +585,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ToInteger { .. }
             | SurfaceTerm::Truncating { .. }
             | SurfaceTerm::Apply { .. }
-            | SurfaceTerm::Specialized { .. } => {
+            | SurfaceTerm::Specialized { .. }
+            | SurfaceTerm::IntegerIf { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -758,6 +759,20 @@ impl AnnotationLowerer<'_> {
                     definition.name(),
                     arguments,
                 ))
+            }
+            // As the Syntax lowering reaches an Integer conditional: one unit
+            // of integer work, then its condition and its branches.
+            SurfaceTerm::IntegerIf {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                check_integer_lowering_work(1)?;
+                Ok(SpecIntegerExpression::If {
+                    condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                    then_branch: Box::new(self.lower_surface_integer(then_branch, environment)?),
+                    else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
+                })
             }
             // As the Syntax lowering reaches an inlined application: one
             // unit of integer work, then the specialized body.
@@ -1017,6 +1032,17 @@ impl Elaborator<'_> {
             )) if typing.is_integer_binding(&name) => SurfaceTerm::Name {
                 name,
                 ty: LeafType::Integer,
+            },
+            // An Integer conditional: its condition a clause, its branches
+            // Integers.
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => SurfaceTerm::IntegerIf {
+                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                then_branch: Box::new(self.integer_surface_term(*then_branch, typing)),
+                else_branch: Box::new(self.integer_surface_term(*else_branch, typing)),
             },
             // A truncating division's operands are Integers.
             SyntaxTerm::Call { name, arguments }
