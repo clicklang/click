@@ -295,7 +295,9 @@ pub(crate) enum SurfaceProposition<'s> {
         syntax: SyntaxRef<'s>,
     },
     /// `at(selector, body)`: the body read at the state `selector` names,
-    /// elaborated in that point's scope. `syntax` is the form as written.
+    /// elaborated in that point's scope. `syntax` is the form as written: a
+    /// written `at(p, P)`, or the value `at(p, v)` claimed as a
+    /// proposition.
     At {
         selector: super::ProgramPointSelector,
         body: Box<SurfaceProposition<'s>>,
@@ -513,11 +515,18 @@ impl<'s> SurfaceProposition<'s> {
                 Frame::Visit(SurfaceProposition::Not(body)) => {
                     frames.extend([Frame::BuildNot, Frame::Visit(body)]);
                 }
+                // A written `at(p, P)` is a binder form; an `at` a value
+                // reads is elaborated where `elaborate_proposition` reaches
+                // it, so it stays.
                 Frame::Visit(
                     SurfaceProposition::Quantified { syntax, .. }
-                    | SurfaceProposition::Range { syntax, .. }
-                    | SurfaceProposition::At { syntax, .. },
+                    | SurfaceProposition::Range { syntax, .. },
                 ) => built.push(SurfaceProposition::Untyped(syntax.clone())),
+                Frame::Visit(SurfaceProposition::At { syntax, .. })
+                    if matches!(&**syntax, super::SyntaxProposition::At { .. }) =>
+                {
+                    built.push(SurfaceProposition::Untyped(syntax.clone()))
+                }
                 Frame::Visit(other) => built.push(other.clone()),
                 Frame::BuildNot => {
                     let body = built.pop().expect("negation body");
