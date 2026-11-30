@@ -3608,38 +3608,70 @@ pub(super) fn call_steps(
             *target,
             matches!(function, MirCallee::Pointer { .. }),
         );
+        // `?` first copies the result into another temporary at the top of
+        // the successor; the call then writes that temporary directly.
+        let copy = (temporaries.contains(&destination)
+            && mentions.get(&destination) == Some(&1)
+            && predecessors.get(target) == Some(&1))
+        .then(|| result_copy(&blocks[target], &destination))
+        .flatten()
+        .filter(|(copy, _)| {
+            temporaries.contains(copy)
+                && assigned.get(copy) == Some(&1)
+                && mentions.get(copy) == Some(&3)
+                && types.get(copy) == types.get(&destination)
+        });
+        let tested = copy.as_ref().map_or(&destination, |(copy, _)| copy).clone();
+        let dispatch = dispatch_block(
+            blocks,
+            target,
+            copy.as_ref().map(|(_, at)| *at),
+            &predecessors,
+        );
         // A result its successor tests for a variant, then reads once in the
         // arm that variant takes, as a `for` loop's `match` on `next()` does:
-        // the test keeps the result and the payload read ends it.
+        // the test keeps the result and the payload read ends it. An option
+        // of a box is tested against null and moved out whole in its arm.
         if !through_pointer
-            && temporaries.contains(&destination)
-            && assigned.get(&destination) == Some(&1)
-            && mentions.get(&destination) == Some(&2)
+            && temporaries.contains(&tested)
+            && assigned.get(&tested) == Some(&1)
+            && (copy.is_some() || mentions.get(&tested) == Some(&2))
             && target != index
             && predecessors.get(target) == Some(&1)
             && let Some((arm, position)) =
-                tested_then_read(blocks, &destination, target, &predecessors)
+                tested_then_read(blocks, &tested, dispatch, &predecessors)
         {
+            if let Some((_, at)) = copy {
+                blocks[target].statements.remove(at);
+                removed.insert(destination.clone());
+            }
+            let destination = tested;
             let call = next_step;
             let result = |keeps| E::CallResult {
                 call,
                 function: function.clone(),
                 keeps,
             };
-            match &mut blocks[target].terminator {
+            match &mut blocks[dispatch].terminator {
                 T::If {
                     condition: E::VariantIs { value, .. },
                     ..
                 } => **value = result(true),
+                T::If {
+                    condition: E::Binary { left, .. },
+                    ..
+                } => **left = result(true),
                 T::Switch { scrutinee, .. } => *scrutinee = result(true),
                 _ => unreachable!("selected a variant test"),
             }
-            if let S::Assign {
-                value: E::EnumField { base, .. },
-                ..
-            } = &mut blocks[arm].statements[position]
-            {
-                **base = result(false);
+            match &mut blocks[arm].statements[position] {
+                S::Assign {
+                    value: E::EnumField { base, .. },
+                    ..
+                } => **base = result(false),
+                // The box moved out of a tested option of one.
+                S::Assign { value, .. } => *value = result(false),
+                _ => unreachable!("selected a payload read"),
             }
             if let T::Call {
                 destination,
@@ -4196,10 +4228,65 @@ fn fold_nested_enum_call_match(
     true
 }
 
+/// The temporary `block` copies `result` into as its first statement that is
+/// not a site or storage marker, and that statement's position.
+fn result_copy(block: &MirBlock, result: &MirLocalId) -> Option<(MirLocalId, usize)> {
+    let position = block.statements.iter().position(|statement| {
+        !matches!(
+            statement,
+            S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
+        )
+    })?;
+    match &block.statements[position] {
+        S::Assign {
+            target: E::Local { name: copy },
+            value: E::Local { name },
+        } if name == result && copy != result => Some((copy.clone(), position)),
+        _ => None,
+    }
+}
+
+/// The block that tests a call result: its successor, or the end of a chain
+/// of single-entry blocks from there that only jump on. `skip` is a statement
+/// of the first block to disregard.
+fn dispatch_block(
+    blocks: &[MirBlock],
+    start: usize,
+    mut skip: Option<usize>,
+    predecessors: &[usize],
+) -> usize {
+    let mut at = start;
+    for _ in 0..blocks.len() {
+        let block = &blocks[at];
+        let transparent = block
+            .statements
+            .iter()
+            .enumerate()
+            .all(|(position, statement)| {
+                Some(position) == skip
+                    || matches!(
+                        statement,
+                        S::Site { .. } | S::BeginStorage { .. } | S::EndStorage { .. }
+                    )
+            });
+        match block.terminator {
+            T::Goto { target }
+                if transparent && target != at && predecessors.get(target) == Some(&1) =>
+            {
+                at = target;
+                skip = None;
+            }
+            _ => break,
+        }
+    }
+    at
+}
+
 /// The arm a test of `destination`'s variant takes when it holds, and the
 /// position there of the arm's one read of it, its payload: `(arm, i)` when
 /// `dispatch` only tests `destination` and the arm, entered only from that
-/// test, reads its field first.
+/// test, reads its field first; or, for an option of a box tested against
+/// null, moves the whole option out first.
 fn tested_then_read(
     blocks: &[MirBlock],
     destination: &MirLocalId,
@@ -4240,7 +4327,31 @@ fn tested_then_read(
         (matches!(base.as_ref(), E::Local { name } if name == destination) && read == variant)
             .then_some((arm, position))
     };
+    // An option of a box tested for `Some` and moved out in that arm,
+    // `b = t`: the arm's first statement reads the whole result.
+    let box_read = |arm: usize| {
+        if predecessors.get(arm) != Some(&1) {
+            return None;
+        }
+        let arm_block = blocks.get(arm)?;
+        let position = arm_block
+            .statements
+            .iter()
+            .position(|statement| !transparent(statement))?;
+        matches!(&arm_block.statements[position],
+            S::Assign { target: E::Local { .. }, value: E::Local { name } } if name == destination)
+        .then_some((arm, position))
+    };
     match &block.terminator {
+        T::If {
+            condition,
+            then_target,
+            else_target,
+        } if tested_option_box_local(condition) == Some(destination)
+            && then_target != else_target =>
+        {
+            box_read(*then_target)
+        }
         T::If {
             condition: E::VariantIs { value, variant },
             then_target,
@@ -5350,6 +5461,108 @@ mod tests {
                     if matches!(left.as_ref(), E::CallResult { call: 0, function, .. } if function.source_name() == Some("f"))
             ));
         }
+    }
+
+    #[test]
+    fn a_tested_and_moved_option_of_a_box_call_result_is_a_call_step() {
+        // `let b = f()?;` copies the result before testing it:
+        // `t1 = f() -> bb1; bb1: t2 = t1; goto bb2; bb2: if t2 != None`,
+        // and the `Some` arm moves the box out, `b = t2`. The test keeps the
+        // call's result and the move ends it; `t1` and `t2` are gone.
+        let option = Type::OptionBox {
+            pointee: Box::new(Type::Record { name: "R".into() }),
+        };
+        let typed = |name: &str| Place {
+            value_type: option.clone(),
+            ..place(name)
+        };
+        let block = |statements, terminator| MirBlock {
+            terminator_site: None,
+            statements,
+            terminator,
+        };
+        let body = |none_arm: Vec<S>| {
+            vec![
+                block(
+                    Vec::new(),
+                    T::Call {
+                        function: callee("f", false),
+                        arguments: Vec::new(),
+                        owned_arguments: Vec::new(),
+                        destination: Some("t1".into()),
+                        target: 1,
+                        result: None,
+                    },
+                ),
+                block(vec![assign("t2", local("t1"))], T::Goto { target: 2 }),
+                block(
+                    vec![S::EndStorage { local: "t1".into() }],
+                    T::If {
+                        condition: E::Binary {
+                            operator: "ne".into(),
+                            left_type: option.clone(),
+                            right_type: option.clone(),
+                            left: Box::new(local("t2")),
+                            right: Box::new(E::NoneBox),
+                        },
+                        then_target: 3,
+                        else_target: 4,
+                    },
+                ),
+                block(vec![assign("b", local("t2"))], T::Return),
+                block(none_arm, T::Return),
+            ]
+        };
+        let temporaries = BTreeSet::from(["t1".into(), "t2".into()]);
+        let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
+        let mut blocks = body(Vec::new());
+        super::call_steps(&mut locals, &mut blocks, &temporaries);
+        assert!(
+            locals
+                .iter()
+                .all(|local| local.name == "b" || local.name == "c")
+        );
+        assert!(matches!(
+            blocks[0].terminator,
+            T::Call {
+                result: Some(0),
+                destination: None,
+                ..
+            }
+        ));
+        assert!(blocks[1].statements.is_empty() && blocks[2].statements.is_empty());
+        assert!(matches!(
+            &blocks[2].terminator,
+            T::If { condition: E::Binary { left, .. }, .. }
+                if matches!(left.as_ref(), E::CallResult { call: 0, keeps: true, .. })
+        ));
+        assert!(matches!(
+            blocks[3].statements.as_slice(),
+            [S::Assign {
+                value: E::CallResult {
+                    call: 0,
+                    keeps: false,
+                    ..
+                },
+                ..
+            }]
+        ));
+        // A copy read again in the other arm still needs its local, which
+        // the call's result initializes.
+        let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
+        let mut blocks = body(vec![assign("c", local("t2"))]);
+        super::call_steps(&mut locals, &mut blocks, &temporaries);
+        assert!(locals.iter().any(|local| local.name == "t2"));
+        assert!(matches!(
+            blocks[1].statements.as_slice(),
+            [S::Assign { target: E::Local { name }, value: E::CallResult { call: 0, .. } }]
+                if name == "t2"
+        ));
+        assert!(matches!(
+            &blocks[2].terminator,
+            T::If { condition: E::Binary { left, .. }, .. }
+                if matches!(left.as_ref(), E::Local { name } if name == "t2")
+        ));
     }
 
     #[test]

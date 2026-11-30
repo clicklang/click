@@ -4068,6 +4068,9 @@ pub(super) fn decode_crate(
             &constant_initializers,
         );
         temporaries::fold_callback_copies(&mut locals, &mut blocks, &temporaries, &parameter_types);
+        // Dead pure writes, such as a drop flag or a discriminant the
+        // branch re-tests, would otherwise hide a call result's shape.
+        temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::call_steps(&mut locals, &mut blocks, &temporaries);
         temporaries::collapse_iterator_moves(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);

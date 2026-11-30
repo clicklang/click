@@ -1945,6 +1945,10 @@ and its drop frees a `Some` box (freeing null has no effect).
 [`design/charon-trial/option-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/option-boxes/options.rs)
 verifies `maybe`, which boxes a `Cell` only when asked and matches on the
 option, and `dropped`, whose possibly-`Some` option is dropped at scope end.
+A call returning an option of a box that the caller tests and moves out of,
+`match made(x, make) { Some(b) => .., None => .. }` or `let b = made(x, make)?;`,
+reads its result as the call step's, `call(option_boxes::made, 0).result`; no
+local holds it (`read_made` and `tried` there).
 
 `o.take()` is the library's `mem::replace(&mut o, None)`. On an option of a
 scalar, and on the referent of a `&mut Option<T>`, it calls the library's
