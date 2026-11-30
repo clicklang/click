@@ -426,62 +426,19 @@ impl ObservationComparisons {
             .next()
     }
 
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, truth: bool) {
+    pub(super) fn adjust(&mut self, condition: &StoredConditionTerm, truth: bool) {
         let source_proposition = || Proposition::condition_is(condition.clone(), truth);
-        if let OldConditionTerm::AddressOffsetEqual(left, right) = condition {
-            use crate::kernel::machine_integer::comparison::ComparisonOperand;
-            fn operand(offset: &AddressOffset) -> Option<ComparisonOperand<'_>> {
-                match offset.view() {
-                    OffsetView::Int32Scaled {
-                        index,
-                        byte_width: 4,
-                    } => Some(ComparisonOperand::Observation(index)),
-                    OffsetView::Constant(bytes) if bytes % 4 == 0 => {
-                        i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Constant(OldMachineTerm::constant(value as u32))
-                        })
-                    }
-                    _ => None,
-                }
-            }
-            if let (Some(left), Some(right)) = (operand(left), operand(right)) {
-                let key = key(&NativeComparisonView {
-                    format: MachineIntegerType::Int32,
-                    relation: if truth {
-                        Relation::Equal
-                    } else {
-                        Relation::NotEqual
-                    },
-                    operands: [left, right],
-                });
-                let sources = self.scaled_words.get(&key).cloned().unwrap_or_default();
-                let sources = sources.with_value(source_proposition());
-                self.scaled_words = if sources.is_empty() {
-                    self.scaled_words.without_key(&key)
-                } else {
-                    self.scaled_words.with_inserted(key, sources)
-                };
-            }
-            return;
-        }
-        let keys = if let OldConditionTerm::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } = condition
+        let field = condition.producer_view();
+        let keys = if let Some((operator, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(field)
         {
-            vec![Self::overflow_key(
-                *format,
-                *op,
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-                truth,
-            )]
-        } else {
-            let Some(view) = native_comparison_view(condition, truth) else {
+            let Some(view) =
+                crate::kernel::machine_integer::comparison::native_comparison_from_integer_operands(
+                    operator,
+                    operands.each_ref(),
+                    truth,
+                )
+            else {
                 return;
             };
             let comparison = key(&view);
@@ -500,6 +457,48 @@ impl ObservationComparisons {
                 keys.push(Key::Truth(value));
             }
             keys
+        } else if let Some((format, op, operands)) = field.overflow() {
+            vec![Self::overflow_key(format, op, operands, truth)]
+        } else {
+            let Some([left, right]) = field.pointer_offsets() else {
+                return;
+            };
+            use crate::kernel::machine_integer::comparison::ComparisonOperand;
+            fn operand(
+                offset: &crate::kernel::SharedAddressOffset,
+            ) -> Option<ComparisonOperand<'_>> {
+                match offset.view() {
+                    OffsetView::Int32Scaled {
+                        index,
+                        byte_width: 4,
+                    } => Some(ComparisonOperand::Observation(index)),
+                    OffsetView::Constant(bytes) if bytes % 4 == 0 => {
+                        i32::try_from(bytes / 4).ok().map(|value| {
+                            ComparisonOperand::Constant(OldMachineTerm::constant(value as u32))
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            if let (Some(left), Some(right)) = (operand(&left), operand(&right)) {
+                let key = key(&NativeComparisonView {
+                    format: MachineIntegerType::Int32,
+                    relation: if truth {
+                        Relation::Equal
+                    } else {
+                        Relation::NotEqual
+                    },
+                    operands: [left, right],
+                });
+                let sources = self.scaled_words.get(&key).cloned().unwrap_or_default();
+                let sources = sources.with_value(source_proposition());
+                self.scaled_words = if sources.is_empty() {
+                    self.scaled_words.without_key(&key)
+                } else {
+                    self.scaled_words.with_inserted(key, sources)
+                };
+            }
+            return;
         };
         let source = source_proposition();
         self.keys_by_source = self
@@ -664,6 +663,41 @@ mod compound_observation_lookup_tests {
     }
 
     #[test]
+    fn integer_observation_index_returns_the_stored_premise() {
+        use crate::kernel::{IntegerComparisonOperator, IntegerTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let source = IntegerComparisonOperator::LessThan.written(
+            IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(991447)))
+                .unwrap()
+                .into(),
+            IntegerTerm::constant_i64(7).into(),
+        );
+        for truth in [false, true] {
+            let mut index = ObservationComparisons::default();
+            index.adjust(&source, truth);
+            let (op, operands) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(
+                    source.producer_view(),
+                )
+                .unwrap();
+            let Some(Proposition::ConditionIs(stored, polarity)) =
+                index.integer_source(op, operands.each_ref(), truth)
+            else {
+                panic!("missing observation premise");
+            };
+            assert_eq!(*polarity, truth);
+            assert_eq!(stored.root().unwrap().id(), source.root().unwrap().id());
+            assert!(source.available_written().is_none());
+            assert!(
+                index
+                    .integer_source(op, operands.each_ref(), !truth)
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn scaled_word_sources_retain_shared_indices_and_exact_authority() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
@@ -694,7 +728,7 @@ mod compound_observation_lookup_tests {
                         .cloned()
                 };
                 let exports = KernelTermExport::machine_export_count();
-                index.adjust(&source, truth);
+                index.adjust(&source.clone().into(), truth);
                 assert_eq!(
                     query(&index, truth),
                     (width == 4).then(|| Proposition::condition_is(source.clone(), truth))

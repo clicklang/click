@@ -68,8 +68,6 @@ use super::machine_integer::comparison::native_comparison_through_integer_operat
 use super::machine_integer::definedness::{
     definedness_of_integer_bound, integer_bounds_of_definedness,
 };
-#[cfg(test)]
-use super::machine_integer::modular::wrapped_equality_of_integer_equality;
 pub(in crate::kernel) use condition_reasoning::cancel_common_offset_addends;
 
 pub(in crate::kernel) use condition_reasoning::narrowed_cast_identity;
@@ -5214,12 +5212,12 @@ impl PureFactContext {
         self.difference_graph.assume(condition, value);
 
         self.checked_scalar_facts.adjust(condition, value);
-        self.observation_comparisons.adjust(condition, value);
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
         let Proposition::ConditionIs(stored, _) = source else {
             unreachable!("condition index source is a condition fact");
         };
+        self.observation_comparisons.adjust(stored, value);
         self.contradictions.adjust(stored, value);
         if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {
@@ -12215,6 +12213,7 @@ fn integer_order_spellings(
 #[cfg(test)]
 mod integer_observation_tests {
     use super::*;
+    use crate::kernel::IntegerComparisonOperator as Op;
     use crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison;
     use crate::kernel::primitives::IntegerTerm;
     use num_bigint::BigInt;
@@ -12432,8 +12431,9 @@ mod integer_observation_tests {
             MachineIntegerType::Int16,
             MachineIntegerType::UInt16,
         ] {
-            let source = OldConditionTerm::IntegerLessThan(observe(ty, 1840), observe(ty, 1841));
-            let (native, truth) = native_comparison_of_integer_observation(&source, true).unwrap();
+            let source = Op::LessThan.written(observe(ty, 1840), observe(ty, 1841));
+            let (native, truth) =
+                native_comparison_of_integer_observation(source.producer_view(), true).unwrap();
             let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
                 native.old_form(),
             )
@@ -12483,8 +12483,9 @@ mod integer_observation_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let source = OldConditionTerm::IntegerEqual(observe(ty, 1850), observe(ty, 1851));
-            let (native, truth) = native_comparison_of_integer_observation(&source, true).unwrap();
+            let source = Op::Equal.written(observe(ty, 1850), observe(ty, 1851));
+            let (native, truth) =
+                native_comparison_of_integer_observation(source.producer_view(), true).unwrap();
             let source = Proposition::condition_is(source, true);
             let native_only = PureFactContext::new().assume_condition_field(native, !truth);
             let facts = native_only.clone().assume_proposition(source);
@@ -12584,17 +12585,14 @@ mod integer_observation_tests {
         let ty = MachineIntegerType::Int32;
         let left = OldMachineTerm::add(word(1890), word(1892));
         let right = OldMachineTerm::add(word(1891), word(1892));
-        let equality = OldConditionTerm::IntegerEqual(
+        let equality = Op::Equal.written(
             IntegerTerm::from_machine(ty, left.clone()).unwrap().into(),
             IntegerTerm::from_machine(ty, right.clone()).unwrap().into(),
         );
         let order = OldConditionTerm::signed_less_than(left, right);
         let mut index = contradictions::ContextContradictions::default();
         index.adjust(&order, true);
-        index.adjust(
-            &StoredConditionTerm::from_native_input(equality.clone()),
-            true,
-        );
+        index.adjust(&equality, true);
         assert!(index.index(Vec::new).is_contradictory());
         let source = Proposition::condition_is(equality, true);
         let ordered = PureFactContext::new().assume_condition_field(order, true);
@@ -12739,10 +12737,12 @@ mod integer_observation_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let original = OldConditionTerm::IntegerEqual(observe(ty, 1820), observe(ty, 1821));
+            let original = Op::Equal.written(observe(ty, 1820), observe(ty, 1821));
             let native = |left, right| {
                 native_comparison_of_integer_observation(
-                    &OldConditionTerm::IntegerEqual(observe(ty, left), observe(ty, right)),
+                    Op::Equal
+                        .written(observe(ty, left), observe(ty, right))
+                        .producer_view(),
                     true,
                 )
                 .unwrap()
@@ -12760,7 +12760,9 @@ mod integer_observation_tests {
             let goal = Proposition::condition_is(native(1820, 1822), true);
             assert!(facts.contains_known(&goal), "{ty:?}");
             let order = native_comparison_of_integer_observation(
-                &OldConditionTerm::IntegerLessThan(observe(ty, 1822), observe(ty, 1823)),
+                Op::LessThan
+                    .written(observe(ty, 1822), observe(ty, 1823))
+                    .producer_view(),
                 true,
             )
             .unwrap()
@@ -12824,8 +12826,9 @@ mod integer_observation_tests {
             IntegerTerm::from_machine(MachineIntegerType::UInt8, byte.clone())
                 .unwrap()
                 .into();
-        let condition = OldConditionTerm::IntegerLessThan(observed, constant(255));
-        let (native, truth) = native_comparison_of_integer_observation(&condition, true).unwrap();
+        let condition = Op::LessThan.written(observed, constant(255));
+        let (native, truth) =
+            native_comparison_of_integer_observation(condition.producer_view(), true).unwrap();
         assert_eq!(
             native,
             OldConditionTerm::narrow_compare(
@@ -12851,8 +12854,10 @@ mod integer_observation_tests {
             ),
         )
         .unwrap();
-        let condition = OldConditionTerm::IntegerLessThan(sum.into(), constant(255));
-        assert!(native_comparison_of_integer_observation(&condition, true).is_none());
+        let condition = Op::LessThan.written(sum.into(), constant(255));
+        assert!(
+            native_comparison_of_integer_observation(condition.producer_view(), true).is_none()
+        );
     }
 
     fn uint32_difference_from(value: i64, variable: u64) -> SharedIntegerTerm {
@@ -13129,20 +13134,35 @@ mod integer_observation_tests {
             true,
         );
         assert_ne!(
-            context.decide(&OldConditionTerm::IntegerEqual(
-                difference(1, 2),
-                constant(0)
-            )),
+            context.decide_boolean_operand(
+                Op::Equal
+                    .written(difference(1, 2), constant(0))
+                    .producer_view()
+            ),
             Some(true)
         );
     }
 
     #[test]
     fn an_integer_order_over_arithmetic_files_no_word_fact() {
-        let order = OldConditionTerm::IntegerLessEqual(difference(1, 2), constant(0));
-        assert_eq!(wrapped_equality_of_integer_equality(&order, true), None);
-        let equality = OldConditionTerm::IntegerEqual(difference(1, 2), constant(0));
-        assert_eq!(wrapped_equality_of_integer_equality(&equality, false), None);
+        let order = Op::LessEqual.written(difference(1, 2), constant(0));
+        assert_eq!(
+            crate::kernel::machine_integer::modular::wrapped_equality_at(
+                MachineIntegerType::UInt32,
+                order.producer_view(),
+                true
+            ),
+            None
+        );
+        let equality = Op::Equal.written(difference(1, 2), constant(0));
+        assert_eq!(
+            crate::kernel::machine_integer::modular::wrapped_equality_at(
+                MachineIntegerType::UInt32,
+                equality.producer_view(),
+                false
+            ),
+            None
+        );
     }
 
     #[test]
@@ -13214,33 +13234,27 @@ mod integer_observation_tests {
     fn a_native_comparison_reads_back_as_its_integer_observation() {
         for (condition, truth) in [
             (
-                OldConditionTerm::IntegerLessEqual(
-                    constant(1),
-                    observe(MachineIntegerType::UInt32, 1),
-                ),
+                Op::LessEqual.written(constant(1), observe(MachineIntegerType::UInt32, 1)),
                 true,
             ),
             (
-                OldConditionTerm::IntegerLessThan(
+                Op::LessThan.written(
                     observe(MachineIntegerType::Int32, 1),
                     observe(MachineIntegerType::Int32, 2),
                 ),
                 true,
             ),
             (
-                OldConditionTerm::IntegerLessEqual(
-                    observe(MachineIntegerType::UInt64, 1),
-                    constant(7),
-                ),
+                Op::LessEqual.written(observe(MachineIntegerType::UInt64, 1), constant(7)),
                 true,
             ),
             (
-                OldConditionTerm::IntegerEqual(observe(MachineIntegerType::Int64, 1), constant(-3)),
+                Op::Equal.written(observe(MachineIntegerType::Int64, 1), constant(-3)),
                 false,
             ),
         ] {
             let (native, native_truth) =
-                native_comparison_of_integer_observation(&condition, truth).unwrap();
+                native_comparison_of_integer_observation(condition.producer_view(), truth).unwrap();
             let fact = Proposition::condition_is(native.clone(), native_truth);
             let lifted = integer_observations_of_native_comparison(&fact);
             assert!(!lifted.is_empty(), "{condition:?}");
@@ -13250,7 +13264,10 @@ mod integer_observation_tests {
                 };
                 // Each reading files exactly the native fact it came from.
                 assert_eq!(
-                    native_comparison_of_integer_observation(reading.old_form(), reading_truth),
+                    native_comparison_of_integer_observation(
+                        reading.producer_view(),
+                        reading_truth
+                    ),
                     Some((native.clone(), native_truth))
                 );
             }
@@ -13442,41 +13459,43 @@ mod integer_observation_tests {
             true,
         );
         assert_eq!(
-            context.decide(&OldConditionTerm::IntegerLessEqual(
-                observe(MachineIntegerType::Int32, 1),
-                constant(3)
-            )),
+            context.decide_boolean_operand(
+                Op::LessEqual
+                    .written(observe(MachineIntegerType::Int32, 1), constant(3))
+                    .producer_view()
+            ),
             Some(true)
         );
         assert_eq!(
-            context.decide(&OldConditionTerm::IntegerGreaterThan(
-                observe(MachineIntegerType::Int32, 1),
-                constant(3)
-            )),
+            context.decide_boolean_operand(
+                Op::GreaterThan
+                    .written(observe(MachineIntegerType::Int32, 1), constant(3))
+                    .producer_view()
+            ),
             Some(false)
         );
     }
 
     #[test]
     fn an_out_of_range_constant_files_nothing() {
-        let condition = OldConditionTerm::IntegerLessThan(
+        let condition = Op::LessThan.written(
             observe(MachineIntegerType::Int32, 1),
             constant(i64::from(i32::MAX) + 1),
         );
         assert_eq!(
-            native_comparison_of_integer_observation(&condition, true),
+            native_comparison_of_integer_observation(condition.producer_view(), true),
             None
         );
     }
 
     #[test]
     fn observations_of_different_types_file_nothing() {
-        let condition = OldConditionTerm::IntegerLessEqual(
+        let condition = Op::LessEqual.written(
             observe(MachineIntegerType::Int32, 1),
             observe(MachineIntegerType::UInt32, 2),
         );
         assert_eq!(
-            native_comparison_of_integer_observation(&condition, true),
+            native_comparison_of_integer_observation(condition.producer_view(), true),
             None
         );
     }
@@ -14587,7 +14606,7 @@ mod shared_load_atom_comparison_tests {
         };
         let (source, truth) =
             crate::kernel::machine_integer::comparison::native_comparison_of_integer_observation(
-                condition(&before).old_form(),
+                condition(&before).producer_view(),
                 true,
             )
             .unwrap();
@@ -14607,7 +14626,7 @@ mod shared_load_atom_comparison_tests {
                 let Proposition::ConditionIs(condition, truth) = &target else {
                     unreachable!()
                 };
-                let (native, truth) = crate::kernel::machine_integer::comparison::native_comparison_of_integer_observation(condition.old_form(), *truth).unwrap();
+                let (native, truth) = crate::kernel::machine_integer::comparison::native_comparison_of_integer_observation(condition.producer_view(), *truth).unwrap();
                 let native = Proposition::condition_is(native, truth);
                 assert!(
                     crate::kernel::proof::fact_reasoning::order_claim_forms(&native)
@@ -14625,7 +14644,7 @@ mod shared_load_atom_comparison_tests {
         };
         let (native, _) =
             crate::kernel::machine_integer::comparison::native_comparison_of_integer_observation(
-                condition(&before).old_form(),
+                condition(&before).producer_view(),
                 true,
             )
             .unwrap();

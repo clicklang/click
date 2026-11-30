@@ -547,7 +547,17 @@ in 19 files and 168 additional test-only lines in 47 files.
 Storage keys now take the typed operator and the two written operands. The
 ordering regression compares all twelve operator and operand-order cases
 against one another and checks each hash against the written key. Capture,
-binder and scope collection visit both retained operands in written order.
+binder and scope collection visit both retained operands in written order. [PR 4779](https://github.com/clicklang/click/pull/4779)
+
+After migrating observation admission, equality rewrite selection and the
+observation fixtures, deleting the six variants flagged 30 production lines
+in 14 files and 118 additional test-only lines in 44 files.
+
+On the fixed 484-test workload, the proof-search revision in PR 4774 had
+43 distinct callers asking a shared field for an old Integer comparison,
+down from 51 at PR 4763. Turning off that export at the proof-search revision
+made 65 tests fail. Of those, 31 first failed when admitting a stored
+assumption. All 484 passed with the exporter enabled.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

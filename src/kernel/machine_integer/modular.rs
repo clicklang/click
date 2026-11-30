@@ -221,9 +221,12 @@ mod tests {
     }
 
     fn boxed(condition: OldConditionTerm) -> StoredConditionTerm {
-        comparison::native_comparison_of_integer_observation(&condition, true)
-            .map(|v| v.0)
-            .unwrap_or(condition.into())
+        comparison::native_comparison_of_integer_observation(
+            crate::kernel::BooleanOperandView::Native(&condition),
+            true,
+        )
+        .map(|v| v.0)
+        .unwrap_or(condition.into())
     }
 
     #[test]

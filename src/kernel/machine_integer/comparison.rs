@@ -102,15 +102,15 @@ pub(in crate::kernel) fn integer_comparison_field(
     else {
         return None;
     };
-    Some((
-        *operator,
-        arguments
-            .each_ref()
-            .map(|root| match root.written_argument() {
-                Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
-                _ => SharedIntegerTerm::from_root(root.clone()),
-            }),
-    ))
+    Some((*operator, arguments.each_ref().map(written_integer_operand)))
+}
+
+/// A written argument slot can carry its own spelling of the Integer operand.
+pub(in crate::kernel) fn written_integer_operand(root: &KernelTerm) -> SharedIntegerTerm {
+    match root.written_argument() {
+        Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
+        _ => SharedIntegerTerm::from_root(root.clone()),
+    }
 }
 
 pub(crate) fn structural_integer_comparison_view(
@@ -187,10 +187,11 @@ pub(crate) fn order_integer_operands<T>(
 /// comparisons keep their Integer spelling
 /// (`representation::spells_comparison_natively`).
 pub(crate) fn native_comparison_of_integer_observation(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
-    native_comparison_view(condition, value)?.boxed_condition()
+    let (operator, operands) = written_integer_comparison(condition)?;
+    native_comparison_from_integer_operands(operator, operands.each_ref(), value)?.boxed_condition()
 }
 
 /// Decide a written machine comparison without assumptions. Wide equality
