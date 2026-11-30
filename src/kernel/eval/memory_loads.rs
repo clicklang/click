@@ -3022,25 +3022,18 @@ pub(crate) fn is_load_variable(variable: &Variable) -> bool {
 /// equations are true by construction, so path wrapping treats them as
 /// ambient truths rather than premises.
 pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    let Some((
-        OldConditionTerm::Compare {
-            format: _,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = proposition.old_condition()
-    else {
+    let Some(operands) = proposition.written_machine_equality() else {
         return false;
     };
-    match (left.as_ref(), right.as_ref()) {
-        (OldMachineTerm::Variable(variable), OldMachineTerm::MemoryLoad(_, _, _)) => {
-            is_load_variable(variable)
-        }
-        (OldMachineTerm::Variable(variable), OldMachineTerm::Variable(read)) => {
-            variable == read && is_load_variable(variable)
-        }
+    match operands {
+        [
+            OldMachineTerm::Variable(variable),
+            OldMachineTerm::MemoryLoad(_, _, _),
+        ] => is_load_variable(variable),
+        [
+            OldMachineTerm::Variable(variable),
+            OldMachineTerm::Variable(read),
+        ] => variable == read && is_load_variable(variable),
         _ => false,
     }
 }

@@ -306,11 +306,15 @@ fn first_call_admission_keeps_its_root_and_matches_native_graph_truth() {
         let call = KernelTerm::checked_call(KernelType::Bool, name.into(), vec![arg]);
         let condition = StoredConditionTerm::from_root(call.clone()).unwrap();
         let source = Proposition::condition_is(condition.clone(), truth);
-        let context = PureFactContext::new().assume_proposition(source.clone());
+        let mut context = PureFactContext::new().assume_proposition(source.clone());
         assert!(
             call.cached_condition_output().is_none(),
             "first call admission"
         );
+        let fingerprint = context.content_fingerprint;
+        context.recompute_content_fingerprint();
+        assert_eq!(context.content_fingerprint, fingerprint);
+        assert!(call.cached_condition_output().is_none());
         let native = applied(name, 597);
         assert!(context.equality_graph.knows_condition(&native, truth));
         assert!(!context.equality_graph.knows_condition(&native, !truth));

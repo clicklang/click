@@ -15224,6 +15224,39 @@ impl KernelProposition {
         Some((condition.operand_view().constant()?, *polarity))
     }
 
+    pub(crate) fn machine_comparison_kind(
+        &self,
+    ) -> Option<(MachineIntegerType, CompareRelation, bool)> {
+        let Self::ConditionIs(stored, truth) = self else {
+            return None;
+        };
+        let (format, relation, _) = stored.producer_view().comparison()?;
+        Some((format, relation, *truth))
+    }
+
+    pub(in crate::kernel) fn written_machine_equality(&self) -> Option<[&OldMachineTerm; 2]> {
+        let Self::ConditionIs(stored, true) = self else {
+            return None;
+        };
+        let (_, CompareRelation::Equal, _) = stored.producer_view().comparison()? else {
+            return None;
+        };
+        let OldConditionTerm::Compare { left, right, .. } = stored.old_form() else {
+            return None;
+        };
+        Some([left, right])
+    }
+
+    pub(crate) fn written_integer_condition(&self) -> Option<(&OldConditionTerm, bool)> {
+        let Self::ConditionIs(stored, truth) = self else {
+            return None;
+        };
+        stored
+            .producer_view()
+            .is_integer_comparison()
+            .then(|| (stored.old_form(), *truth))
+    }
+
     /// Selected native condition-payload inspection. This view borrows the
     /// original payload and truth marker without rebuilding a proposition.
     pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {

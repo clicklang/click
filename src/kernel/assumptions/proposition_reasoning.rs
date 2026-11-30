@@ -3433,7 +3433,7 @@ impl PureFactContext {
         self.condition_facts
             .scan_stored_for_search(&permission)
             .any(|(fact_condition, fact_value)| {
-                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
+                fact_value == &value && self.stored_condition_matches(fact_condition, condition)
             })
             || self
                 .prop_facts
@@ -3447,7 +3447,7 @@ impl PureFactContext {
         self.condition_facts
             .stored_explicit_input()
             .any(|(fact_condition, fact_value)| {
-                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
+                fact_value == &value && self.stored_condition_matches(fact_condition, condition)
             })
             || self
                 .prop_facts
@@ -3507,7 +3507,7 @@ impl PureFactContext {
     ) -> bool {
         match proposition {
             Proposition::ConditionIs(fact_condition, fact_value) => {
-                fact_value == &value && self.condition_matches(fact_condition.old_form(), condition)
+                fact_value == &value && self.stored_condition_matches(fact_condition, condition)
             }
             Proposition::And(left, right) => {
                 self.proposition_proves_condition(left, condition, value)
@@ -4211,6 +4211,19 @@ impl PureFactContext {
         };
         collect_proposition_condition_candidates(conclusion, condition, var, &mut candidates);
         candidates
+    }
+
+    fn stored_condition_matches(
+        &self,
+        fact: &crate::kernel::StoredConditionTerm,
+        target: &OldConditionTerm,
+    ) -> bool {
+        let view = fact.producer_view();
+        if target.is_bool_value_form() {
+            return view.is_bool_value_form()
+                && view.syntax_equal(crate::kernel::BooleanOperandView::Native(target));
+        }
+        !view.is_bool_value_form() && self.condition_matches(fact.old_form(), target)
     }
 
     pub(in crate::kernel) fn condition_matches(

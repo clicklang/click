@@ -28,80 +28,20 @@ impl Carrier {
     /// [`Carrier::of`], and a `uint32` order: the goals and premises an
     /// `arithmetic() using` order bridge reads.
     fn of_order_goal(proposition: &Proposition) -> Option<Self> {
-        Self::of(proposition).or_else(|| {
-            matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(
-                    _,
-                    _,
-                ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt32,
-                        relation: CompareRelation::LessThan
-                            | CompareRelation::LessEqual
-                            | CompareRelation::GreaterThan
-                            | CompareRelation::GreaterEqual,
-                        ..
-                    }, _))))
-            .then_some(Self::UInt32)
-        })
+        let (format, relation, _) = proposition.machine_comparison_kind()?;
+        if relation == CompareRelation::Equal {
+            return None;
+        }
+        match format {
+            MachineIntegerType::Int64 => Some(Self::Int64),
+            MachineIntegerType::UInt64 => Some(Self::UInt64),
+            MachineIntegerType::UInt32 => Some(Self::UInt32),
+            _ => None,
+        }
     }
 
     pub(super) fn of(proposition: &Proposition) -> Option<Self> {
-        match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, _)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt64,
-                        relation: CompareRelation::LessThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt64,
-                        relation: CompareRelation::LessEqual,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt64,
-                        relation: CompareRelation::GreaterThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt64,
-                        relation: CompareRelation::GreaterEqual,
-                        ..
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                Some(Self::UInt64)
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, _)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::LessThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::LessEqual,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::GreaterThan,
-                        ..
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::GreaterEqual,
-                        ..
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                Some(Self::Int64)
-            }
-            _ => None,
-        }
+        Self::of_order_goal(proposition).filter(|carrier| *carrier != Self::UInt32)
     }
 
     pub(super) fn name(self) -> &'static str {

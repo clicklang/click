@@ -5709,7 +5709,7 @@ fn source_load_state_for_proposition(
     const MAX_NODES: usize = 4096;
     enum Work<'a> {
         Proposition(&'a Proposition),
-        Condition(&'a OldConditionTerm),
+        Condition(&'a crate::kernel::StoredConditionTerm),
         Bitvector(&'a OldMachineTerm),
     }
     let mut work = vec![Work::Proposition(proposition)];
@@ -5726,7 +5726,7 @@ fn source_load_state_for_proposition(
         }
         match item {
             Work::Proposition(Proposition::ConditionIs(condition, _)) => {
-                work.push(Work::Condition(condition.old_form()));
+                work.push(Work::Condition(condition));
             }
             Work::Proposition(Proposition::And(left, right))
             | Work::Proposition(Proposition::Or(left, right))
@@ -5740,13 +5740,20 @@ fn source_load_state_for_proposition(
                 work.push(Work::Proposition(body));
             }
             Work::Proposition(_) => return Ok(None),
-            Work::Condition(crate::kernel::binary_bitvector_condition!(left, right)) => {
-                work.push(Work::Bitvector(right));
-                work.push(Work::Bitvector(left));
+            Work::Condition(condition) => {
+                let view = condition.producer_view();
+                if view.machine_arguments().is_some() {
+                    let crate::kernel::binary_bitvector_condition!(left, right) =
+                        condition.old_form()
+                    else {
+                        return Ok(None);
+                    };
+                    work.push(Work::Bitvector(right));
+                    work.push(Work::Bitvector(left));
+                } else if view.constant().is_none() && view.variable().is_none() {
+                    return Ok(None);
+                }
             }
-            Work::Condition(OldConditionTerm::Constant(_))
-            | Work::Condition(OldConditionTerm::Variable(_)) => {}
-            Work::Condition(_) => return Ok(None),
             Work::Bitvector(bits32_constant!(_))
             | Work::Bitvector(int64_constant!(_))
             | Work::Bitvector(uint64_constant!(_)) => {}

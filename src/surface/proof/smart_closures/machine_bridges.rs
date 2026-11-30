@@ -185,7 +185,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         use crate::kernel::IntegerTerm;
         use crate::kernel::machine_integer::range::observation_range;
 
-        let Some((condition, true)) = input.goal().and_then(Proposition::old_condition) else {
+        let Some((condition, true)) = input
+            .goal()
+            .and_then(Proposition::written_integer_condition)
+        else {
             return Ok(None);
         };
         let (left, right) = match condition {
