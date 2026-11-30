@@ -275,9 +275,19 @@ pub(super) fn instantiation_guard_tactics(
     let guard_available = |guard: &Proposition| {
         let mut conjuncts = Vec::new();
         atomic_conjuncts(guard, &mut conjuncts);
-        conjuncts.iter().all(|guard| available.iter().any(|fact| fact == guard)
-            || matches!(guard, Proposition::ConditionIs(condition, expected)
-                if condition.producer_view().constant().or_else(|| condition.try_old_form().and_then(crate::kernel::proof::fact_reasoning::trivial_condition_value)) == Some(*expected)))
+        conjuncts.iter().all(|guard| {
+            if available.iter().any(|fact| fact == guard) {
+                return true;
+            }
+            let Proposition::ConditionIs(condition, expected) = guard else {
+                return false;
+            };
+            condition.producer_view().constant().or_else(|| {
+                condition
+                    .try_old_form()
+                    .and_then(crate::kernel::proof::fact_reasoning::trivial_condition_value)
+            }) == Some(*expected)
+        })
     };
     let mut remaining = instance;
     while let Proposition::Implies(guard, conclusion) = remaining {
