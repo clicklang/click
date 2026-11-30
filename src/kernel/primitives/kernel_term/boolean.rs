@@ -539,7 +539,10 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     pub(crate) fn is_bool_value_form(self) -> bool {
-        matches!(self, Self::Shared(root) if root.requires_stored_boolean())
+        matches!(self, Self::Shared(root) if root.ty() == &KernelType::Bool && matches!(
+            root.node(), KernelTermNode::Variable(_) | KernelTermNode::Call { .. }
+            | KernelTermNode::BoolEqual { .. } | KernelTermNode::BoolIf { .. }
+        ))
     }
 
     pub(crate) fn machine_arguments(
@@ -1289,6 +1292,12 @@ mod tests {
                 );
             }
             assert_eq!(facts.stored_value(&query), Some(false));
+            let Some(ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })) =
+                term.boolean_value()
+            else {
+                panic!("expected the comparison as a Boolean word");
+            };
+            assert_eq!(value.root(), Some(&term));
             assert!(term.cached_condition_output().is_none());
             let stored = StoredConditionTerm::from(source.clone());
             assert_eq!(stored.root(), Some(&term));
