@@ -438,12 +438,12 @@ A value claimed as a proposition elaborates as lowering reads it
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
 non-generic `Prop` function is its specialized body, a written proposition
 is that proposition elaborated as a clause, a `let` of a `Prop` value is its
-body with the value substituted, a `let` of an Integer or native value is
-`SurfaceProposition::Let`, binding it for a body elaborated with the name at
-its type, `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
-point's scope, and a `bool` value `v` is the comparison `v == true`. A `let`
-of an algebraic value and a call of a generic `Prop` function stay
-`Untyped`. The debug check reads only a written `at(p, P)` as a binder form
+body with the value substituted, a `let` of an Integer, native or algebraic
+value is `SurfaceProposition::Let`, binding it for a body elaborated with
+the name at its type (an algebraic value kept as written, which lowering
+reads as before), `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
+point's scope, and a `bool` value `v` is the comparison `v == true`. A call
+of a generic `Prop` function stays `Untyped`. The debug check reads only a written `at(p, P)` as a binder form
 (`with_binder_forms_as_written`): an `at` a value reads is elaborated by
 `elaborate_proposition` too.
 

@@ -7585,7 +7585,7 @@ impl AnnotationLowerer<'_> {
             .enum_program_value_type(expression, typing)
     }
 
-    fn lower_contract_algebraic_to_spec(
+    pub(super) fn lower_contract_algebraic_to_spec(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
