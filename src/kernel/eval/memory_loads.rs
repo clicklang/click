@@ -402,20 +402,17 @@ pub(in crate::kernel) fn evaluate_indexed_read(
         };
     }
     if value_type == ProgramType::Bool {
-        let ProgramValue::Bool(stored) = version
+        let stored = version
             .indexed_stored_value()
-            .expect("indexed Boolean store")
-            .native()
-            .numeric_value()
-        else {
-            unreachable!("indexed Boolean store");
-        };
-        let stored = OldConditionTerm::truth_of_bool_word(stored);
+            .and_then(|stored| stored.value().boolean())
+            .expect("indexed Boolean store");
         let read = OldConditionTerm::boolean_cell_read(version, pointer.clone());
+        let read_root = KernelTermImport::for_exact_field_inputs().condition(&read);
+        let equality = KernelTerm::boolean_equal([read_root, stored]);
         facts.push(ExecutionPureFact {
             logical_read_equation: true,
             ..ExecutionPureFact::certified(Proposition::condition_is(
-                OldConditionTerm::bool_equal(read.clone(), stored),
+                StoredConditionTerm::from_root(equality).expect("Boolean equality"),
                 true,
             ))
         });
@@ -3398,19 +3395,27 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
             let left_read = read_over_write_boolean(left);
             let right_read = read_over_write_boolean(right);
             if left_read.is_some() || right_read.is_some() {
-                let OldConditionTerm::BoolEqual(left, right) = stored.old_form() else {
-                    unreachable!("selected Boolean equality");
+                let mut import = KernelTermImport::for_exact_field_inputs();
+                let mut operand = |read: Option<KernelTerm>, original: BooleanOperandView<'_>| {
+                    read.unwrap_or_else(|| match original {
+                        BooleanOperandView::Shared(root) => root.clone(),
+                        BooleanOperandView::Native(written) => import.condition(written),
+                    })
                 };
+                let equality = KernelTerm::boolean_equal([
+                    operand(left_read, left),
+                    operand(right_read, right),
+                ]);
                 return Some(Proposition::condition_is(
-                    OldConditionTerm::bool_equal(
-                        left_read.unwrap_or_else(|| left.as_ref().clone()),
-                        right_read.unwrap_or_else(|| right.as_ref().clone()),
-                    ),
+                    StoredConditionTerm::from_root(equality).expect("Boolean equality"),
                     *value,
                 ));
             }
         } else if let Some(read) = read_over_write_boolean(view) {
-            return Some(Proposition::condition_is(read, *value));
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(read).expect("Boolean read"),
+                *value,
+            ));
         }
     }
     // SymbolicMemory states stay opaque: only the proposition's own terms are
@@ -3542,7 +3547,7 @@ fn read_over_write_pointer_pair(
 
 /// A Boolean read gets the logical value of its recorded store. For an
 /// exact read, the selected point's index can supply that store directly.
-fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldConditionTerm> {
+fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<KernelTerm> {
     let [guard, yes, no] = condition.conditional()?;
     if yes.constant() != Some(false)
         || no.constant() != Some(true)
@@ -3576,10 +3581,7 @@ fn read_over_write_boolean(condition: BooleanOperandView<'_>) -> Option<OldCondi
     } else {
         point
     };
-    let ProgramValue::Bool(stored) = point.indexed_stored_value()?.native() else {
-        return None;
-    };
-    Some(OldConditionTerm::truth_of_bool_word(stored))
+    point.indexed_stored_value()?.value().boolean()
 }
 
 /// Arithmetic congruence for selected comparison queries. Unlike the
@@ -7173,6 +7175,39 @@ mod tests {
         assert!(defining_read.identity.is_point_named());
         assert_eq!(pointer.provenance(), pointer.address());
         assert_eq!(pointer.bounds_owner(), Some(pointer.address()));
+    }
+
+    #[test]
+    fn indexed_boolean_read_resolves_the_stored_call_without_exporting_its_equality() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new("local:stored-boolean".into(), AddressOffset::constant(0));
+        let call = KernelTerm::checked_call(KernelType::Bool, "stored_guard".into(), vec![]);
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let memory = entry
+            .memory()
+            .clone()
+            .store_retained(cell.clone(), call.clone().into());
+        let origin = entry.with_memory(memory).program_point();
+        let version = origin
+            .indexed_typed_version(&cell, ProgramType::Bool)
+            .unwrap();
+        let path = evaluate_indexed_read(
+            version,
+            &origin,
+            cell,
+            ProgramType::Bool,
+            ExecutionFacts::new(),
+            vec![],
+        );
+        let fact = &path.facts[0];
+        assert!(fact.is_logical_read_equation());
+        let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+            panic!("read equation")
+        };
+        assert_eq!(condition.root().unwrap().children()[1], call);
+        let resolved = comparison_form(fact.proposition()).unwrap();
+        assert_eq!(resolved.literal_condition(), Some((true, true)));
+        assert!(!call.has_cached_native_argument());
     }
 
     #[test]

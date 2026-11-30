@@ -2802,17 +2802,17 @@ pub(in crate::kernel) fn enum_variant_paths(
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
 /// a type with two variants that carry fields.
-fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<OldConditionTerm> {
+fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
-        OldConditionTerm::AlgebraicEqual(
-            Box::new(term.clone()),
-            Box::new(AlgebraicTerm {
+        StoredConditionTerm::algebraic_equal(
+            term,
+            &AlgebraicTerm {
                 algebraic_type: term.algebraic_type.clone(),
                 node: AlgebraicTermNode::Constructor {
-                    variant: name.to_string(),
-                    fields: Vec::new(),
+                    variant: name.to_owned(),
+                    fields: vec![],
                 },
-            }),
+            },
         )
     };
     let variants = &term.algebraic_type.variants;
@@ -2824,15 +2824,16 @@ fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<OldC
     if others.clone().any(|schema| !schema.fields.is_empty()) {
         return None;
     }
-    Some(
-        others.fold(OldConditionTerm::Constant(true), |all, schema| {
-            OldConditionTerm::bool_if(
-                all,
-                OldConditionTerm::bool_not(equals(&schema.name)),
-                OldConditionTerm::Constant(false),
-            )
-        }),
-    )
+    let yes = KernelTerm::boolean_literal(true);
+    let no = KernelTerm::boolean_literal(false);
+    let excluded = others.fold(yes, |all, schema| {
+        KernelTerm::boolean_if([
+            all,
+            equals(&schema.name).negated().kernel_operand(),
+            no.clone(),
+        ])
+    });
+    StoredConditionTerm::from_root(excluded)
 }
 
 /// A component of the slice `slice` evaluates to, read in place as the spec
@@ -2909,7 +2910,7 @@ fn evaluate_program_enum_is_paths(
             && let Some(test) = enum_is_without_witnesses(&term, variant)
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_bool(test)),
+                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
                 facts,
                 obligations,
             });
