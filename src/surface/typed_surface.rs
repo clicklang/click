@@ -139,6 +139,13 @@ pub(crate) enum SurfaceTerm {
     /// a callback or returns a proposition: its body specialized for the
     /// call's arguments, elaborated where the call is.
     Specialized { body: Box<SurfaceTerm> },
+    /// `if condition { then_branch } else { else_branch }` of Integer
+    /// branches, the condition elaborated as a clause where the term is.
+    IntegerIf {
+        condition: Box<SurfaceProposition<'static>>,
+        then_branch: Box<SurfaceTerm>,
+        else_branch: Box<SurfaceTerm>,
+    },
     /// `truncating_quotient(left, right)`, or `truncating_remainder` when
     /// `remainder`, of Integer operands.
     Truncating {
