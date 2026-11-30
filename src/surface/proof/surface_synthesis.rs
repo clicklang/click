@@ -2519,7 +2519,7 @@ fn synthesize_bool_word(
         );
     }
     synthesize_surface_bool(
-        crate::kernel::BooleanOperandView::Native(&OldConditionTerm::truth_of_bool_word(word)),
+        crate::kernel::StoredConditionTerm::truth_of_bool_word(word).producer_view(),
         parameter_binding,
         state,
         bound_variables,

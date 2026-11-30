@@ -141,18 +141,18 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
     for depth in [8, 32, 128] {
         let _session = VerificationSession::enter();
         let atom = OldConditionTerm::Variable(Variable(995955));
-        let mut condition = atom.clone();
+        let mut condition = crate::kernel::StoredConditionTerm::from(atom.clone());
         let variable = AlgebraicTerm {
             algebraic_type: AlgebraicType::parameter("T".into()),
             node: AlgebraicTermNode::Variable(Variable(995956)),
         };
         let mut algebraic = variable.clone();
         for _ in 0..depth {
-            condition = OldConditionTerm::BoolIf {
-                condition: Box::new(atom.clone()),
-                then_condition: Box::new(condition),
-                else_condition: Box::new(OldConditionTerm::Constant(false)),
-            };
+            condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                atom.clone(),
+                condition,
+                OldConditionTerm::Constant(false),
+            );
             algebraic = AlgebraicTerm {
                 algebraic_type: variable.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
@@ -162,9 +162,9 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
                 },
             };
         }
-        let boolean = crate::kernel::KernelTermImport::default().condition(&condition);
+        let boolean = condition.kernel_operand();
         let root = crate::kernel::KernelTermImport::default().algebraic(&algebraic);
-        let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+        let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             condition,
         )));

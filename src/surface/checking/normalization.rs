@@ -455,8 +455,6 @@ fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
                 .or_else(|| right.uint64_as_const())?;
             Some(left == right)
         }
-        OldConditionTerm::BoolIf { .. } => crate::kernel::SelectedFacts::from_propositions(&[])
-            .decide_selected_condition(condition),
         // A bare function call has no truth assignment without facts.
         // Other unsupported scalar predicates and formats remain undecided.
         _ => None,

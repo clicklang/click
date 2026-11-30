@@ -2506,9 +2506,7 @@ impl EqualityGraph {
         // A `Bool` value or binder (`design/machine-integers.md`, Stage 5):
         // its class's truth, and for a true equality the merge of its
         // operands (rule L-Eq).
-        let supported = if condition.is_bool_value_form()
-            || matches!(condition, OldConditionTerm::Variable(_))
-        {
+        let supported = if matches!(condition, OldConditionTerm::Variable(_)) {
             state.terms.admit_bool_condition(condition, value)
         } else {
             state.terms.admit_condition(condition, value)
@@ -2615,11 +2613,6 @@ impl EqualityGraph {
                     return true;
                 }
             }
-        }
-        // A Bool value's truth can reach its class through a merge.
-        if condition.is_bool_value_form() {
-            return self
-                .knows_bool_value(crate::kernel::BooleanOperandView::Native(condition), value);
         }
         let mut state = self.state.lock().expect("equality graph");
         if let OldConditionTerm::Variable(variable) = condition {

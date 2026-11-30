@@ -144,19 +144,13 @@ fn boolean_connective_keys_keep_native_condition_identity_and_order() {
     let _session = VerificationSession::enter();
     let a = OldConditionTerm::Variable(Variable(998670));
     let b = OldConditionTerm::Variable(Variable(998671));
-    let cases = [
-        OldConditionTerm::Constant(false),
-        a.clone(),
-        OldConditionTerm::BoolIf {
-            condition: Box::new(a.clone()),
-            then_condition: Box::new(b.clone()),
-            else_condition: Box::new(a.clone()),
-        },
-    ];
+    let cases = [OldConditionTerm::Constant(false), a.clone()];
     let roots = cases
         .iter()
         .map(|term| KernelTermImport::default().condition(term))
         .chain([
+            crate::kernel::StoredConditionTerm::boolean_if_raw(a.clone(), b.clone(), a.clone())
+                .kernel_operand(),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(a, b).kernel_operand(),
             KernelTerm::checked_call(KernelType::Bool, "key_bool".into(), vec![]),
         ])

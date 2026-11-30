@@ -2177,6 +2177,7 @@ impl IntegerTerm {
     /// `if condition { then_term } else { else_term }`: one branch when the
     /// condition is a constant or both branches are the same term, as
     /// `AlgebraicTerm::if_then_else` builds an algebraic conditional.
+    #[cfg(test)]
     pub(crate) fn if_then_else(
         condition: OldConditionTerm,
         then_term: Self,

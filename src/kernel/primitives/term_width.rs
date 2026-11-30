@@ -579,9 +579,6 @@ pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<W
             right,
         } => (*format, *op == OverflowOperation::ShiftLeft, left, right),
         // A `Bool` conditional or equality is as well-formed as its parts.
-        C::BoolIf { .. } => {
-            return condition.bool_children().find_map(condition_width_mismatch);
-        }
         _ => return None,
     };
     let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {

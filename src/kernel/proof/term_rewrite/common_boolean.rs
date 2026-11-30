@@ -109,7 +109,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         let native = B::Shared(leaf).native();
         let result = rewrite.condition(&native);
         if rewrite.refusal().is_some() { return Err(()); }
-        Ok(KernelTermImport::default().condition(&result))
+        Ok(KernelTermImport::default().stored_condition(&result))
     }, |original, children| {
         let boolean = |value| KernelTermImport::default().condition(&OldConditionTerm::Constant(value));
         match original.node() {

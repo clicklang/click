@@ -425,8 +425,16 @@ a path split and both truth values of a comparison. The specification
 conditional shares one compound-guard traversal between result formats.
 Boolean equality now uses the shared term throughout. Its fact key compares
 the original operands, and substitution preserves written comparisons inside
-the equality. The old condition enum has 17 variants. Constants, variables
-and Boolean conditionals remain in step 4b.
+the equality. [PR 4751](https://github.com/clicklang/click/pull/4751) removed
+the old equality variant. After that merge the old condition enum had 17
+variants.
+
+Boolean conditionals now use the shared guard and branch operands throughout
+construction, substitution, decision and rendering. Nested decisions reuse
+the equality graph nodes registered for their inner branches. Local Boolean
+word lookup retains the written comparison of its guard. Removing the old
+conditional leaves 16 condition variants. Constants and variables remain in
+step 4b.
 
 For subsequent variants, use the same repeatable batch.
 

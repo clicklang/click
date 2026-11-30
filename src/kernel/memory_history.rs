@@ -4726,13 +4726,14 @@ fn prove_program_condition_fact_transport_with_assumptions(
     // expansion stack.
     match fact {
         Proposition::ConditionIs(condition, value) => {
+            let written = condition.try_old_form()?;
             let (transported, premises) = crate::kernel::collect_consulted_premises(|| {
                 crate::kernel::capture_implicit_consulted_premises(|| {
-                    transport_framed_atomic_condition(condition.old_form(), after, assumptions)
+                    transport_framed_atomic_condition(written, after, assumptions)
                 })
             });
             let transported = transported?;
-            if &transported == condition.old_form() {
+            if &transported == written {
                 return None;
             }
             // As with target-directed transport, the recorded derivation is a candidate
@@ -4747,11 +4748,8 @@ fn prove_program_condition_fact_transport_with_assumptions(
                         context.assume_proposition(premise)
                     })
                     .assume_proposition(fact.clone());
-                if transport_framed_atomic_condition(
-                    condition.old_form(),
-                    after,
-                    Some((&restricted, direct)),
-                ) != Some(transported.clone())
+                if transport_framed_atomic_condition(written, after, Some((&restricted, direct)))
+                    != Some(transported.clone())
                 {
                     return None;
                 }
@@ -4931,13 +4929,6 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 OldConditionTerm::AddressOffsetEqual(left, right) => {
                     pending.push(Node::Offset(right, depth + 1));
                     pending.push(Node::Offset(left, depth + 1));
-                }
-                OldConditionTerm::BoolIf { .. } => {
-                    pending.extend(
-                        condition
-                            .bool_children()
-                            .map(|child| Node::Condition(child, depth + 1)),
-                    );
                 }
                 // Whole-term structural equality forgets the producing declaration
                 // of an address and the argument descriptors of a Boolean call.
@@ -6591,7 +6582,6 @@ fn transport_framed_atomic_condition(
         // forms are outside this memory transport path.
         crate::kernel::integer_comparison_condition!(_, _) => return None,
         // Nor does it for `Bool` values yet: they are not transported.
-        condition if condition.is_bool_value_form() => return None,
         condition => {
             let (op, left, right) = condition
                 .as_bitvector_comparison()
@@ -9230,10 +9220,6 @@ mod common_boolean_transport_tests {
         for source in [
             OldConditionTerm::Constant(true),
             OldConditionTerm::Variable(Variable(972_002)),
-            OldConditionTerm::boolean_cell_read(
-                crate::kernel::ProgramPoint::at(&memory),
-                Address::symbolic(Variable(972_003)),
-            ),
         ] {
             assert!(
                 transport_framed_atomic_condition(
@@ -9257,14 +9243,22 @@ mod common_boolean_transport_tests {
             OldConditionTerm::Constant(true),
             OldConditionTerm::Constant(false),
         );
-        assert!(
-            transport_framed_common_condition(
-                &equality.kernel_operand(),
-                &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
-                None
-            )
-            .is_none()
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
+            crate::kernel::ProgramPoint::at(&memory),
+            Address::symbolic(Variable(972_003)),
         );
+        for condition in [read, equality] {
+            let after = ProgramPoint::of_memory(&SymbolicMemory::new());
+            let fact = Proposition::condition_is(condition.clone(), true);
+            assert!(
+                prove_program_condition_fact_transport(&fact, &after, &PureFactContext::new())
+                    .is_none()
+            );
+            assert!(
+                transport_framed_common_condition(&condition.kernel_operand(), &after, None)
+                    .is_none()
+            );
+        }
     }
 }
 
@@ -9283,7 +9277,7 @@ mod common_boolean_read_tests {
         );
         let old = crate::kernel::intern_memory(before);
         let new = crate::kernel::intern_memory(after);
-        let source = OldConditionTerm::boolean_cell_read(
+        let source = crate::kernel::StoredConditionTerm::boolean_cell_read(
             crate::kernel::ProgramPoint::at(&new.clone()),
             Address::new(
                 AddressBase::Symbolic(Variable(999370)),
@@ -9297,15 +9291,8 @@ mod common_boolean_read_tests {
                 ),
             ),
         );
-        let root = crate::kernel::KernelTermImport::default().condition(&source);
-        let mut expected = Vec::new();
         let mut actual = Vec::new();
-        collect_condition_operand_memories(BooleanOperandView::Native(&source), &mut expected);
-        collect_condition_operand_memories(
-            crate::kernel::BooleanOperandView::Shared(&root),
-            &mut actual,
-        );
-        assert_eq!(actual, expected);
+        collect_condition_operand_memories(source.operand_view(), &mut actual);
         // The machine-read candidate contributes its own state. Its address
         // is checked separately by the load transport rule.
         assert_eq!(actual, vec![new]);

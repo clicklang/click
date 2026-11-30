@@ -110,18 +110,21 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
     let mut costs = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut condition = OldConditionTerm::Variable(Variable(999991));
+        let mut condition =
+            crate::kernel::StoredConditionTerm::from(OldConditionTerm::Variable(Variable(999991)));
         for index in 0..size {
-            condition = OldConditionTerm::BoolIf {
-                condition: Box::new(OldConditionTerm::Variable(Variable(999000 + index))),
-                then_condition: Box::new(condition),
-                else_condition: Box::new(OldConditionTerm::Constant(false)),
-            };
+            condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                OldConditionTerm::Variable(Variable(999000 + index)),
+                condition,
+                OldConditionTerm::Constant(false),
+            );
         }
-        let expression =
-            SpecExpression::ProgramExpression(ProgramExpression::Value(ProgramValue::Bool(
-                OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
-            )));
+        let expression = SpecExpression::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::Bool(OldMachineTerm::BoolCast {
+                to: MachineIntegerType::UInt8,
+                value: condition,
+            }),
+        ));
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_spec_expression_paths_with_loop_entry(
                 &ExecutionState::new(),

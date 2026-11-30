@@ -80,7 +80,7 @@ impl TermRewrite<'_> {
             .bitvector
             .map(|(from, _)| super::super::machine_source_match::MachineSourceMatcher::new(from));
         let mut replacements = HashMap::<MachineIntegerType, KernelTerm>::new();
-        let mut guards = HashMap::<u64, (OldConditionTerm, KernelTerm, bool)>::new();
+        let mut guards = HashMap::<u64, (Option<bool>, KernelTerm, bool)>::new();
         let mut pending = vec![(root.clone(), false)];
         while let Some((term, finish)) = pending.pop() {
             self.visit();
@@ -171,12 +171,15 @@ impl TermRewrite<'_> {
                 let condition = if preserve {
                     condition
                 } else {
-                    folded_machine_condition(condition)
+                    folded_stored_machine_condition(condition)
                 };
-                let guard = if condition == original {
+                let guard = if condition
+                    .producer_view()
+                    .syntax_equal(BooleanOperandView::Native(&original))
+                {
                     arguments[0].clone()
                 } else {
-                    KernelTermImport::default().condition(&condition)
+                    KernelTermImport::default().stored_condition(&condition)
                 };
                 // Substitution can replace a variable by shared arithmetic.
                 // Rebuild that changed guard through the same root-only
@@ -202,11 +205,14 @@ impl TermRewrite<'_> {
                 } else {
                     guard
                 };
-                guards.insert(term.id(), (condition, guard, preserve));
+                guards.insert(
+                    term.id(),
+                    (condition.operand_view().constant(), guard, preserve),
+                );
             }
             let children: Vec<_> = match term.node() {
                 KernelTermNode::MachineIf { arguments } => match guards.get(&term.id()) {
-                    Some((OldConditionTerm::Constant(value), _, false)) => {
+                    Some((Some(value), _, false)) => {
                         vec![arguments[if *value { 1 } else { 2 }].clone()]
                     }
                     _ => arguments[1..].to_vec(),
@@ -233,7 +239,7 @@ impl TermRewrite<'_> {
                 KernelTermNode::MachineIf { arguments } => {
                     let (condition, guard, preserve) =
                         guards.remove(&term.id()).expect("visited guard");
-                    if !preserve && let OldConditionTerm::Constant(value) = condition {
+                    if !preserve && let Some(value) = condition {
                         get(&arguments[if value { 1 } else { 2 }])?
                     } else {
                         let left = get(&arguments[1])?;

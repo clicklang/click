@@ -1071,7 +1071,7 @@ mod tests {
             else {
                 panic!("expected Boolean observation equality");
             };
-            let [left, right] = [&word, &before].map(OldConditionTerm::truth_of_bool_word);
+            let [left, right] = [&word, &before].map(StoredConditionTerm::truth_of_bool_word);
             let expected = if left == right {
                 StoredConditionTerm::constant(true)
             } else {

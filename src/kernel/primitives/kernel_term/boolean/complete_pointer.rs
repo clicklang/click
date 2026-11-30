@@ -429,7 +429,7 @@ mod tests {
                     assert_eq!(
                         super::super::written_substitution_result(&actual),
                         super::super::written_substitution_result(&wrap(
-                            KernelTermImport::for_exact_field_inputs().condition(&expected)
+                            KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
                         )),
                         "bits {source:?}"
                     );

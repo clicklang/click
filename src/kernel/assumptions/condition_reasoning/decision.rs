@@ -473,9 +473,6 @@ impl PureFactContext {
                 return Some(value);
             }
         }
-        if condition.is_bool_value_form() {
-            return self.decide_bool_value(condition);
-        }
         // Ordinary arithmetic range bounds can use the same bounded interval
         // calculation as execution. A nonoverflow result proves each bound;
         // an overflow result alone does not select which bound failed.
@@ -1009,17 +1006,6 @@ impl PureFactContext {
     /// whatever the condition. An equality is decided by its decided
     /// operands. Each part is decided once, through the memo, so the work
     /// is the value's size; nothing is filed.
-    fn decide_bool_value(&self, condition: &OldConditionTerm) -> Option<bool> {
-        if let Some(value) = self.exact_condition_value(condition) {
-            return Some(value);
-        }
-        for value in [true, false] {
-            if self.equality_graph.knows_condition(condition, value) {
-                return Some(value);
-            }
-        }
-        self.decide_bool_parts(BooleanOperandView::Native(condition))
-    }
 
     fn decide_bool_parts(&self, view: BooleanOperandView<'_>) -> Option<bool> {
         let structural = if let Some([guard, yes, no]) = view.conditional() {
@@ -2336,11 +2322,6 @@ impl PureFactContext {
             OldConditionTerm::IntegerNotEqual(left, right) => {
                 OldConditionTerm::integer_not_equal(left.as_ref().clone(), right.as_ref().clone())
             }
-            // A `Bool` value is kept unless the facts decide it.
-            condition if condition.is_bool_value_form() => self
-                .decide(condition)
-                .map(OldConditionTerm::Constant)
-                .unwrap_or_else(|| condition.clone()),
             condition => {
                 let (op, left, right) = condition
                     .as_bitvector_comparison()

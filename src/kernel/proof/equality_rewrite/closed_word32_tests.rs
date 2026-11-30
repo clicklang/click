@@ -186,8 +186,8 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                         literal.clone()
                     };
                     assert_eq!(
-                        result,
-                        OldConditionTerm::Compare {
+                        result.old_form(),
+                        &OldConditionTerm::Compare {
                             format,
                             relation,
                             left: Box::new(expected.clone()),

@@ -1481,15 +1481,6 @@ pub enum OldConditionTerm {
     IntegerGreaterEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerEqual(SharedIntegerTerm, SharedIntegerTerm),
     IntegerNotEqual(SharedIntegerTerm, SharedIntegerTerm),
-    /// `if condition { then } else { else }` over `Bool`. Rule L-If reads
-    /// it as the case split ([`OldConditionTerm::open_bool_if`]), opened only
-    /// on demand: by a decision of the conditional itself or by a proof
-    /// step that asks for the split, never when it is assumed.
-    BoolIf {
-        condition: Box<OldConditionTerm>,
-        then_condition: Box<OldConditionTerm>,
-        else_condition: Box<OldConditionTerm>,
-    },
 }
 
 /// A condition's identity: the condition itself, with a 32-bit equality's
@@ -1525,11 +1516,6 @@ enum ConditionIdentity<'a> {
     IntegerEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     IntegerNotEqual(&'a SharedIntegerTerm, &'a SharedIntegerTerm),
     BoolApplication(u64),
-    BoolIf {
-        condition: &'a OldConditionTerm,
-        then_condition: &'a OldConditionTerm,
-        else_condition: &'a OldConditionTerm,
-    },
 }
 
 /// Storage keys hash and order every atom by its written condition identity.
@@ -1783,15 +1769,6 @@ impl OldConditionTerm {
             Self::IntegerNotEqual(left, right) => {
                 I::integer_comparison(IntegerComparisonOperator::NotEqual, left, right)
             }
-            Self::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => I::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            },
         }
     }
 }
@@ -5473,6 +5450,7 @@ impl AlgebraicTerm {
 
     /// `if condition { then_term } else { else_term }`: one branch when the
     /// condition is a constant or both branches are the same term.
+    #[cfg(test)]
     pub(crate) fn if_then_else(
         condition: OldConditionTerm,
         then_term: AlgebraicTerm,

@@ -453,7 +453,7 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
     let b = OldConditionTerm::Variable(Variable(998002));
     let boolean = Proposition::condition_is(
         crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            OldConditionTerm::bool_if(guard.clone(), a.clone(), b),
+            crate::kernel::StoredConditionTerm::boolean_if_raw(guard.clone(), a.clone(), b),
             a,
         ),
         true,

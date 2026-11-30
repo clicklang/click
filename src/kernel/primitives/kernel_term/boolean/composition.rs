@@ -104,12 +104,8 @@ mod tests {
             ),
         ] {
             let root = KernelTermImport::default().truth_of_bool_word(&word);
-            let old = OldConditionTerm::truth_of_bool_word(&word);
-            assert_eq!(
-                root,
-                KernelTermImport::default().condition(&old),
-                "{word:?}"
-            );
+            let stored = StoredConditionTerm::truth_of_bool_word(&word);
+            assert_eq!(root, stored.kernel_operand(), "{word:?}");
         }
     }
 
@@ -147,30 +143,6 @@ mod tests {
             OldConditionTerm::Constant(true),
             OldConditionTerm::Variable(Variable(999420)),
         ];
-        for guard in &values {
-            for yes in &values {
-                for no in &values {
-                    let root = KernelTerm::boolean_if(
-                        [guard, yes, no].map(|value| KernelTermImport::default().condition(value)),
-                    );
-                    assert_eq!(
-                        KernelTermExport::condition(&root).unwrap(),
-                        OldConditionTerm::bool_if(guard.clone(), yes.clone(), no.clone())
-                    );
-                }
-                let root = KernelTerm::boolean_equal(
-                    [guard, yes].map(|value| KernelTermImport::default().condition(value)),
-                );
-                let expected = if guard == yes {
-                    KernelTerm::boolean_literal(true)
-                } else {
-                    KernelTerm::boolean_equal_raw(
-                        [guard, yes].map(|value| KernelTermImport::default().condition(value)),
-                    )
-                };
-                assert_eq!(root, expected);
-            }
-        }
         let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
         let [no, yes, variable] = values
             .clone()

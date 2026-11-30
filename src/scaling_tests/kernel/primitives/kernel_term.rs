@@ -200,17 +200,21 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(962_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut condition = OldConditionTerm::Variable(Variable(963_000));
+            let mut condition = crate::kernel::StoredConditionTerm::from(
+                OldConditionTerm::Variable(Variable(963_000)),
+            );
             for _ in 0..size {
-                condition = OldConditionTerm::BoolIf {
-                    condition: Box::new(OldConditionTerm::Variable(Variable(963_001))),
-                    then_condition: Box::new(condition),
-                    else_condition: Box::new(OldConditionTerm::Constant(false)),
-                };
+                condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                    OldConditionTerm::Variable(Variable(963_001)),
+                    condition,
+                    OldConditionTerm::Constant(false),
+                );
             }
-            let source = PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition),
-            ));
+            let source =
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::BoolCast {
+                    to: MachineIntegerType::Int32,
+                    value: condition,
+                }));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -1223,9 +1227,9 @@ fn boolean_substitution_retains_shared_connective_prefixes() {
         }
         // An Int32 word is not a typed Bool literal. Preserve the native
         // truth conversion, including its explicit UInt8 comparison.
-        let expected = KernelTermImport::default().condition(
-            &OldConditionTerm::truth_of_bool_word(&OldMachineTerm::constant(1)),
-        );
+        let expected =
+            crate::kernel::StoredConditionTerm::truth_of_bool_word(&OldMachineTerm::constant(1))
+                .kernel_operand();
         assert_eq!(rewritten, expected);
     }
 }

@@ -376,20 +376,29 @@ mod tests {
                 let facts: HashMap<_, _> =
                     guards.iter().cloned().map(|guard| (guard, true)).collect();
                 assert_eq!(
-                    TermRewrite::for_conditions(&facts).condition(&goal),
-                    C::Constant(true)
+                    TermRewrite::for_conditions(&facts)
+                        .condition(&goal)
+                        .operand_view()
+                        .constant(),
+                    Some(true)
                 );
                 for omitted in &guards {
                     let mut missing = facts.clone();
                     missing.remove(omitted);
                     assert_ne!(
-                        TermRewrite::for_conditions(&missing).condition(&goal),
-                        C::Constant(true)
+                        TermRewrite::for_conditions(&missing)
+                            .condition(&goal)
+                            .operand_view()
+                            .constant(),
+                        Some(true)
                     );
                     missing.insert(omitted.clone(), false);
                     assert_ne!(
-                        TermRewrite::for_conditions(&missing).condition(&goal),
-                        C::Constant(true)
+                        TermRewrite::for_conditions(&missing)
+                            .condition(&goal)
+                            .operand_view()
+                            .constant(),
+                        Some(true)
                     );
                 }
             }

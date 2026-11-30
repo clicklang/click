@@ -402,12 +402,12 @@ impl TermRewrite<'_> {
                             let guard = if preserve {
                                 guard
                             } else {
-                                folded_machine_condition(guard)
+                                folded_stored_machine_condition(guard)
                             };
                             if self.checked_work_exhausted() {
                                 return None;
                             }
-                            (import.condition(&guard), preserve)
+                            (import.stored_condition(&guard), preserve)
                         } else {
                             let preserve = self.integer_variables.is_some()
                                 && crate::kernel::proof::fact_reasoning::is_literal_value_if_guard_root(

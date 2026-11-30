@@ -837,11 +837,6 @@ mod tests {
                 left: Box::new(OldMachineTerm::Variable(Variable(999983))),
                 right: Box::new(OldMachineTerm::constant(4)),
             },
-            OldConditionTerm::BoolIf {
-                condition: Box::new(OldConditionTerm::Variable(Variable(999983))),
-                then_condition: Box::new(OldConditionTerm::Constant(true)),
-                else_condition: Box::new(OldConditionTerm::Constant(false)),
-            },
         ] {
             let root = crate::kernel::KernelTermImport::default().condition(&condition);
             let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
@@ -850,6 +845,15 @@ mod tests {
             )));
             cases.push((root, native));
         }
+        let conditional = crate::kernel::StoredConditionTerm::boolean_if_raw(
+            OldConditionTerm::Variable(Variable(999983)),
+            OldConditionTerm::Constant(true),
+            OldConditionTerm::Constant(false),
+        );
+        cases.push((
+            conditional.kernel_operand(),
+            A::Value(ProgramValue::of_stored_bool(conditional)),
+        ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
             A::Value(ProgramValue::Bool(OldMachineTerm::Variable(Variable(
