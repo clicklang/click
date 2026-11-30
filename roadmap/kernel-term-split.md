@@ -299,11 +299,19 @@ in fresh processes, [PR 4732](https://github.com/clicklang/click/pull/4732)
 reduced distinct recorded export stacks from 21 to 9. With both exporters
 disabled, only the mixed array-call handoff passed at that point.
 
-The Boolean equation reader experiment reduced that count to 5. The mixed
+[PR 4733](https://github.com/clicklang/click/pull/4733) reduced that count to 5. The mixed
 array-call handoff and the two-polarity surface round trip both pass with
 both exporters disabled. All five remaining recorded stacks come from the
 Markdown proof. Its first strict failure occurs when fact assumption requests
 the written Boolean equation after unfolding a function.
+
+Running the eight theorems in that Markdown fixture individually exposed a
+shared dependency in fact admission. With both exporters disabled, six
+theorems initially stopped at the same variable index. Reading its inputs
+from the stored equation lets six of the eight theorems finish. The two
+remaining first failures are exact Boolean substitution in `two_is_even`
+and Integer promotion lookup in `unchosen`. The complete Markdown fixture
+is the acceptance check.
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
