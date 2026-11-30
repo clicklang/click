@@ -13,9 +13,9 @@
 //! The latter accepts only a written operation, without memory resolution.
 
 use super::{Operation, definedness, range, representation};
+use crate::kernel::{IntegerTerm, MachineIntegerType, Proposition, SharedMachineIntegerTerm};
 #[cfg(test)]
 use crate::kernel::{OldConditionTerm, OldMachineTerm};
-use crate::kernel::{IntegerTerm, MachineIntegerType, Proposition, SharedMachineIntegerTerm};
 use num_bigint::BigInt;
 
 /// The format of the machine `+`, `-` or `*` that `observed` reads, and
