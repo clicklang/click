@@ -139,6 +139,16 @@ pub(crate) enum SurfaceTerm {
     /// a callback or returns a proposition: its body specialized for the
     /// call's arguments, elaborated where the call is.
     Specialized { body: Box<SurfaceTerm> },
+    /// `let name = value in body` of a native body: the value an algebraic
+    /// value or a native one, at the type the `let` declares when it
+    /// declares one, and the body elaborated with `name` at the value's
+    /// type.
+    NativeLet {
+        name: super::binders::SurfaceBinder,
+        click_type: Option<super::ClickType>,
+        value: Box<SurfaceLetValue>,
+        body: Box<SurfaceTerm>,
+    },
     /// `let name = value in body` of an Integer body: the value an Integer,
     /// or a native value the body reads by name, and the body elaborated
     /// with `name` at the value's type.

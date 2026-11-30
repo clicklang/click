@@ -642,6 +642,41 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reads a field: the read the front end
             // resolved.
             SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
+            // As the Syntax lowering binds a native `let`.
+            SurfaceTerm::NativeLet {
+                name,
+                click_type,
+                value,
+                body,
+            } => match &**value {
+                crate::surface::SurfaceLetValue::Algebraic(value) => {
+                    let value = self.lower_contract_algebraic_to_spec(value, environment)?;
+                    self.algebraic_let_to_spec(
+                        name,
+                        click_type.as_ref(),
+                        value,
+                        environment,
+                        |lowerer, body_environment| {
+                            lowerer.lower_surface_native(body, body_environment)
+                        },
+                    )
+                }
+                crate::surface::SurfaceLetValue::Native { term, .. } => {
+                    let value = self.lower_surface_native(term, environment)?;
+                    self.native_let_to_spec(
+                        name,
+                        click_type.as_ref(),
+                        value,
+                        environment,
+                        |lowerer, body_environment| {
+                            lowerer.lower_surface_native(body, body_environment)
+                        },
+                    )
+                }
+                crate::surface::SurfaceLetValue::Integer(_) => {
+                    unreachable!("a native let elaborates no Integer value")
+                }
+            },
             // As the Syntax lowering casts a native operand.
             SurfaceTerm::Cast {
                 operand,
@@ -899,6 +934,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::Cast { .. }
+            | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
             | SurfaceTerm::Negate {
@@ -1266,6 +1302,40 @@ impl Elaborator<'_> {
                 arguments,
             };
         }
+        // A `let` lowering does not reduce first binds an algebraic or a
+        // native value for its native body.
+        if matches!(term, SyntaxTerm::Let { .. }) && matches!(lambdas::reduce_head(&term), Ok(None))
+        {
+            let SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return match self.native_let_value(&value, click_type.as_ref(), typing) {
+                Some((bound, declared)) => SurfaceTerm::NativeLet {
+                    body: Box::new(match declared {
+                        Some(declared) => self.native_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        ),
+                        None => self.native_surface_term(*body, typing),
+                    }),
+                    name,
+                    click_type,
+                    value: Box::new(bound),
+                },
+                None => SurfaceTerm::Untyped(SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
+                }),
+            };
+        }
         // A cast of a native operand, unless lowering refuses it as a byte
         // view of an operand that is no scalar object pointer.
         if let SyntaxTerm::CUnary {
@@ -1568,6 +1638,45 @@ impl Elaborator<'_> {
             }
             _ => None,
         }
+    }
+
+    /// The value a native `let` binds, as lowering decides, and the type
+    /// its body reads the name at where the `let` declares one: an
+    /// algebraic or a native value. An Integer value, which lowering refuses
+    /// in a native operand, has none. The value's own type is not read:
+    /// where it is known depends on the scope elaboration runs in.
+    fn native_let_value(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
+        if contract_expression_is_algebraic(
+            value,
+            self.definitions.functions,
+            typing,
+            &mut Vec::new(),
+        ) {
+            return Some((
+                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                click_type
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
+                    .cloned(),
+            ));
+        }
+        if matches!(click_type, Some(ClickType::Integer))
+            || self.contract_expression_is_integer(value, typing)
+        {
+            return None;
+        }
+        let term = self.native_operand(value, typing)?;
+        Some((
+            crate::surface::SurfaceLetValue::Native {
+                term,
+                click_type: click_type.cloned(),
+            },
+            click_type.cloned(),
+        ))
     }
 
     /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an

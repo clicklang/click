@@ -420,6 +420,14 @@ follow from its arguments in the scope lowering types them in and not in
 the declared scope. Lowering
 builds the application (`native_function_application`) as the Syntax
 lowering does.
+A native operand's `let`, one lowering does not reduce first, elaborates to
+`SurfaceTerm::NativeLet`: an algebraic value bound as written, or a native
+value, for a native body elaborated with the name at the type the `let`
+declares, where it declares one. The value's own type is not read, since
+where it is known depends on the scope elaboration runs in.
+Lowering builds it with the helpers the Syntax lowering now shares
+(`algebraic_let_to_spec`, `native_let_to_spec`). A `let` of an Integer
+value, which lowering refuses there, stays `Untyped`.
 A native operand's cast, `(T) e` of a native `e`, elaborates to
 `SurfaceTerm::Cast` under the cast's integer rule (`cast_to_spec`, shared
 with the Syntax lowering). Elaboration makes the decision lowering made
