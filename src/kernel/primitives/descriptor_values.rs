@@ -985,6 +985,23 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
+        let view = self.producer_view();
+        view.pointer_addresses()
+            .is_some_and(|[a, b]| a.syntax_equal(&b))
+            || view
+                .pointer_values()
+                .is_some_and(|[a, b]| a.condition_syntax_equal(&b))
+    }
+
+    pub(crate) fn compared_pointer_addresses(&self) -> Option<[SharedAddress; 2]> {
+        let view = self.producer_view();
+        view.pointer_addresses().or_else(|| {
+            view.pointer_values()
+                .map(|pair| pair.map(|p| p.node().address.clone()))
+        })
+    }
+
     /// Logical lowering keeps a reflexive thin, non-null pointer comparison
     /// as written evidence. Both address operands carry the left declaration.
     pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {

@@ -318,6 +318,20 @@ produced 55 direct compile errors in 31 files, covering 34 production sites
 and 21 additional test sites. The intact proof still failed with both
 exporters disabled, even though six isolated theorems passed.
 
+[PR 4736](https://github.com/clicklang/click/pull/4736) moved exact Boolean
+substitution and the known-fact readers to stored operands. Seven of the
+eight isolated theorems then passed with the exporters disabled. Surface
+fact presentation still requested the written condition of `even(2)` while
+checking for pointer and store facts.
+
+With the surface checks reading their own operand kinds, all three fixtures
+pass with both old exporters disabled. All eight theorems also pass in
+separate processes. The intact Markdown proof records zero calls to either
+exporter and zero requests for stored Boolean call fields through
+`StoredConditionTerm::old_form`, including cache hits. The regression that
+deliberately requests written calls still triggers that probe. The
+remaining step 4a exit check is deletion of the variant and its consumers.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

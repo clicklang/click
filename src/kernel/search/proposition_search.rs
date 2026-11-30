@@ -2196,6 +2196,14 @@ pub(crate) fn connected_equalities(
         connected_atomic_premises(context, goal, &[], true, true, true)?;
     let mut equalities = Vec::new();
     for (condition, value) in conditions {
+        let view = condition.producer_view();
+        if view.is_bool_value_form() {
+            // A call at either polarity gives its equality with that literal.
+            if view.call_identity().is_some() || (value && view.equality().is_some()) {
+                equalities.push(Proposition::condition_is(condition, value));
+            }
+            continue;
+        }
         let fact = Proposition::condition_is(condition, value);
         // A registered read's defining equation is kernel metadata, not a
         // source equality. It cannot supply a new rewrite or source spelling.
@@ -2227,10 +2235,7 @@ pub(crate) fn connected_equalities(
                 relation: CompareRelation::Equal, ..
             } | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
                 | OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-                | OldConditionTerm::IntegerEqual(..) | OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::BoolEqual(..), _))))
-        // A Bool application's claim is its equality with a literal (Stage 5).
-        || matches!(&fact, condition_source @ Proposition::ConditionIs(_, _)
-            if matches!(condition_source.old_condition(), Some((OldConditionTerm::BoolApplication(_), _))))
+                | OldConditionTerm::IntegerEqual(..) | OldConditionTerm::AlgebraicEqual(..), _))))
         {
             equalities.push(fact);
         }
