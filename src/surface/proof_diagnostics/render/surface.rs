@@ -3128,7 +3128,8 @@ impl Printer<'_> {
                 then_term,
                 else_term,
             } => {
-                let condition = self.condition_operand(condition.producer_view(), true, depth + 1)?;
+                let condition =
+                    self.condition_operand(condition.producer_view(), true, depth + 1)?;
                 let then_term = self.algebraic(then_term, depth + 1)?;
                 let else_term = self.algebraic(else_term, depth + 1)?;
                 Some(spelled(

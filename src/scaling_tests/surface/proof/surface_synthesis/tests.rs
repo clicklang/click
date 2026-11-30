@@ -387,7 +387,8 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
                 condition,
             ]);
         }
-        let fact = Proposition::condition_is(StoredConditionTerm::from_root(condition).unwrap(), true);
+        let fact =
+            Proposition::condition_is(StoredConditionTerm::from_root(condition).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition(
                 &fact,
