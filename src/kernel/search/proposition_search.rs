@@ -2231,6 +2231,12 @@ pub(crate) fn connected_equalities(
         if crate::kernel::is_verified_load_variable_defining_fact(&fact) {
             continue;
         }
+        if let Some((operator, _, truth)) = fact.written_integer_comparison() {
+            if truth && operator == IntegerComparisonOperator::Equal {
+                equalities.push(fact);
+            }
+            continue;
+        }
         // `σ(x) == x` is `x == x` under rule K6: true of every word and no
         // rewrite (`OldMachineTerm::is_sign_cast32_of`).
         if let Some((
@@ -2256,7 +2262,7 @@ pub(crate) fn connected_equalities(
                 relation: CompareRelation::Equal, ..
             } | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
                 | OldConditionTerm::PointerEqual(..) | OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-                | OldConditionTerm::IntegerEqual(..) | OldConditionTerm::AlgebraicEqual(..), _))))
+                | OldConditionTerm::AlgebraicEqual(..), _))))
         {
             equalities.push(fact);
         }
@@ -2523,6 +2529,20 @@ fn reduce_solve_atomic_premises(
         return Some((context, context_id, evidence));
     }
     let query = match proposition {
+        _ if let Some((operator, [left, right], true)) =
+            proposition.written_integer_comparison() =>
+        {
+            match operator {
+                IntegerComparisonOperator::LessEqual => Some(
+                    AtomicReductionQuery::IntegerLessEqual(left.id(), right.id()),
+                ),
+                IntegerComparisonOperator::Equal => {
+                    Some(AtomicReductionQuery::IntegerEqual(left.id(), right.id()))
+                }
+                _ => None,
+            }
+        }
+
         condition_source_0 @ Proposition::ConditionIs(_, true)
             if let Some((
                 OldConditionTerm::Compare {
@@ -2573,21 +2593,6 @@ fn reduce_solve_atomic_premises(
                 },
                 _ => None,
             }
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(AtomicReductionQuery::IntegerLessEqual(
-                left.id(),
-                right.id(),
-            ))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(AtomicReductionQuery::IntegerEqual(left.id(), right.id()))
         }
         _ => None,
     };

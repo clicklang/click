@@ -463,25 +463,18 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         )
         .owes_range
         {
-            let observed =
-                IntegerTerm::from_machine(source, program_value_bitvector_term(&value)?)?;
+            let observed = crate::kernel::SharedIntegerTerm::from(IntegerTerm::from_machine(
+                source,
+                program_value_bitvector_term(&value)?,
+            )?);
             let (min, max) = destination.format().bounds();
-            for (condition, context) in [
-                (
-                    OldConditionTerm::IntegerGreaterEqual(
-                        observed.clone().into(),
-                        IntegerTerm::constant(min).into(),
-                    ),
-                    "signed narrowing lower bound",
-                ),
-                (
-                    OldConditionTerm::IntegerLessEqual(
-                        observed.into(),
-                        IntegerTerm::constant(max).into(),
-                    ),
-                    "signed narrowing upper bound",
-                ),
+            use crate::kernel::IntegerComparisonOperator::{GreaterEqual, LessEqual};
+            for (operator, limit, context) in [
+                (GreaterEqual, min, "signed narrowing lower bound"),
+                (LessEqual, max, "signed narrowing upper bound"),
             ] {
+                let condition =
+                    operator.written_lookup(&observed, &IntegerTerm::constant(limit).into());
                 add_narrowing_bound_obligation(obligations, assumptions, condition, context)?;
             }
         }

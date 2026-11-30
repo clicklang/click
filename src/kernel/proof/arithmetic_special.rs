@@ -3272,11 +3272,15 @@ pub(crate) fn odd_product_nonzero_requirement(goal: &Proposition) -> Option<Prop
             }
             _ => return None,
         },
-        BooleanOperandView::Native(condition) => match (condition, *truth) {
-            (OldConditionTerm::IntegerEqual(left, right), false)
-            | (OldConditionTerm::IntegerNotEqual(left, right), true) => [left.root(), right.root()],
-            _ => return None,
-        },
+        BooleanOperandView::Native(condition) => {
+            let (operator, [a, b]) =
+                crate::kernel::machine_integer::comparison::integer_comparison_operands(condition)?;
+            match (operator, *truth) {
+                (IntegerComparisonOperator::Equal, false)
+                | (IntegerComparisonOperator::NotEqual, true) => [a.root(), b.root()],
+                _ => return None,
+            }
+        }
     };
     [(left, right), (right, left)]
         .into_iter()
