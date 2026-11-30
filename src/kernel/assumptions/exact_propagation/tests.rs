@@ -544,7 +544,9 @@ fn exact_propagation_computes_substituted_word_equality_guards() {
         right: Box::new(OldMachineTerm::int64_constant(1)),
     };
     assert_eq!(
-        crate::kernel::proof::fact_reasoning::trivial_condition_value(&mismatched),
+        crate::kernel::proof::fact_reasoning::trivial_condition_value(
+            crate::kernel::BooleanOperandView::Native(&mismatched)
+        ),
         None
     );
 }

@@ -6724,6 +6724,21 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
+        if let Some((operator, operands)) =
+            crate::kernel::machine_integer::comparison::integer_comparison_operands(v)
+        {
+            let retain_match = self.preserves_algebraic_matches();
+            let [left, right] = operands.map(|operand| {
+                self.integer_with_match_retention(operand, retain_match)
+                    .into()
+            });
+            // The legacy finisher inspects written guard patterns. Give it a
+            // local input so its inspections cannot cache a native argument
+            // on an interned Boolean shared by the retained rewrite path.
+            return self.finish_condition(StoredConditionTerm::from_native_input(
+                operator.written_condition(left, right),
+            ));
+        }
         let result = match v {
             OldConditionTerm::AlgebraicEqual(a, b) => OldConditionTerm::AlgebraicEqual(
                 Box::new(self.algebraic(a)),
@@ -6800,32 +6815,6 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.offset(a)),
                 Box::new(self.offset(b)),
             ),
-            crate::kernel::integer_comparison_condition!(a, b) => {
-                let retain_match = self.preserves_algebraic_matches();
-                let left = self.integer_with_match_retention(a, retain_match).into();
-                let right = self.integer_with_match_retention(b, retain_match).into();
-                match v {
-                    OldConditionTerm::IntegerLessThan(..) => {
-                        OldConditionTerm::IntegerLessThan(left, right)
-                    }
-                    OldConditionTerm::IntegerLessEqual(..) => {
-                        OldConditionTerm::IntegerLessEqual(left, right)
-                    }
-                    OldConditionTerm::IntegerGreaterThan(..) => {
-                        OldConditionTerm::IntegerGreaterThan(left, right)
-                    }
-                    OldConditionTerm::IntegerGreaterEqual(..) => {
-                        OldConditionTerm::IntegerGreaterEqual(left, right)
-                    }
-                    OldConditionTerm::IntegerEqual(..) => {
-                        OldConditionTerm::IntegerEqual(left, right)
-                    }
-                    OldConditionTerm::IntegerNotEqual(..) => {
-                        OldConditionTerm::IntegerNotEqual(left, right)
-                    }
-                    _ => unreachable!("Integer comparison"),
-                }
-            }
             v => {
                 let (op, left, right) = v
                     .as_bitvector_comparison()

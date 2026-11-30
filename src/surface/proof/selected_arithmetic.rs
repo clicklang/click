@@ -254,12 +254,14 @@ fn is_rewrite_equality(kernel: &Proposition) -> bool {
     // Retained machine comparisons use exact Integer observations. They are
     // the same machine equalities this strategy already accepts, not a new
     // class of mathematical Integer rewrite candidates.
-    if let Some((condition @ OldConditionTerm::IntegerEqual(..), true)) = (kernel).old_condition()
-        && let Some(view) =
-            crate::kernel::machine_integer::comparison::structural_comparison_view(condition)
-        && view.format.format().bits() <= 64
-    {
-        return true;
+    if let Some((op, operands, truth)) = kernel.written_integer_comparison() {
+        return truth
+            && op == crate::kernel::IntegerComparisonOperator::Equal
+            && crate::kernel::machine_integer::comparison::structural_integer_comparison_view(
+                op,
+                operands.each_ref(),
+            )
+            .is_some_and(|view| view.format.format().bits() <= 64);
     }
     matches!(&kernel, condition_source @ Proposition::ConditionIs(_, true)
         if matches!(condition_source.old_condition(), Some((OldConditionTerm::Compare {
@@ -564,7 +566,8 @@ mod tests {
                 )
                 .into()
             };
-            let equality = OldConditionTerm::IntegerEqual(side(995450), side(995451));
+            let equality =
+                crate::kernel::IntegerComparisonOperator::Equal.written(side(995450), side(995451));
             assert_eq!(
                 is_rewrite_equality(&Proposition::condition_is(equality.clone(), true)),
                 format.format().bits() <= 64

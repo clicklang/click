@@ -209,36 +209,30 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Option<(Proposition, SyntaxProposition)> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("disequality_goal_equality");
-        let kernel = match search_input.goal()? {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::IntegerNotEqual(left, right), _)) =
-                    condition_source_0.written_numeric_condition() =>
-            {
-                Proposition::condition_is(
-                    crate::kernel::IntegerComparisonOperator::Equal
-                        .written(left.clone(), right.clone()),
-                    true,
-                )
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let goal @ Proposition::ConditionIs(condition, _) = search_input.goal()? else {
+            return None;
+        };
+        let kernel = match goal.written_integer_comparison() {
+            Some((Op::NotEqual, [left, right], true)) => {
+                Proposition::condition_is(Op::Equal.written(left, right), true)
             }
-            condition_source_0 @ Proposition::ConditionIs(_, false)
-                if let Some((condition @ (OldConditionTerm::IntegerEqual(..)
-                // An 8- or 16-bit equality is the same fact as the `int32`
-                // equality of its widenings (rule K8).
-                | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32
+            Some((Op::Equal, _, false)) => Proposition::condition_is(condition.clone(), true),
+            // Rule K8 also admits equality of widened narrow operands.
+            None if matches!(
+                goal.machine_comparison_kind(),
+                Some((
+                    MachineIntegerType::Int32
                         | MachineIntegerType::UInt32
                         | MachineIntegerType::Int8
                         | MachineIntegerType::UInt8
                         | MachineIntegerType::Int16
-                        | MachineIntegerType::UInt16,
-                    relation: CompareRelation::Equal,
-                    ..
-                }
-                | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    ..
-                }), _)) = condition_source_0.written_numeric_condition() =>
+                        | MachineIntegerType::UInt16
+                        | MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    false
+                ))
+            ) =>
             {
                 Proposition::condition_is(condition.clone(), true)
             }
@@ -2236,7 +2230,7 @@ mod retained_match_policy_tests {
                 MachineIntegerType::Int32,
                 native.clone(),
             ));
-        let common = OldConditionTerm::IntegerEqual(
+        let common = crate::kernel::IntegerComparisonOperator::Equal.written(
             observed.into(),
             crate::kernel::IntegerTerm::constant_i64(1).into(),
         );
@@ -2246,7 +2240,7 @@ mod retained_match_policy_tests {
             left: Box::new(native),
             right: Box::new(OldMachineTerm::constant(1)),
         };
-        for condition in [common, written] {
+        for condition in [common, written.into()] {
             assert!(is_word32_equality(&Proposition::condition_is(
                 condition.clone(),
                 true

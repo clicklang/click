@@ -16,22 +16,28 @@ impl C {
     pub(crate) fn nonnegative_division_bound_guards(
         &self,
     ) -> Option<Vec<super::StoredConditionTerm>> {
-        use crate::kernel::MachineOperandView as V;
-        use crate::kernel::machine_integer::{
-            Relation,
-            comparison::{
-                comparison_view, condition_for_operand_views, structural_native_comparison_view,
-            },
+        use crate::kernel::machine_integer::comparison::{
+            comparison_view, structural_native_comparison_view,
         };
         let view = if matches!(self, C::Compare { .. }) {
             comparison_view(self, true)?
         } else {
             structural_native_comparison_view(self, true)?
         };
-        if view.format != MachineIntegerType::Int32 || view.relation != Relation::LessEqual {
+        view.nonnegative_division_bound_guards()
+    }
+}
+
+impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
+    pub(crate) fn nonnegative_division_bound_guards(
+        &self,
+    ) -> Option<Vec<super::StoredConditionTerm>> {
+        use crate::kernel::MachineOperandView as V;
+        use crate::kernel::machine_integer::{Relation, comparison::condition_for_operand_views};
+        if self.format != MachineIntegerType::Int32 || self.relation != Relation::LessEqual {
             return None;
         }
-        let [left, right] = view
+        let [left, right] = self
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());

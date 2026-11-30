@@ -2791,14 +2791,8 @@ impl<'a> Proof<'a> {
                         .next()
                         .unwrap_or(lowered)
                     })
-                    .and_then(|reading| match reading {
-                        ref condition_source_0 @ Proposition::ConditionIs(
-                            _,
-                            true,
-                        ) if let Some((OldConditionTerm::IntegerLessEqual(left, right), _)) = condition_source_0.old_condition() => Some(Proposition::condition_is(
-                            crate::kernel::IntegerComparisonOperator::Equal.condition(left.as_ref().clone(), right.as_ref().clone()),
-                            true,
-                        )),
+                    .and_then(|reading| match reading.written_integer_comparison() {
+                        Some((crate::kernel::IntegerComparisonOperator::LessEqual, [left, right], true)) => Some(Proposition::condition_is(crate::kernel::IntegerComparisonOperator::Equal.condition(left.as_ref().clone(), right.as_ref().clone()), true)),
                         _ => None,
                     })
                     .and_then(|reading| {
