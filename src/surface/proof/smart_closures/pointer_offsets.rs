@@ -264,6 +264,16 @@ impl<'a> Emitter<'a> {
     }
 }
 
+fn is_pointer_equation(goal: &Proposition) -> bool {
+    let Proposition::ConditionIs(condition, true) = goal else {
+        return false;
+    };
+    let view = condition.operand_view();
+    view.pointer_addresses().is_some()
+        || view.pointer_values().is_some()
+        || view.pointer_offsets().is_some()
+}
+
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Ambient discovery selects bounded connected premises; replay keeps the
     /// identical selected-source emitter used by restricted solve.
@@ -275,13 +285,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(goal) = input.goal() else {
             return Ok(None);
         };
-        if !matches!(&goal, condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..), _))))
-        {
+        if !is_pointer_equation(goal) {
             return Ok(None);
         }
         let Some(SyntaxProposition::Comparison {
@@ -327,13 +331,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_pointer_translation_using");
-        if !matches!(&input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            )) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..), _))))
-        {
+        if !input.goal().is_some_and(is_pointer_equation) {
             return Ok(None);
         }
         let Some(SyntaxProposition::Comparison {

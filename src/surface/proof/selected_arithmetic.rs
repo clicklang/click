@@ -394,23 +394,6 @@ fn unanchored_equality(surface: &SyntaxProposition) -> Option<SyntaxProposition>
 }
 
 /// The two sides of an algebraic equality fact.
-fn algebraic_sides(
-    fact: &Proposition,
-) -> Option<(&crate::kernel::AlgebraicTerm, &crate::kernel::AlgebraicTerm)> {
-    match fact {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AlgebraicEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-            Some((left.old_form(), right.old_form()))
-        }
-        _ => None,
-    }
-}
-
 fn is_constructor(term: &crate::kernel::AlgebraicTerm) -> bool {
     matches!(
         term.node,
