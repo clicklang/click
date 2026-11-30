@@ -3,11 +3,9 @@
 #[test]
 fn native_observation_queries_use_the_selected_fact_index() {
     let samples = [8u64, 32, 128, 512].map(|size| {
-        let condition = Op::Equal.written(
-            observe(MachineIntegerType::Int32, 880_001),
-            constant(0),
-        );
-        let (native, truth) = native_comparison_of_integer_observation(condition.producer_view(), false).unwrap();
+        let condition = Op::Equal.written(observe(MachineIntegerType::Int32, 880_001), constant(0));
+        let (native, truth) =
+            native_comparison_of_integer_observation(condition.producer_view(), false).unwrap();
         let mut context = PureFactContext::new().assume_condition_field(native, truth);
         for index in 0..size {
             context = context.assume_condition_field(
@@ -251,11 +249,8 @@ fn ordinary_comparison_admission_retains_shared_operands(ty: MachineIntegerType)
             let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
             let observed = IntegerTerm::Machine(operand.clone()).into();
             let constant = IntegerTerm::constant(100.into()).into();
-            let condition = if equality {
-                OldConditionTerm::IntegerEqual(observed, constant)
-            } else {
-                OldConditionTerm::IntegerLessEqual(observed, constant)
-            };
+            let operator = if equality { Op::Equal } else { Op::LessEqual };
+            let condition = operator.written(observed, constant);
             let source = Proposition::condition_is(condition, true);
             let facts = PureFactContext::new().assume_proposition(source.clone());
             assert!(
@@ -365,10 +360,8 @@ fn shared_contradiction_admission_updates_only_new_additive_structure() {
                 );
                 let operand = SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap();
                 facts.adjust(
-                    &StoredConditionTerm::from_native_input(OldConditionTerm::IntegerLessEqual(
-                        IntegerTerm::Machine(operand.clone()).into(),
-                        constant(100),
-                    )),
+                    &Op::LessEqual
+                        .written(IntegerTerm::Machine(operand.clone()).into(), constant(100)),
                     true,
                 );
                 assert!(!operand.has_boxed_operand());
@@ -437,10 +430,10 @@ fn operation_and_quantified_bridges_retain_shared_operands() {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let sum: SharedIntegerTerm =
             IntegerTerm::Add(IntegerTerm::Machine(operand.clone()).into(), constant(1)).into();
-        let source = OldConditionTerm::IntegerLessThan(observe(ty, 830), sum.clone());
+        let source = Op::LessThan.written(observe(ty, 830), sum.clone());
         let (view, _) =
             crate::kernel::machine_integer::comparison::comparison_view_through_integer_operations(
-                crate::kernel::BooleanOperandView::Native(&source),
+                source.producer_view(),
                 true,
             )
             .unwrap();
@@ -449,7 +442,7 @@ fn operation_and_quantified_bridges_retain_shared_operands() {
             crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
             true,
         );
-        let facts = bounded.clone().assume_condition(source.clone(), true);
+        let facts = bounded.clone().assume_condition_field(source.clone(), true);
         assert!(facts.contains_known(&Proposition::condition_is(reading.clone(), true)));
         let facts =
             bounded.assume_proposition(quantified_over_k(Proposition::condition_is(source, true)));
@@ -476,11 +469,11 @@ fn constant_bound_selection_rejects_shared_symbolic_candidates_without_export() 
                 );
             }
             let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
-            let source = OldConditionTerm::IntegerLessEqual(
+            let source = Op::LessEqual.written(
                 observe(ty, 994010),
                 IntegerTerm::Machine(operand.clone()).into(),
             );
-            let facts = PureFactContext::new().assume_condition(source, true);
+            let facts = PureFactContext::new().assume_condition_field(source, true);
             let width = if ty == MachineIntegerType::Int32 {
                 SignedDefinedWidth::Int32
             } else {
