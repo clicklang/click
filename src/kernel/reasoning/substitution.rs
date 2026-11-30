@@ -10913,10 +10913,13 @@ fn collect_bound_variables_from_both_integer_comparison_operands_without_export(
     ] {
         let condition = op.written(left.clone().into(), right.clone().into());
         let mut variables = BTreeSet::new();
-        let root = condition.root().unwrap();
-        assert!(root.cached_condition_output().is_none());
+        let exports = crate::kernel::KernelTermExport::integer_export_count();
         collect_stored_condition_bound_variables(&condition, &mut variables);
         assert_eq!(variables, BTreeSet::from([a, b, c]), "{op:?}");
-        assert!(root.cached_condition_output().is_none(), "{op:?}");
+        assert_eq!(
+            crate::kernel::KernelTermExport::integer_export_count(),
+            exports,
+            "{op:?}"
+        );
     }
 }
