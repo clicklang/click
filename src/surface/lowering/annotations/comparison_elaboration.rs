@@ -604,7 +604,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Truncating { .. }
             | SurfaceTerm::Apply { .. }
             | SurfaceTerm::Specialized { .. }
-            | SurfaceTerm::IntegerIf { .. } => {
+            | SurfaceTerm::IntegerIf { .. }
+            | SurfaceTerm::IntegerLet { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -777,6 +778,35 @@ impl AnnotationLowerer<'_> {
                     definition.name(),
                     arguments,
                 ))
+            }
+            // As the Syntax lowering reaches an Integer `let`: one unit of
+            // integer work, then the body with the name bound to the value.
+            SurfaceTerm::IntegerLet { name, value, body } => {
+                check_integer_lowering_work(1)?;
+                let mut body_environment = environment.clone();
+                match &**value {
+                    crate::surface::SurfaceLetValue::Integer(value) => {
+                        let value = self.lower_surface_integer(value, environment)?;
+                        body_environment.values.remove(name);
+                        body_environment.algebraic_values.remove(name);
+                        body_environment.array_refs.remove(name);
+                        body_environment.integer_values.insert(name.clone(), value);
+                    }
+                    crate::surface::SurfaceLetValue::Native { term, click_type } => {
+                        let value = super::typed_let_program_value(
+                            self.lower_surface_native(term, environment)?,
+                            click_type.as_ref(),
+                        );
+                        body_environment.integer_values.remove(name);
+                        body_environment.algebraic_values.remove(name);
+                        body_environment.array_refs.remove(name);
+                        body_environment.values.insert(name.clone(), value);
+                    }
+                    crate::surface::SurfaceLetValue::Algebraic(_) => {
+                        unreachable!("an Integer let elaborates no algebraic value")
+                    }
+                }
+                self.lower_surface_integer(body, &body_environment)
             }
             // As the Syntax lowering reaches an Integer conditional: one unit
             // of integer work, then its condition and its branches.
@@ -1051,6 +1081,53 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // An Integer `let` binds an Integer for its Integer body.
+            SyntaxTerm::Let {
+                name,
+                click_type: Some(ClickType::Integer),
+                value,
+                body,
+            } => SurfaceTerm::IntegerLet {
+                value: Box::new(crate::surface::SurfaceLetValue::Integer(
+                    self.integer_surface_term(*value, typing),
+                )),
+                body: Box::new(self.integer_surface_term(
+                    *body,
+                    &typing.with_declared(name.clone(), ClickType::Integer),
+                )),
+                name,
+            },
+            // A `let` of a C value around Integer arithmetic binds the native
+            // value for its Integer body, at a type known here.
+            SyntaxTerm::Let {
+                name,
+                click_type: click_type @ (None | Some(ClickType::Program(_))),
+                value,
+                body,
+            } if !self.contract_expression_is_integer(&value, typing) => {
+                let declared = click_type.clone().or_else(|| {
+                    self.contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
+                });
+                match (declared, self.native_operand(&value, typing)) {
+                    (Some(declared), Some(term)) => SurfaceTerm::IntegerLet {
+                        value: Box::new(crate::surface::SurfaceLetValue::Native {
+                            term,
+                            click_type,
+                        }),
+                        body: Box::new(self.integer_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        )),
+                        name,
+                    },
+                    _ => SurfaceTerm::Untyped(SyntaxTerm::Let {
+                        name,
+                        click_type,
+                        value,
+                        body,
+                    }),
+                }
+            }
             // An Integer conditional: its condition a clause, its branches
             // Integers.
             SyntaxTerm::If {
