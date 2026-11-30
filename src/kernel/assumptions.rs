@@ -4932,7 +4932,9 @@ impl PureFactContext {
         self.wide_order_edges = Default::default();
         let facts = self.condition_facts.clone();
         for (condition, value) in facts.scan_stored_for_upkeep() {
-            self.adjust_signed_order_bound(condition.old_form(), *value, condition);
+            if let Some(written) = condition.written_numeric_comparison() {
+                self.adjust_signed_order_bound(written, *value, condition);
+            }
         }
     }
 

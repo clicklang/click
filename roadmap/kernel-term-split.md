@@ -346,6 +346,13 @@ Checking the bound and contract readers against their stored operands lets
 remaining fixtures reach the check for a load-variable definition. All three
 original cutover fixtures still pass with zero call exports.
 
+The load-definition checks now select written operands only for an asserted
+machine equality. Surface arithmetic reads the format, relation and polarity
+from the stored comparison. With those changes, ten of the 22 fixtures
+pass, including `shared_heap_two_parent_caller.md`. Six of the remaining
+fixtures first request a Boolean call while rebuilding memory-load fact
+indexes.
+
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined
 diff before merging. Report the last passing end-to-end case, the outstanding

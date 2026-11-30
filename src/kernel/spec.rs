@@ -2654,22 +2654,8 @@ fn evaluate_spec_integer_expression_paths_in(
 /// interned states uses their O(1) identity equality; arbitrary memory
 /// contents are never traversed here.
 pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    let Proposition::ConditionIs(condition, true) = proposition else {
-        return false;
-    };
-    if condition.producer_view().comparison().is_none() {
-        return false;
-    }
-    let OldConditionTerm::Compare {
-        relation: CompareRelation::Equal,
-        left,
-        right,
-        ..
-    } = condition.old_form()
+    let Some([OldMachineTerm::Variable(variable), right]) = proposition.written_machine_equality()
     else {
-        return false;
-    };
-    let OldMachineTerm::Variable(variable) = left.as_ref() else {
         return false;
     };
     if !crate::kernel::is_load_variable(variable) {
@@ -2680,7 +2666,7 @@ pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition)
     };
     // A produced definition uses the registered read handle on both sides.
     // Retained raw definitions must still name its exact state and kind.
-    match right.as_ref() {
+    match right {
         OldMachineTerm::Variable(read) => read == variable,
         raw @ OldMachineTerm::MemoryLoad(_, _, _) => descriptor == *raw,
         _ => false,

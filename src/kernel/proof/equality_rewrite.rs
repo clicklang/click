@@ -244,12 +244,28 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         if let Some(pair) = condition.pointer_equality() {
             return Some(Proposition::condition_is(pair.mirrored(), true));
         }
-    }
-    if let Some((OldConditionTerm::BoolEqual(a, b), true)) = (equality).old_condition() {
-        return Some(Proposition::condition_is(
-            OldConditionTerm::BoolEqual(b.clone(), a.clone()),
-            true,
-        ));
+        let view = condition.producer_view();
+        if view.is_bool_value_form() {
+            return match view {
+                crate::kernel::BooleanOperandView::Shared(root) => {
+                    let KernelTermNode::BoolEqual { arguments: [a, b] } = root.node() else {
+                        return None;
+                    };
+                    let reversed = KernelTerm::boolean_equal_raw([b.clone(), a.clone()]);
+                    Some(Proposition::condition_is(
+                        StoredConditionTerm::from_root(reversed)?,
+                        true,
+                    ))
+                }
+                crate::kernel::BooleanOperandView::Native(OldConditionTerm::BoolEqual(a, b)) => {
+                    Some(Proposition::condition_is(
+                        OldConditionTerm::BoolEqual(b.clone(), a.clone()),
+                        true,
+                    ))
+                }
+                _ => None,
+            };
+        }
     }
     let reversed = match equality {
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {

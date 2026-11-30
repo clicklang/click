@@ -172,7 +172,8 @@ fn bounded_observation_shape(
     &crate::kernel::IntegerTerm,
 )> {
     use crate::kernel::machine_integer::{conversion, identity};
-    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = goal.old_condition() else {
+    let Some((OldConditionTerm::IntegerEqual(a, b), true)) = goal.written_integer_condition()
+    else {
         return None;
     };
     for (observed, exact, exact_on_left) in [(a, b, false), (b, a, true)] {
