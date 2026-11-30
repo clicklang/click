@@ -529,10 +529,10 @@ pub(in crate::kernel) fn conditions_equal_with_load_atoms(
     if left == right {
         return true;
     }
-    use crate::kernel::machine_integer::comparison::structural_comparison_view;
+    use crate::kernel::machine_integer::comparison::structural_machine_comparison_view;
     if let (Some(left), Some(right)) = (
-        structural_comparison_view(left),
-        structural_comparison_view(right),
+        structural_machine_comparison_view(crate::kernel::BooleanOperandView::Native(left)),
+        structural_machine_comparison_view(crate::kernel::BooleanOperandView::Native(right)),
     ) {
         return comparison_views_equal_with_load_atoms(left, right, loads_match);
     }

@@ -28,47 +28,29 @@ pub(crate) struct StructuralComparisonView<'a> {
 pub(crate) fn structural_boolean_comparison_view(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView<'_>> {
-    if let Some((format, relation, operands)) = condition.comparison() {
-        let [left, right] = operands.map(|operand| match operand {
-            crate::kernel::MachineOperandView::Old(value) => {
-                Some(ComparisonOperand::Written(value))
-            }
-            operand => operand
-                .try_retain(format)
-                .map(ComparisonOperand::Observation),
-        });
-        return Some(StructuralComparisonView {
-            format,
-            relation,
-            negated: false,
-            operands: [left?, right?],
-        });
+    if let Some(view) = structural_machine_comparison_view(condition) {
+        return Some(view);
     }
     let (operator, [left, right]) = written_integer_comparison(condition)?;
     structural_integer_comparison_view(operator, [&left, &right])
 }
 
-pub(crate) fn structural_comparison_view(
-    condition: &OldConditionTerm,
+pub(crate) fn structural_machine_comparison_view(
+    condition: BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView<'_>> {
-    if let OldConditionTerm::Compare {
+    let (format, relation, operands) = condition.comparison()?;
+    let [left, right] = operands.map(|operand| match operand {
+        crate::kernel::MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
+        operand => operand
+            .try_retain(format)
+            .map(ComparisonOperand::Observation),
+    });
+    Some(StructuralComparisonView {
         format,
         relation,
-        left,
-        right,
-    } = condition
-    {
-        return Some(StructuralComparisonView {
-            format: *format,
-            relation: *relation,
-            negated: false,
-            operands: [
-                ComparisonOperand::Written(left),
-                ComparisonOperand::Written(right),
-            ],
-        });
-    }
-    None
+        negated: false,
+        operands: [left?, right?],
+    })
 }
 
 /// The written Integer operands, with their original scopes and direction.
@@ -1129,30 +1111,12 @@ impl NativeComparisonView<'_> {
     }
 }
 
-/// One view for written native comparisons and exact Integer observations.
-/// Native operands are borrowed; Integer operands retain their shared handles.
+/// Normalize the polarity of a comparison supplied by an old condition owner.
 pub(crate) fn comparison_view(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<NativeComparisonView<'_>> {
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    Some(machine_comparison_view(
-        *format,
-        *relation,
-        [
-            ComparisonOperand::Written(left),
-            ComparisonOperand::Written(right),
-        ],
-        value,
-    ))
+    comparison_field_view(BooleanOperandView::Native(condition), value)
 }
 
 /// Normalize a comparison's polarity while retaining its producer's operands.

@@ -18,7 +18,9 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::binary_term;
-use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
+use crate::kernel::{
+    BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
+};
 use std::cell::Cell;
 
 /// At most this many guarded comparisons are tried for one goal.
@@ -136,48 +138,20 @@ type BinaryExpression = fn(Box<SyntaxTerm>, Box<SyntaxTerm>) -> SyntaxTerm;
 
 /// The operands and the written operator of a no-overflow condition.
 fn overflow_operands(
-    condition: &OldConditionTerm,
-) -> Option<(&OldMachineTerm, &OldMachineTerm, BinaryExpression)> {
-    let (left, right, construct): (_, _, BinaryExpression) = match condition {
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        }
-        | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => (left, right, SyntaxTerm::Add),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        }
-        | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => (left, right, SyntaxTerm::Subtract),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            left,
-            right,
-        }
-        | OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Multiply,
-            left,
-            right,
-        } => (left, right, SyntaxTerm::Multiply),
+    condition: BooleanOperandView<'_>,
+) -> Option<([MachineOperandView<'_>; 2], BinaryExpression)> {
+    let (MachineIntegerType::Int32 | MachineIntegerType::Int64, operation, operands) =
+        condition.overflow()?
+    else {
+        return None;
+    };
+    let construct: BinaryExpression = match operation {
+        OverflowOperation::Add => SyntaxTerm::Add,
+        OverflowOperation::Subtract => SyntaxTerm::Subtract,
+        OverflowOperation::Multiply => SyntaxTerm::Multiply,
         _ => return None,
     };
-    Some((left, right, construct))
+    Some((operands, construct))
 }
 
 /// The recorded states consulted for an earlier model-field value.
@@ -260,10 +234,14 @@ impl GuardedTermRaiser<'_, '_> {
                 Box::new(self.guard(right)?),
             )),
             Proposition::ConditionIs(condition, false)
-                if let Some((left, right, construct)) = overflow_operands(condition.old_form()) =>
+                if let Some(([left, right], construct)) =
+                    overflow_operands(condition.producer_view()) =>
             {
                 Some(SyntaxProposition::Defined {
-                    expression: construct(Box::new(self.term(left)?), Box::new(self.term(right)?)),
+                    expression: construct(
+                        Box::new(self.operand(left)?),
+                        Box::new(self.operand(right)?),
+                    ),
                 })
             }
             _ => self.comparison(guard),
@@ -288,8 +266,8 @@ impl GuardedTermRaiser<'_, '_> {
         {
             return Some(whole);
         }
-        let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-            condition.old_form(),
+        let view = crate::kernel::machine_integer::comparison::structural_machine_comparison_view(
+            condition.producer_view(),
         )?;
         if !matches!(
             view.format,
@@ -333,6 +311,10 @@ impl GuardedTermRaiser<'_, '_> {
             let V::Old(value) = value else { unreachable!() };
             return self.term(value);
         };
+        // Model fields can name an entire operand at a recorded program state.
+        if !self.accesses.is_empty() {
+            return self.term(&crate::kernel::KernelTermExport::machine(root).ok()?);
+        }
         if let Some(value) = root
             .machine_conversion_leaf()
             .or_else(|| root.machine_read_leaf())
