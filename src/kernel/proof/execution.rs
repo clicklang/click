@@ -2735,11 +2735,15 @@ pub(crate) enum ResourceObservationInput<'a> {
 #[derive(Clone)]
 pub(crate) struct CheckedResourceObservation {
     before_state: ExecutionState,
-    pub(crate) after_state: ExecutionState,
+    after_state: ExecutionState,
     definition: Option<CompositeResourceDefinition>,
 }
 
 impl CheckedResourceObservation {
+    pub(crate) fn into_observed_state(self) -> ExecutionState {
+        self.after_state
+    }
+
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
     }
@@ -10197,16 +10201,39 @@ impl ExecutionProofCore {
         arguments: &[ProgramExpression],
         facts: &PureFactStore,
         instance: &crate::kernel::ResourceInstance,
-    ) -> Result<crate::kernel::functions::ResourceInstanceRewriteResult, String> {
+    ) -> Result<
+        (
+            crate::kernel::functions::ResourceInstanceRewriteResult,
+            CheckedResourceObservation,
+        ),
+        String,
+    > {
         if self.evidence_completed {
             return Err("a resource observation was recorded after the trace completed".into());
         }
+        let (result, observation) =
+            Self::project_named_resource(function, self.reached_state(), facts, instance)?;
+        self.record_checked_resource_observation(function, arguments, observation.clone())?;
+        Ok((result, observation))
+    }
+
+    pub(crate) fn project_named_resource(
+        function: &ProgramFunction,
+        state: &ExecutionState,
+        facts: &PureFactStore,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Result<
+        (
+            crate::kernel::functions::ResourceInstanceRewriteResult,
+            CheckedResourceObservation,
+        ),
+        String,
+    > {
         let definition = function
             .proof_composite_resource_definition(instance.name())
             .ok_or("resource instance has no visible body")?;
-        let before = self.reached_state();
         let result = crate::kernel::functions::observe_resource_instance(
-            before,
+            state,
             instance,
             definition,
             function.composite_resource_definitions(),
@@ -10214,12 +10241,53 @@ impl ExecutionProofCore {
         )
         .map_err(|refusal| refusal.describe())?;
         let observation = CheckedResourceObservation {
-            before_state: before.clone(),
+            before_state: state.clone(),
             after_state: result.state.clone(),
             definition: Some(definition.clone()),
         };
-        self.record_checked_resource_observation(function, arguments, observation)?;
-        Ok(result)
+        Ok((result, observation))
+    }
+
+    pub(crate) fn project_resource(
+        &self,
+        function: &ProgramFunction,
+        state: &ExecutionState,
+        before_facts: &PureFactStore,
+        observed: &ResourceFact,
+        input: ResourceObservationInput<'_>,
+        after_facts: &PureFactStore,
+    ) -> Result<CheckedResourceObservation, &'static str> {
+        CheckedResourceObservation::certify(
+            function,
+            state,
+            before_facts,
+            observed,
+            input,
+            after_facts,
+            &self.function_entry_derivations,
+            &self.checked_call_events,
+        )
+    }
+
+    pub(crate) fn project_fixed_state_resource(
+        function: &ProgramFunction,
+        state: &ExecutionState,
+        before_facts: &PureFactStore,
+        observed: &ResourceFact,
+        input: ResourceObservationInput<'_>,
+        after_facts: &PureFactStore,
+        derivations: &PersistentOrderedSet<Theorem>,
+    ) -> Result<CheckedResourceObservation, &'static str> {
+        CheckedResourceObservation::certify(
+            function,
+            state,
+            before_facts,
+            observed,
+            input,
+            after_facts,
+            derivations,
+            &CheckedCallEvents::default(),
+        )
     }
 
     pub(crate) fn record_resource_observation(
@@ -10230,7 +10298,7 @@ impl ExecutionProofCore {
         observed: &ResourceFact,
         input: ResourceObservationInput<'_>,
         after_facts: &PureFactStore,
-    ) -> Result<ExecutionState, &'static str> {
+    ) -> Result<CheckedResourceObservation, &'static str> {
         if self.evidence_completed {
             return Err("a resource observation was recorded after the trace completed");
         }
@@ -10244,7 +10312,8 @@ impl ExecutionProofCore {
             &self.function_entry_derivations,
             &self.checked_call_events,
         )?;
-        self.record_checked_resource_observation(function, arguments, observation)
+        self.record_checked_resource_observation(function, arguments, observation.clone())?;
+        Ok(observation)
     }
 
     fn record_checked_resource_observation(
@@ -10252,8 +10321,7 @@ impl ExecutionProofCore {
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
         mut observation: CheckedResourceObservation,
-    ) -> Result<ExecutionState, &'static str> {
-        let successor = observation.after_state.clone();
+    ) -> Result<(), &'static str> {
         if self.frontier.is_at_function_entry() && !self.frontier.entry_member_prefix {
             observation.before_state = crate::kernel::program_function_entry_state(
                 &observation.before_state,
@@ -10276,7 +10344,7 @@ impl ExecutionProofCore {
                 observation.clone(),
             )));
         }
-        Ok(successor)
+        Ok(())
     }
 
     /// Prepare a statement-free call, withhold its trace event, and return

@@ -546,6 +546,7 @@ impl<'a> Proof<'a> {
                 tactic_index,
                 parameter_binding,
                 fixed_state,
+                observation_environment: None,
                 premise_anchor,
                 surface_propositions,
                 spec_definitions,

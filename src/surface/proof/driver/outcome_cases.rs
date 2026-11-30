@@ -198,6 +198,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.function_block.requires(),
                             Some(facts.clone()),
                         )
+                        .with_observation_environment(
+                            context.function,
+                            context.resource_environment,
+                        )
                         .with_surface_local_scope(
                             written
                                 .and_then(|source| source.lexical_bindings.as_ref())

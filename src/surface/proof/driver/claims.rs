@@ -4381,6 +4381,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     ProofTactic::FoldResource(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
+                                        | ProofTactic::ObserveResource(_)
+                                        | ProofTactic::ObserveSubject(_)
                                         | ProofTactic::UserTactic(_)
                                 )
                                 | PostExecutionTactic::ResourceStepProved(_)
@@ -4600,6 +4602,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     ProofTactic::FoldResource(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
+                                        | ProofTactic::ObserveResource(_)
+                                        | ProofTactic::ObserveSubject(_)
                                         | ProofTactic::UserTactic(_)
                                 )
                         ) {
@@ -5698,6 +5702,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     ProofTactic::FoldResource(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
+                                        | ProofTactic::ObserveResource(_)
+                                        | ProofTactic::ObserveSubject(_)
                                         | ProofTactic::UserTactic(_)
                                 ) {
                                     has_return_resource_rewrite |=
