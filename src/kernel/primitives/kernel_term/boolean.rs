@@ -583,12 +583,7 @@ impl<'a> BooleanOperandView<'a> {
                 } => Some((
                     *format,
                     *operation,
-                    arguments.each_ref().map(|argument| match argument.node() {
-                        KernelTermNode::WrittenMachine(input) => {
-                            MachineOperandView::Old(input.value())
-                        }
-                        _ => MachineOperandView::Shared(argument),
-                    }),
+                    arguments.each_ref().map(written_predicate_operand),
                 )),
                 _ => None,
             },
@@ -625,12 +620,7 @@ impl<'a> BooleanOperandView<'a> {
                 } => Some((
                     *format,
                     *relation,
-                    arguments.each_ref().map(|operand| {
-                        operand
-                            .retained_machine_input()
-                            .map(MachineOperandView::Old)
-                            .unwrap_or(MachineOperandView::Shared(operand))
-                    }),
+                    arguments.each_ref().map(written_predicate_operand),
                 )),
                 _ => None,
             },
@@ -649,6 +639,13 @@ impl<'a> BooleanOperandView<'a> {
             )),
             _ => None,
         }
+    }
+}
+
+fn written_predicate_operand(root: &KernelTerm) -> MachineOperandView<'_> {
+    match root.node() {
+        KernelTermNode::WrittenMachine(input) => MachineOperandView::Old(input.value()),
+        _ => MachineOperandView::Shared(root),
     }
 }
 
