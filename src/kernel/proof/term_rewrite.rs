@@ -907,6 +907,8 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             _ => {
                 if let Some(float) = FloatOperandView::from_shared(term) {
                     collect_bitvector_carriers(float.old_form().expect("float atom"), variables);
+                } else if let Some(written) = term.retained_machine_input() {
+                    collect_bitvector_carriers(written, variables);
                 } else {
                     collect_bitvector_carriers(
                         &KernelTermExport::machine(term).expect("machine conversion input"),
