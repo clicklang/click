@@ -1344,6 +1344,25 @@ impl PureFactContext {
         &self,
         condition: &StoredConditionTerm,
     ) -> Option<bool> {
+        if let Some((operator, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view(),
+            )
+        {
+            return self.exact_stored_condition_value(condition).or_else(|| {
+                [true, false].into_iter().find(|truth| {
+                    let Some(source) = self.observation_comparisons.integer_source(
+                        operator,
+                        operands.each_ref(),
+                        *truth,
+                    ) else {
+                        return false;
+                    };
+                    record_implicit_consulted_premises(self, source);
+                    true
+                })
+            });
+        }
         match condition.try_old_form() {
             Some(written) => self.exact_condition_value(written),
             None => self.exact_stored_condition_value(condition),

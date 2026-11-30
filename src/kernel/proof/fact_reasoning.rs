@@ -632,12 +632,13 @@ fn normalize_condition_selection(
     // term (`a <= 5` gives `a <= 10`, and `n == 0` gives `n != 1`), in every
     // family: the selected context holds only the cited conditions, so this
     // consults nothing else.
-    if let Some((condition, value)) = crate::kernel::spec::proposition_as_single_condition(&reduced)
-        && let Some(subject) = constant_comparison_subject(&condition)
-        && native_conditions
-            .keys()
-            .any(|cited| constant_comparison_subject(cited).as_ref() == Some(&subject))
-        && selected.decide(&condition) == Some(value)
+    if let Some((condition, value)) =
+        crate::kernel::spec::proposition_as_stored_single_condition(&reduced)
+        && let Some(subject) = constant_comparison_subject(condition.producer_view())
+        && conditions.keys().any(|cited| {
+            constant_comparison_subject(cited.producer_view()).as_ref() == Some(&subject)
+        })
+        && selected.decide_boolean_operand(condition.producer_view()) == Some(value)
     {
         return Ok(());
     }
@@ -747,20 +748,22 @@ fn offsets_equal_by_cited_index_sum(
     if first_width != width || second_width != width {
         return false;
     }
+    let total = SharedIntegerTerm::intern(total);
     [
         IntegerTerm::add(first.clone(), second.clone()),
         IntegerTerm::add(second, first),
     ]
     .into_iter()
     .flat_map(|sum| {
+        let sum = SharedIntegerTerm::intern(sum);
         [
-            OldConditionTerm::IntegerEqual(total.clone().into(), sum.clone().into()),
-            OldConditionTerm::IntegerEqual(sum.into(), total.clone().into()),
+            IntegerComparisonOperator::Equal.written_lookup(&total, &sum),
+            IntegerComparisonOperator::Equal.written_lookup(&sum, &total),
         ]
     })
     .any(|equality| {
         crate::instrumentation::record_deterministic_work(1);
-        selected.exact_condition_value(&equality) == Some(true)
+        selected.exact_written_condition_value(&equality) == Some(true)
     })
 }
 
@@ -769,7 +772,9 @@ fn offsets_equal_by_cited_index_sum(
 /// `normalize using` decides such a goal only from cited conditions on that
 /// same term, so it never combines different terms the way `arithmetic`
 /// does.
-fn constant_comparison_subject(condition: &OldConditionTerm) -> Option<ConstantComparisonSubject> {
+fn constant_comparison_subject(
+    condition: BooleanOperandView<'_>,
+) -> Option<ConstantComparisonSubject> {
     fn retained_subject(mut operand: MachineOperandView<'_>) -> ConstantComparisonSubject {
         if let Some((MachineCastSpelling::Generic, source, destination, child)) = operand.cast()
             && matches!(
@@ -803,7 +808,7 @@ fn constant_comparison_subject(condition: &OldConditionTerm) -> Option<ConstantC
     // Retained machine comparisons are spelled as Integer observations. Their
     // selected subject is still the same word as a native cited comparison.
     if let Some(view) =
-        crate::kernel::machine_integer::comparison::structural_comparison_view(condition)
+        crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition)
     {
         let [left, right] = view
             .operands
@@ -815,50 +820,12 @@ fn constant_comparison_subject(condition: &OldConditionTerm) -> Option<ConstantC
             _ => {}
         }
     }
-    // A constant of any format: an 8- or 16-bit comparison is native
-    // (rule K8) and keeps its own constant's format.
-    let machine_constant = |term: &OldMachineTerm| matches!(term, OldMachineTerm::Constant { .. });
-    // σ keeps its operand's bits: a cited condition on `x` selects a
-    // comparison of σ(x) and the reverse, decided in the selected context,
-    // which relates the two (the difference graph's σ link, R0). The
-    // subject is a key; the terms keep their σ. One match on the root.
-    let subject =
-        |term: &OldMachineTerm| retained_subject(MachineOperandView::Old(term.sign_cast32_bits()));
-    let machine = |left: &OldMachineTerm, right: &OldMachineTerm| match (
-        machine_constant(left),
-        machine_constant(right),
-    ) {
-        (false, true) => Some(subject(left)),
-        (true, false) => Some(subject(right)),
-        _ => None,
-    };
-    let integer = |left: &SharedIntegerTerm, right: &SharedIntegerTerm| match (
-        left.as_const().is_some(),
-        right.as_const().is_some(),
-    ) {
+    let (_, [left, right]) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(condition)?;
+    match (left.as_const().is_some(), right.as_const().is_some()) {
         (false, true) => Some(ConstantComparisonSubject::Integer(left.id())),
         (true, false) => Some(ConstantComparisonSubject::Integer(right.id())),
         _ => None,
-    };
-    match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => machine(left, right),
-        OldConditionTerm::IntegerEqual(left, right)
-        | OldConditionTerm::IntegerNotEqual(left, right) => integer(left, right),
-        _ => match order_condition_parts(condition)?.1 {
-            OrderOperands::Machine(_, left, right) => machine(left, right),
-            OrderOperands::Integer(left, right) => integer(left, right),
-        },
     }
 }
 
@@ -3970,9 +3937,10 @@ mod integer_reflexivity_tests {
             )
             .unwrap(),
         ] {
-            let equal = OldConditionTerm::IntegerEqual(term.clone().into(), term.clone().into());
-            let unequal =
-                OldConditionTerm::IntegerNotEqual(term.clone().into(), term.clone().into());
+            let equal =
+                IntegerComparisonOperator::Equal.written(term.clone().into(), term.clone().into());
+            let unequal = IntegerComparisonOperator::NotEqual
+                .written(term.clone().into(), term.clone().into());
             assert!(normalizes_context_free(&Proposition::condition_is(
                 equal.clone(),
                 true
@@ -4446,20 +4414,14 @@ mod integer_reflexivity_tests {
 
     #[test]
     fn normalize_using_reverses_scalar_integer_equalities_and_disequalities() {
-        let left = IntegerTerm::var(Variable(95_300));
-        let right = IntegerTerm::var(Variable(95_301));
-        for (condition, reversed) in [
-            (
-                OldConditionTerm::IntegerEqual(left.clone().into(), right.clone().into()),
-                OldConditionTerm::IntegerEqual(right.clone().into(), left.clone().into()),
-            ),
-            (
-                OldConditionTerm::IntegerNotEqual(left.clone().into(), right.clone().into()),
-                OldConditionTerm::IntegerNotEqual(right.into(), left.into()),
-            ),
+        let [left, right] =
+            [95_300, 95_301].map(|id| SharedIntegerTerm::intern(IntegerTerm::var(Variable(id))));
+        for op in [
+            IntegerComparisonOperator::Equal,
+            IntegerComparisonOperator::NotEqual,
         ] {
-            let premise = Proposition::condition_is(condition, true);
-            let goal = Proposition::condition_is(reversed, true);
+            let premise = Proposition::condition_is(op.written(left.clone(), right.clone()), true);
+            let goal = Proposition::condition_is(op.written(right.clone(), left.clone()), true);
             let facts =
                 crate::kernel::proof::PureFactStore::from_ordered(std::slice::from_ref(&premise));
             assert!(normalize_using_conditions(&goal, &[premise], &facts).is_ok());
