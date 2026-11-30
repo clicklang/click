@@ -874,3 +874,31 @@ fn a_bool_value_claimed_as_a_proposition_is_its_comparison_with_true() {
     let truth = SyntaxProposition::Value(crate::surface::bool_literal(true));
     assert_eq!(declared.elaborate(&truth), SurfaceProposition::Truth(true));
 }
+
+#[test]
+fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
+    // The declarations may type what the lowering context leaves Untyped,
+    // but where both type a construct they must agree.
+    let x = SurfaceTerm::Name {
+        name: "x".into(),
+        ty: LeafType::Program(ProgramType::Int32),
+    };
+    let comparison = |left: SurfaceTerm, kind| SurfaceProposition::Comparison {
+        kind,
+        left,
+        operator: ComparisonOperator::Equal,
+        right: program_literal("3", ProgramType::Int32),
+    };
+    let typed = comparison(x.clone(), ComparisonKind::Native);
+    let untyped_operand = comparison(
+        SurfaceTerm::Untyped(c_variable("x")),
+        ComparisonKind::Native,
+    );
+    let syntax = SyntaxProposition::Value(c_variable("x"));
+    let untyped = SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(&syntax));
+    assert!(typed.refines(&untyped_operand));
+    assert!(typed.refines(&untyped));
+    assert!(typed.refines(&typed));
+    assert!(!untyped_operand.refines(&typed));
+    assert!(!typed.refines(&comparison(x, ComparisonKind::Integer)));
+}
