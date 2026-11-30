@@ -7479,12 +7479,7 @@ impl PureFactContext {
                 crate::kernel::machine_integer::comparison::closed_condition_value(
                     condition.producer_view(),
                 ) == Some(value)
-                    || match condition.try_old_form() {
-                        Some(written) => self.knows_condition_or_stated_separation(written, value),
-                        None => self
-                            .equality_graph
-                            .knows_bool_value(condition.producer_view(), value),
-                    }
+                    || self.knows_condition_or_stated_separation(condition, value)
             },
         ) {
             return holds;
@@ -7554,14 +7549,13 @@ impl PureFactContext {
                 self.equality_graph
                     .knows_bool_value(condition.producer_view(), *value)
             }
-            condition_source_0 @ Proposition::ConditionIs(_, value)
-                if let Some((condition @ OldConditionTerm::PointerEqual(..), _)) =
-                    condition_source_0.old_condition() =>
+            Proposition::ConditionIs(condition, value)
+                if condition.producer_view().pointer_values().is_some() =>
             {
-                self.decide(condition) == Some(*value)
+                self.decide(condition.old_form()) == Some(*value)
             }
             Proposition::ConditionIs(condition, value) => {
-                self.knows_condition_or_stated_separation(condition.old_form(), *value)
+                self.knows_condition_or_stated_separation(condition, *value)
             }
             Proposition::ResourceSeparate { .. } => self.states_memory_separation(proposition),
             Proposition::Not(body) => match body.as_ref() {
@@ -7577,7 +7571,7 @@ impl PureFactContext {
                         .knows_bool_value(condition.producer_view(), !*value)
                 }
                 Proposition::ConditionIs(condition, value) => {
-                    self.knows_condition_or_stated_separation(condition.old_form(), !*value)
+                    self.knows_condition_or_stated_separation(condition, !*value)
                 }
                 _ => false,
             },
@@ -7633,9 +7627,55 @@ impl PureFactContext {
 
     fn knows_condition_or_stated_separation(
         &self,
-        condition: &OldConditionTerm,
+        field: &StoredConditionTerm,
         value: bool,
     ) -> bool {
+        use crate::kernel::machine_integer::comparison::{
+            native_comparison_from_integer_operands, written_integer_comparison,
+        };
+        let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
+            equivalents.into_iter().any(|equivalent| {
+                Self::without_sign_bit_rule(|| {
+                    if let Some((op, operands)) =
+                        written_integer_comparison(equivalent.producer_view())
+                    {
+                        self.equality_graph
+                            .knows_integer_comparison(op, operands.each_ref(), value)
+                    } else if let Some(written) = equivalent.try_old_form() {
+                        self.equality_graph.knows_condition(written, value)
+                    } else {
+                        self.equality_graph
+                            .knows_bool_value(equivalent.producer_view(), value)
+                    }
+                })
+            })
+        };
+        if let Some((op, operands)) = written_integer_comparison(field.producer_view()) {
+            if let Some(source) =
+                self.observation_comparisons
+                    .integer_source(op, operands.each_ref(), value)
+            {
+                record_implicit_consulted_premises(self, source);
+                return true;
+            }
+            return self
+                .equality_graph
+                .knows_integer_comparison(op, operands.each_ref(), value)
+                || sign_bit_known(self.integer_sign_bit_equivalents(op, operands.each_ref()))
+                || native_comparison_from_integer_operands(op, operands.each_ref(), value)
+                    .is_some_and(|view| {
+                        let (read, truth) = view.retained_condition();
+                        (truth != value
+                            || written_integer_comparison(read.producer_view()).as_ref()
+                                != Some(&(op, operands)))
+                            && self.contains_known(&Proposition::condition_is(read, truth))
+                    });
+        }
+        let Some(condition) = field.try_old_form() else {
+            return self
+                .equality_graph
+                .knows_bool_value(field.producer_view(), value);
+        };
         if let Some(source) = self.observation_comparisons.source(condition, value) {
             record_implicit_consulted_premises(self, source);
             return true;
@@ -7652,24 +7692,8 @@ impl PureFactContext {
             // A signedness conversion's sign test is known when its
             // operand's half-range test is, and the reverse
             // (`condition_reasoning::sign_bit`).
-            || self
-                .sign_bit_equivalent_conditions(condition)
-                .into_iter()
-                .any(|equivalent| {
-                    Self::without_sign_bit_rule(|| {
-                        match equivalent.try_old_form() {
- Some(written) => self.equality_graph.knows_condition(written, value),
- None => self.equality_graph.knows_bool_value(equivalent.producer_view(), value),
-}
-                    })
-                })
+            || sign_bit_known(self.sign_bit_equivalent_conditions(condition))
             || (!value && self.addresses_separated_by_class(condition))
-            || super::machine_integer::comparison::native_comparison_view(condition, value)
-                .is_some_and(|view| {
-                    let (read, truth) = view.retained_condition();
-                    (read.try_old_form() != Some(condition) || truth != value)
-                        && self.contains_known(&Proposition::condition_is(read, truth))
-                })
     }
 
     pub(in crate::kernel) fn addresses_separated_by_class(

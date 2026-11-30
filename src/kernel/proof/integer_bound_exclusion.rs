@@ -1,6 +1,6 @@
 //! Exclude one constant from one explicit non-strict Integer bound.
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use crate::kernel::{OldConditionTerm, Proposition};
+use crate::kernel::{IntegerComparisonOperator as Op, Proposition};
 
 pub(super) fn check(
     node: usize,
@@ -15,33 +15,27 @@ pub(super) fn check(
     if bounds.len() != 1 {
         return Err(invalid());
     }
-    let (a, b) = match result {
-        condition_source @ Proposition::ConditionIs(_, _)
-            if let Some(
-                (OldConditionTerm::IntegerNotEqual(a, b), true)
-                | (OldConditionTerm::IntegerEqual(a, b), false),
-            ) = condition_source.old_condition() =>
-        {
-            (a, b)
-        }
-        _ => return Err(invalid()),
+    let Some((Op::NotEqual, [a, b], true) | (Op::Equal, [a, b], false)) =
+        result.written_integer_comparison()
+    else {
+        return Err(invalid());
     };
     let (term, excluded) = if let Some(c) = a.as_const() {
-        (b, c)
+        (&b, c)
     } else if let Some(c) = b.as_const() {
-        (a, c)
+        (&a, c)
     } else {
         return Err(invalid());
     };
-    let Some((OldConditionTerm::IntegerLessEqual(lo, hi), true)) = (premises
+    let Some((Op::LessEqual, [lo, hi], true)) = (premises
         .get(bounds[0])
         .ok_or(Error::InvalidPremise(bounds[0]))?)
-    .old_condition() else {
+    .written_integer_comparison() else {
         return Err(invalid());
     };
-    let (endpoint, lower) = if hi == term {
+    let (endpoint, lower) = if &hi == term {
         (lo.as_const(), true)
-    } else if lo == term {
+    } else if &lo == term {
         (hi.as_const(), false)
     } else {
         return Err(invalid());

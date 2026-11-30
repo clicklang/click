@@ -1270,18 +1270,23 @@ impl PureFactContext {
         if let Some(known) = self.exact_written_condition_value(&field) {
             return known == value;
         }
-        let written = field.try_old_form();
-        let graph_knows = match written {
-            Some(condition) => self.equality_graph.knows_condition(condition, value),
-            None => self
-                .equality_graph
-                .knows_bool_value(field.producer_view(), value),
+        let graph_knows = if let Some((op, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(
+                field.producer_view(),
+            ) {
+            self.equality_graph
+                .knows_integer_comparison(op, operands.each_ref(), value)
+        } else if let Some(condition) = field.try_old_form() {
+            self.equality_graph.knows_condition(condition, value)
+        } else {
+            self.equality_graph
+                .knows_bool_value(field.producer_view(), value)
         };
         if graph_knows {
             record_implicit_consulted_premises(self, &Proposition::condition_is(field, value));
             return true;
         }
-        let Some(condition) = written else {
+        let Some(condition) = field.try_old_form() else {
             return false;
         };
         // Exact canonical shape, then at most one source per explicitly

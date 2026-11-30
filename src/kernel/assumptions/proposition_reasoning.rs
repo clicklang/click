@@ -1194,6 +1194,22 @@ impl SelectedFacts<'_> {
             );
         }
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
+        let written_machine = match proposition {
+            Proposition::ConditionIs(field, true)
+                if field.producer_view().comparison().is_some() =>
+            {
+                match field.try_old_form() {
+                    Some(OldConditionTerm::Compare {
+                        format,
+                        relation,
+                        left,
+                        right,
+                    }) => Some((*format, *relation, [left, right])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let memory_evidence = match proposition {
             // Both equality widths reach the history. An `int64` load is a
             // `OldMachineTerm::MemoryLoad` under a 64-bit equality, and the
@@ -1202,31 +1218,21 @@ impl SelectedFacts<'_> {
             // always been the same question. Only this arm was narrower than
             // the question, which left a 64-bit load equality neither proved
             // nor refuted by the recorded history.
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
+            _ if let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [left, right],
+            )) = written_machine =>
             {
                 crate::kernel::api::atomic_memory_load_equality_evidence(left, right, self)
                     .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
                     .map(Box::new)
                     .map(AtomicPropositionDerivationEvidence::MemoryDag)
             }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
+            Proposition::ConditionIs(field, true)
+                if field.producer_view().pointer_offsets().is_some()
+                    && let Some(OldConditionTerm::AddressOffsetEqual(left, right)) =
+                        field.try_old_form() =>
             {
                 crate::kernel::api::address_offset_equality_evidence(left, right, self)
                     .map(Box::new)
@@ -1234,22 +1240,15 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let load_address_congruence_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                self.load_address_congruence_evidence(left, right)
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::LoadAddressCongruence)
-            }
+        let load_address_congruence_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) => self
+                .load_address_congruence_evidence(left, right)
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::LoadAddressCongruence),
             _ => None,
         };
         let signed_order_evidence = match proposition {
@@ -1295,42 +1294,29 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let equality_path_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                self.exact_bitvector_equality_path_evidence(left, right)
-                    .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath)
-            }
+        let equality_path_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) => self
+                .exact_bitvector_equality_path_evidence(left, right)
+                .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
         };
-        let pinned_constant_equality_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition()
-                    && (self
-                        .equality_graph
-                        .exact_literal_sources(left.as_ref())
-                        .is_some()
-                        || self
-                            .equality_graph
-                            .exact_literal_sources(right.as_ref())
-                            .is_some()) =>
+        let pinned_constant_equality_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) if self
+                .equality_graph
+                .exact_literal_sources(left.as_ref())
+                .is_some()
+                || self
+                    .equality_graph
+                    .exact_literal_sources(right.as_ref())
+                    .is_some() =>
             {
                 self.direct_bitvector_equality_evidence(left, right)
                     .map(Box::new)
@@ -1338,18 +1324,12 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let le_and_not_lt_equality_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let le_and_not_lt_equality_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) => {
                 let less_equal = OldConditionTerm::signed_less_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
@@ -1373,18 +1353,12 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let ge_and_not_gt_equality_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let ge_and_not_gt_equality_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) => {
                 let greater_equal = OldConditionTerm::signed_greater_equal(
                     left.as_ref().clone(),
                     right.as_ref().clone(),
@@ -1408,18 +1382,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let le_and_neq_strict_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let le_and_neq_strict_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [left, right])) => {
                 let less_equal = Proposition::condition_is(
                     OldConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
@@ -1444,18 +1408,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let increment_upper_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: incremented,
-                        right: upper,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let increment_upper_bound_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [incremented, upper])) => {
                 incremented
                     .add_const_base(1)
                     .and_then(|base| self.exact_direct_order_step(&base, upper, true))
@@ -1464,72 +1418,51 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let increment_constant_upper_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: incremented,
-                        right: goal_upper,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                incremented
-                    .add_const_base(1)
-                    .and_then(|base| {
-                        let bits32_constant!(goal_bits) = goal_upper.as_ref() else {
-                            return None;
-                        };
-                        self.signed_order_bound_views(MachineOperandView::Old(&base))
-                            .find_map(|(fact_endpoint, candidate, strict, forward)| {
-                                let candidate_literal = candidate.literal()?;
-                                let bits32_constant!(candidate_bits) = &candidate_literal else {
-                                    return None;
-                                };
-                                (!strict
-                                    && forward
-                                    && (constant_u32(*candidate_bits) as i32)
-                                        < (constant_u32(*goal_bits) as i32))
-                                    .then(|| {
-                                        self.exact_direct_operand_order_step(
-                                            fact_endpoint,
-                                            candidate,
-                                            false,
-                                        )
-                                    })
-                                    .flatten()
-                            })
-                    })
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32IncrementConstantUpperBound)
-            }
+        let increment_constant_upper_bound_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [incremented, goal_upper],
+            )) => incremented
+                .add_const_base(1)
+                .and_then(|base| {
+                    let bits32_constant!(goal_bits) = goal_upper.as_ref() else {
+                        return None;
+                    };
+                    self.signed_order_bound_views(MachineOperandView::Old(&base))
+                        .find_map(|(fact_endpoint, candidate, strict, forward)| {
+                            let candidate_literal = candidate.literal()?;
+                            let bits32_constant!(candidate_bits) = &candidate_literal else {
+                                return None;
+                            };
+                            (!strict
+                                && forward
+                                && (constant_u32(*candidate_bits) as i32)
+                                    < (constant_u32(*goal_bits) as i32))
+                                .then(|| {
+                                    self.exact_direct_operand_order_step(
+                                        fact_endpoint,
+                                        candidate,
+                                        false,
+                                    )
+                                })
+                                .flatten()
+                        })
+                })
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::Int32IncrementConstantUpperBound),
             _ => None,
         };
-        let increment_strictly_increases_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true,
-                // The goal's base and the increment's base may be different
-                // terms for one value (a load and its load variable); the
-                // tie is canonical, while the selected premise cites the
-                // exact fact.
-            ) if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: base,
-                    right: incremented,
-                },
-                _,
-            )) = condition_source_0.old_condition()
-                && (incremented
+        // A load and its load variable may name the same increment base.
+        // The selected premise retains the exact spelling.
+        let increment_strictly_increases_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [base, incremented]))
+                if incremented
                     .add_const_base(1)
                     .as_ref()
                     .is_some_and(|increment_base| {
                         crate::kernel::eval::terms_have_same_canonical_form(increment_base, base)
-                    })) =>
+                    }) =>
             {
                 self.exact_direct_strict_upper_bound_step(base)
                     .map(Box::new)
@@ -1537,18 +1470,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let one_plus_strictly_increases_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: value,
-                        right: sum,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let one_plus_strictly_increases_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [value, sum])) => {
                 match sum.as_ref() {
                     binary_term!(Int32, Add, left, right)
                         if left.as_ref() == &OldMachineTerm::constant(1)
@@ -1593,18 +1516,8 @@ impl SelectedFacts<'_> {
                     Box::new(sources.try_into().expect("two subtraction premises")),
                 )
             });
-        let increment_lower_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: lower,
-                        right: incremented,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let increment_lower_bound_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, incremented])) => {
                 incremented.add_const_base(1).and_then(|base| {
                     self.exact_increment_bounds_evidence(lower, &base)
                         .map(AtomicPropositionDerivationEvidence::Int32IncrementLowerBound)
@@ -1612,169 +1525,90 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let increment_greater_equal_lower_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: incremented,
-                        right: lower,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                incremented.add_const_base(1).and_then(|base| {
-                    self.exact_increment_bounds_evidence(lower, &base).map(
-                        AtomicPropositionDerivationEvidence::Int32IncrementGreaterEqualLowerBound,
-                    )
-                })
-            }
+        let increment_greater_equal_lower_bound_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [incremented, lower],
+            )) => incremented.add_const_base(1).and_then(|base| {
+                self.exact_increment_bounds_evidence(lower, &base)
+                    .map(AtomicPropositionDerivationEvidence::Int32IncrementGreaterEqualLowerBound)
+            }),
             _ => None,
         };
-        let increment_strict_greater_lower_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: incremented,
-                        right: lower,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                incremented.add_const_base(1).and_then(|base| {
-                    self.exact_increment_bounds_evidence(lower, &base).map(
-                        AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterLowerBound,
-                    )
-                })
-            }
+        let increment_strict_greater_lower_bound_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterThan,
+                [incremented, lower],
+            )) => incremented.add_const_base(1).and_then(|base| {
+                self.exact_increment_bounds_evidence(lower, &base)
+                    .map(AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterLowerBound)
+            }),
             _ => None,
         };
-        let increment_strict_greater_from_strict_lower_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: incremented,
-                        right: lower,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                incremented.add_const_base(1).and_then(|base| {
-                    self.exact_strict_increment_bounds_evidence(lower, &base).map(|bounds| {
+        let increment_strict_greater_from_strict_lower_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterThan,
+                [incremented, lower],
+            )) => incremented.add_const_base(1).and_then(|base| {
+                self.exact_strict_increment_bounds_evidence(lower, &base).map(|bounds| {
                     AtomicPropositionDerivationEvidence::Int32IncrementStrictGreaterFromStrictLower(
                         bounds,
                     )
                 })
-                })
-            }
+            }),
             _ => None,
         };
-        let increment_preserves_order_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: incremented_lower,
-                        right: incremented_value,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                incremented_lower
-                    .add_const_base(1)
-                    .zip(incremented_value.add_const_base(1))
-                    .and_then(|(lower, value)| {
-                        self.exact_increment_bounds_evidence(&lower, &value)
-                            .map(AtomicPropositionDerivationEvidence::Int32IncrementPreservesOrder)
-                    })
-            }
+        let increment_preserves_order_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [incremented_lower, incremented_value],
+            )) => incremented_lower
+                .add_const_base(1)
+                .zip(incremented_value.add_const_base(1))
+                .and_then(|(lower, value)| {
+                    self.exact_increment_bounds_evidence(&lower, &value)
+                        .map(AtomicPropositionDerivationEvidence::Int32IncrementPreservesOrder)
+                }),
             _ => None,
         };
         // `0 <= value` and `value >= 0` are one order; the theorem's
         // `0 <= value` conclusion closes either spelling.
-        let positive_is_nonnegative_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: lower,
-                        right: value,
-                    }
-                    | OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: value,
-                        right: lower,
-                    },
-                    _,
-                )) = condition_source_0.old_condition()
-                    && (lower.as_ref() == &OldMachineTerm::constant(0)) =>
-            {
-                self.exact_direct_order_step(&OldMachineTerm::constant(0), value, true)
+        let positive_is_nonnegative_evidence = match written_machine {
+            Some(
+                (MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, value])
+                | (MachineIntegerType::Int32, CompareRelation::GreaterEqual, [value, lower]),
+            ) if lower.as_ref() == &OldMachineTerm::constant(0) => self
+                .exact_direct_order_step(&OldMachineTerm::constant(0), value, true)
+                .map(Box::new)
+                .map(AtomicPropositionDerivationEvidence::Int32PositiveIsNonnegative),
+            _ => None,
+        };
+        let successor_le_implies_lt_evidence = match written_machine {
+            Some(
+                (MachineIntegerType::Int32, CompareRelation::LessThan, [lower, value])
+                | (MachineIntegerType::Int32, CompareRelation::GreaterThan, [value, lower]),
+            ) => match lower.as_ref() {
+                bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
+                    .checked_add(1)
+                    .and_then(|successor| {
+                        self.exact_direct_order_step(
+                            &OldMachineTerm::constant(successor as u32),
+                            value,
+                            false,
+                        )
+                    })
                     .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32PositiveIsNonnegative)
-            }
+                    .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt),
+                _ => None,
+            },
             _ => None,
         };
-        let successor_le_implies_lt_evidence = match proposition {
-            condition_source @ Proposition::ConditionIs(_, true)
-                if let Some(
-                    (
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::LessThan,
-                            left: lower,
-                            right: value,
-                        },
-                        true,
-                    )
-                    | (
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::GreaterThan,
-                            left: value,
-                            right: lower,
-                        },
-                        true,
-                    ),
-                ) = condition_source.old_condition() =>
-            {
-                match lower.as_ref() {
-                    bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
-                        .checked_add(1)
-                        .and_then(|successor| {
-                            self.exact_direct_order_step(
-                                &OldMachineTerm::constant(successor as u32),
-                                value,
-                                false,
-                            )
-                        })
-                        .map(Box::new)
-                        .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        let constant_lower_bound_weakening_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: goal_lower,
-                        right: value,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let constant_lower_bound_weakening_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [goal_lower, value])) => {
                 match goal_lower.as_ref() {
                     bits32_constant!(goal_bits) => self
                         .signed_order_bound_views(MachineOperandView::Old(value))
@@ -1803,18 +1637,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let negated_strict_successor_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: value,
-                        right: lower,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let negated_strict_successor_bound_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::GreaterEqual, [value, lower])) => {
                 match lower.as_ref() {
                     bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
                         .checked_add(1)
@@ -1843,18 +1667,9 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let positive_predecessor_is_nonnegative_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: lower,
-                        right: predecessor,
-                    },
-                    _,
-                )) = condition_source_0.old_condition()
-                    && (lower.as_ref() == &OldMachineTerm::constant(0)) =>
+        let positive_predecessor_is_nonnegative_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, predecessor]))
+                if lower.as_ref() == &OldMachineTerm::constant(0) =>
             {
                 exact_predecessor_base(predecessor).and_then(|value| {
                     self.exact_direct_order_step(&OldMachineTerm::constant(0), &value, true)
@@ -1864,11 +1679,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let positive_predecessor_strictly_decreases_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true,
-            ) if let Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::LessThan, left: predecessor, right: value }, _)) = condition_source_0.old_condition() => exact_predecessor_base(predecessor)
+        let positive_predecessor_strictly_decreases_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [predecessor, value])) => exact_predecessor_base(predecessor)
                 .filter(|base| base == value.as_ref())
                 .and_then(|base| {
                     self.exact_direct_order_step(
@@ -1880,18 +1692,8 @@ impl SelectedFacts<'_> {
                 }),
             _ => None,
         };
-        let nonnegative_predecessor_upper_bound_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: predecessor,
-                        right: upper,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let nonnegative_predecessor_upper_bound_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [predecessor, upper])) => {
                 exact_predecessor_base(predecessor).and_then(|value| {
                     let nonnegative =
                         self.exact_direct_order_step(&OldMachineTerm::constant(0), &value, false)?;
@@ -1908,18 +1710,9 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let one_le_predecessor_is_nonnegative_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: lower,
-                        right: predecessor,
-                    },
-                    _,
-                )) = condition_source_0.old_condition()
-                    && (lower.as_ref() == &OldMachineTerm::constant(0)) =>
+        let one_le_predecessor_is_nonnegative_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, predecessor]))
+                if lower.as_ref() == &OldMachineTerm::constant(0) =>
             {
                 exact_predecessor_base(predecessor).and_then(|value| {
                     self.exact_one_le_evidence(&value).map(
@@ -1929,18 +1722,8 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let one_le_predecessor_strictly_decreases_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: predecessor,
-                        right: value,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
+        let one_le_predecessor_strictly_decreases_evidence = match written_machine {
+            Some((MachineIntegerType::Int32, CompareRelation::LessThan, [predecessor, value])) => {
                 exact_predecessor_base(predecessor)
                     .filter(|base| base == value.as_ref())
                     .and_then(|base| {
@@ -1951,26 +1734,15 @@ impl SelectedFacts<'_> {
             }
             _ => None,
         };
-        let equal_one_predecessor_is_zero_evidence = match proposition {
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
-            {
-                exact_predecessor_equal_zero_base(left, right).and_then(|value| {
-                    self.exact_bitvector_equality_path_evidence(
-                        &value,
-                        &OldMachineTerm::constant(1),
-                    )
+        let equal_one_predecessor_is_zero_evidence = match written_machine {
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                [left, right],
+            )) => exact_predecessor_equal_zero_base(left, right).and_then(|value| {
+                self.exact_bitvector_equality_path_evidence(&value, &OldMachineTerm::constant(1))
                     .map(AtomicPropositionDerivationEvidence::Int32EqualOnePredecessorIsZero)
-                })
-            }
+            }),
             _ => None,
         };
         let forall_instantiation_evidence = self

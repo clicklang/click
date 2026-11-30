@@ -101,20 +101,22 @@ fn integer_order_truth_follows_aliases_without_merging_unrelated_true_facts() {
     let _session = crate::kernel::VerificationSession::enter();
     let x: SharedIntegerTerm = I::Variable(Variable(920_121)).into();
     let y: SharedIntegerTerm = I::Variable(Variable(920_122)).into();
-    for make in [
-        OldConditionTerm::IntegerLessThan,
-        OldConditionTerm::IntegerLessEqual,
-        OldConditionTerm::IntegerGreaterThan,
-        OldConditionTerm::IntegerGreaterEqual,
-        OldConditionTerm::IntegerNotEqual,
+    let endpoint = I::constant_i64(5).into();
+    for op in [
+        Op::Equal,
+        Op::NotEqual,
+        Op::LessThan,
+        Op::LessEqual,
+        Op::GreaterThan,
+        Op::GreaterEqual,
     ] {
         for value in [true, false] {
             let mut graph = EqualityGraph::default();
-            let goal = make(y.clone(), I::constant_i64(5).into());
-            graph.add_condition(&make(x.clone(), I::constant_i64(5).into()), value);
-            assert!(!graph.knows_condition(&goal, value));
+            graph.add_integer_comparison(op, [&x, &endpoint], value);
+            assert!(!graph.knows_integer_comparison(op, [&y, &endpoint], value));
             graph.add_integer_equality(&x, &y);
-            assert!(graph.knows_condition(&goal, value));
+            assert!(graph.knows_integer_comparison(op, [&y, &endpoint], value));
+            assert!(!graph.knows_integer_comparison(op, [&y, &endpoint], !value));
             assert!(!graph.are_integer_equal(&I::constant_i64(5), &I::constant_i64(6)));
         }
     }

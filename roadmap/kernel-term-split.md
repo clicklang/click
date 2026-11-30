@@ -502,7 +502,12 @@ lines in 59 files. With propagation, checked arithmetic rules, interval
 endpoints and surface proof search migrated, the same deletion build
 flagged 177 lines in 40 files. These counts include macro call sites and
 count each line once. Step 5 stays open until the six cases are removed
-and the integration gate passes.
+and the integration gate passes. The proof-replay batch merged at `568dea7192`. [PR 4761](https://github.com/clicklang/click/pull/4761)
+
+After migrating equality-graph admission and lookup, deleting the six
+variants under the fast-gate feature flagged 150 library lines in 36
+files. Compiling the test target flagged 218 additional lines in 51
+files. Both counts use the physical source line at the macro call site.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

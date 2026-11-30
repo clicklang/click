@@ -2,9 +2,11 @@
 //! Curried application nodes have shallow keys and indexed parent uses. A late
 //! operand merge therefore updates precisely the applications depending on it.
 use super::*;
-use crate::kernel::MachineBinaryOp;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
+use crate::kernel::machine_integer::comparison::{
+    integer_comparison_field, integer_comparison_operands,
+};
 use crate::kernel::machine_integer::representation;
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldConditionTerm as C, OldMachineTerm as T,
@@ -12,6 +14,7 @@ use crate::kernel::{
     StoredConditionTerm,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
 use crate::kernel::{MachineCastSpelling, cast_op};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
@@ -2146,6 +2149,59 @@ impl TermClasses {
         Some(self.intern_node(Node::Condition(kind, left, right)))
     }
 
+    fn integer_comparison_kind(operator: IntegerComparisonOperator) -> ConditionKind {
+        use IntegerComparisonOperator as Op;
+        match operator {
+            Op::Equal => ConditionKind::IntegerEq,
+            Op::NotEqual => ConditionKind::IntegerNe,
+            Op::LessThan => ConditionKind::IntegerLt,
+            Op::LessEqual => ConditionKind::IntegerLe,
+            Op::GreaterThan => ConditionKind::IntegerGt,
+            Op::GreaterEqual => ConditionKind::IntegerGe,
+        }
+    }
+
+    fn integer_comparison_node(
+        &mut self,
+        operator: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+    ) -> u64 {
+        let [left, right] = operands.map(|term| self.intern_integer(term));
+        self.intern_node(Node::Condition(
+            Self::integer_comparison_kind(operator),
+            left,
+            right,
+        ))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_integer_comparison(
+        &mut self,
+        op: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+        value: bool,
+    ) {
+        let node = self.integer_comparison_node(op, operands);
+        self.admit_bool_node(node, Some(Self::integer_comparison_kind(op)), value);
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_integer_comparison(
+        &self,
+        op: IntegerComparisonOperator,
+        value: bool,
+    ) -> bool {
+        self.may_know_kind(Self::integer_comparison_kind(op), value)
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_integer_comparison(
+        &mut self,
+        op: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+        value: bool,
+    ) -> bool {
+        let node = self.integer_comparison_node(op, operands);
+        self.knows_condition_node(node, value, None)
+    }
+
     pub(in crate::kernel::equality_graph) fn condition_node(
         &mut self,
         condition: &C,
@@ -2170,19 +2226,10 @@ impl TermClasses {
                 ],
             );
         }
+        if let Some((op, operands)) = integer_comparison_operands(condition) {
+            return Some(self.integer_comparison_node(op, operands));
+        }
         let (kind, left, right) = match condition {
-            C::IntegerEqual(a, b) => (IntegerEq, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerNotEqual(a, b) => (IntegerNe, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerLessThan(a, b) => (IntegerLt, self.intern_integer(a), self.intern_integer(b)),
-            C::IntegerLessEqual(a, b) => {
-                (IntegerLe, self.intern_integer(a), self.intern_integer(b))
-            }
-            C::IntegerGreaterThan(a, b) => {
-                (IntegerGt, self.intern_integer(a), self.intern_integer(b))
-            }
-            C::IntegerGreaterEqual(a, b) => {
-                (IntegerGe, self.intern_integer(a), self.intern_integer(b))
-            }
             C::AlgebraicEqual(a, b) => {
                 let (a, b) = self.algebraic_nodes(a, b)?;
                 (AlgebraicEq, a, b)
@@ -2246,13 +2293,10 @@ impl TermClasses {
         {
             return Self::machine_comparison_kind(*format, *relation);
         }
+        if let Some((op, _)) = integer_comparison_operands(condition) {
+            return Some(Self::integer_comparison_kind(op));
+        }
         Some(match condition {
-            C::IntegerEqual(..) => ConditionKind::IntegerEq,
-            C::IntegerNotEqual(..) => ConditionKind::IntegerNe,
-            C::IntegerLessThan(..) => ConditionKind::IntegerLt,
-            C::IntegerLessEqual(..) => ConditionKind::IntegerLe,
-            C::IntegerGreaterThan(..) => ConditionKind::IntegerGt,
-            C::IntegerGreaterEqual(..) => ConditionKind::IntegerGe,
             C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
             C::Overflows {
                 format: MachineIntegerType::Int32,
@@ -2359,6 +2403,11 @@ impl TermClasses {
         }
         if let Some(call) = operand.written_call() {
             return Some(self.intern_bool_call(&call));
+        }
+        if let crate::kernel::BooleanOperandView::Shared(root) = operand
+            && let Some((op, operands)) = integer_comparison_field(root)
+        {
+            return Some(self.integer_comparison_node(op, operands.each_ref()));
         }
         self.condition_node(operand.written_predicate_field()?.as_ref())
     }

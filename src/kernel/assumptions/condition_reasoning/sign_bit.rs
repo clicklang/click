@@ -257,6 +257,22 @@ impl PureFactContext {
         self.sign_bit_equivalents(condition).unwrap_or_default()
     }
 
+    pub(in crate::kernel::assumptions) fn integer_sign_bit_equivalents(
+        &self,
+        op: crate::kernel::IntegerComparisonOperator,
+        operands: [&crate::kernel::SharedIntegerTerm; 2],
+    ) -> Vec<StoredConditionTerm> {
+        if DECIDING_SIGN_BIT.with(std::cell::Cell::get) {
+            return Vec::new();
+        }
+        let _deciding = Deciding::enter();
+        crate::kernel::machine_integer::comparison::structural_comparison_from_integer_operands(
+            op, operands, true,
+        )
+        .and_then(|view| self.sign_bit_equivalents_for_view(view))
+        .unwrap_or_default()
+    }
+
     /// `assume` run with the sign-bit rule off, so filing an equivalent
     /// does not file the original again.
     pub(in crate::kernel::assumptions) fn without_sign_bit_rule<T>(
@@ -270,7 +286,13 @@ impl PureFactContext {
         &self,
         condition: &OldConditionTerm,
     ) -> Option<Vec<StoredConditionTerm>> {
-        let view = comparison(condition)?;
+        self.sign_bit_equivalents_for_view(comparison(condition)?)
+    }
+
+    fn sign_bit_equivalents_for_view(
+        &self,
+        view: NativeComparisonView<'_>,
+    ) -> Option<Vec<StoredConditionTerm>> {
         let widened = view.widened();
         let view = widened.as_ref().unwrap_or(&view);
         let (relation, operand, value) = constant_on_the_right(view)?;

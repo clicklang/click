@@ -294,6 +294,15 @@ impl<'a> BooleanOperandView<'a> {
                 (None, None) => {}
                 _ => return false,
             }
+            use crate::kernel::machine_integer::comparison::written_integer_comparison;
+            match (
+                written_integer_comparison(left),
+                written_integer_comparison(right),
+            ) {
+                (Some(a), Some(b)) if a == b => continue,
+                (None, None) => {}
+                _ => return false,
+            }
             if left.native() != right.native() {
                 return false;
             }
@@ -1241,8 +1250,16 @@ mod tests {
             )
             .into();
             let right: SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
+            let reversed = constructor(right.clone(), left.clone());
             let source = constructor(left, right);
             let term = KernelTermImport::default().condition(&source);
+            let shared = BooleanOperandView::Shared(&term);
+            let written = BooleanOperandView::Native(&source);
+            let exports = KernelTermExport::integer_export_count();
+            assert!(shared.syntax_equal(written));
+            assert!(written.syntax_equal(shared));
+            assert!(!shared.syntax_equal(BooleanOperandView::Native(&reversed)));
+            assert_eq!(KernelTermExport::integer_export_count(), exports);
             assert_eq!(term.ty(), &KernelType::Bool);
             assert!(
                 matches!(term.node(), KernelTermNode::IntegerCompare { operator: actual, .. } if *actual == operator)
