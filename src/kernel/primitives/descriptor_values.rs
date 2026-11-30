@@ -548,7 +548,6 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     match value {
         OldConditionTerm::Constant(_)
         | OldConditionTerm::Variable(_)
-        | OldConditionTerm::BoolApplication(_)
         | OldConditionTerm::AddressEqual(..)
         | OldConditionTerm::AddressOffsetEqual(..)
         | OldConditionTerm::PointerEqual(..)
@@ -559,7 +558,7 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
             predicate.has_only_literals_and_variables()
         }
-        _ => false,
+        _ => BooleanOperandView::Native(value).call_name().is_some(),
     }
 }
 
@@ -633,8 +632,10 @@ fn written_predicate_root(
     value: &OldConditionTerm,
     import: &mut KernelTermImport,
 ) -> Option<KernelTerm> {
+    if let Some(application) = BooleanOperandView::Native(value).written_call() {
+        return Some(import.boolean_call(&application));
+    }
     match value {
-        OldConditionTerm::BoolApplication(application) => Some(import.boolean_call(application)),
         OldConditionTerm::Overflows {
             format,
             op,
@@ -1142,9 +1143,38 @@ impl StoredConditionTerm {
             .unwrap_or_else(|| self.operand_view())
     }
 
+    /// Logical calls and connectives match only their written syntax. Other
+    /// pairs may have additional matches through arithmetic or memory facts.
+    pub(in crate::kernel) fn logical_syntax_match(
+        &self,
+        target: &OldConditionTerm,
+    ) -> Option<bool> {
+        let view = self.producer_view();
+        match (view.is_bool_value_form(), target.is_bool_value_form()) {
+            (true, true) => Some(view.syntax_equal(BooleanOperandView::Native(target))),
+            (false, false) => None,
+            _ => Some(false),
+        }
+    }
+
+    pub(in crate::kernel) fn written_algebraic_sides(
+        &self,
+    ) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
+        if let Some([a, b]) = self.producer_view().written_algebraic_equality() {
+            return Some((a, b));
+        }
+        if !matches!(self.root()?.node(), KernelTermNode::AlgebraicEqual { .. }) {
+            return None;
+        }
+        let OldConditionTerm::AlgebraicEqual(a, b) = self.old_form() else {
+            return None;
+        };
+        Some((a, b))
+    }
+
     /// The written operands needed by machine and mathematical Integer
     /// comparison rules. Testing another kind leaves its output cache alone.
-    pub(in crate::kernel) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
+    pub(crate) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
         let view = self.producer_view();
         (view.comparison().is_some() || view.is_integer_comparison()).then(|| self.old_form())
     }

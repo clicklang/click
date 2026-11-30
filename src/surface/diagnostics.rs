@@ -789,8 +789,17 @@ pub(in crate::surface) fn value_naming_tables(
 
 /// The kind of comparison or check a kernel condition makes, for a
 /// diagnostic that has no source spelling of its operands.
-pub(super) fn condition_kind(condition: &OldConditionTerm) -> &'static str {
-    match condition {
+pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'static str {
+    if view.call_name().is_some() {
+        return "Bool function application";
+    }
+    if view.conditional().is_some() {
+        return "Bool conditional";
+    }
+    if view.equality().is_some() {
+        return "Bool equality";
+    }
+    match view.native().as_ref() {
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
@@ -982,9 +991,7 @@ pub(super) fn condition_kind(condition: &OldConditionTerm) -> &'static str {
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
         OldConditionTerm::Constant(_) => "constant condition",
         OldConditionTerm::Variable(_) => "condition variable",
-        OldConditionTerm::BoolApplication(_) => "Bool function application",
-        OldConditionTerm::BoolIf { .. } => "Bool conditional",
-        OldConditionTerm::BoolEqual(..) => "Bool equality",
+        _ => unreachable!("logical condition kinds were classified from their operands"),
     }
 }
 
@@ -8793,7 +8800,10 @@ pub(super) fn describe_bitvector_with_context(
         // Rule C1: a specification `Bool` travels as its cast to `uint8`,
         // which reads as the `Bool` itself; any other format is the cast.
         OldMachineTerm::BoolCast { to, value } => {
-            let condition = describe_condition_with_context(value.old_form(), parameter_binding);
+            let condition =
+                describe_logical_condition(value.producer_view()).unwrap_or_else(|| {
+                    describe_condition_with_context(value.old_form(), parameter_binding)
+                });
             if *to == crate::kernel::MachineIntegerType::UInt8 {
                 condition
             } else {
@@ -9115,27 +9125,29 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         | crate::kernel::OldConditionTerm::Overflows { .. } => {
             unreachable!("bitvector comparisons are described above")
         }
-        // The Surface spellings of the `Bool` value forms, as the
-        // word-valued application and load are described.
-        OldConditionTerm::BoolApplication(application) => {
-            format!("{}(<typed Click arguments>)", application.name())
-        }
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => format!(
-            "if {} {{ {} }} else {{ {} }}",
-            describe_condition(condition),
-            describe_condition(then_condition),
-            describe_condition(else_condition)
-        ),
-        OldConditionTerm::BoolEqual(left, right) => format!(
-            "({}) == ({})",
-            describe_condition(left),
-            describe_condition(right)
-        ),
+        _ => describe_logical_condition(crate::kernel::BooleanOperandView::Native(condition))
+            .expect("remaining condition is a Boolean call or connective"),
     }
+}
+
+fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    if let Some(name) = view.call_name() {
+        return Some(format!("{name}(<typed Click arguments>)"));
+    }
+    let child = |operand: crate::kernel::BooleanOperandView<'_>| {
+        describe_logical_condition(operand)
+            .unwrap_or_else(|| describe_condition(operand.native().as_ref()))
+    };
+    if let Some([guard, yes, no]) = view.conditional() {
+        return Some(format!(
+            "if {} {{ {} }} else {{ {} }}",
+            child(guard),
+            child(yes),
+            child(no)
+        ));
+    }
+    let [left, right] = view.equality()?;
+    Some(format!("({}) == ({})", child(left), child(right)))
 }
 
 /// A fact spelled with its operands through the C parameter names, for a

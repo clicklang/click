@@ -15252,18 +15252,7 @@ impl KernelProposition {
             Self::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
                 Some((a.old_form(), b.old_form()))
             }
-            Self::ConditionIs(stored, true) => {
-                if let Some([a, b]) = stored.producer_view().written_algebraic_equality() {
-                    return Some((a, b));
-                }
-                if !matches!(stored.root()?.node(), KernelTermNode::AlgebraicEqual { .. }) {
-                    return None;
-                }
-                let OldConditionTerm::AlgebraicEqual(a, b) = stored.old_form() else {
-                    return None;
-                };
-                Some((a, b))
-            }
+            Self::ConditionIs(stored, true) => stored.written_algebraic_sides(),
             _ => None,
         }
     }

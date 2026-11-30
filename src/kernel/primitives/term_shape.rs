@@ -403,18 +403,7 @@ impl OldConditionTerm {
                 left,
                 right,
             } => Some((BitvectorComparisonOp::Overflows(*format, *op), left, right)),
-            Self::Constant(_)
-            | Self::Variable(_)
-            | Self::AlgebraicEqual(..)
-            | Self::Float32(_)
-            | Self::Float64(_)
-            | Self::AddressOffsetEqual(..)
-            | Self::AddressEqual(..)
-            | Self::PointerEqual(..)
-            | crate::kernel::integer_comparison_condition!(_, _)
-            | Self::BoolApplication(_)
-            | Self::BoolIf { .. }
-            | Self::BoolEqual(..) => None,
+            _ => None,
         }
     }
 }

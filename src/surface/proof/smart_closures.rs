@@ -3210,11 +3210,11 @@ impl<'a> Proof<'a> {
                     }
                     Proposition::ConditionIs(condition, true) => format!(
                         "an internal {} goal with no Click spelling",
-                        condition_kind(condition.old_form())
+                        condition_kind(condition.producer_view())
                     ),
                     Proposition::ConditionIs(condition, false) => format!(
                         "the negation of an internal {} goal with no Click spelling",
-                        condition_kind(condition.old_form())
+                        condition_kind(condition.producer_view())
                     ),
                     _ => format!(
                         "the goal {}",
@@ -4220,8 +4220,10 @@ fn same_canonical_word_comparison(left: &Proposition, right: &Proposition) -> bo
         return false;
     };
     let (Some(a), Some(b)) = (
-        comparison_view(a.old_form(), *av),
-        comparison_view(b.old_form(), *bv),
+        a.written_numeric_comparison()
+            .and_then(|c| comparison_view(c, *av)),
+        b.written_numeric_comparison()
+            .and_then(|c| comparison_view(c, *bv)),
     ) else {
         return false;
     };

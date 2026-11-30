@@ -7490,8 +7490,13 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
             assert_eq!(spell(true), SyntaxProposition::Not(Box::new(defined)));
             assert!(!root.has_cached_native_argument());
         }
-        let expected =
-            synthesize_surface_bool(&native, ParameterBinding::default(), &state, &names).unwrap();
+        let expected = synthesize_surface_bool(
+            crate::kernel::BooleanOperandView::Native(&native),
+            ParameterBinding::default(),
+            &state,
+            &names,
+        )
+        .unwrap();
         let exports = (
             KernelTermExport::machine_export_count(),
             KernelTermExport::algebraic_export_count(),
@@ -7568,7 +7573,13 @@ fn shared_pointer_comparisons_preserve_native_spelling() {
             );
             assert!(!root.has_cached_native_argument());
         }
-        let expected = synthesize_surface_bool(&native, binding, &state, &names).unwrap();
+        let expected = synthesize_surface_bool(
+            crate::kernel::BooleanOperandView::Native(&native),
+            binding,
+            &state,
+            &names,
+        )
+        .unwrap();
         assert_eq!(
             raise_kernel_term(&root, binding, &state, &names),
             Some(expected)

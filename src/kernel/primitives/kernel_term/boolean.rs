@@ -28,8 +28,36 @@ impl<'a> BooleanOperandView<'a> {
         });
     }
 
+    pub(in crate::kernel) fn any_dependency_leaf(
+        self,
+        mut predicate: impl FnMut(Self) -> bool,
+    ) -> bool {
+        if matches!(self, Self::Native(_))
+            && self.conditional().is_none()
+            && self.equality().is_none()
+        {
+            return predicate(self);
+        }
+        self.try_for_each_dependency_leaf(|leaf| if predicate(leaf) { Err(()) } else { Ok(()) })
+            .is_err()
+    }
+
     pub(crate) fn try_for_each_dependency_leaf<E>(
         self,
+        visit: impl FnMut(Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.try_visit_dependency_leaves(
+            || {
+                crate::instrumentation::record_deterministic_work(1);
+                Ok(())
+            },
+            visit,
+        )
+    }
+
+    pub(in crate::kernel) fn try_visit_dependency_leaves<E>(
+        self,
+        mut enter: impl FnMut() -> Result<(), E>,
         mut visit: impl FnMut(Self) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut pending = vec![self];
@@ -40,7 +68,7 @@ impl<'a> BooleanOperandView<'a> {
             {
                 continue;
             }
-            crate::instrumentation::record_deterministic_work(1);
+            enter()?;
             if let Some(children) = view.conditional() {
                 pending.extend(children.into_iter().rev());
             } else if let Some(children) = view.equality() {

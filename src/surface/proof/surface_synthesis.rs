@@ -2512,14 +2512,14 @@ fn synthesize_bool_word(
             return raise_kernel_term(root, parameter_binding, state, bound_variables);
         }
         return synthesize_surface_bool(
-            condition.old_form(),
+            condition.producer_view(),
             parameter_binding,
             state,
             bound_variables,
         );
     }
     synthesize_surface_bool(
-        &OldConditionTerm::truth_of_bool_word(word),
+        crate::kernel::BooleanOperandView::Native(&OldConditionTerm::truth_of_bool_word(word)),
         parameter_binding,
         state,
         bound_variables,
@@ -2530,26 +2530,47 @@ fn synthesize_bool_word(
 #[inline(never)]
 /// Spell a logical Bool by its structure, including Bool operands of calls.
 fn synthesize_surface_bool(
-    condition: &OldConditionTerm,
+    view: crate::kernel::BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("bool")?;
     crate::instrumentation::record_deterministic_work(1);
-    if let Some(zero_test) = condition.bool_negation_operand()
-        && let Some(read) = synthesize_boolean_cell_read(
-            crate::kernel::BooleanOperandView::Native(zero_test),
+    let operand = |child| synthesize_surface_bool(child, parameter_binding, state, bound_variables);
+    if let Some([guard, yes, no]) = view.conditional() {
+        if yes.constant() == Some(false)
+            && no.constant() == Some(true)
+            && let Some(read) =
+                synthesize_boolean_cell_read(guard, parameter_binding, state, bound_variables)
+        {
+            return Some(read);
+        }
+        return Some(SyntaxTerm::If {
+            condition: Box::new(bool_truth(operand(guard)?)),
+            then_branch: Box::new(operand(yes)?),
+            else_branch: Box::new(operand(no)?),
+        });
+    }
+    if let Some([left, right]) = view.equality() {
+        return proposition_bool_value(SyntaxProposition::Comparison {
+            left: operand(left)?,
+            operator: ComparisonOperator::Equal,
+            right: operand(right)?,
+        })
+        .ok();
+    }
+    if let Some(application) = view.written_call() {
+        return synthesize_surface_call(
+            application.name(),
+            application.arguments(),
             parameter_binding,
             state,
             bound_variables,
-        )
-    {
-        return Some(read);
+        );
     }
-    let operand = |condition: &OldConditionTerm| {
-        synthesize_surface_bool(condition, parameter_binding, state, bound_variables)
-    };
+    let written = view.native();
+    let condition = written.as_ref();
     match condition {
         OldConditionTerm::Constant(value) => Some(bool_literal(*value)),
         OldConditionTerm::Variable(variable) => {
@@ -2565,36 +2586,12 @@ fn synthesize_surface_bool(
                 bound_variables,
             )
         }
-        OldConditionTerm::BoolApplication(application) => synthesize_surface_call(
-            application.name(),
-            application.arguments(),
-            parameter_binding,
-            state,
-            bound_variables,
-        ),
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => Some(SyntaxTerm::If {
-            condition: Box::new(bool_truth(operand(condition)?)),
-            then_branch: Box::new(operand(then_condition)?),
-            else_branch: Box::new(operand(else_condition)?),
-        }),
         OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_) => raise_kernel_term(
             &crate::kernel::KernelTermImport::default().condition(condition),
             parameter_binding,
             state,
             bound_variables,
         ),
-        OldConditionTerm::BoolEqual(left, right) => {
-            proposition_bool_value(SyntaxProposition::Comparison {
-                left: operand(left)?,
-                operator: ComparisonOperator::Equal,
-                right: operand(right)?,
-            })
-            .ok()
-        }
         _ => proposition_bool_value(synthesize_surface_atomic_proposition(
             &Proposition::condition_is(condition.clone(), true),
             parameter_binding,
@@ -2698,9 +2695,12 @@ fn synthesize_surface_atomic_proposition(
                 crate::kernel::BooleanOperandView::Shared(root) => {
                     raise_kernel_term(root, parameter_binding, state, bound_variables)?
                 }
-                crate::kernel::BooleanOperandView::Native(condition) => {
-                    synthesize_surface_bool(condition, parameter_binding, state, bound_variables)?
-                }
+                crate::kernel::BooleanOperandView::Native(condition) => synthesize_surface_bool(
+                    crate::kernel::BooleanOperandView::Native(condition),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?,
             };
             let claim = bool_truth(term);
             return Some(if *value {
@@ -4831,7 +4831,7 @@ fn raise_kernel_term_dispatch(
             raise_pointer_comparison(term, parameter_binding, state, bound_variables)?
         }
         Node::Variable(variable) if term.ty() == &KernelType::Bool => synthesize_surface_bool(
-            &OldConditionTerm::Variable(*variable),
+            crate::kernel::BooleanOperandView::Native(&OldConditionTerm::Variable(*variable)),
             parameter_binding,
             state,
             bound_variables,

@@ -2822,23 +2822,19 @@ fn collect_proposition_algebraic_terms(
             collect_algebraic_term_roots(left.old_form(), terms);
             collect_algebraic_term_roots(right.old_form(), terms);
         }
-        condition_source_0 @ Proposition::ConditionIs(_, _)
-            if let Some((OldConditionTerm::AlgebraicEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
+        Proposition::ConditionIs(stored, _)
+            if let Some((left, right)) = stored.written_algebraic_sides() =>
         {
             collect_algebraic_term_roots(left, terms);
             collect_algebraic_term_roots(right, terms);
         }
-        condition_source_0 @ Proposition::ConditionIs(_, _)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
+        Proposition::ConditionIs(stored, _)
+            if let Some(OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                relation: CompareRelation::Equal,
+                left,
+                right,
+            }) = stored.written_numeric_comparison() =>
         {
             for value in [left.as_ref(), right.as_ref()] {
                 if let OldMachineTerm::AlgebraicMatch { scrutinee, .. } = value {
@@ -2846,9 +2842,9 @@ fn collect_proposition_algebraic_terms(
                 }
             }
         }
-        condition_source_0 @ Proposition::ConditionIs(_, _)
-            if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
+        Proposition::ConditionIs(stored, _)
+            if let Some(OldConditionTerm::IntegerEqual(left, right)) =
+                stored.written_numeric_comparison() =>
         {
             for value in [left.as_ref(), right.as_ref()] {
                 if let crate::kernel::IntegerTerm::AlgebraicMatch { scrutinee, .. } = value {

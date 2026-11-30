@@ -1623,7 +1623,12 @@ fn a_uint32_order_is_named_as_unsigned() {
             "uint64 less-than",
         ),
     ] {
-        assert_eq!(super::diagnostics::condition_kind(&condition), kind);
+        assert_eq!(
+            super::diagnostics::condition_kind(crate::kernel::BooleanOperandView::Native(
+                &condition
+            )),
+            kind
+        );
     }
 }
 

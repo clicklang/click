@@ -14,8 +14,8 @@
 //! capture it is off.
 
 #[cfg(test)]
-use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{OldConditionTerm, Proposition, Term};
+use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm};
+use crate::kernel::{Proposition, Term};
 
 #[cfg(test)]
 thread_local! {
@@ -66,7 +66,7 @@ pub(super) fn kind(proposition: &Proposition) -> String {
             }
         ),
         Proposition::ConditionIs(condition, _) => {
-            format!("condition:{}", condition_kind(condition.old_form()))
+            format!("condition:{}", condition_kind(condition))
         }
         Proposition::Predicate { name, .. } if name.starts_with("__click") => {
             "predicate:internal".into()
@@ -83,7 +83,18 @@ pub(super) fn kind(proposition: &Proposition) -> String {
     }
 }
 
-fn condition_kind(condition: &OldConditionTerm) -> String {
+fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
+    let view = field.producer_view();
+    if view.call_name().is_some() {
+        return "BoolApplication".into();
+    }
+    if view.conditional().is_some() {
+        return "BoolIf".into();
+    }
+    if view.equality().is_some() {
+        return "BoolEqual".into();
+    }
+    let condition = field.old_form();
     // A machine comparison or overflow test names its format and relation.
     if let Some((op, _, _)) = condition.as_bitvector_comparison() {
         let kind = if op.is_overflow() {
