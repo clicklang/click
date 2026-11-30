@@ -268,11 +268,14 @@ pub(in crate::kernel) fn same_comparison(
     let Proposition::ConditionIs(other, value) = source else {
         return false;
     };
+    let Some(other) = other.try_old_form() else {
+        return false;
+    };
     match (
         crate::kernel::machine_integer::comparison::structural_native_comparison_view(
             condition, truth,
         ),
-        comparison_view(other.old_form(), *value),
+        comparison_view(other, *value),
     ) {
         (Some(left), Some(right)) => key(&left) == key(&right),
         _ => false,

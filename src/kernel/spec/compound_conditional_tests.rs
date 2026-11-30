@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let calls = ["guard", "first", "second"]
+        .map(|name| KernelTerm::checked_call(KernelType::Bool, name.into(), vec![]));
+    let [guard, first, second] = calls
+        .each_ref()
+        .map(|call| StoredConditionTerm::from_root(call.clone()).unwrap());
+    let condition = Proposition::condition_is(guard, false);
+    let ProgramValue::Bool(word) = conditional_spec_value(
+        &condition,
+        ProgramValue::of_stored_bool(first),
+        ProgramValue::of_stored_bool(second),
+    )
+    .unwrap() else {
+        panic!("Boolean result")
+    };
+    let result = word.bool_cast_operand().unwrap().root().unwrap();
+    assert_eq!(
+        result.children(),
+        &[calls[0].clone(), calls[2].clone(), calls[1].clone()]
+    );
+    assert!(calls.iter().all(|call| !call.has_cached_native_argument()));
+}
+
+#[test]
 fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
     let a = OldConditionTerm::Variable(Variable(701));
     let b = OldConditionTerm::Variable(Variable(702));

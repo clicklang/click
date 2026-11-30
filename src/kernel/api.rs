@@ -138,8 +138,10 @@ pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 /// `byte`: the byte rule (Stage 5), the `Bool` `byte != 0` at `uint8`,
 /// carried as its cast (rule C1).
 pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::of_bool(OldConditionTerm::truth_of_bool_word(
-        &byte.into().in_narrow_format(MachineIntegerType::UInt8),
+    let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
+    ProgramValue::Bool(OldMachineTerm::bool_word_as(
+        MachineIntegerType::UInt8,
+        &byte,
     ))
 }
 

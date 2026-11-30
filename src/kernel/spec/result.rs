@@ -7,6 +7,11 @@ pub(in crate::kernel) use crate::kernel::execution_value::ExecutionValue as Spec
 
 impl SpecValue {
     pub(super) fn program_truth_claim(&self) -> ExecutionResult<Proposition> {
+        if let Self::Shared(root) = self
+            && root.ty() == &KernelType::Bool
+        {
+            return Ok(crate::kernel::BooleanOperandView::Shared(root).truth_claim(true));
+        }
         let float = match self {
             Self::Native(value) => FloatOperandView::from_value(value.numeric_value()),
             Self::Shared(root) => FloatOperandView::from_shared(root),
@@ -17,8 +22,9 @@ impl SpecValue {
             return Ok(Proposition::condition_is(zero, false));
         }
         Ok(
-            OldConditionTerm::nonzero_test(self.native().numeric_value())
+            StoredConditionTerm::nonzero_test(self.native().numeric_value())
                 .ok_or(ExecutionLimit::Paths)?
+                .producer_view()
                 .truth_claim(true),
         )
     }
@@ -288,26 +294,14 @@ impl SpecValue {
                     })
                     .cloned()
             };
-            if let Some((mut root, literal)) = logical_root(self)
+            if let Some((root, literal)) = logical_root(self)
                 .zip(literal(right))
                 .or_else(|| logical_root(right).zip(literal(self)))
             {
-                let mut truth = literal == (op == ComparisonOperator::Equal);
-                // The existing truth-claim rule removes outer logical
-                // negations only; it does not evaluate a compound guard.
-                while let KernelTermNode::BoolIf { arguments } = root.node() {
-                    if !matches!(arguments[1].node(), KernelTermNode::BoolLiteral(false))
-                        || !matches!(arguments[2].node(), KernelTermNode::BoolLiteral(true))
-                    {
-                        break;
-                    }
-                    root = arguments[0].clone();
-                    truth = !truth;
-                }
-                return Ok(Some(Proposition::condition_is(
-                    StoredConditionTerm::from_root(root).expect("logical truth claim"),
-                    truth,
-                )));
+                return Ok(Some(
+                    crate::kernel::BooleanOperandView::Shared(&root)
+                        .truth_claim(literal == (op == ComparisonOperator::Equal)),
+                ));
             }
         }
         // Logical Bool equality builds its common operands before the explicit

@@ -1288,14 +1288,28 @@ fn add_path_fact_with_visibility_after_effect(
     certified_after_effect: bool,
 ) -> Option<()> {
     if let Proposition::ConditionIs(condition, value) = proposition {
-        return add_condition_path_fact_with_visibility(
-            facts,
-            assumptions,
-            condition.old_form().clone(),
-            value,
-            public,
-            certified_after_effect,
-        );
+        if let Some(native) = condition.try_old_form() {
+            return add_condition_path_fact_with_visibility(
+                facts,
+                assumptions,
+                native.clone(),
+                value,
+                public,
+                certified_after_effect,
+            );
+        }
+        if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.operand_view()) {
+            return (known == value).then_some(());
+        }
+        let opposite = Proposition::condition_is(condition.clone(), !value);
+        if !certified_after_effect && assumptions.proves_exact(&opposite) {
+            return None;
+        }
+        let proposition = Proposition::condition_is(condition, value);
+        if !certified_after_effect && assumptions.proves_exact(&proposition) {
+            return Some(());
+        }
+        return insert_condition_path_fact(facts, proposition, opposite, public);
     }
 
     // Redundant-fact suppression is an exact test only. A general proof that
@@ -1388,6 +1402,15 @@ fn add_condition_path_fact_with_visibility(
 
     let opposite = Proposition::condition_is(condition.clone(), !value);
     let proposition = Proposition::condition_is(condition, value);
+    insert_condition_path_fact(facts, proposition, opposite, public)
+}
+
+fn insert_condition_path_fact(
+    facts: &mut ExecutionFacts,
+    proposition: Proposition,
+    opposite: Proposition,
+    public: bool,
+) -> Option<()> {
     if facts.contains_proposition(&proposition) {
         return Some(());
     }
@@ -2273,7 +2296,7 @@ pub(in crate::kernel) fn decide_with_facts(
             // the context's exact index. Select an existing source before
             // constructing a difference graph; no operand is materialized.
             facts.fact_iter().find_map(|fact| match fact.proposition() {
-                Proposition::ConditionIs(existing, value) if existing.old_form() == condition => Some(*value),
+                Proposition::ConditionIs(existing, value) if existing.try_old_form() == Some(condition) => Some(*value),
                 source => [true, false].into_iter().find(|truth| {
                     crate::kernel::assumptions::observation_comparisons::same_comparison(
                         condition, *truth, source,
@@ -2285,7 +2308,7 @@ pub(in crate::kernel) fn decide_with_facts(
             let extra = facts
                 .fact_iter()
                 .filter_map(|fact| match fact.proposition() {
-                    Proposition::ConditionIs(condition, value) => Some((condition.old_form().clone(), *value)),
+                    Proposition::ConditionIs(condition, value) => condition.try_old_form().map(|native| (native.clone(), *value)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();

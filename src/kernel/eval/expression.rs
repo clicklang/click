@@ -435,7 +435,8 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             ProgramType::Int128 | ProgramType::UInt128
         )
     {
-        return OldConditionTerm::nonzero_test(&value).map(ProgramValue::of_bool);
+        return crate::kernel::StoredConditionTerm::nonzero_test(&value)
+            .map(ProgramValue::of_stored_bool);
     }
     if matches!(
         value.program_type(),
@@ -520,7 +521,8 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         (
             ProgramType::Bool,
             value @ (crate::kernel::integer64_c_value!(_) | ProgramValue::Pointer(_)),
-        ) => OldConditionTerm::nonzero_test(&value).map(ProgramValue::of_bool),
+        ) => crate::kernel::StoredConditionTerm::nonzero_test(&value)
+            .map(ProgramValue::of_stored_bool),
         // Rule C1: a `Bool` read as an integer is its cast at the target's
         // format, 1 when it holds and 0 otherwise.
         (
@@ -1909,22 +1911,22 @@ fn evaluate_bool_value_paths(
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: match path.outcome {
-                ExpressionOutcome::Value(value) => OldConditionTerm::nonzero_test(&value)
-                    .map(|condition| {
-                        native_comparison
-                            .then(|| {
-                                crate::kernel::machine_integer::comparison::native_narrow_comparison(
-                                    &condition,
-                                )
-                            })
-                            .flatten()
-                            .unwrap_or(condition)
-                    })
-                    .map(ProgramValue::of_bool)
-                    .map(ExpressionOutcome::Value)
-                    .unwrap_or(ExpressionOutcome::RuntimeError(
-                        RuntimeError::TypeMismatch,
-                    )),
+                ExpressionOutcome::Value(value) => {
+                    crate::kernel::StoredConditionTerm::nonzero_test(&value)
+                        .map(|condition| {
+                            if native_comparison
+                            && let Some(narrow) = condition.written_numeric_comparison().and_then(
+                                crate::kernel::machine_integer::comparison::native_narrow_comparison
+                            )
+                        {
+                            return crate::kernel::StoredConditionTerm::from_native_input(narrow);
+                        }
+                            condition
+                        })
+                        .map(ProgramValue::of_stored_bool)
+                        .map(ExpressionOutcome::Value)
+                        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch))
+                }
                 outcome => outcome,
             },
             ..path
@@ -4346,13 +4348,53 @@ pub(in crate::kernel) fn condition_as_program_int32_paths_valued(
     assumptions: &PureFactContext,
     negated: bool,
 ) -> Vec<ExpressionPath> {
+    stored_condition_as_program_int32_paths(
+        StoredConditionTerm::from_native_input(condition),
+        facts,
+        obligations,
+        assumptions,
+        negated,
+    )
+}
+
+fn decide_program_guard(
+    assumptions: &PureFactContext,
+    facts: &ExecutionFacts,
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    if let Some(native) = condition.try_old_form() {
+        decide_with_facts(assumptions, facts, native)
+    } else {
+        assumptions
+            .decide_boolean_operand(condition.producer_view())
+            .or_else(|| {
+                if facts.is_empty() {
+                    return None;
+                }
+                let context = facts.iter().fold(assumptions.clone(), |context, fact| {
+                    context.assume_proposition(fact.proposition().clone())
+                });
+                context.decide_boolean_operand(condition.producer_view())
+            })
+    }
+}
+
+pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
+    condition: StoredConditionTerm,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    negated: bool,
+) -> Vec<ExpressionPath> {
     let value = |holds: bool| int32(u32::from(holds != negated));
     let reading = if ConditionValueScope::is_active() {
         None
     } else {
-        checked_max_minus_comparison(assumptions, &condition)
+        condition
+            .written_numeric_comparison()
+            .and_then(|native| checked_max_minus_comparison(assumptions, native))
     };
-    let decision = decide_with_facts(assumptions, &facts, &condition).or_else(|| {
+    let decision = decide_program_guard(assumptions, &facts, &condition).or_else(|| {
         let reading = reading.as_ref()?;
         [true, false].into_iter().find(|truth| {
             let goal = Proposition::condition_is(reading.clone(), *truth);
@@ -4369,26 +4411,38 @@ pub(in crate::kernel) fn condition_as_program_int32_paths_valued(
         }],
         // A Rust `Bool` value (decision D5) is the condition, as its cast.
         None if ConditionValueScope::is_active() => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::bool_cast(
-                MachineIntegerType::Int32,
-                if negated {
-                    OldConditionTerm::bool_not(condition)
-                } else {
-                    condition
-                },
-            ))),
+            outcome: ExpressionOutcome::Value(ProgramValue::Int32(
+                OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::Int32,
+                    if negated {
+                        condition.negated()
+                    } else {
+                        condition
+                    },
+                ),
+            )),
             facts,
             obligations,
         }],
         None => {
-            let condition = reading.unwrap_or(condition);
+            let condition = reading
+                .map(StoredConditionTerm::from_native_input)
+                .unwrap_or(condition);
             let mut true_facts = facts.clone();
-            add_condition_path_fact(&mut true_facts, assumptions, condition.clone(), true)
-                .expect("unknown comparison fact should be consistent");
+            add_path_fact(
+                &mut true_facts,
+                assumptions,
+                Proposition::condition_is(condition.clone(), true),
+            )
+            .expect("unknown comparison fact should be consistent");
 
             let mut false_facts = facts;
-            add_condition_path_fact(&mut false_facts, assumptions, condition, false)
-                .expect("unknown comparison fact should be consistent");
+            add_path_fact(
+                &mut false_facts,
+                assumptions,
+                Proposition::condition_is(condition, false),
+            )
+            .expect("unknown comparison fact should be consistent");
 
             vec![
                 ExpressionPath {
@@ -4490,11 +4544,12 @@ pub(in crate::kernel) fn program_truthiness_paths(
         // its negations, so `if (b)` for `b = x` splits on `x == 0`.
         ProgramValue::Bool(bits) => {
             let Proposition::ConditionIs(condition, holds) =
-                OldConditionTerm::truth_of_bool_word(&bits).truth_claim(true)
+                crate::kernel::StoredConditionTerm::bool_word_truth_claim(&bits, true)
             else {
                 unreachable!("a truth claim is a condition claim");
             };
-            match decide_with_facts(assumptions, &facts, condition.old_form()) {
+            let decision = decide_program_guard(assumptions, &facts, &condition);
+            match decision {
                 Some(value) => vec![TruthinessPath {
                     is_true: value == holds,
                     facts,
@@ -4502,19 +4557,17 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 }],
                 None => {
                     let mut true_facts = facts.clone();
-                    add_condition_path_fact(
+                    add_path_fact(
                         &mut true_facts,
                         assumptions,
-                        (condition.clone()).old_form().clone(),
-                        holds,
+                        Proposition::condition_is(condition.clone(), holds),
                     )
                     .expect("unknown bool truthiness fact should be consistent");
                     let mut false_facts = facts;
-                    add_condition_path_fact(
+                    add_path_fact(
                         &mut false_facts,
                         assumptions,
-                        condition.old_form().clone(),
-                        !holds,
+                        Proposition::condition_is(condition, !holds),
                     )
                     .expect("unknown bool truthiness fact should be consistent");
                     vec![

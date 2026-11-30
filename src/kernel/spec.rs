@@ -10881,47 +10881,51 @@ pub(super) fn symbolic_spec_range_fold_value(
 
 /// Preserve the producer's selected guard and carry outer negations in its polarity.
 fn conditional_guard(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
+    fold_conditional_guard(proposition, |conjunction, left, right| {
+        let word = |value| KernelTerm::int32_literal(u32::from(value));
+        let select = |guard: StoredConditionTerm, yes, no| match guard.operand_view().constant() {
+            Some(true) => yes,
+            Some(false) => no,
+            None if yes == no => yes,
+            None => KernelTerm::machine_if_shared(
+                MachineIntegerType::Int32,
+                [guard.kernel_operand(), yes, no],
+            ),
+        };
+        let value = compound_guard_word(conjunction, left, right, word, select);
+        let root = KernelTerm::boolean_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [value, word(true)],
+        );
+        StoredConditionTerm::from_root(root).expect("logical compound guard")
+    })
+}
+
+fn fold_conditional_guard(
+    proposition: &Proposition,
+    combine: fn(
+        bool,
+        (StoredConditionTerm, bool),
+        (StoredConditionTerm, bool),
+    ) -> StoredConditionTerm,
+) -> Option<(StoredConditionTerm, bool)> {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::Not(body) => {
-            let (condition, expected) = conditional_guard(body)?;
+            let (condition, expected) = fold_conditional_guard(body, combine)?;
             Some((condition, !expected))
         }
-        Proposition::And(left, right) | Proposition::Or(left, right) => {
-            let conjunction = matches!(proposition, Proposition::And(..));
-            let (left, left_expected) = conditional_guard(left)?;
-            let (right, right_expected) = conditional_guard(right)?;
-            // The written guard compares a selected int32 word to one.
-            let word = |value| KernelTerm::int32_literal(u32::from(value));
-            let select =
-                |guard: &StoredConditionTerm, yes, no| match guard.operand_view().constant() {
-                    Some(true) => yes,
-                    Some(false) => no,
-                    None if yes == no => yes,
-                    None => KernelTerm::machine_if_shared(
-                        MachineIntegerType::Int32,
-                        [guard.kernel_operand(), yes, no],
-                    ),
-                };
-            let value = compound_guard_word(
-                conjunction,
-                (&left, left_expected),
-                (&right, right_expected),
-                word,
-                select,
-            );
-            let root = KernelTerm::boolean_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::Equal,
-                [value, word(true)],
-            );
-            Some((
-                StoredConditionTerm::from_root(root).expect("logical compound guard"),
-                true,
-            ))
-        }
+        Proposition::And(left, right) | Proposition::Or(left, right) => Some((
+            combine(
+                matches!(proposition, Proposition::And(..)),
+                fold_conditional_guard(left, combine)?,
+                fold_conditional_guard(right, combine)?,
+            ),
+            true,
+        )),
         Proposition::SequenceMembership { .. } => {
-            conditional_guard(&sequence_membership_view(proposition)?)
+            fold_conditional_guard(&sequence_membership_view(proposition)?, combine)
         }
         _ => proposition_as_stored_single_condition(proposition),
     }
@@ -10948,33 +10952,18 @@ fn compound_guard_word<C, W>(
 /// Turn a compound scalar guard into one existing condition without changing
 /// its meaning under ambient facts. Each logical node owns its children once;
 /// the selected value's arms are not copied through the guard tree.
-fn compound_spec_value_condition(proposition: &Proposition) -> Option<(OldConditionTerm, bool)> {
-    crate::instrumentation::record_deterministic_work(1);
-    let (left, right, conjunction) = match proposition {
-        Proposition::And(left, right) => (left.as_ref(), right.as_ref(), true),
-        Proposition::Or(left, right) => (left.as_ref(), right.as_ref(), false),
-        Proposition::Not(body) => {
-            let (condition, expected) = compound_spec_value_condition(body)?;
-            return Some((condition, !expected));
-        }
-        Proposition::SequenceMembership { .. } => {
-            return compound_spec_value_condition(&sequence_membership_view(proposition)?);
-        }
-        _ => return proposition_as_single_condition(proposition),
-    };
-    let (left, left_expected) = compound_spec_value_condition(left)?;
-    let (right, right_expected) = compound_spec_value_condition(right)?;
-    let value = compound_guard_word(
-        conjunction,
-        (left, left_expected),
-        (right, right_expected),
-        |bit| OldMachineTerm::constant(u32::from(bit)),
-        OldMachineTerm::if_then_else,
-    );
-    Some((
-        OldConditionTerm::equal(value, OldMachineTerm::constant(1)),
-        true,
-    ))
+fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
+    fold_conditional_guard(proposition, |conjunction, left, right| {
+        let word = |value| OldMachineTerm::constant(u32::from(value));
+        let value = compound_guard_word(
+            conjunction,
+            left,
+            right,
+            word,
+            OldMachineTerm::if_then_else_stored,
+        );
+        StoredConditionTerm::from_native_input(OldConditionTerm::equal(value, word(true)))
+    })
 }
 
 /// The only mixed integer arms admitted by a specification conditional are
@@ -11000,7 +10989,7 @@ pub(super) fn conditional_spec_value(
         return Some(then_value);
     }
     let guard = || {
-        proposition_as_single_condition(proposition)
+        proposition_as_stored_single_condition(proposition)
             .or_else(|| compound_spec_value_condition(proposition))
     };
     let integer_arm = |value: ProgramValue| {
@@ -11014,14 +11003,15 @@ pub(super) fn conditional_spec_value(
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
             let (condition, expected) = guard()?;
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            Some(ProgramValue::Bool(OldMachineTerm::bool_cast(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::bool_if(
-                    condition,
-                    OldConditionTerm::truth_of_bool_word(&yes),
-                    OldConditionTerm::truth_of_bool_word(&no),
-                ),
-            )))
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let root = KernelTerm::boolean_if([
+                import.stored_condition(&condition),
+                import.truth_of_bool_word(&yes),
+                import.truth_of_bool_word(&no),
+            ]);
+            Some(ProgramValue::of_stored_bool(
+                StoredConditionTerm::from_root(root).expect("Boolean conditional"),
+            ))
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
@@ -11031,7 +11021,7 @@ pub(super) fn conditional_spec_value(
             let (yes, no) = if expected { (yes, no) } else { (no, yes) };
             Some(crate::kernel::wrap_exact_machine_value(
                 format,
-                OldMachineTerm::if_then_else(condition, yes, no),
+                OldMachineTerm::if_then_else_stored(condition, yes, no),
             ))
         }
     }
@@ -11214,7 +11204,7 @@ fn bool_word_truth_proposition(word: &ProgramValue, value: bool) -> Option<Propo
     // A word that is not a cast (a havocked carrier) holds C's test
     // `w != 0` at `uint8`: the claim is that test, the very condition the
     // program's own test of the local decides, so the two are one fact.
-    Some(OldConditionTerm::truth_of_bool_word(term).truth_claim(value))
+    Some(StoredConditionTerm::bool_word_truth_claim(term, value))
 }
 
 /// A comparison with a `bool` operand (Stage 5). `Bool` has equality and
@@ -11254,10 +11244,10 @@ fn bool_comparison_proposition(
         // (`closed_condition_value`).
         (Some(left), Some(right)) => {
             return Some(Ok(Proposition::condition_is(
-                OldConditionTerm::BoolEqual(
-                    Box::new(OldConditionTerm::Constant(left)),
-                    Box::new(OldConditionTerm::Constant(right)),
-                ),
+                StoredConditionTerm::from_root(KernelTerm::boolean_equal_raw(
+                    [left, right].map(KernelTerm::boolean_literal),
+                ))
+                .expect("Boolean equality"),
                 equal,
             )));
         }
@@ -11276,14 +11266,16 @@ fn bool_comparison_proposition(
     // C1a: the two tests are then one class once their words are, as when
     // the `match` reduces to the other side's cast, and the `match` stays
     // inside its test for that reduction.
-    let truth =
-        if left_term.bool_cast_operand().is_some() && right_term.bool_cast_operand().is_some() {
-            OldConditionTerm::truth_of_bool_word
-        } else {
-            OldConditionTerm::nonzero_bool_word
-        };
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let words = [left_term, right_term];
+    let operands = if words.iter().all(|word| word.bool_cast_operand().is_some()) {
+        words.map(|word| import.truth_of_bool_word(word))
+    } else {
+        words.map(|word| import.condition(&OldConditionTerm::nonzero_bool_word(word)))
+    };
+    let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(
-        OldConditionTerm::bool_equal(truth(left_term), truth(right_term)),
+        StoredConditionTerm::from_root(condition).expect("Boolean equality"),
         equal,
     )))
 }

@@ -39,6 +39,19 @@ impl SharedPureApplication {
     }
 }
 
+impl super::StoredConditionTerm {
+    pub(in crate::kernel) fn bool_word_truth_claim(
+        word: &super::OldMachineTerm,
+        value: bool,
+    ) -> Proposition {
+        if let Some(condition) = word.bool_cast_operand() {
+            condition.producer_view().truth_claim(value)
+        } else {
+            OldConditionTerm::truth_of_bool_word(word).truth_claim(value)
+        }
+    }
+}
+
 impl OldConditionTerm {
     /// Whether this is one of the `Bool` value forms that are not
     /// comparisons. One match on the root.
@@ -374,6 +387,25 @@ impl OldConditionTerm {
         }
         Proposition::condition_is(condition.clone(), value)
     }
+}
+
+impl super::StoredConditionTerm {
+    pub(in crate::kernel) fn negated(self) -> Self {
+        let view = self.producer_view();
+        if let Some([guard, yes, no]) = view.conditional()
+            && yes.constant() == Some(false)
+            && no.constant() == Some(true)
+        {
+            return guard.stored_field();
+        }
+        let mut import = super::KernelTermImport::for_exact_field_inputs();
+        let root = super::KernelTerm::boolean_if([
+            import.stored_condition(&self),
+            super::KernelTerm::boolean_literal(false),
+            super::KernelTerm::boolean_literal(true),
+        ]);
+        Self::from_root(root).expect("Boolean negation")
+    }
 
     /// Integer to `Bool` (Stage 5): C's conversion of a scalar to `bool`,
     /// the test `value != 0`, or a non-null test for a pointer. It builds no
@@ -383,10 +415,14 @@ impl OldConditionTerm {
     pub(crate) fn nonzero_test(value: &crate::kernel::ProgramValue) -> Option<Self> {
         use crate::kernel::{IntegerTerm, MachineIntegerType, OldMachineTerm, ProgramValue};
         let is_zero = match value.numeric_value() {
-            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
+            ProgramValue::Bool(word) => {
+                return Some(word.bool_cast_operand().cloned().unwrap_or_else(|| {
+                    Self::from_native_input(OldConditionTerm::truth_of_bool_word(word))
+                }));
+            }
             // Rule C1a: a cast is nonzero exactly when its `Bool` holds.
             crate::kernel::integer64_c_value!(word) if word.bool_cast_operand().is_some() => {
-                return Some(word.bool_cast_operand()?.old_form().clone());
+                return Some(word.bool_cast_operand()?.clone());
             }
             // An 8- or 16-bit integer is tested at its own format.
             narrow @ (ProgramValue::Int8(word)
@@ -394,7 +430,7 @@ impl OldConditionTerm {
             | ProgramValue::UInt8(word)
             | ProgramValue::UInt16(word)) => {
                 let format = MachineIntegerType::from_program_type(narrow.program_type())?;
-                Self::narrow_compare(
+                OldConditionTerm::narrow_compare(
                     format,
                     crate::kernel::CompareRelation::Equal,
                     word.clone(),
@@ -405,17 +441,17 @@ impl OldConditionTerm {
                 )
             }
             ProgramValue::Int32(word) | ProgramValue::UInt32(word) => {
-                Self::equal(word.clone(), OldMachineTerm::constant(0))
+                OldConditionTerm::equal(word.clone(), OldMachineTerm::constant(0))
             }
             ProgramValue::Int64(word) => {
-                Self::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
+                OldConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
             }
             ProgramValue::UInt64(word) => {
-                Self::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
+                OldConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
             }
             value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
                 let source = MachineIntegerType::from_program_type(value.program_type())?;
-                Self::integer_equal(
+                OldConditionTerm::integer_equal(
                     IntegerTerm::from_machine(source, word.clone())?,
                     IntegerTerm::constant_i64(0),
                 )
@@ -425,7 +461,7 @@ impl OldConditionTerm {
             }
             _ => return None,
         };
-        Some(Self::bool_not(is_zero))
+        Some(Self::from_native_input(OldConditionTerm::bool_not(is_zero)))
     }
 }
 
@@ -435,6 +471,13 @@ impl crate::kernel::ProgramValue {
     pub(crate) fn of_bool(value: OldConditionTerm) -> Self {
         Self::Bool(crate::kernel::OldMachineTerm::bool_cast(
             crate::kernel::MachineIntegerType::UInt8,
+            value,
+        ))
+    }
+
+    pub(in crate::kernel) fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
+        Self::Bool(super::OldMachineTerm::bool_cast_stored(
+            super::MachineIntegerType::UInt8,
             value,
         ))
     }
