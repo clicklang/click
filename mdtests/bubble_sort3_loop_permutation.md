@@ -2,6 +2,8 @@
 
 This checks that the loop-shaped fixed-size bubble sort preserves the
 standard-library permutation predicate over the entry-state cells.
+Each swap path compares the count in its final cell order with the count
+in the original order.
 
 ```c filename=bubble_sort3_loop_permutation.c
 int32 bubble_sort3_loop_permutation(int32 p[3]) {
@@ -84,6 +86,22 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                     step();
                     step();
                     step();
+                    unfold(permutation::permutation(p, old(p), 0, 3));
+                    intro() {
+                        unfold(permutation::count(p, 0, 3, x));
+                        unfold(permutation::count(old(p), 0, 3, x));
+
+                        have to_integer(
+                            0 + (if old(p[2]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[0]) == x { 1 } else { 0 })
+                        ) == to_integer(
+                            0 + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                        ) by { close(); }
+                        close();
+                    }
                 } else {
                     step();
                     step();
@@ -108,6 +126,22 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                     step();
                     step();
                     step();
+                    unfold(permutation::permutation(p, old(p), 0, 3));
+                    intro() {
+                        unfold(permutation::count(p, 0, 3, x));
+                        unfold(permutation::count(old(p), 0, 3, x));
+
+                        have to_integer(
+                            0 + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                              + (if old(p[0]) == x { 1 } else { 0 })
+                        ) == to_integer(
+                            0 + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                        ) by { close(); }
+                        close();
+                    }
                 }
             } else {
                 step();
@@ -141,6 +175,22 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                 step();
                 step();
                 step();
+                unfold(permutation::permutation(p, old(p), 0, 3));
+                intro() {
+                    unfold(permutation::count(p, 0, 3, x));
+                    unfold(permutation::count(old(p), 0, 3, x));
+
+                    have to_integer(
+                        0 + (if old(p[1]) == x { 1 } else { 0 })
+                          + (if old(p[0]) == x { 1 } else { 0 })
+                          + (if old(p[2]) == x { 1 } else { 0 })
+                    ) == to_integer(
+                        0 + (if old(p[0]) == x { 1 } else { 0 })
+                          + (if old(p[1]) == x { 1 } else { 0 })
+                          + (if old(p[2]) == x { 1 } else { 0 })
+                    ) by { close(); }
+                    close();
+                }
             }
         } else {
             step();
@@ -184,6 +234,22 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                     step();
                     step();
                     step();
+                    unfold(permutation::permutation(p, old(p), 0, 3));
+                    intro() {
+                        unfold(permutation::count(p, 0, 3, x));
+                        unfold(permutation::count(old(p), 0, 3, x));
+
+                        have to_integer(
+                            0 + (if old(p[2]) == x { 1 } else { 0 })
+                              + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                        ) == to_integer(
+                            0 + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                        ) by { close(); }
+                        close();
+                    }
                 } else {
                     step();
                     step();
@@ -208,6 +274,22 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                     step();
                     step();
                     step();
+                    unfold(permutation::permutation(p, old(p), 0, 3));
+                    intro() {
+                        unfold(permutation::count(p, 0, 3, x));
+                        unfold(permutation::count(old(p), 0, 3, x));
+
+                        have to_integer(
+                            0 + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                        ) == to_integer(
+                            0 + (if old(p[0]) == x { 1 } else { 0 })
+                              + (if old(p[1]) == x { 1 } else { 0 })
+                              + (if old(p[2]) == x { 1 } else { 0 })
+                        ) by { close(); }
+                        close();
+                    }
                 }
             } else {
                 step();
@@ -241,13 +323,13 @@ int32 bubble_sort3_loop_permutation(int32 p[3]) {
                 step();
                 step();
                 step();
+                unfold(permutation::permutation(p, old(p), 0, 3));
+                intro() {
+                    unfold(permutation::count(p, 0, 3, x));
+                    unfold(permutation::count(old(p), 0, 3, x));
+                    close();
+                }
             }
-        }
-        unfold(permutation::permutation(p, old(p), 0, 3));
-        intro() {
-            unfold(permutation::count(p, 0, 3, x));
-            unfold(permutation::count(old(p), 0, 3, x));
-            close();
         }
     }
 }
