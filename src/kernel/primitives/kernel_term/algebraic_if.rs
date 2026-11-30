@@ -135,7 +135,9 @@ mod tests {
             let raw = AlgebraicTerm {
                 algebraic_type: left.algebraic_type.clone(),
                 node: AlgebraicTermNode::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        condition.clone(),
+                    ),
                     then_term: Box::new(left.clone()),
                     else_term: Box::new(right.clone()),
                 },
@@ -195,9 +197,9 @@ mod tests {
         let native = AlgebraicTerm {
             algebraic_type: source.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Variable(
-                    Variable(999729),
-                )),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Variable(Variable(999729)),
+                ),
                 then_term: Box::new(source),
                 else_term: Box::new(variable.clone()),
             },
@@ -233,7 +235,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(native_condition),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native_condition),
                 then_term: Box::new(a),
                 else_term: Box::new(b),
             },

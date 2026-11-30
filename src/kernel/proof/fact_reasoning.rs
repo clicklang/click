@@ -4674,7 +4674,7 @@ mod annotated_address_condition_tests {
         Proposition::condition_is(
             OldConditionTerm::equal(
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 },

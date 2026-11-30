@@ -12,7 +12,7 @@ fn guard() -> OldConditionTerm {
 
 fn choice() -> OldMachineTerm {
     OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(guard()),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(guard()),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     }
@@ -206,7 +206,7 @@ fn check_binder_bodies(scalar: bool) {
         }
     };
     let choice = || OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(guard()),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(guard()),
         then_term: Box::new(OldMachineTerm::constant(7)),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };

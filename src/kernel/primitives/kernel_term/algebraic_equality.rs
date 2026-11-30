@@ -417,9 +417,9 @@ mod tests {
                 }],
             },
             AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(
-                    false,
-                )),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Constant(false),
+                ),
                 then_term: Box::new(variable.clone()),
                 else_term: Box::new(variable.clone()),
             },
@@ -488,7 +488,7 @@ mod tests {
         let native = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(native),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(native),
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

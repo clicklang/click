@@ -5754,7 +5754,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 let then_term = results.pop().expect("visited then term");
                 let condition = condition_results.pop().expect("visited condition");
                 results.push(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });
@@ -6806,11 +6806,9 @@ fn transport_framed_atomic_bitvector(
             then_term,
             else_term,
         } => OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from(transport_framed_atomic_condition(
-                condition.try_old_form()?,
-                after,
-                assumptions,
-            )?),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(
+                transport_framed_atomic_condition(condition.try_old_form()?, after, assumptions)?,
+            ),
             then_term: Box::new(transport_framed_atomic_bitvector(
                 then_term,
                 after,
@@ -7182,7 +7180,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                 let else_term = results.pop().expect("visited else term");
                 let then_term = results.pop().expect("visited then term");
                 results.push(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });

@@ -191,7 +191,7 @@ mod tests {
             (load.clone(), false),
             (
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Compare {
                             format: MachineIntegerType::Int32,
                             relation: CompareRelation::Equal,
@@ -206,7 +206,7 @@ mod tests {
             ),
             (
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Variable(Variable(1014002)),
                     ),
                     then_term: Box::new(variable.clone()),

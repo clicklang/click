@@ -576,7 +576,7 @@ fn conditional_observation_retyping_matches_native_import_without_expanding_dags
     let b = OldMachineTerm::Variable(Variable(995911));
     let guard = OldConditionTerm::unsigned_less_equal(a.clone(), b.clone());
     let native = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(guard.clone()),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(guard.clone()),
         then_term: Box::new(a.clone()),
         else_term: Box::new(b),
     };

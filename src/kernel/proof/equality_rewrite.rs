@@ -1691,7 +1691,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 then_term,
                 else_term,
             } => {
-                return AlgebraicTerm::if_then_else(
+                return AlgebraicTerm::if_then_else_stored(
                     crate::kernel::rewrite_condition_through_bits(condition, rewrite_term),
                     rewrite_algebraic(then_term, rewrite_term, rewrite_pointer, rewrite_shared),
                     rewrite_algebraic(else_term, rewrite_term, rewrite_pointer, rewrite_shared),
@@ -4315,9 +4315,9 @@ mod tests {
                 )),
             ),
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(
-                    true,
-                )),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Constant(true),
+                ),
                 then_term: Box::new(OldMachineTerm::int64_constant(1)),
                 else_term: Box::new(OldMachineTerm::int64_constant(2)),
             },

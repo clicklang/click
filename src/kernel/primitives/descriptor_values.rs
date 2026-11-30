@@ -914,7 +914,7 @@ impl PointerEquality<'_> {
     }
 }
 impl StoredConditionTerm {
-    pub(in crate::kernel) fn from_native_input(value: OldConditionTerm) -> Self {
+    pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
         Self(StoredCondition::Input(Arc::new(NativeConditionInput {
             value,
             connective_key: std::sync::OnceLock::new(),

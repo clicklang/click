@@ -5292,7 +5292,7 @@ fn select_scalar_reads_impl(
                 let then_term = term_results.pop().expect("visited then term");
                 let condition = condition_results.pop().expect("visited condition");
                 term_results.push(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });

@@ -36,7 +36,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             raw(variable.clone(), constant(0)),
             raw(
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Constant(true),
                     ),
                     then_term: Box::new(constant(2)),
@@ -46,7 +46,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             ),
             raw(
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Variable(Variable(993102)),
                     ),
                     then_term: Box::new(constant(2)),

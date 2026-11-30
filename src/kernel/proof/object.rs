@@ -3054,7 +3054,7 @@ mod tests {
         let zero = IntegerTerm::constant_i64(0);
         let conditional = |binder, body| {
             observe(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
                     OldConditionTerm::integer_equal(
                         observe(OldMachineTerm::Variable(guard)),
                         zero.clone(),

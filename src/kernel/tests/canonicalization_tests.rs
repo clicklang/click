@@ -401,12 +401,14 @@ fn canonical_term_is_idempotent_for_every_term_shape() {
         machine_binary!(Int32, BitwiseXor, load.clone(), u32_value.clone()),
         machine_unary!(Int32, BitwiseNot, load.clone()),
         OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: Box::new(load.clone()),
-                right: Box::new(u32_value.clone()),
-            }),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(
+                OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int32,
+                    relation: CompareRelation::Equal,
+                    left: Box::new(load.clone()),
+                    right: Box::new(u32_value.clone()),
+                },
+            ),
             then_term: Box::new(load.clone()),
             else_term: Box::new(u32_value.clone()),
         },
@@ -473,7 +475,7 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
                 Int32,
                 Add,
                 Box::new(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Compare {
                             format: MachineIntegerType::Int32,
                             relation: CompareRelation::Equal,
@@ -607,20 +609,24 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         crate::kernel::LoadKind::Int32,
     );
     let overflow = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(load.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        }),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Overflows {
+                format: MachineIntegerType::Int32,
+                op: OverflowOperation::Add,
+                left: Box::new(load.clone()),
+                right: Box::new(OldMachineTerm::constant(1)),
+            },
+        ),
         then_term: Box::new(OldMachineTerm::constant(2)),
         else_term: Box::new(OldMachineTerm::constant(3)),
     };
     let pointer_offset = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::AddressOffsetEqual(
-            Box::new(AddressOffset::scaled_int32_node(load.clone(), 4)),
-            Box::new(AddressOffset::constant(28)),
-        )),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::AddressOffsetEqual(
+                Box::new(AddressOffset::scaled_int32_node(load.clone(), 4)),
+                Box::new(AddressOffset::constant(28)),
+            ),
+        ),
         then_term: Box::new(OldMachineTerm::constant(4)),
         else_term: Box::new(OldMachineTerm::constant(5)),
     };

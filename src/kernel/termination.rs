@@ -3080,7 +3080,7 @@ fn ranking_measure_term_unfolded(
             Ok(RankingMachineTerm {
                 machine_type,
                 term: OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 },

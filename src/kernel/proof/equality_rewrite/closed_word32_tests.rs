@@ -161,7 +161,7 @@ fn selected_literal_comparison_operands_keep_their_native_encoding() {
                         .unwrap();
                 let flag = OldConditionTerm::Variable(Variable(992597));
                 let choice = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(flag.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(flag.clone()),
                     then_term: Box::new(OldMachineTerm::Variable(Variable(992598))),
                     else_term: Box::new(literal.clone()),
                 };
@@ -211,7 +211,7 @@ fn selected_word32_literal_goal(format: MachineIntegerType, literal: u32) -> Pro
             format,
             relation: CompareRelation::LessEqual,
             left: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
                     OldConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,

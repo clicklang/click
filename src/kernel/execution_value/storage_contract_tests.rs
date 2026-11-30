@@ -237,9 +237,9 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
             &OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
         ));
         let native = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Variable(
-                Variable(998692),
-            )),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(
+                OldConditionTerm::Variable(Variable(998692)),
+            ),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
@@ -352,7 +352,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     let branches = values[..3].to_vec();
     for branch in branches {
         values.push(make(AlgebraicTermNode::If {
-            condition: crate::kernel::StoredConditionTerm::from(condition.clone()),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(condition.clone()),
             then_term: Box::new(branch.clone()),
             else_term: Box::new(variable.clone()),
         }));

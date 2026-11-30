@@ -7708,7 +7708,7 @@ impl<'a> TermRewrite<'a> {
                 let then_term = self.bits(then_term);
                 let else_term = self.bits(else_term);
                 if !preserve {
-                    return OldMachineTerm::if_then_else(condition, then_term, else_term);
+                    return OldMachineTerm::if_then_else_stored(condition, then_term, else_term);
                 }
                 OldMachineTerm::If {
                     condition,
@@ -8230,7 +8230,7 @@ mod tests {
             accumulator: Variable(52),
             item: variable,
             body: Box::new(OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(condition),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                 then_term: Box::new(OldMachineTerm::constant(7)),
                 else_term: Box::new(OldMachineTerm::constant(0)),
             }),
@@ -8809,7 +8809,7 @@ mod tests {
                     arguments,
                 };
                 right = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
                         OldConditionTerm::Compare {
                             format: MachineIntegerType::Int32,
                             relation: CompareRelation::Equal,

@@ -5653,7 +5653,7 @@ pub(super) fn order_endpoint_key(term: &OldMachineTerm) -> OldMachineTerm {
                 let else_term = results.pop().expect("visited else endpoint");
                 let then_term = results.pop().expect("visited then endpoint");
                 results.push(OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(condition),
+                    condition,
                     then_term: Box::new(then_term),
                     else_term: Box::new(else_term),
                 });

@@ -1118,12 +1118,19 @@ impl OldMachineTerm {
         }
     }
 
-    pub fn if_then_else(
-        condition: impl Into<StoredConditionTerm>,
+    pub fn if_then_else(condition: OldConditionTerm, then_term: Self, else_term: Self) -> Self {
+        Self::if_then_else_stored(
+            StoredConditionTerm::from_native_input(condition),
+            then_term,
+            else_term,
+        )
+    }
+
+    pub(crate) fn if_then_else_stored(
+        condition: StoredConditionTerm,
         then_term: Self,
         else_term: Self,
     ) -> Self {
-        let condition = condition.into();
         match condition.producer_view().constant() {
             Some(true) => then_term,
             Some(false) => else_term,

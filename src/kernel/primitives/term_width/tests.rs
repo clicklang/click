@@ -64,9 +64,9 @@ fn an_operand_of_the_wrong_width_is_reported_where_it_meets_its_operator() {
         })
     );
     let arms = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Variable(Variable(
-            3,
-        ))),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Variable(Variable(3)),
+        ),
         then_term: boxed(OldMachineTerm::constant(0)),
         else_term: boxed(OldMachineTerm::uint64_constant(0)),
     };

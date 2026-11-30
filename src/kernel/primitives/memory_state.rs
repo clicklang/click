@@ -2375,9 +2375,9 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 arguments: Vec::new(),
             },
             N::MachineIf { .. } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Constant(
-                    false,
-                )),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Constant(false),
+                ),
                 then_term: zero(),
                 else_term: zero(),
             },

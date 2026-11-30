@@ -5480,11 +5480,22 @@ impl AlgebraicTerm {
     /// `if condition { then_term } else { else_term }`: one branch when the
     /// condition is a constant or both branches are the same term.
     pub(crate) fn if_then_else(
-        condition: impl Into<StoredConditionTerm>,
+        condition: OldConditionTerm,
         then_term: AlgebraicTerm,
         else_term: AlgebraicTerm,
     ) -> AlgebraicTerm {
-        let condition = condition.into();
+        Self::if_then_else_stored(
+            StoredConditionTerm::from_native_input(condition),
+            then_term,
+            else_term,
+        )
+    }
+
+    pub(crate) fn if_then_else_stored(
+        condition: StoredConditionTerm,
+        then_term: AlgebraicTerm,
+        else_term: AlgebraicTerm,
+    ) -> AlgebraicTerm {
         match condition.producer_view().constant() {
             Some(true) => then_term,
             Some(false) => else_term,

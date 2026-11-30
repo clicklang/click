@@ -146,7 +146,7 @@ mod tests {
 
         let condition = OldConditionTerm::Variable(Variable(59));
         let conditional = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from(condition.clone()),
+            condition: crate::kernel::StoredConditionTerm::from_native_input(condition.clone()),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };

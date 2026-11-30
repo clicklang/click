@@ -892,7 +892,9 @@ mod tests {
                 let written =
                     OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
                 let guarded = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(written.clone()),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(
+                        written.clone(),
+                    ),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
@@ -957,7 +959,7 @@ mod tests {
                 let operand = AlgebraicTerm {
                     algebraic_type: branch.algebraic_type.clone(),
                     node: AlgebraicTermNode::If {
-                        condition: crate::kernel::StoredConditionTerm::from(
+                        condition: crate::kernel::StoredConditionTerm::from_native_input(
                             term.old_form().clone(),
                         ),
                         then_term: Box::new(branch.clone()),

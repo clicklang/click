@@ -700,7 +700,7 @@ fn read_conditional_atom(
         _ => return None,
     };
     Some(OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(condition),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
         then_term: Box::new(operand(result_format, &arguments[1])?),
         else_term: Box::new(operand(result_format, &arguments[2])?),
     })

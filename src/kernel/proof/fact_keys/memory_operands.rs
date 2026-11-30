@@ -355,7 +355,7 @@ mod tests {
             ),
         ] {
             let native = OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(condition),
+                condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
                 then_term: Box::new(OldMachineTerm::Variable(Variable(998206))),
                 else_term: Box::new(OldMachineTerm::constant(1)),
             };

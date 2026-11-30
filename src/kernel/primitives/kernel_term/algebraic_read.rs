@@ -112,7 +112,7 @@ mod tests {
             let native = SharedMachineIntegerTerm::intern(
                 format,
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from(written),
+                    condition: crate::kernel::StoredConditionTerm::from_native_input(written),
                     then_term: Box::new(a),
                     else_term: Box::new(b),
                 },

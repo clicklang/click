@@ -80,7 +80,7 @@ fn syntax_cmp(left: &KernelTerm, right: &KernelTerm) -> std::cmp::Ordering {
         let zero = || Box::new(OldMachineTerm::constant(0));
         match node.node() {
             KernelTermNode::MachineIf { arguments } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from(
+                condition: crate::kernel::StoredConditionTerm::from_native_input(
                     KernelTermExport::condition(&arguments[0]).expect("conditional guard"),
                 ),
                 then_term: zero(),

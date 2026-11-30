@@ -2379,7 +2379,7 @@ impl PureFactContext {
             } => match self.decide_boolean_operand(condition.producer_view()) {
                 Some(true) => self.simplify_bitvector_under_assumptions(then_term),
                 Some(false) => self.simplify_bitvector_under_assumptions(else_term),
-                None => OldMachineTerm::if_then_else(
+                None => OldMachineTerm::if_then_else_stored(
                     condition.clone(),
                     self.simplify_bitvector_under_assumptions(then_term),
                     self.simplify_bitvector_under_assumptions(else_term),

@@ -10351,8 +10351,8 @@ fn evaluate_spec_algebraic_if_paths_in(
                                     KernelTerm::algebraic_if(arguments)
                                 })
                             } else {
-                                AlgebraicTerm::if_then_else(
-                                    condition.old_form().clone(),
+                                AlgebraicTerm::if_then_else_stored(
+                                    condition.clone(),
                                     then_value.into_native_compat(),
                                     else_value.into_native_compat(),
                                 )

@@ -6218,7 +6218,7 @@ pub(crate) fn substitute_bitvector_variable(
             condition,
             then_term,
             else_term,
-        } => OldMachineTerm::if_then_else(
+        } => OldMachineTerm::if_then_else_stored(
             BitvectorSubstitution::new(from, to).stored_condition(condition),
             substitute_bitvector_variable(then_term, from, to),
             substitute_bitvector_variable(else_term, from, to),
@@ -10760,12 +10760,14 @@ fn stored_machine_freshness_collects_binders_in_guards_and_arms() {
         body: Box::new(OldMachineTerm::Variable(Variable(id))),
     };
     let native = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(fold(999971)),
-            right: Box::new(OldMachineTerm::constant(1)),
-        }),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32,
+                relation: CompareRelation::LessThan,
+                left: Box::new(fold(999971)),
+                right: Box::new(OldMachineTerm::constant(1)),
+            },
+        ),
         then_term: Box::new(fold(999973)),
         else_term: Box::new(fold(999975)),
     };

@@ -641,7 +641,7 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         } => match normalize_condition_without_assumptions(condition) {
             Some(true) => normalize_bitvector(then_term),
             Some(false) => normalize_bitvector(else_term),
-            None => OldMachineTerm::if_then_else(
+            None => OldMachineTerm::if_then_else_stored(
                 condition.clone(),
                 normalize_bitvector(then_term),
                 normalize_bitvector(else_term),

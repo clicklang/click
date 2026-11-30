@@ -1577,12 +1577,14 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
         OldConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
     };
     let conditional = |left, right, then_term| OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(left),
-            right: Box::new(right),
-        }),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::Compare {
+                format: MachineIntegerType::Int32,
+                relation: CompareRelation::Equal,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+        ),
         then_term: Box::new(then_term),
         else_term: Box::new(OldMachineTerm::constant(0)),
     };

@@ -1580,10 +1580,9 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
 fn a_conditional_term_spells_its_unsigned_guard() {
     let x = OldMachineTerm::Variable(crate::kernel::Variable(7));
     let term = OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from(OldConditionTerm::unsigned_less_than(
-            x.clone(),
-            OldMachineTerm::constant(4),
-        )),
+        condition: crate::kernel::StoredConditionTerm::from_native_input(
+            OldConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
+        ),
         then_term: Box::new(x),
         else_term: Box::new(OldMachineTerm::constant(5)),
     };
