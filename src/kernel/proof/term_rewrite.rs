@@ -6596,8 +6596,7 @@ impl<'a> TermRewrite<'a> {
             return None;
         }
         let call = match condition.available_written() {
-            Some(OldConditionTerm::BoolApplication(call)) => call.clone(),
-            Some(_) => return None,
+            Some(written) => crate::kernel::BooleanOperandView::Native(written).written_call()?,
             None => root.boolean_call_application()?,
         };
         if !self.begin_stored_condition_visit(condition) {

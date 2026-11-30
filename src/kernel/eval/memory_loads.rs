@@ -4780,7 +4780,7 @@ fn record_indexed_cell_read(source: &ProgramPoint, read: &OldMachineTerm) {
 /// and reasoning layers. Defining facts are exempt: they are the base of
 /// the construction. The report is the work list for establishing the
 /// invariant at every creation point. Off, this is one thread-local read.
-pub(crate) fn check_canonical_at_creation(condition: &OldConditionTerm, value: bool) {
+pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: bool) {
     thread_local! {
         static SEEN: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
@@ -4788,6 +4788,8 @@ pub(crate) fn check_canonical_at_creation(condition: &OldConditionTerm, value: b
     if !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some()) {
         return;
     }
+    let written = view.native();
+    let condition = written.as_ref();
     let proposition = Proposition::condition_is(condition.clone(), value);
     if is_load_variable_defining_fact(&proposition) || is_store_fact(condition, value) {
         return;
