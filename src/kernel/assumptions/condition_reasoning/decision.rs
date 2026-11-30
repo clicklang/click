@@ -1532,11 +1532,9 @@ impl PureFactContext {
                     return false;
                 };
                 Self::decide_intrinsic_operand(condition.producer_view()) == Some(true)
-                    || integer_order_spellings(condition.old_form())
-                        .into_iter()
-                        .any(|condition| {
-                            self.contains_known(&Proposition::condition_is(condition, true))
-                        })
+                    || integer_order_spellings(condition).any(|condition| {
+                        self.contains_known(&Proposition::condition_is(condition, true))
+                    })
             })
         });
         let value = if from_bounds { false } else { direct? };

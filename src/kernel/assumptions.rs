@@ -60,6 +60,7 @@ pub(in crate::kernel) mod retained_order_bounds;
 pub(in crate::kernel) mod shared_condition_variables;
 pub(in crate::kernel) mod variable_chains;
 use super::equality_graph::EqualityGraph;
+#[cfg(test)]
 use super::machine_integer::comparison::native_comparison_of_integer_observation;
 #[cfg(test)]
 use super::machine_integer::comparison::native_comparison_through_integer_operations;
@@ -12123,9 +12124,6 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
     crate::instrumentation::record_deterministic_work(1);
     match proposition {
         Proposition::ConditionIs(condition, value) => {
-            if !condition.producer_view().is_integer_comparison() {
-                return proposition.clone();
-            }
             if let Some(KernelTermNode::IntegerCompare { arguments, .. }) =
                 condition.root().map(KernelTerm::node)
                 && arguments.iter().any(|argument| {
@@ -12139,8 +12137,16 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
                 // literals. Arithmetic and variables keep their Integer form.
                 return proposition.clone();
             }
-            match super::machine_integer::comparison::structural_native_comparison_view(
-                condition.old_form(),
+            let Some((operator, operands)) =
+                super::machine_integer::comparison::written_integer_comparison(
+                    condition.producer_view(),
+                )
+            else {
+                return proposition.clone();
+            };
+            match super::machine_integer::comparison::structural_comparison_from_integer_operands(
+                operator,
+                operands.each_ref(),
                 *value,
             )
             .map(|view| view.retained_condition())
@@ -12174,28 +12180,36 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
 pub(crate) fn native_reading_of_integer_observation_fact(
     proposition: &Proposition,
 ) -> Option<Proposition> {
-    let Proposition::ConditionIs(condition, value) = proposition else {
-        return None;
-    };
+    let (operator, operands, value) = proposition.written_integer_comparison()?;
     let (native, truth) =
-        native_comparison_of_integer_observation(condition.written_numeric_comparison()?, *value)?;
+        super::machine_integer::comparison::native_comparison_from_integer_operands(
+            operator,
+            operands.each_ref(),
+            value,
+        )?
+        .boxed_condition()?;
     Some(Proposition::condition_is(native, truth))
 }
 
 /// The two spellings of one non-strict Integer order, `a <= b` and
 /// `b >= a`; any other condition alone.
-fn integer_order_spellings(condition: &OldConditionTerm) -> Vec<OldConditionTerm> {
-    match condition {
-        OldConditionTerm::IntegerLessEqual(left, right) => vec![
-            condition.clone(),
-            OldConditionTerm::IntegerGreaterEqual(right.clone(), left.clone()),
-        ],
-        OldConditionTerm::IntegerGreaterEqual(left, right) => vec![
-            condition.clone(),
-            OldConditionTerm::IntegerLessEqual(right.clone(), left.clone()),
-        ],
-        other => vec![other.clone()],
-    }
+fn integer_order_spellings(
+    condition: &StoredConditionTerm,
+) -> impl Iterator<Item = StoredConditionTerm> + '_ {
+    use crate::kernel::IntegerComparisonOperator::{GreaterEqual, LessEqual};
+    let mirror = || {
+        let (operator, [left, right]) =
+            super::machine_integer::comparison::written_integer_comparison(
+                condition.producer_view(),
+            )?;
+        let reversed = match operator {
+            LessEqual => GreaterEqual,
+            GreaterEqual => LessEqual,
+            _ => return None,
+        };
+        Some(reversed.written_lookup(&right, &left))
+    };
+    std::iter::once(condition.clone()).chain(std::iter::once_with(mirror).flatten())
 }
 
 #[cfg(test)]
@@ -12317,13 +12331,14 @@ mod integer_observation_tests {
 
     #[test]
     fn native_facts_close_exact_integer_observation_queries_in_the_same_scope() {
-        let comparisons: [fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm; 6] = [
-            OldConditionTerm::IntegerEqual,
-            OldConditionTerm::IntegerNotEqual,
-            OldConditionTerm::IntegerLessThan,
-            OldConditionTerm::IntegerLessEqual,
-            OldConditionTerm::IntegerGreaterThan,
-            OldConditionTerm::IntegerGreaterEqual,
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let comparisons = [
+            Op::Equal,
+            Op::NotEqual,
+            Op::LessThan,
+            Op::LessEqual,
+            Op::GreaterThan,
+            Op::GreaterEqual,
         ];
         for ty in [
             MachineIntegerType::Int32,
@@ -12333,10 +12348,13 @@ mod integer_observation_tests {
         ] {
             for comparison in comparisons {
                 for truth in [false, true] {
-                    let condition = comparison(observe(ty, 801), observe(ty, 803));
+                    let condition = comparison.written(observe(ty, 801), observe(ty, 803));
                     let goal = Proposition::condition_is(condition.clone(), truth);
-                    let (native, native_truth) =
-                        native_comparison_of_integer_observation(&condition, truth).unwrap();
+                    let Some(Proposition::ConditionIs(native, native_truth)) =
+                        native_reading_of_integer_observation_fact(&goal)
+                    else {
+                        panic!("expected native observation")
+                    };
                     let parent = PureFactContext::new();
                     let child = parent.clone().assume_condition_field(native, native_truth);
                     assert!(child.contains_known(&goal));
@@ -12347,7 +12365,7 @@ mod integer_observation_tests {
                     assert!(!parent.contains_known(&goal));
                     assert!(!child.contains_known(&Proposition::condition_is(condition, !truth)));
                     assert!(!child.contains_known(&Proposition::condition_is(
-                        comparison(observe(ty, 802), observe(ty, 803)),
+                        comparison.written(observe(ty, 802), observe(ty, 803)),
                         truth,
                     )));
                 }
@@ -12357,13 +12375,14 @@ mod integer_observation_tests {
 
     #[test]
     fn observation_sources_support_native_queries_without_duplicate_facts() {
-        let comparisons: [fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm; 6] = [
-            OldConditionTerm::IntegerEqual,
-            OldConditionTerm::IntegerNotEqual,
-            OldConditionTerm::IntegerLessThan,
-            OldConditionTerm::IntegerLessEqual,
-            OldConditionTerm::IntegerGreaterThan,
-            OldConditionTerm::IntegerGreaterEqual,
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let comparisons = [
+            Op::Equal,
+            Op::NotEqual,
+            Op::LessThan,
+            Op::LessEqual,
+            Op::GreaterThan,
+            Op::GreaterEqual,
         ];
         for ty in [
             MachineIntegerType::Int8,
@@ -12377,10 +12396,13 @@ mod integer_observation_tests {
         ] {
             for comparison in comparisons {
                 for truth in [false, true] {
-                    let condition = comparison(observe(ty, 1801), observe(ty, 1803));
+                    let condition = comparison.written(observe(ty, 1801), observe(ty, 1803));
                     let source = Proposition::condition_is(condition.clone(), truth);
-                    let (native, value) =
-                        native_comparison_of_integer_observation(&condition, truth).unwrap();
+                    let Some(Proposition::ConditionIs(native, value)) =
+                        native_reading_of_integer_observation_fact(&source)
+                    else {
+                        panic!("expected native observation")
+                    };
                     let goal = Proposition::condition_is(native.clone(), value);
                     let parent = PureFactContext::new();
                     let child = parent.clone().assume_proposition(source.clone());
