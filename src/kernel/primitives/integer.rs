@@ -2486,7 +2486,7 @@ impl IntegerComparisonOperator {
 
     /// Build a lookup key in the requested direction. A previously interned
     /// comparison can retain a different producer's written spelling.
-    pub(in crate::kernel) fn written_lookup(
+    pub(crate) fn written_lookup(
         self,
         left: &SharedIntegerTerm,
         right: &SharedIntegerTerm,

@@ -5318,42 +5318,46 @@ fn mirrored_order_goal(goal: &Proposition) -> Option<Proposition> {
     let Proposition::ConditionIs(condition, value) = goal else {
         return None;
     };
-    let mirrored = match condition.old_form() {
-        OldConditionTerm::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } => {
-            let relation = match relation {
-                CompareRelation::LessThan => CompareRelation::GreaterThan,
-                CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-                CompareRelation::GreaterThan => CompareRelation::LessThan,
-                CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-                CompareRelation::Equal => return None,
-            };
-            OldConditionTerm::Compare {
-                format: *format,
-                relation,
-                left: right.clone(),
-                right: left.clone(),
-            }
-        }
-        OldConditionTerm::IntegerLessThan(left, right) => {
-            OldConditionTerm::IntegerGreaterThan(right.clone(), left.clone())
-        }
-        OldConditionTerm::IntegerLessEqual(left, right) => {
-            OldConditionTerm::IntegerGreaterEqual(right.clone(), left.clone())
-        }
-        OldConditionTerm::IntegerGreaterThan(left, right) => {
-            OldConditionTerm::IntegerLessThan(right.clone(), left.clone())
-        }
-        OldConditionTerm::IntegerGreaterEqual(left, right) => {
-            OldConditionTerm::IntegerLessEqual(right.clone(), left.clone())
-        }
-        _ => return None,
+    if let Some((operator, [left, right], truth)) = goal.written_integer_comparison() {
+        use crate::kernel::IntegerComparisonOperator as Op;
+        let reversed = match operator {
+            Op::LessThan => Op::GreaterThan,
+            Op::LessEqual => Op::GreaterEqual,
+            Op::GreaterThan => Op::LessThan,
+            Op::GreaterEqual => Op::LessEqual,
+            Op::Equal | Op::NotEqual => return None,
+        };
+        return Some(Proposition::condition_is(
+            reversed.written_lookup(&right, &left),
+            truth,
+        ));
+    }
+    let (_, relation, _) = condition.producer_view().comparison()?;
+    let reversed = match relation {
+        CompareRelation::LessThan => CompareRelation::GreaterThan,
+        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
+        CompareRelation::GreaterThan => CompareRelation::LessThan,
+        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
+        CompareRelation::Equal => return None,
     };
-    Some(Proposition::condition_is(mirrored, *value))
+    let OldConditionTerm::Compare {
+        format,
+        left,
+        right,
+        ..
+    } = condition.old_form()
+    else {
+        return None;
+    };
+    Some(Proposition::condition_is(
+        OldConditionTerm::Compare {
+            format: *format,
+            relation: reversed,
+            left: right.clone(),
+            right: left.clone(),
+        },
+        *value,
+    ))
 }
 
 /// `b == a` for the fact `a == b`.
