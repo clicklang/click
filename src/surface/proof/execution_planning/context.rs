@@ -906,7 +906,11 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
         saw_external_range: bool,
     }
     /// `Ok(false)` refuses the requirement; `Ok(true)` finishes the walk.
-    fn walk<'a>(mut work: Vec<Work<'a>>, state: &mut Walk) -> Result<bool, ClickError> {
+    fn walk<'a>(
+        mut work: Vec<Work<'a>>,
+        state: &mut Walk,
+        inspect_written_arguments: bool,
+    ) -> Result<bool, ClickError> {
         let quantified_external_range = state.quantified_external_range;
         let guarded_external_range = state.guarded_external_range;
         let explicit_range = state.explicit_range;
@@ -988,6 +992,15 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     work.extend(operands.into_iter().rev().map(Work::Machine));
                 }
                 Work::Machine(view) => {
+                    // Predicate and byte-count inputs expose their exact producer
+                    // arguments. A scaled pointer index has its own bounded syntax.
+                    let view = match view {
+                        MachineOperandView::Shared(root) if inspect_written_arguments => root
+                            .written_machine_input()
+                            .map(MachineOperandView::Old)
+                            .unwrap_or(view),
+                        _ => view,
+                    };
                     if let Some(variable) = view.variable() {
                         if !crate::kernel::is_load_variable(variable)
                             || (quantified_external_range
@@ -1047,7 +1060,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     }
                     OffsetView::Int32Scaled { index, .. }
                     | OffsetView::Int64Scaled { index, .. } => {
-                        if !walk(vec![Work::Machine(index.operand_view())], state)? {
+                        if !walk(vec![Work::Machine(index.operand_view())], state, false)? {
                             return Ok(false);
                         }
                     }
@@ -1065,7 +1078,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
         saw_static_load: false,
         saw_external_range: false,
     };
-    if !walk(vec![Work::Proposition(proposition, 0)], &mut state)? {
+    if !walk(vec![Work::Proposition(proposition, 0)], &mut state, true)? {
         return Ok(false);
     }
     let Walk {
