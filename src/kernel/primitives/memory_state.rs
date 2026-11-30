@@ -10250,7 +10250,7 @@ impl ExecutionState {
             components.push((
                 description.clone(),
                 Some(crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::unplaced(&(intern_memory_ref(&self.memory))),
+                    self.memory_named_point(),
                     anchor.clone(),
                     LoadKind::Int32,
                 )),
