@@ -1,6 +1,10 @@
 //! Exact source evidence owned by the service, distinct from closure queries.
 use super::*;
 use crate::kernel::assumptions::equality_graph_term_key;
+use crate::kernel::machine_integer::comparison::{
+    StructuralComparisonView, integer_comparison_operands, structural_comparison_view,
+    structural_integer_comparison_view,
+};
 use crate::kernel::{BitvectorEqualityDerivationStep, OldConditionTerm, Proposition};
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm,
@@ -18,40 +22,47 @@ pub(in crate::kernel) fn scalar_evidence_pair(
     if !value {
         return None;
     }
-    let (a, b) = match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: a,
-            right: b,
-        } => (
-            evidence_key(MachineOperandView::Old(a)),
-            evidence_key(MachineOperandView::Old(b)),
-        ),
-        OldConditionTerm::IntegerEqual(..) => {
-            let view =
-                crate::kernel::machine_integer::comparison::structural_comparison_view(condition)?;
-            if view.relation != CompareRelation::Equal
-                || view.negated
-                || !matches!(
-                    view.format,
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                )
-            {
-                return None;
-            }
-            (
-                evidence_key(view.operands[0].operand_view()),
-                evidence_key(view.operands[1].operand_view()),
-            )
-        }
-        other => other.true_pointer_offset_sides().and_then(|(a, b)| {
-            crate::kernel::reasoning::shared_element_index_from_offset(a, 4).zip(
-                crate::kernel::reasoning::shared_element_index_from_offset(b, 4),
-            )
-        })?,
+    if let Some(view) = scalar_word_equality(condition) {
+        let [a, b] = view
+            .operands
+            .each_ref()
+            .map(|operand| evidence_key(operand.operand_view()));
+        Some((a, b))
+    } else {
+        offset_evidence_pair(condition)
+    }
+}
+
+fn scalar_word_equality(condition: &OldConditionTerm) -> Option<StructuralComparisonView<'_>> {
+    if let OldConditionTerm::Compare {
+        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        relation: CompareRelation::Equal,
+        ..
+    } = condition
+    {
+        return structural_comparison_view(condition);
+    }
+    let (operator @ crate::kernel::IntegerComparisonOperator::Equal, operands) =
+        integer_comparison_operands(condition)?
+    else {
+        return None;
     };
-    Some((a, b))
+    structural_integer_comparison_view(operator, operands).filter(|view| {
+        matches!(
+            view.format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) && view.relation == CompareRelation::Equal
+            && !view.negated
+    })
+}
+
+fn offset_evidence_pair(
+    condition: &OldConditionTerm,
+) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
+    let (a, b) = condition.true_pointer_offset_sides()?;
+    crate::kernel::reasoning::shared_element_index_from_offset(a, 4).zip(
+        crate::kernel::reasoning::shared_element_index_from_offset(b, 4),
+    )
 }
 
 fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
@@ -74,38 +85,11 @@ impl EqualityGraph {
         if !value {
             return;
         }
-        if !matches!(
-            condition,
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                ..
-            } | OldConditionTerm::IntegerEqual(..)
-        ) && condition.true_pointer_offset_sides().is_none()
-        {
-            return;
-        }
-        // The new shared source form must actually be a machine equality.
-        // Pure Integer equalities do not enter this coordinate index. Keep
-        // the existing conservative dependency rule for pointer sources.
-        let shared_pair = if matches!(condition, OldConditionTerm::IntegerEqual(..)) {
-            let Some(pair) = scalar_evidence_pair(condition, value) else {
-                return;
-            };
-            Some(pair)
-        } else {
-            None
-        };
-        if let Some(view) =
-            crate::kernel::machine_integer::comparison::structural_comparison_view(condition)
-            && matches!(
-                view.format,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32
-            )
-            && view.relation == CompareRelation::Equal
-            && !view.negated
-        {
-            let [a, b] = view.operands.each_ref().map(|v| v.operand_view());
+        let word_pair = if let Some(view) = scalar_word_equality(condition) {
+            let [a, b] = view
+                .operands
+                .each_ref()
+                .map(|operand| operand.operand_view());
             for (term, literal) in [(a, b), (b, a)] {
                 if let Some(bits) = literal.word32_constant() {
                     crate::instrumentation::record_deterministic_work(1);
@@ -114,7 +98,13 @@ impl EqualityGraph {
                         self.admitted.scalar_literal_inputs.with_value(key);
                 }
             }
-        }
+            Some((evidence_key(a), evidence_key(b)))
+        } else if condition.true_pointer_offset_sides().is_some() {
+            // Track pointer coordinates even when the offsets have no scalar projection.
+            None
+        } else {
+            return;
+        };
         let mut variables = BTreeSet::new();
         // Read identities depend on their selected state/address, not the
         // values cached in that state. Record the written coordinates only;
@@ -128,8 +118,7 @@ impl EqualityGraph {
                 self.admitted.scalar_dependencies.with_value(variable);
         }
         let (a, b) = {
-            let Some((a, b)) = shared_pair.or_else(|| scalar_evidence_pair(condition, value))
-            else {
+            let Some((a, b)) = word_pair.or_else(|| offset_evidence_pair(condition)) else {
                 return;
             };
             self.admitted
