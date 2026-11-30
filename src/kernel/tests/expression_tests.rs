@@ -1413,7 +1413,7 @@ fn nonnegative_ordered_subtraction_does_not_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_subtract_overflows(length, position).producer_view()
+            StoredConditionTerm::signed_subtract_overflows(length, position).producer_view()
         ),
         Some(false)
     );
@@ -3348,7 +3348,7 @@ fn strict_positive_bound_rules_out_decrement_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+            StoredConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
                 .producer_view()
         ),
         Some(false)
@@ -3365,7 +3365,7 @@ fn nonnegative_bound_rules_out_decrement_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
+            StoredConditionTerm::signed_subtract_overflows(value, OldMachineTerm::constant(1),)
                 .producer_view()
         ),
         Some(false)

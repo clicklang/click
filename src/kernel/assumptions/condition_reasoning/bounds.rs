@@ -773,9 +773,9 @@ impl PureFactContext {
         let literal = OldMachineTerm::constant(offset);
         if let V::Old(base) = base {
             let condition = if subtract {
-                OldConditionTerm::signed_subtract_overflows(base.clone(), literal)
+                StoredConditionTerm::signed_subtract_overflows(base.clone(), literal)
             } else {
-                OldConditionTerm::signed_add_overflows(base.clone(), literal)
+                StoredConditionTerm::signed_add_overflows(base.clone(), literal)
             };
             return self.decide_boolean_operand(condition.producer_view());
         }

@@ -1045,7 +1045,8 @@ fn symbolic_execution_uses_no_overflow_fact() {
         crate::kernel::program_expression::variable("left"),
         crate::kernel::program_expression::variable("right"),
     ));
-    let no_overflow = OldConditionTerm::signed_add_overflows(left_bits.clone(), right_bits.clone());
+    let no_overflow =
+        StoredConditionTerm::signed_add_overflows(left_bits.clone(), right_bits.clone());
     let assumptions = PureFactContext::new().assume_condition_field(no_overflow.clone(), false);
     let theorem = prove_symbolic_program_execution(state.clone(), statement.clone(), assumptions)
         .expect("no-overflow fact should let symbolic add execute");
@@ -1171,7 +1172,7 @@ fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(x_bits, OldMachineTerm::constant(1),)
+            StoredConditionTerm::signed_add_overflows(x_bits, OldMachineTerm::constant(1),)
                 .producer_view()
         ),
         Some(false)
@@ -1203,7 +1204,7 @@ fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(left, right).producer_view()
+            StoredConditionTerm::signed_add_overflows(left, right).producer_view()
         ),
         Some(false)
     );
@@ -1235,7 +1236,7 @@ fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(left, right).producer_view()
+            StoredConditionTerm::signed_add_overflows(left, right).producer_view()
         ),
         Some(false)
     );
@@ -1263,14 +1264,17 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(partial.clone(), right).producer_view()
+            StoredConditionTerm::signed_add_overflows(partial.clone(), right).producer_view()
         ),
         Some(false)
     );
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(partial, OldMachineTerm::constant(800_000_000),)
-                .producer_view()
+            StoredConditionTerm::signed_add_overflows(
+                partial,
+                OldMachineTerm::constant(800_000_000),
+            )
+            .producer_view()
         ),
         None
     );
@@ -1306,7 +1310,8 @@ fn signed_addition_matches_interval_facts_across_unchanged_states() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(after_load.clone(), after_load,).producer_view()
+            StoredConditionTerm::signed_add_overflows(after_load.clone(), after_load,)
+                .producer_view()
         ),
         Some(false)
     );

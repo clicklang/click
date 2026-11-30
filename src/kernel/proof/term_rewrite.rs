@@ -6941,7 +6941,7 @@ impl<'a> TermRewrite<'a> {
             if let Some(conditions) = &mut self.collected_conditions {
                 // Planner output: the public guard carrier still owns native
                 // operands. Checking below never constructs this output.
-                conditions.push(OldConditionTerm::signed_add_overflows(
+                conditions.push(StoredConditionTerm::signed_add_overflows(
                     left.structural_value().clone(),
                     right.structural_value().clone(),
                 ));
@@ -6955,7 +6955,7 @@ impl<'a> TermRewrite<'a> {
                 })
             };
             let known_false = if let (Some(a), Some(b)) = (leaf(&left), leaf(&right)) {
-                let guard = OldConditionTerm::signed_add_overflows(a, b);
+                let guard = StoredConditionTerm::signed_add_overflows(a, b);
                 guard.producer_view().constant() == Some(false)
                     || self.exact_guard_value(&guard) == Some(false)
             } else if let Some(conditions) = self.conditions {
@@ -11467,7 +11467,7 @@ mod pointer_association_boundary_tests {
             Box::new(AddressOffset::raw_add(scaled(left), scaled(right))),
             Box::new(scaled(sum)),
         );
-        let guard = OldConditionTerm::signed_add_overflows(native, z);
+        let guard = StoredConditionTerm::signed_add_overflows(native, z);
         let present = HashMap::from([(guard.old_form().clone(), false)]);
         let opposite = HashMap::from([(guard.old_form().clone(), true)]);
         let absent = HashMap::new();

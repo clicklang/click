@@ -860,8 +860,8 @@ impl KernelTermExport {
             } => Old::Overflows {
                 format: *format,
                 op: *operation,
-                left: Box::new(Self::machine(&arguments[0])?),
-                right: Box::new(Self::machine(&arguments[1])?),
+                left: Box::new(Self::condition_machine_operand(&arguments[0])?),
+                right: Box::new(Self::condition_machine_operand(&arguments[1])?),
             },
             Node::PointerEqual(pair) => {
                 let [a, b] = pair.arguments();

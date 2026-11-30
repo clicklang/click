@@ -7,12 +7,12 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
-    use crate::kernel::OldConditionTerm;
+    use crate::kernel::{OldConditionTerm, StoredConditionTerm};
     let a = OldMachineTerm::Variable(Variable(200));
     let b = OldMachineTerm::Variable(Variable(201));
     let one = OldMachineTerm::constant(1);
     let goal = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(
+        StoredConditionTerm::signed_add_overflows(
             OldMachineTerm::add(a.clone(), one.clone()),
             OldMachineTerm::subtract(b.clone(), one),
         ),
@@ -22,7 +22,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     for n in [8, 32, 128, 512] {
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_add_overflows(a.clone(), b.clone()),
+                StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
                 false,
             )
             .assume_condition_field(

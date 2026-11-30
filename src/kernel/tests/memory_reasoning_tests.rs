@@ -646,7 +646,7 @@ fn an_index_disequality_needs_the_folds_to_be_sums() {
     // The premise is exactly that the one modular add does not carry, which
     // is the condition C's own `+` publishes.
     let unwrapped = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_add_overflows(i.clone(), j.clone()),
+        StoredConditionTerm::signed_add_overflows(i.clone(), j.clone()),
         false,
     );
     assert!(recorded(&unwrapped, false).contains(&index_fact));
@@ -2036,7 +2036,7 @@ fn direct_transport_rewrites_loads_inside_signed_add_overflow_guard() {
         crate::kernel::LoadKind::Int32,
     );
     let fact = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(loaded, OldMachineTerm::constant(1)),
+        StoredConditionTerm::signed_add_overflows(loaded, OldMachineTerm::constant(1)),
         false,
     );
     let after = before.clone().with_block("local:result", 4);
@@ -4229,7 +4229,7 @@ fn memory_resolution_alias_check_uses_exact_transitive_range_bounds() {
     );
     let incremented_assumptions = assumptions
         .assume_condition_field(
-            OldConditionTerm::signed_add_overflows(
+            StoredConditionTerm::signed_add_overflows(
                 OldMachineTerm::Variable(Variable(94)),
                 OldMachineTerm::constant(1),
             ),

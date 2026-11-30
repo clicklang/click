@@ -506,7 +506,7 @@ impl BitvectorComparisonOp {
                 OldConditionTerm::machine_compare(format, relation, left, right)
             }
             Self::Overflows(format, op) => {
-                OldConditionTerm::machine_overflows(format, op, left, right)
+                StoredConditionTerm::machine_overflows(format, op, left, right)
             }
         }
     }

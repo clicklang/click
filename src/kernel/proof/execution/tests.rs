@@ -1,16 +1,16 @@
 #[test]
 fn balanced_unit_sum_domain_requires_all_three_original_domains() {
-    use crate::kernel::OldConditionTerm;
+    use crate::kernel::StoredConditionTerm;
     let a = OldMachineTerm::Variable(Variable(100));
     let b = OldMachineTerm::Variable(Variable(101));
     let one = OldMachineTerm::constant(1);
     let guards = [
-        OldConditionTerm::signed_add_overflows(a.clone(), b.clone()),
-        OldConditionTerm::signed_add_overflows(a.clone(), one.clone()),
-        OldConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
+        StoredConditionTerm::signed_add_overflows(a.clone(), b.clone()),
+        StoredConditionTerm::signed_add_overflows(a.clone(), one.clone()),
+        StoredConditionTerm::signed_subtract_overflows(b.clone(), one.clone()),
     ];
     let goal = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(
+        StoredConditionTerm::signed_add_overflows(
             OldMachineTerm::add(a.clone(), one.clone()),
             OldMachineTerm::subtract(b.clone(), one.clone()),
         ),
@@ -29,7 +29,7 @@ fn balanced_unit_sum_domain_requires_all_three_original_domains() {
     // Return reverses the two original summands. Commutativity must
     // preserve the check without dropping either child-domain premise.
     let reversed_guards = [
-        OldConditionTerm::signed_add_overflows(b.clone(), a.clone()),
+        StoredConditionTerm::signed_add_overflows(b.clone(), a.clone()),
         guards[1].clone(),
         guards[2].clone(),
     ];

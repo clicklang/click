@@ -926,15 +926,15 @@ impl WideArithmetic {
                     WideTermOperation,
                 ) = match self {
                     WideArithmetic::Add => (
-                        OldConditionTerm::int64_signed_add_overflows,
+                        StoredConditionTerm::int64_signed_add_overflows,
                         OldMachineTerm::int64_add,
                     ),
                     WideArithmetic::Subtract => (
-                        OldConditionTerm::int64_signed_subtract_overflows,
+                        StoredConditionTerm::int64_signed_subtract_overflows,
                         OldMachineTerm::int64_subtract,
                     ),
                     WideArithmetic::Multiply => (
-                        OldConditionTerm::int64_signed_multiply_overflows,
+                        StoredConditionTerm::int64_signed_multiply_overflows,
                         OldMachineTerm::int64_multiply,
                     ),
                     WideArithmetic::Divide => {
@@ -2862,7 +2862,7 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
             } else {
                 PointerFormationGuard {
-                    condition: OldConditionTerm::int64_signed_subtract_overflows(
+                    condition: StoredConditionTerm::int64_signed_subtract_overflows(
                         OldMachineTerm::int64_constant(0),
                         offset.clone(),
                     ),
@@ -3121,12 +3121,12 @@ fn pointer_offset_by_elements_paths(
     {
         guards.push(PointerFormationGuard {
             condition: if wide {
-                OldConditionTerm::int64_signed_add_overflows(
+                StoredConditionTerm::int64_signed_add_overflows(
                     OldMachineTerm::int64_from_32(index),
                     offset,
                 )
             } else {
-                OldConditionTerm::signed_add_overflows(index, offset)
+                StoredConditionTerm::signed_add_overflows(index, offset)
             },
             value: false,
         });
@@ -3255,12 +3255,15 @@ fn byte_product_no_overflow(
         return None;
     }
     // Decided as the multiplication stated it, with exact loads normalized.
-    let decided = OldConditionTerm::signed_multiply_overflows(
+    let decided = StoredConditionTerm::signed_multiply_overflows(
         normalize_exact_memory_loads_in_bitvector(left, assumptions),
         normalize_exact_memory_loads_in_bitvector(right, assumptions),
     );
     (decide_stored_with_facts(assumptions, facts, &decided) == Some(false)).then(|| {
-        OldConditionTerm::signed_multiply_overflows(left.as_ref().clone(), right.as_ref().clone())
+        StoredConditionTerm::signed_multiply_overflows(
+            left.as_ref().clone(),
+            right.as_ref().clone(),
+        )
     })
 }
 
@@ -4377,7 +4380,7 @@ pub(in crate::kernel) fn apply_program_int32_add(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let overflow = OldConditionTerm::signed_add_overflows(
+    let overflow = StoredConditionTerm::signed_add_overflows(
         assumptions.simplify_bitvector_under_assumptions(&left),
         assumptions.simplify_bitvector_under_assumptions(&right),
     );
@@ -4444,7 +4447,7 @@ pub(in crate::kernel) fn apply_program_int32_subtract(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let overflow = OldConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
+    let overflow = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
     split_on_undefined_behavior(
         overflow,
         UndefinedBehavior::SignedOverflow,
@@ -4468,7 +4471,7 @@ pub(in crate::kernel) fn apply_program_int32_multiply(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let overflow = OldConditionTerm::signed_multiply_overflows(
+    let overflow = StoredConditionTerm::signed_multiply_overflows(
         normalize_exact_memory_loads_in_bitvector(&left, assumptions),
         normalize_exact_memory_loads_in_bitvector(&right, assumptions),
     );

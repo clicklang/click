@@ -952,7 +952,14 @@ impl StoredConditionTerm {
         op: OverflowOperation,
         operands: [MachineOperandView<'_>; 2],
     ) -> KernelTerm {
-        let roots = operands.map(|operand| match operand {
+        KernelTerm::boolean_overflow_raw(format, op, Self::overflow_operands(format, operands))
+    }
+
+    fn overflow_operands(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> [KernelTerm; 2] {
+        operands.map(|operand| match operand {
             MachineOperandView::Shared(root) => root.clone(),
             MachineOperandView::Old(
                 written @ (OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)),
@@ -960,8 +967,123 @@ impl StoredConditionTerm {
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
-        });
-        KernelTerm::boolean_overflow_raw(format, op, roots)
+        })
+    }
+
+    pub(crate) fn machine_overflows(
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        // A closed guard needs only its Boolean result in the store.
+        if let [
+            OldMachineTerm::Constant { format: a, bits: x },
+            OldMachineTerm::Constant { format: b, bits: y },
+        ] = [&left, &right]
+            && let Some(value) = KernelMachineLiteral::from_term_bits(*a, *x).overflows(
+                format,
+                op,
+                &KernelMachineLiteral::from_term_bits(*b, *y),
+            )
+        {
+            return Self::constant(value);
+        }
+        let operands =
+            Self::overflow_operands(format, [&left, &right].map(MachineOperandView::Old));
+        Self(StoredCondition::Shared(KernelTerm::boolean_overflow(
+            format, op, operands,
+        )))
+    }
+
+    pub(crate) fn signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn signed_subtract_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn signed_multiply_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int32,
+            OverflowOperation::Multiply,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn signed_divide_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int32,
+            OverflowOperation::Divide,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn signed_shift_left_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int32,
+            OverflowOperation::ShiftLeft,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn int64_signed_add_overflows(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int64,
+            OverflowOperation::Add,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn int64_signed_subtract_overflows(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int64,
+            OverflowOperation::Subtract,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn int64_signed_multiply_overflows(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int64,
+            OverflowOperation::Multiply,
+            left,
+            right,
+        )
+    }
+
+    pub(crate) fn int64_signed_divide_overflows(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::machine_overflows(
+            MachineIntegerType::Int64,
+            OverflowOperation::Divide,
+            left,
+            right,
+        )
     }
 
     /// A signed count bound folds two literal words and keeps the written

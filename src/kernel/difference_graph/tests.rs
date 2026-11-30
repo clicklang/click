@@ -496,7 +496,7 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                 left: a,
                 right: b,
             } => v(a).overflowing_mul(v(b)).1,
-            // As `OldConditionTerm::signed_shift_left_overflows` folds
+            // As `StoredConditionTerm::signed_shift_left_overflows` folds
             // constants; the graph answers only counts in `0..32`.
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,

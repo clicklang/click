@@ -970,13 +970,13 @@ fn pure_rewrite_scenario() -> PureRewriteScenario {
     let requirements = vec![
         Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_add_overflows(left, amount.clone()),
+                StoredConditionTerm::signed_add_overflows(left, amount.clone()),
                 false,
             )),
             Box::new(value_equality.clone()),
         ),
         Proposition::condition_is(
-            OldConditionTerm::signed_subtract_overflows(value, amount),
+            StoredConditionTerm::signed_subtract_overflows(value, amount),
             false,
         ),
         product_equality.clone(),
@@ -3729,8 +3729,11 @@ fn upper_bound_extends_to_a_nonoverflowing_successor() {
     );
     assert_eq!(
         bounded.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(capacity.clone(), OldMachineTerm::constant(1),)
-                .producer_view()
+            StoredConditionTerm::signed_add_overflows(
+                capacity.clone(),
+                OldMachineTerm::constant(1),
+            )
+            .producer_view()
         ),
         Some(false)
     );
@@ -5338,7 +5341,7 @@ fn assumptions_simplify_overflow_through_equality_chain() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(index, OldMachineTerm::constant(1),)
+            StoredConditionTerm::signed_add_overflows(index, OldMachineTerm::constant(1),)
                 .producer_view()
         ),
         Some(false),
@@ -5396,7 +5399,7 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_add_overflows(
+            StoredConditionTerm::signed_add_overflows(
                 OldMachineTerm::Variable(Variable(1_000_000)),
                 OldMachineTerm::constant(1),
             ),
@@ -5405,7 +5408,7 @@ fn symbolic_pointer_equality_needs_explicit_guarded_arithmetic() {
 
     assert_eq!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::signed_add_overflows(
+            StoredConditionTerm::signed_add_overflows(
                 OldMachineTerm::Variable(Variable(1_000_000)),
                 OldMachineTerm::constant(1),
             )
@@ -7343,7 +7346,7 @@ fn bounded_byte_pointer_association_uses_checked_signed_addition() {
     let condition = OldConditionTerm::address_offset_equal(left.clone(), right.clone());
     let goal = Proposition::condition_is(condition.clone(), true);
     let defined = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(4)),
+        StoredConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(4)),
         false,
     );
     let facts = PureFactContext::new()
@@ -7390,7 +7393,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
     use std::collections::HashMap;
     let i = OldMachineTerm::Variable(Variable(198101));
     let j = OldMachineTerm::Variable(Variable(198102));
-    let overflow = OldConditionTerm::signed_add_overflows(i.clone(), j.clone());
+    let overflow = StoredConditionTerm::signed_add_overflows(i.clone(), j.clone());
     for width in [1, 4, 8, i64::from(u32::MAX)] {
         let left = AddressOffset::raw_add(
             AddressOffset::scale_int32(i.clone(), width),

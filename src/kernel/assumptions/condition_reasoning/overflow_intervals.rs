@@ -155,7 +155,7 @@ impl PureFactContext {
                 // constant operand. The zero divisor is split off before this
                 // condition is asked (`apply_program_int32_division_nonzero`), and the
                 // condition is exactly `left == INT_MIN && right == -1`
-                // (`OldConditionTerm::signed_divide_overflows`), so, as the int64
+                // (`StoredConditionTerm::signed_divide_overflows`), so, as the int64
                 // arm decides from intervals, a divisor range without `-1` or
                 // a dividend range without `INT_MIN` says the division does
                 // not overflow. The ranges are each operand's own, moved past
@@ -456,7 +456,7 @@ impl PureFactContext {
         };
         let literals = operands.map(literal);
         if let [Some(left), Some(right)] = &literals
-            && let Some(value) = OldConditionTerm::machine_overflows(
+            && let Some(value) = StoredConditionTerm::machine_overflows(
                 query.format,
                 operation,
                 left.clone(),
@@ -1410,7 +1410,7 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(95_201));
         let y = OldMachineTerm::Variable(Variable(95_202));
         let constant = |value: i32| OldMachineTerm::constant(value as u32);
-        let divide = OldConditionTerm::signed_divide_overflows(x.clone(), y.clone());
+        let divide = StoredConditionTerm::signed_divide_overflows(x.clone(), y.clone());
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(divide.producer_view()),
             None
@@ -1511,7 +1511,7 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(95_301));
         let constant = |value: i32| OldMachineTerm::constant(value as u32);
         // Unary minus lowers to `0 - x`.
-        let negate = OldConditionTerm::signed_subtract_overflows(constant(0), x.clone());
+        let negate = StoredConditionTerm::signed_subtract_overflows(constant(0), x.clone());
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(negate.producer_view()),
             None
@@ -1542,13 +1542,14 @@ mod tests {
         // The exclusion moves the operand's range by one, no further.
         assert_eq!(
             excluded.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(x.clone(), constant(1)).producer_view()
+                StoredConditionTerm::signed_subtract_overflows(x.clone(), constant(1))
+                    .producer_view()
             ),
             Some(false)
         );
         assert_eq!(
             excluded.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(x, constant(2)).producer_view()
+                StoredConditionTerm::signed_subtract_overflows(x, constant(2)).producer_view()
             ),
             None
         );
@@ -1674,7 +1675,7 @@ mod tests {
         PureFactContext::reset_signed_interval_fallback_fact_visits();
         assert_eq!(
             assumptions.decide_boolean_operand(
-                OldConditionTerm::signed_add_overflows(x, y).producer_view()
+                StoredConditionTerm::signed_add_overflows(x, y).producer_view()
             ),
             Some(false)
         );
@@ -1701,7 +1702,7 @@ mod tests {
             true,
         );
         let increment =
-            OldConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(1));
+            StoredConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(1));
         assert_eq!(bounded.signed_interval(&i), Some((0, i64::from(i32::MAX))));
         let bounded = bounded.assume_condition_field(
             OldConditionTerm::signed_less_than(i.clone(), OldMachineTerm::constant(1000)),
@@ -1714,8 +1715,11 @@ mod tests {
         assert_eq!(bounded.signed_interval(&i), Some((0, 999)));
         assert_eq!(
             bounded.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(i.clone(), OldMachineTerm::constant(1))
-                    .producer_view()
+                StoredConditionTerm::signed_subtract_overflows(
+                    i.clone(),
+                    OldMachineTerm::constant(1)
+                )
+                .producer_view()
             ),
             Some(false)
         );
@@ -1769,7 +1773,7 @@ mod tests {
         );
         assert_eq!(
             unbounded_below.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(m, OldMachineTerm::constant(1))
+                StoredConditionTerm::signed_subtract_overflows(m, OldMachineTerm::constant(1))
                     .producer_view()
             ),
             None
@@ -1792,7 +1796,7 @@ mod tests {
 
         assert_eq!(
             assumptions.decide_boolean_operand(
-                OldConditionTerm::signed_add_overflows(once, OldMachineTerm::constant(1),)
+                StoredConditionTerm::signed_add_overflows(once, OldMachineTerm::constant(1),)
                     .producer_view()
             ),
             Some(false)
@@ -1821,7 +1825,7 @@ mod tests {
 
         assert_eq!(
             assumptions.decide_boolean_operand(
-                OldConditionTerm::signed_add_overflows(compound, OldMachineTerm::constant(2),)
+                StoredConditionTerm::signed_add_overflows(compound, OldMachineTerm::constant(2),)
                     .producer_view()
             ),
             Some(false)
@@ -1844,7 +1848,7 @@ mod tests {
 
         assert_ne!(
             assumptions.decide_boolean_operand(
-                OldConditionTerm::signed_add_overflows(once, OldMachineTerm::constant(1),)
+                StoredConditionTerm::signed_add_overflows(once, OldMachineTerm::constant(1),)
                     .producer_view()
             ),
             Some(false)
@@ -1875,7 +1879,7 @@ mod tests {
 
         assert_eq!(
             assumptions.decide_boolean_operand(
-                OldConditionTerm::signed_multiply_overflows(
+                StoredConditionTerm::signed_multiply_overflows(
                     OldMachineTerm::Variable(Variable(93_004)),
                     OldMachineTerm::Variable(Variable(93_005)),
                 )
@@ -1915,9 +1919,9 @@ mod tests {
                 );
             let overflows = match &result {
                 binary_term!(Int32, Subtract, ..) => {
-                    OldConditionTerm::signed_subtract_overflows(a.clone(), b.clone())
+                    StoredConditionTerm::signed_subtract_overflows(a.clone(), b.clone())
                 }
-                _ => OldConditionTerm::signed_multiply_overflows(a.clone(), b.clone()),
+                _ => StoredConditionTerm::signed_multiply_overflows(a.clone(), b.clone()),
             };
             assert_ne!(
                 assumptions.decide_boolean_operand(overflows.producer_view()),
@@ -2080,21 +2084,21 @@ mod tests {
 
         // The widening constructors alone range both operands.
         assert_eq!(
-            OldConditionTerm::int64_signed_add_overflows(t.clone(), x.clone()),
+            StoredConditionTerm::int64_signed_add_overflows(t.clone(), x.clone()),
             crate::kernel::StoredConditionTerm::constant(false)
         );
         assert_eq!(
-            OldConditionTerm::int64_signed_subtract_overflows(t.clone(), x.clone()),
+            StoredConditionTerm::int64_signed_subtract_overflows(t.clone(), x.clone()),
             crate::kernel::StoredConditionTerm::constant(false)
         );
         assert_eq!(
-            OldConditionTerm::int64_signed_subtract_overflows(x.clone(), t.clone()),
+            StoredConditionTerm::int64_signed_subtract_overflows(x.clone(), t.clone()),
             crate::kernel::StoredConditionTerm::constant(false)
         );
         // A width range does not fit next to a constant at the int64 edge.
         let max = OldMachineTerm::int64_constant(i64::MAX);
         assert!(matches!(
-            OldConditionTerm::int64_signed_add_overflows(t.clone(), max.clone()).old_form(),
+            StoredConditionTerm::int64_signed_add_overflows(t.clone(), max.clone()).old_form(),
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int64,
                 op: OverflowOperation::Add,
@@ -2103,7 +2107,7 @@ mod tests {
             }
         ));
         assert!(matches!(
-            OldConditionTerm::int64_signed_add_overflows(x.clone(), max).old_form(),
+            StoredConditionTerm::int64_signed_add_overflows(x.clone(), max).old_form(),
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int64,
                 op: OverflowOperation::Add,
@@ -2112,7 +2116,7 @@ mod tests {
             }
         ));
         // An int64 atom has no width range of its own.
-        let unbounded = OldConditionTerm::int64_signed_add_overflows(wide, t);
+        let unbounded = StoredConditionTerm::int64_signed_add_overflows(wide, t);
         assert!(matches!(
             unbounded.old_form(),
             OldConditionTerm::Overflows {
@@ -2137,7 +2141,7 @@ mod tests {
             crate::kernel::StoredConditionTerm::int64_signed_greater_than(d.clone(), constant(0)),
             true,
         );
-        let divide = OldConditionTerm::int64_signed_divide_overflows(n.clone(), d.clone());
+        let divide = StoredConditionTerm::int64_signed_divide_overflows(n.clone(), d.clone());
         assert_eq!(
             positive.decide_boolean_operand(divide.producer_view()),
             Some(false)
@@ -2179,7 +2183,7 @@ mod tests {
                 .decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
-        let multiply = OldConditionTerm::int64_signed_multiply_overflows(constant(2), n.clone());
+        let multiply = StoredConditionTerm::int64_signed_multiply_overflows(constant(2), n.clone());
         let bounded = PureFactContext::new()
             .assume_condition_field(
                 crate::kernel::StoredConditionTerm::int64_signed_less_equal(
@@ -2203,7 +2207,7 @@ mod tests {
             PureFactContext::new().decide_boolean_operand(multiply.producer_view()),
             None
         );
-        let same = OldConditionTerm::int64_signed_subtract_overflows(n.clone(), n.clone());
+        let same = StoredConditionTerm::int64_signed_subtract_overflows(n.clone(), n.clone());
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(same.producer_view()),
             Some(false)
@@ -2267,8 +2271,8 @@ mod tests {
                     true,
                 )
         };
-        let add = OldConditionTerm::int64_signed_add_overflows(a.clone(), b.clone());
-        let subtract = OldConditionTerm::int64_signed_subtract_overflows(a.clone(), b.clone());
+        let add = StoredConditionTerm::int64_signed_add_overflows(a.clone(), b.clone());
+        let subtract = StoredConditionTerm::int64_signed_subtract_overflows(a.clone(), b.clone());
 
         assert_eq!(
             bounded(0, 1000, 0, 1000).decide_boolean_operand(add.producer_view()),
@@ -2690,7 +2694,7 @@ mod shared_overflow_query_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let a = OldMachineTerm::Variable(Variable(983719));
         let b = OldMachineTerm::Variable(Variable(983720));
-        let atom = OldConditionTerm::signed_add_overflows(a.clone(), b.clone());
+        let atom = StoredConditionTerm::signed_add_overflows(a.clone(), b.clone());
         let parent = PureFactContext::new();
         for truth in [false, true] {
             let fact = Proposition::condition_is(atom.clone(), truth);
