@@ -340,9 +340,7 @@ impl PureFactContext {
         let mut propositions = Vec::new();
         for premise in premises {
             match premise {
-                Proposition::ConditionIs(condition, value) => {
-                    conditions.push((condition, value))
-                }
+                Proposition::ConditionIs(condition, value) => conditions.push((condition, value)),
                 other => propositions.push(other),
             }
         }
