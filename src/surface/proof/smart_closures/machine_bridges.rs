@@ -39,6 +39,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 }
 
+fn integer_parts(proposition: &Proposition) -> Option<[crate::kernel::SharedIntegerTerm; 2]> {
+    let (operator, [left, right], true) = proposition.written_integer_comparison()? else {
+        return None;
+    };
+    match operator {
+        Op::LessEqual | Op::LessThan | Op::Equal => Some([left, right]),
+        Op::GreaterEqual | Op::GreaterThan => Some([right, left]),
+        Op::NotEqual => None,
+    }
+}
+
 fn number(value: impl Into<BigInt>) -> SyntaxTerm {
     super::super::surface_synthesis::integer_typed_expression(surface_signed_integer_literal(
         &value.into(),
@@ -469,7 +480,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         if !roots
             .iter()
-            .any(|root| matches!(root.written_integer_comparison(), Some((op, operands, true)) if op != Op::NotEqual && operands.iter().any(has_root)))
+            .filter_map(integer_parts)
+            .any(|operands| operands.iter().any(has_root))
         {
             return Ok(None);
         }
@@ -497,10 +509,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if readings.is_empty() {
             readings.push(lowered);
         }
-        let Some((ka, kb)) = readings
+        let Some([ka, kb]) = readings
             .iter()
             .filter_map(integer_parts)
-            .find(|[a, b]| has_root(&a) || has_root(&b))
+            .find(|operands| operands.iter().any(has_root))
         else {
             return Ok(None);
         };
@@ -510,7 +522,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(None);
             }
         }
-        for (term, surface) in [(ka, &left), (kb, &right)] {
+        for (term, surface) in [(&ka, &left), (&kb, &right)] {
             let I::Machine(machine) = term.as_ref() else {
                 continue;
             };
@@ -642,7 +654,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 identity.clone(),
                                 vec![ProofStep::Known],
                             ))?;
-                        let lower = term == kb;
+                        let lower = term == &kb;
                         let endpoint = if lower { ka.as_const() } else { kb.as_const() };
                         if let Some(endpoint) = endpoint {
                             let endpoint = if operator == ComparisonOperator::LessThan {
@@ -687,7 +699,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         )?;
                         // Integer rounding is explicit. For a lower bound,
                         // negate the quotient and the requested endpoint.
-                        let lower = term == kb;
+                        let lower = term == &kb;
                         let endpoint = if lower { ka.as_const() } else { kb.as_const() };
                         let Some(endpoint) = endpoint else {
                             return Ok(None);
