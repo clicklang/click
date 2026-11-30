@@ -529,7 +529,7 @@ fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
     let proposition = Proposition::condition_is(guard.clone(), true);
     assert_eq!(
         TermRewrite::conditional_guards(&proposition),
-        [guard.clone()]
+        std::slice::from_ref(&guard)
     );
     for truth in [false, true] {
         let native = HashMap::new();

@@ -55,7 +55,7 @@ pub(super) fn bool_equal(
 fn the_constructors_fold_only_what_their_shape_decides() {
     let _session = VerificationSession::enter();
     let (c, a, b) = (positive(1), binder(2), binder(3));
-    let [c, a, b] = [c.into(), a, b].map(|value| value.kernel_operand());
+    let [c, a, b] = [c, a, b].map(|value| value.kernel_operand());
     assert_eq!(
         KernelTerm::boolean_if([KernelTerm::boolean_literal(true), a.clone(), b.clone()]),
         a
@@ -517,7 +517,7 @@ fn substitution_reaches_every_part_of_a_bool_value() {
     let _session = VerificationSession::enter();
     let value = |id| {
         crate::kernel::KernelTerm::boolean_if_raw([
-            StoredConditionTerm::from(positive(id)).kernel_operand(),
+            positive(id).kernel_operand(),
             applied("valid", id).kernel_operand(),
             StoredConditionTerm::boolean_equal_raw(binder(81), positive(id)).kernel_operand(),
         ])

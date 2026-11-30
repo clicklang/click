@@ -525,7 +525,7 @@ mod tests {
             };
             check(stored);
             assert!(!root.has_cached_native_argument());
-            check(StoredConditionTerm::from(written));
+            check(written);
         }
     }
 

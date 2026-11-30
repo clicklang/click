@@ -941,10 +941,10 @@ mod tests {
                 assert_eq!(facts.stored_value(&stored[1]), Some(truth));
             }
             let nested = stored.each_ref().map(|term| {
-                StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                    crate::kernel::StoredConditionTerm::constant(false),
+                StoredConditionTerm::boolean_equal_raw(
+                    StoredConditionTerm::constant(false),
                     term.old_form().clone(),
-                ))
+                )
             });
             assert_eq!(nested[0], nested[1]);
             for (condition, exact_address_equality) in nested.iter().zip(roots) {
@@ -968,11 +968,9 @@ mod tests {
                 };
                 let equality =
                     OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
-                let nested = StoredConditionTerm::from(
-                    crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                        equality,
-                        crate::kernel::StoredConditionTerm::constant(false),
-                    ),
+                let nested = StoredConditionTerm::boolean_equal_raw(
+                    equality,
+                    StoredConditionTerm::constant(false),
                 );
                 let root = nested.root().expect("shared nested algebraic conditional");
                 let conditional = &root.children()[0].children()[0];

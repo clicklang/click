@@ -49,13 +49,8 @@ impl super::StoredConditionTerm {
     pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {
         let byte = super::MachineIntegerType::UInt8;
         let zero = super::OldMachineTerm::bool_literal_word(byte, false);
-        Self::from(OldConditionTerm::narrow_compare(
-            byte,
-            super::CompareRelation::Equal,
-            word.clone(),
-            zero,
-        ))
-        .negated()
+        OldConditionTerm::narrow_compare(byte, super::CompareRelation::Equal, word.clone(), zero)
+            .negated()
     }
 
     pub(crate) fn truth_of_bool_word(word: &super::OldMachineTerm) -> Self {
@@ -244,7 +239,7 @@ impl super::StoredConditionTerm {
             }
             _ => return None,
         };
-        Some(Self::from(is_zero).negated())
+        Some(is_zero.negated())
     }
 }
 

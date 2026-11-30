@@ -433,11 +433,7 @@ mod tests {
         );
         let condition = bound(product(variable(load.0), variable(994801)), 7);
         let facts = PureFactContext::new().assume_condition_field(condition.clone(), true);
-        assert!(
-            !facts
-                .shared_condition_variables
-                .contains(&condition.clone().into())
-        );
+        assert!(!facts.shared_condition_variables.contains(&condition));
         assert!(
             facts
                 .condition_facts_mentioning_variable(Variable(994800))

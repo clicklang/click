@@ -1549,7 +1549,7 @@ mod tests {
                 accumulator: Variable(64),
                 item: Variable(65),
                 body: IntegerTerm::If {
-                    condition: condition.into(),
+                    condition,
                     then_term: IntegerTerm::constant_i64(0).into(),
                     else_term: IntegerTerm::constant_i64(1).into(),
                 }

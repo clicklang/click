@@ -1736,7 +1736,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             Proposition::ConditionIs(c, expected) => {
                 let condition = rewrite
                     .rewrite_boolean_field(c)
-                    .unwrap_or_else(|| rewrite.condition(c.old_form()).into());
+                    .unwrap_or_else(|| rewrite.condition(c.old_form()));
                 Proposition::condition_is(condition, *expected)
             }
             _ => {

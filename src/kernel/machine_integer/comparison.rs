@@ -208,6 +208,7 @@ pub(crate) fn order_integer_operands<T>(
 /// alone; nothing is returned for it, nor for a format whose Integer
 /// comparisons keep their Integer spelling
 /// (`representation::spells_comparison_natively`).
+#[cfg(test)]
 pub(crate) fn native_comparison_of_integer_observation(
     condition: BooleanOperandView<'_>,
     value: bool,
@@ -896,7 +897,6 @@ fn condition_for_operand_views_in(
             crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
         }
     }
-    .into()
 }
 
 /// Retain native arithmetic at an explicit checking boundary. This is a
@@ -1710,7 +1710,7 @@ fn integer_comparisons_of_widenings(condition: &OldConditionTerm, value: bool) -
 }
 
 /// The Integer comparisons of exact observations whose native comparison
-/// ([`native_comparison_of_integer_observation`]) is exactly `proposition`,
+/// ([`native_comparison_from_integer_operands`]) is exactly `proposition`,
 /// a native comparison fact: `1u32 <= x` gives `1 <= to_integer(x)`. Each
 /// candidate is recomputed through the forward map, so only exact
 /// converses, up to the fact's equivalent order spellings, are returned. A
