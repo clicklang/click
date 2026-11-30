@@ -2384,9 +2384,45 @@ pub(in crate::kernel) fn collect_condition_index_variables(
     condition: &OldConditionTerm,
     variables: &mut BTreeSet<Variable>,
 ) -> bool {
+    with_deferred_condition_states(|| collect_condition_bitvector_variables(condition, variables))
+}
+
+pub(in crate::kernel) fn collect_stored_condition_index_variables(
+    condition: &StoredConditionTerm,
+    variables: &mut BTreeSet<Variable>,
+) -> bool {
+    use crate::kernel::BooleanOperandView;
+    let condition_view = condition.producer_view();
+    if !condition_view.is_bool_value_form() || condition.available_written().is_some() {
+        return collect_condition_index_variables(condition.old_form(), variables);
+    }
+    with_deferred_condition_states(|| {
+        condition_view.for_each_dependency_leaf(|leaf| match leaf {
+            BooleanOperandView::Native(value) => {
+                collect_condition_bitvector_variables(value, variables)
+            }
+            BooleanOperandView::Shared(root)
+                if matches!(root.node(), KernelTermNode::Call { .. }) =>
+            {
+                if collecting_connection_variables() {
+                    let call = crate::kernel::KernelTermExport::written_boolean_call(root)
+                        .expect("Boolean call");
+                    collect_application_connection_variables(call.arguments(), variables);
+                }
+            }
+            BooleanOperandView::Shared(root) => {
+                let field =
+                    crate::kernel::KernelTermExport::condition(root).expect("Boolean field");
+                collect_condition_bitvector_variables(&field, variables);
+            }
+        });
+    })
+}
+
+fn with_deferred_condition_states(collect: impl FnOnce()) -> bool {
     let prior = DEFER_CONDITION_STATES.with(|state| state.replace(Some(false)));
     let _scope = ConditionStateDeferral(prior);
-    collect_condition_bitvector_variables(condition, variables);
+    collect();
     DEFER_CONDITION_STATES.with(|state| state.get() == Some(true))
 }
 

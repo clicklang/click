@@ -2418,6 +2418,16 @@ impl EqualityGraph {
         }
     }
 
+    pub(in crate::kernel) fn add_bool_connective(
+        &mut self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+        value: bool,
+    ) {
+        let mut state = self.state.lock().expect("equality graph");
+        state.terms.admit_bool_connective(condition, value);
+        state.close(Vec::new());
+    }
+
     pub(in crate::kernel) fn add_bool_call(
         &mut self,
         call: &crate::kernel::SharedPureApplication,
@@ -2537,6 +2547,17 @@ impl EqualityGraph {
         result
     }
 
+    pub(in crate::kernel) fn knows_bool_value(
+        &self,
+        condition: crate::kernel::BooleanOperandView<'_>,
+        value: bool,
+    ) -> bool {
+        let mut state = self.state.lock().expect("equality graph");
+        let known = state.terms.knows_bool_condition(condition, value);
+        state.close(Vec::new());
+        known
+    }
+
     pub(in crate::kernel) fn knows_condition(
         &self,
         condition: &OldConditionTerm,
@@ -2595,14 +2616,12 @@ impl EqualityGraph {
                 }
             }
         }
-        let mut state = self.state.lock().expect("equality graph");
-        // A `Bool` value's truth can reach its class through a merge, which
-        // the admitted-kind filter below does not see.
+        // A Bool value's truth can reach its class through a merge.
         if condition.is_bool_value_form() {
-            let known = state.terms.knows_bool_condition(condition, value);
-            state.close(Vec::new());
-            return known;
+            return self
+                .knows_bool_value(crate::kernel::BooleanOperandView::Native(condition), value);
         }
+        let mut state = self.state.lock().expect("equality graph");
         if let OldConditionTerm::Variable(variable) = condition {
             return state.terms.knows_bool_binder(*variable, value);
         }

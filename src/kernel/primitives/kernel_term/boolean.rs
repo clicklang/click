@@ -211,6 +211,15 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
+    /// Exact argument descriptors of this call as it occurs in its enclosing field.
+    pub(in crate::kernel) fn written_call(self) -> Option<SharedPureApplication> {
+        match self {
+            Self::Native(OldConditionTerm::BoolApplication(call)) => Some(call.clone()),
+            Self::Shared(root) => KernelTermExport::written_boolean_call(root).ok(),
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn call_identity(self) -> Option<Arc<PureApplicationIdentity>> {
         match self {
             Self::Shared(root)

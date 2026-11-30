@@ -210,14 +210,8 @@ fn cold_equation_partner_lookup_keeps_call_roots() {
     for polarity in [true, false] {
         let equation = KernelTerm::boolean_equal_raw([call.clone(), literal.clone()]);
         let stored = StoredConditionTerm::from_root(equation.clone()).unwrap();
-        let source = Proposition::condition_is(stored.clone(), polarity);
-        let written = OldConditionTerm::BoolEqual(
-            Box::new(written_call.clone()),
-            Box::new(OldConditionTerm::Constant(true)),
-        );
-        let mut context = PureFactContext::new();
-        context.condition_facts = context.condition_facts.with_inserted(stored, polarity);
-        context.adjust_condition_side_indexes(&written, polarity, &source);
+        let source = Proposition::condition_is(stored, polarity);
+        let context = PureFactContext::new().assume_proposition(source);
         let partners = context
             .bool_equation_partners
             .get_by(|operand| {

@@ -1146,6 +1146,9 @@ fn polarity_forms_by(
     canonical: fn(&OldConditionTerm, bool) -> Option<CanonicalOrderCondition<'_>>,
 ) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition) {
+        if source.producer_view().is_bool_value_form() {
+            return Vec::from(explicit_polarity_forms(source.clone(), value));
+        }
         if let Some(forms) = shared_integer_equality_forms(source, value) {
             return forms;
         }

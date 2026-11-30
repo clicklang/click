@@ -3162,17 +3162,12 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
             )?),
         ));
     }
+    if let Some(call) = operand.written_call() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return alpha_boolean_application_key::<ALLOW_LOADS>(&call, bindings, next_binder);
+    }
     let field;
     let condition = match operand {
-        BooleanOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Call { .. }) => {
-            alpha_work_checkpoint(bindings, 1)?;
-            let application = crate::kernel::KernelTermExport::written_boolean_call(root).ok()?;
-            return alpha_boolean_application_key::<ALLOW_LOADS>(
-                &application,
-                bindings,
-                next_binder,
-            );
-        }
         BooleanOperandView::Shared(root) => {
             // The enclosing field supplies the spelling used by this proof key.
             field = crate::kernel::KernelTermExport::condition(root).ok()?;
@@ -3272,9 +3267,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
                 next_binder,
             )?),
         ),
-        OldConditionTerm::BoolApplication(application) => {
-            alpha_boolean_application_key::<ALLOW_LOADS>(application, bindings, next_binder)?
-        }
         _ => return None,
     })
 }
