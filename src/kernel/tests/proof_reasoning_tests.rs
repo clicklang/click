@@ -5,7 +5,7 @@ use crate::kernel::binary_term;
 use crate::kernel::proof::fact_reasoning::{
     ForallInstantiationError, InstanceArgument, check_forall_instantiation, instantiate_universal,
 };
-use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{CompareRelation, IntegerComparisonOperator, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -7056,8 +7056,8 @@ fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
                     panic!("Integer guard missing");
                 };
                 assert!(PureFactContext::new().proves_exact(integer_guard));
-                let Some((OldConditionTerm::IntegerEqual(a, b), true)) =
-                    conclusion.as_ref().old_condition()
+                let Some((IntegerComparisonOperator::Equal, [a, b], true)) =
+                    conclusion.written_integer_comparison()
                 else {
                     panic!("observation equality missing");
                 };
@@ -7066,8 +7066,8 @@ fn uint32_division_integer_bridges_match_unsigned_boundary_models() {
                 } else {
                     value / divisor
                 });
-                assert_eq!(integer(a), expected);
-                assert_eq!(integer(b), expected);
+                assert_eq!(integer(&a), expected);
+                assert_eq!(integer(&b), expected);
             }
         }
     }
@@ -7103,17 +7103,18 @@ fn uint64_integer_bridges_match_full_width_wrap_and_division_boundary_models() {
         let Proposition::ConditionIs(condition, expected) = proposition else {
             panic!("expected atomic relation");
         };
-        let actual =
-            condition
-                .producer_view()
-                .constant()
-                .unwrap_or_else(|| match condition.old_form() {
-                    OldConditionTerm::IntegerNotEqual(a, b) => integer(a) != integer(b),
-                    OldConditionTerm::IntegerLessEqual(a, b) => integer(a) <= integer(b),
-                    OldConditionTerm::IntegerLessThan(a, b) => integer(a) < integer(b),
-                    OldConditionTerm::IntegerEqual(a, b) => integer(a) == integer(b),
-                    _ => panic!("unexpected guard or equality"),
-                });
+        let actual = condition.producer_view().constant().unwrap_or_else(|| {
+            let (operator, [a, b], _) = proposition
+                .written_integer_comparison()
+                .expect("Integer relation");
+            match operator {
+                IntegerComparisonOperator::NotEqual => integer(&a) != integer(&b),
+                IntegerComparisonOperator::LessEqual => integer(&a) <= integer(&b),
+                IntegerComparisonOperator::LessThan => integer(&a) < integer(&b),
+                IntegerComparisonOperator::Equal => integer(&a) == integer(&b),
+                _ => panic!("unexpected guard or equality"),
+            }
+        });
         actual == *expected
     }
     for name in [
@@ -7184,19 +7185,20 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
         condition_polarity_equivalent, condition_polarity_forms, order_claim_equivalent,
         order_claim_forms,
     };
-    let fact =
-        |condition: OldConditionTerm, value: bool| Proposition::condition_is(condition, value);
+    fn fact(condition: impl Into<crate::kernel::StoredConditionTerm>, value: bool) -> Proposition {
+        Proposition::condition_is(condition, value)
+    }
 
     // `0 <= e` and `e >= 0` over `Integer`, as a type-range bound fact
     // concludes the first and a goal may spell the second.
     let zero: SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
     let observed: SharedIntegerTerm = IntegerTerm::var(Variable(93_000)).into();
     let lower_bound = fact(
-        OldConditionTerm::IntegerLessEqual(zero.clone(), observed.clone()),
+        IntegerComparisonOperator::LessEqual.written(zero.clone(), observed.clone()),
         true,
     );
     let mirrored = fact(
-        OldConditionTerm::IntegerGreaterEqual(observed.clone(), zero.clone()),
+        IntegerComparisonOperator::GreaterEqual.written(observed.clone(), zero.clone()),
         true,
     );
     assert!(order_claim_equivalent(&lower_bound, &mirrored));
@@ -7207,19 +7209,19 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
     assert!(!condition_polarity_forms(&mirrored).contains(&lower_bound));
     // `not (e < 0)` is the same claim again; a strict `0 < e` is not.
     let not_below = Proposition::Not(Box::new(fact(
-        OldConditionTerm::IntegerLessThan(observed.clone(), zero.clone()),
+        IntegerComparisonOperator::LessThan.written(observed.clone(), zero.clone()),
         true,
     )));
     assert!(order_claim_equivalent(&lower_bound, &not_below));
     let strictly_positive = fact(
-        OldConditionTerm::IntegerLessThan(zero.clone(), observed.clone()),
+        IntegerComparisonOperator::LessThan.written(zero.clone(), observed.clone()),
         true,
     );
     assert!(!order_claim_equivalent(&lower_bound, &strictly_positive));
     assert!(!order_claim_forms(&lower_bound).contains(&strictly_positive));
     // The strict claim has its own mirrored spelling.
     let strictly_positive_mirrored = fact(
-        OldConditionTerm::IntegerGreaterThan(observed.clone(), zero.clone()),
+        IntegerComparisonOperator::GreaterThan.written(observed.clone(), zero.clone()),
         true,
     );
     assert!(order_claim_equivalent(
@@ -7230,7 +7232,7 @@ fn mirrored_order_spellings_are_one_order_claim_in_every_order_family() {
     // Different sides are a different claim.
     let other: SharedIntegerTerm = IntegerTerm::var(Variable(93_001)).into();
     let other_bound = fact(
-        OldConditionTerm::IntegerGreaterEqual(other, zero.clone()),
+        IntegerComparisonOperator::GreaterEqual.written(other, zero.clone()),
         true,
     );
     assert!(!order_claim_equivalent(&lower_bound, &other_bound));
@@ -7916,8 +7918,8 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
                         PureFactContext::new().proves_exact(high_guard),
                         high <= 65535
                     );
-                    let Some((OldConditionTerm::IntegerEqual(packed, exact), true)) =
-                        conclusion.as_ref().old_condition()
+                    let Some((IntegerComparisonOperator::Equal, [packed, exact], true)) =
+                        conclusion.written_integer_comparison()
                     else {
                         panic!("missing observation equality");
                     };
@@ -7928,13 +7930,13 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
                         MachineIntegerType::UInt64 => low | high.wrapping_shl(16),
                         _ => unreachable!(),
                     };
-                    assert_eq!(observed(packed), BigInt::from(expected));
+                    assert_eq!(observed(&packed), BigInt::from(expected));
                     assert_eq!(
-                        observed(exact),
+                        observed(&exact),
                         BigInt::from(low) + BigInt::from(65536) * BigInt::from(high)
                     );
                     if low <= 65535 && high <= 65535 {
-                        assert_eq!(observed(packed), observed(exact));
+                        assert_eq!(observed(&packed), observed(&exact));
                     }
                 }
             }
