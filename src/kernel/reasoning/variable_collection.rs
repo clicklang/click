@@ -2465,6 +2465,13 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             if collecting_connection_variables() {
                 variables.insert(*variable);
             }
+        } else if matches!(leaf, crate::kernel::BooleanOperandView::Shared(_))
+            && let Some((_, operands)) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+        {
+            for operand in &operands {
+                collect_integer_variables(operand, variables);
+            }
         } else if let Some(predicate) = leaf.written_predicate_field() {
             collect_predicate_bitvector_variables(&predicate, variables);
         }
