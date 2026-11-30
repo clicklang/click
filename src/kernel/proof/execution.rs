@@ -3706,6 +3706,44 @@ impl CheckedProofCasePartition {
         Some(Arc::new(successor))
     }
 
+    /// An exhaustive partition can refine its root directly when exactly
+    /// one case's checked context remains consistent.
+    pub(crate) fn sole_case_at(
+        &self,
+        facts: &PureFactStore,
+        state: &SharedValue<ExecutionState>,
+    ) -> Option<(usize, PureFactStore)> {
+        if !self.witness_scope.as_ref()?.shares_storage_with(state)
+            || self.root_facts.introduced_since(facts).is_none()
+        {
+            return None;
+        }
+        let mut live = self.live_cases().filter(|&index| {
+            if self.arm_contexts[index].holds_false() {
+                return false;
+            }
+            let Proposition::Equal(
+                crate::kernel::Term::Algebraic(value),
+                crate::kernel::Term::Algebraic(constructor),
+            ) = &self.case_facts[index]
+            else {
+                return true;
+            };
+            // Comparing against the partition root avoids letting the
+            // tentative case's own constructor equation select itself.
+            let equation = crate::kernel::OldConditionTerm::AlgebraicEqual(
+                Box::new(value.old_form().clone()),
+                Box::new(constructor.old_form().clone()),
+            );
+            self.root_facts.assumptions().decide(&equation) != Some(false)
+        });
+        let index = live.next()?;
+        if live.next().is_some() {
+            return None;
+        }
+        Some((index, self.arm_contexts[index].clone()))
+    }
+
     pub(crate) fn case_fact(&self, index: usize) -> Option<&Proposition> {
         self.case_facts.get(index)
     }
@@ -9747,6 +9785,32 @@ impl ExecutionProofCore {
         Vec<Vec<(Variable, crate::kernel::Sort)>>,
         u64,
     )> {
+        self.algebraic_case_partition_at(
+            &self.state,
+            facts,
+            value,
+            environment,
+            definitions,
+            matched_resource_field,
+            first_binder,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn algebraic_case_partition_at(
+        &self,
+        state: &SharedValue<ExecutionState>,
+        facts: &PureFactStore,
+        value: &crate::kernel::AlgebraicTerm,
+        environment: &crate::kernel::ExecutionEnvironment,
+        definitions: &[crate::kernel::CompositeResourceDefinition],
+        matched_resource_field: Option<&crate::kernel::ResourceFieldProjection>,
+        first_binder: u64,
+    ) -> Option<(
+        Arc<CheckedProofCasePartition>,
+        Vec<Vec<(Variable, crate::kernel::Sort)>>,
+        u64,
+    )> {
         use crate::kernel::Term;
         // D7 in reverse, at the frontier the cases are taken from. A path
         // fact that refutes an arm's own fact says the folded instance's
@@ -9755,8 +9819,13 @@ impl ExecutionProofCore {
         // before the cursor moved, and the loop head spoke about the frame
         // above (A26, gap 57b). The refutation is scoped to the scrutinee's
         // own instance, so the cost is that one instance's arms.
-        let facts =
-            &self.model_arm_refutations_for(facts, value, definitions, matched_resource_field);
+        let facts = &Self::model_arm_refutations_for(
+            state,
+            facts,
+            value,
+            definitions,
+            matched_resource_field,
+        );
         let reserved = self.initial_match_reserved_variables();
         let environment_variables =
             crate::kernel::reasoning::execution_environment_variable_index(environment);
@@ -9854,7 +9923,7 @@ impl ExecutionProofCore {
                 ) = (matched_resource_field, case)
                 {
                     body_clauses = crate::kernel::functions::matched_resource_instance_case_clauses(
-                        &self.state,
+                        state,
                         projection,
                         model.old_form(),
                         constructor.old_form(),
@@ -9932,7 +10001,7 @@ impl ExecutionProofCore {
                 arm_additions,
                 arm_contexts,
                 arm_body_clauses,
-                witness_scope: Some(self.state.clone()),
+                witness_scope: Some(state.clone()),
             }),
             bindings,
             next,
@@ -9949,7 +10018,7 @@ impl ExecutionProofCore {
     /// work is that instance's own arms and nothing else. Nothing is
     /// concluded that the refutation rule would not publish at those sites.
     fn model_arm_refutations_for(
-        &self,
+        state: &ExecutionState,
         facts: &PureFactStore,
         value: &crate::kernel::AlgebraicTerm,
         definitions: &[crate::kernel::CompositeResourceDefinition],
@@ -9961,7 +10030,6 @@ impl ExecutionProofCore {
         if definitions.is_empty() {
             return facts.clone();
         }
-        let state: &crate::kernel::ExecutionState = &self.state;
         let assumptions = facts.assumptions();
         let mut extended = facts.clone();
         if let Some(projection) = matched_resource_field {

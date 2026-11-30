@@ -503,34 +503,12 @@ impl<'a> Proof<'a> {
         })
     }
 
-    pub(in crate::surface::proof) fn plan_execution_match(
-        &self,
-        source: &Arc<ProofMatch>,
-    ) -> Result<ExecutionMatchPlan, ClickError> {
-        let equation = SyntaxProposition::Comparison {
-            left: source.scrutinee.clone(),
-            operator: ComparisonOperator::Equal,
-            right: source.scrutinee.clone(),
-        };
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("proof `match` requires an execution frontier"))?;
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("proof `match` currently requires a C execution proof"));
-        };
-        let SyntaxProposition::Comparison {
-            left: expression, ..
-        } = self.substitute_fixed_state_locals_in_proposition(&equation)?
-        else {
-            unreachable!()
-        };
-        // A direct resource-field match has one indexed semantic owner. Pass
-        // that exact projection into the kernel partition so constructor-arm
-        // facts are checked for this instance without searching unrelated
-        // resources. Other algebraic expressions remain ordinary matches.
-        let matched_resource_field = match &expression {
+    fn match_resource_projection(
+        expression: &SyntaxTerm,
+        state: &ExecutionState,
+    ) -> Option<crate::kernel::ResourceFieldProjection> {
+        match expression {
             SyntaxTerm::ResourceField(access) => {
-                let state = &execution.core.state;
                 let name = access.projected_name();
                 if let Some((instance, field_index)) = state.projected_resource_field(
                     access.identity,
@@ -556,7 +534,101 @@ impl<'a> Proof<'a> {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// Enter a constructor which is already forced by the checked outcome.
+    /// All other cases are contradictory under this outcome's own facts.
+    pub(in crate::surface::proof) fn enter_decided_outcome_match(
+        &self,
+        source: &ProofMatch,
+    ) -> Result<(Self, usize, PersistentBinderMap<SyntaxTerm>), ClickError> {
+        let data = self.focused_outcome_data().ok_or_else(|| {
+            self.step_error("post-execution `match` requires a focused outcome goal")
+        })?;
+        let ProofContext::Execution(context) = self.context.as_ref() else {
+            return Err(self.step_error("post-execution `match` requires a C execution proof"));
         };
+        let execution = self
+            .execution()
+            .ok_or_else(|| self.step_error("a `match` after execution lost its execution"))?;
+        let state = &data.core.state;
+        let value =
+            self.outcome_match_scrutinee(source, state, self.facts(), &data.recorded_states)?;
+        let case_indices = self.match_case_indices(source, &value, state.locals())?;
+        let field = Self::match_resource_projection(&source.scrutinee, state);
+        let definitions = if field.is_some() {
+            context.function.composite_resource_definitions()
+        } else {
+            &[]
+        };
+        let (partition, _, next) = execution
+            .core
+            .algebraic_case_partition_at(
+                state,
+                self.facts(),
+                &value,
+                context.function_environment,
+                definitions,
+                field.as_ref(),
+                self.state.locals().next_choice_variable,
+            )
+            .ok_or_else(|| {
+                self.step_error("post-execution `match` requires a supported ADT scrutinee")
+            })?;
+        let (case, facts) = partition.sole_case_at(self.facts(), state).ok_or_else(|| {
+            self.step_error("a `match` that splits a return path cannot run inside a post-return `with`; use a fact-only `ensuring` join or split before entering the scope")
+                .with_failed_tactic("match")
+        })?;
+        let arm = case_indices
+            .iter()
+            .position(|&index| index == case)
+            .expect("the checked match contains each constructor once");
+        let (bindings, integer_bindings) =
+            self.match_arm_bindings(source, &partition, &case_indices, &value)?;
+        if integer_bindings[arm].len() != self.state.locals().integer_values.len() {
+            return Err(self.step_error(
+                "a `match` after execution cannot yet bind an integer constructor field",
+            ));
+        }
+        let additions = facts
+            .introduced_since(self.facts())
+            .expect("the selected case extends the current outcome facts");
+        let mut locals = self.state.locals().clone();
+        locals.next_choice_variable = next;
+        let transition =
+            self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
+        let successor = self.with_kernel_state(self.publish_checked_transition(transition)?);
+        Ok((successor, arm, bindings[arm].clone()))
+    }
+
+    pub(in crate::surface::proof) fn plan_execution_match(
+        &self,
+        source: &Arc<ProofMatch>,
+    ) -> Result<ExecutionMatchPlan, ClickError> {
+        let equation = SyntaxProposition::Comparison {
+            left: source.scrutinee.clone(),
+            operator: ComparisonOperator::Equal,
+            right: source.scrutinee.clone(),
+        };
+        let execution = self
+            .execution()
+            .ok_or_else(|| self.step_error("proof `match` requires an execution frontier"))?;
+        let ProofContext::Execution(context) = self.context.as_ref() else {
+            return Err(self.step_error("proof `match` currently requires a C execution proof"));
+        };
+        let SyntaxProposition::Comparison {
+            left: expression, ..
+        } = self.substitute_fixed_state_locals_in_proposition(&equation)?
+        else {
+            unreachable!()
+        };
+        // A direct resource-field match has one indexed semantic owner. Pass
+        // that exact projection into the kernel partition so constructor-arm
+        // facts are checked for this instance without searching unrelated
+        // resources. Other algebraic expressions remain ordinary matches.
+        let matched_resource_field =
+            Self::match_resource_projection(&expression, &execution.core.state);
         let matched_instance = matched_resource_field.as_ref().and_then(|projection| {
             execution
                 .core
