@@ -423,7 +423,7 @@ fn rewrite_with_admitted_equality(
         for width in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             if let Some(wrapped) = crate::kernel::machine_integer::modular::wrapped_equality_at(
                 width,
-                condition.old_form(),
+                condition.producer_view(),
                 *truth,
             ) && let Ok(rewritten) = rewrite_with_admitted_equality_reading(
                 goal,
