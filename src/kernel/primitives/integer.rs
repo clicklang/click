@@ -2056,7 +2056,7 @@ pub enum IntegerComparisonOperator {
 }
 
 impl IntegerComparisonOperator {
-    pub(super) fn written_condition(
+    pub(in crate::kernel) fn written_condition(
         self,
         left: SharedIntegerTerm,
         right: SharedIntegerTerm,

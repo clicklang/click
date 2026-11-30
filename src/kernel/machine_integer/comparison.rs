@@ -1380,13 +1380,6 @@ pub(crate) fn reads_wide_integer_observations(proposition: &Proposition) -> bool
 
 /// [`native_comparison_of_integer_observation`] at every format, whatever
 /// its spelling: the forward map the converse reading checks against.
-fn native_comparison_at_format(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<(StoredConditionTerm, bool)> {
-    comparison_view_at_format(condition, value)?.boxed_condition()
-}
-
 fn comparison_view_at_format(
     condition: &OldConditionTerm,
     value: bool,
@@ -1740,29 +1733,39 @@ pub(crate) fn integer_observations_of_native_comparison(
             continue;
         };
         let (left, right): (SharedIntegerTerm, SharedIntegerTerm) = (left.into(), right.into());
-        let candidates = [
-            OldConditionTerm::IntegerLessEqual(left.clone(), right.clone()),
-            OldConditionTerm::IntegerLessThan(left.clone(), right.clone()),
-            OldConditionTerm::IntegerLessEqual(right.clone(), left.clone()),
-            OldConditionTerm::IntegerLessThan(right.clone(), left.clone()),
-            OldConditionTerm::IntegerEqual(left.clone(), right.clone()),
-        ];
-        for candidate in candidates {
-            let truth = if matches!(candidate, OldConditionTerm::IntegerEqual(..)) {
-                *value
-            } else {
-                true
-            };
-            if native_comparison_at_format(&candidate, truth).is_some_and(
-                |(native, native_truth)| {
-                    (native_truth == *value && native.try_old_form() == Some(written))
-                        || spellings
-                            .get_or_init(|| {
-                                crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
-                            })
-                            .contains(&Proposition::condition_is(native, native_truth))
-                },
-            ) {
+        // All five candidate spellings use the same two native carriers.
+        // Convert the observations once at their actual format, which may
+        // be narrower than the requested reading.
+        let Some(view) = comparison_view_at_format_from_handles(Relation::LessEqual, &left, &right)
+        else {
+            continue;
+        };
+        let [a, b] = &view.operands;
+        use IntegerComparisonOperator as Op;
+        for (operator, first, second, native_operands) in [
+            (Op::LessEqual, &left, &right, [a, b]),
+            (Op::LessThan, &left, &right, [a, b]),
+            (Op::LessEqual, &right, &left, [b, a]),
+            (Op::LessThan, &right, &left, [b, a]),
+            (Op::Equal, &left, &right, [a, b]),
+        ] {
+            let truth = operator != Op::Equal || *value;
+            let (relation, a, b) = order_integer_operands(operator, native_operands, truth);
+            if representation::comparison(
+                view.format,
+                relation,
+                a.boxed_value().clone(),
+                b.boxed_value().clone(),
+            )
+            .is_some_and(|(native, native_truth)| {
+                (native_truth == *value && native.try_old_form() == Some(written))
+                    || spellings
+                        .get_or_init(|| {
+                            crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
+                        })
+                        .contains(&Proposition::condition_is(native, native_truth))
+            }) {
+                let candidate = operator.written_condition(first.clone(), second.clone());
                 lifted.push(Proposition::condition_is(candidate, truth));
                 break;
             }
