@@ -976,6 +976,19 @@ impl StoredConditionTerm {
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
+        // A closed guard needs only its Boolean result in the store.
+        if let [
+            OldMachineTerm::Constant { format: a, bits: x },
+            OldMachineTerm::Constant { format: b, bits: y },
+        ] = [&left, &right]
+            && let Some(value) = KernelMachineLiteral::from_term_bits(*a, *x).overflows(
+                format,
+                op,
+                &KernelMachineLiteral::from_term_bits(*b, *y),
+            )
+        {
+            return Self::constant(value);
+        }
         let operands =
             Self::overflow_operands(format, [&left, &right].map(MachineOperandView::Old));
         Self(StoredCondition::Shared(KernelTerm::boolean_overflow(

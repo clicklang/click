@@ -1,45 +1,51 @@
 //! Overflow conditions retain their written format and numeric operands.
 use super::*;
-fn literal_overflow(
-    format: MachineIntegerType,
-    operation: OverflowOperation,
-    left: &KernelMachineLiteral,
-    right: &KernelMachineLiteral,
-) -> Option<bool> {
-    use MachineIntegerType as Ty;
-    use OverflowOperation as Op;
-    if let Some(arithmetic) = crate::kernel::machine_integer::Operation::from_overflow(operation) {
-        if format == Ty::Int32 && operation == Op::Subtract && right.word32() == Some(0) {
-            return Some(false);
+impl KernelMachineLiteral {
+    pub(in crate::kernel) fn overflows(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        right: &Self,
+    ) -> Option<bool> {
+        use MachineIntegerType as Ty;
+        use OverflowOperation as Op;
+        if let Some(arithmetic) =
+            crate::kernel::machine_integer::Operation::from_overflow(operation)
+        {
+            if format == Ty::Int32 && operation == Op::Subtract && right.word32() == Some(0) {
+                return Some(false);
+            }
+            // Signed 64-bit arithmetic also accepts an unsigned literal's bits.
+            let (a, b) = if format == Ty::Int64 {
+                (self.signed64()?.into(), right.signed64()?.into())
+            } else {
+                (
+                    self.constant_at(format)?.to_integer(),
+                    right.constant_at(format)?.to_integer(),
+                )
+            };
+            return Some(arithmetic.overflows(format, a, b));
         }
-        // Signed 64-bit arithmetic also accepts an unsigned literal's bits.
-        let (a, b) = if format == Ty::Int64 {
-            (left.signed64()?.into(), right.signed64()?.into())
-        } else {
-            (
-                left.constant_at(format)?.to_integer(),
-                right.constant_at(format)?.to_integer(),
-            )
-        };
-        return Some(arithmetic.overflows(format, a, b));
-    }
-    match (format, operation) {
-        (Ty::Int32, Op::Divide) => {
-            Some((left.word32()?, right.word32()?) == (i32::MIN as u32, u32::MAX))
+        match (format, operation) {
+            (Ty::Int32, Op::Divide) => {
+                Some((self.word32()?, right.word32()?) == (i32::MIN as u32, u32::MAX))
+            }
+            (Ty::Int64, Op::Divide) => {
+                Some(self.signed64()?.checked_div(right.signed64()?).is_none())
+            }
+            (Ty::Int32, Op::ShiftLeft) => {
+                crate::kernel::primitives::term_operations::signed_shift_left_overflows_const(
+                    self.word32()?,
+                    right.word32()?,
+                )
+            }
+            (Ty::Int64, Op::ShiftLeft) => Some(
+                MachineBinaryOp::ShiftLeft
+                    .evaluate_int64(self.signed64()?, i64::from(right.shift_count()?))
+                    .is_none(),
+            ),
+            _ => None,
         }
-        (Ty::Int64, Op::Divide) => Some(left.signed64()?.checked_div(right.signed64()?).is_none()),
-        (Ty::Int32, Op::ShiftLeft) => {
-            crate::kernel::primitives::term_operations::signed_shift_left_overflows_const(
-                left.word32()?,
-                right.word32()?,
-            )
-        }
-        (Ty::Int64, Op::ShiftLeft) => Some(
-            MachineBinaryOp::ShiftLeft
-                .evaluate_int64(left.signed64()?, i64::from(right.shift_count()?))
-                .is_none(),
-        ),
-        _ => None,
     }
 }
 impl KernelTerm {
@@ -64,7 +70,7 @@ impl KernelTerm {
     ) -> Self {
         let literals = arguments.each_ref().map(Self::machine_literal);
         if let [Some(left), Some(right)] = &literals {
-            if let Some(value) = literal_overflow(format, operation, left, right) {
+            if let Some(value) = left.overflows(format, operation, right) {
                 return Self::boolean_literal(value);
             }
             let operands = [left, right].map(|literal| literal.guard_operand(format));
