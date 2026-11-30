@@ -10604,7 +10604,7 @@ fn apply_verified_heap_allocation_delta(
             // An undecided return admits a free, but does not assert one.
             memory = memory.retire_contract_heap_allocation_claim(
                 &base,
-                bytes.bytes(),
+                &bytes,
                 &allocation_assumptions,
             );
             continue;

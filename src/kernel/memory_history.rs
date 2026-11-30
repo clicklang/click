@@ -4396,12 +4396,7 @@ impl RecordedWrites {
                         allocation_base,
                         bytes,
                     } => writes.ended.push((
-                        MemoryRange::new_with_element_width(
-                            allocation_base.clone(),
-                            OldMachineTerm::constant(0),
-                            bytes.clone(),
-                            1,
-                        ),
+                        bytes.byte_range(allocation_base.clone()),
                         base.clone(),
                     )),
                     _ => {}
@@ -8337,6 +8332,41 @@ mod pointer_store_endpoint_tests {
 #[cfg(test)]
 mod wide_range_reader_tests {
     use super::*;
+
+    #[test]
+    fn recorded_releases_keep_wide_byte_ranges() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let allocation = Address::new(AddressBase::Heap(1), AddressOffset::constant(0));
+        let size = AllocationSize::new(
+            OldMachineTerm::uint64_constant(1 << 33),
+            AllocationSizeKind::UInt64,
+        );
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(allocation.clone(), size.clone())
+            .expect("a fresh allocation claim");
+        let start = ExecutionState::new()
+            .with_memory(memory)
+            .begin_function_entry_memory();
+        let facts = PureFactContext::new();
+        let freed = start
+            .memory()
+            .clone()
+            .free_heap_block(&allocation, &facts)
+            .expect("the allocation is live");
+        let retired = start
+            .memory()
+            .clone()
+            .retire_contract_heap_allocation_claim(&allocation, &size, &facts);
+        for memory in [freed, retired] {
+            let mut end = start.clone().with_memory(memory);
+            end.complete_staged_memory();
+            let writes = RecordedWrites::between(start.path_link(), end.path_link())
+                .expect("the release follows the entry state");
+            assert_eq!(writes.ended.len(), 1);
+            assert_eq!(writes.ended[0].0, size.byte_range(allocation.clone()));
+        }
+    }
+
     // Resource comparison may see two unequal native endpoints or mixed kinds.
     #[test]
     fn wide_resource_matching_refuses_signed_endpoint_comparison() {

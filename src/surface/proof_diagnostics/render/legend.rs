@@ -472,8 +472,12 @@ impl MemoryStateLabels {
                 allocation_base,
                 bytes,
                 ..
+            } => {
+                let address = self.pointer_value_name(allocation_base);
+                let bytes = self.legend_bits(bytes);
+                format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
-            | MemoryDerivation::ContractAllocationRetired {
+            MemoryDerivation::ContractAllocationRetired {
                 allocation_base,
                 bytes,
                 ..
@@ -484,7 +488,7 @@ impl MemoryStateLabels {
                 ..
             } => {
                 let address = self.pointer_value_name(allocation_base);
-                let bytes = self.legend_bits(bytes);
+                let bytes = self.legend_bits(bytes.bytes());
                 format!("{}({address}, {bytes} bytes)", edge.kind_name())
             }
             MemoryDerivation::ObjectInitializationRecorded { pointer, bytes, .. } => {

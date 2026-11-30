@@ -5162,7 +5162,7 @@ impl ResourceContext {
                 bytes,
                 ..
             } => {
-                if let Some(byte_count) = bytes.as_const() {
+                if let Some(byte_count) = bytes.bytes().as_const() {
                     let freed = MemoryRange::new_with_element_width(
                         allocation_base.clone(),
                         OldMachineTerm::constant(0),

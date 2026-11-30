@@ -485,15 +485,14 @@ fn cell_effect(
                 // allocation can be named past that havoc, so the edge itself
                 // changes no value (`retirement_inside_its_call_havoc`).
                 hop(MemoryDagHopJustification::RetirementInsideItsCallHavoc)
-            } else if heap_allocation_proven_separate_from_pointer(
-                allocation_base,
-                // A derivation's byte term carries no format; read as 32-bit,
-                // a 64-bit block's term spells no element count, and the
-                // separation is not proved (`design/heap-allocation-sizes.md`).
-                &AllocationSize::int32(bytes.clone()),
-                pointer,
-                assumptions,
-            ) {
+            } else if bytes.int32_bytes().is_some()
+                && heap_allocation_proven_separate_from_pointer(
+                    allocation_base,
+                    bytes,
+                    pointer,
+                    assumptions,
+                )
+            {
                 hop(MemoryDagHopJustification::AssumptionDependent(
                     MemoryDagAssumptionKind::HeapFreeResourceSeparation,
                 ))
@@ -1300,7 +1299,7 @@ fn footprint_effect(step: &MemoryDerivation, ranges: Option<&[MemoryRange]>) -> 
                     memory_range_overlaps_pointer(
                         range,
                         allocation_base,
-                        bytes.as_const().unwrap_or(u32::MAX),
+                        bytes.bytes().as_const().unwrap_or(u32::MAX),
                     )
                 })
             {

@@ -1158,7 +1158,11 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
                         &assumptions,
                         None,
                     )
-                    .retire_contract_heap_allocation_claim(&data(call), &bytes, &assumptions)
+                    .retire_contract_heap_allocation_claim(
+                        &data(call),
+                        &AllocationSize::int32(bytes.clone()),
+                        &assumptions,
+                    )
                     .with_heap_allocation_claim(
                         data(call + 1),
                         AllocationSize::int32(bytes.clone()),
