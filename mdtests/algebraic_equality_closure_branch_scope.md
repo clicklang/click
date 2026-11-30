@@ -1,7 +1,7 @@
 # Model constructor facts do not escape a match arm
 
-The postcondition and the match-arm equality are checked facts. Neither is
-republished through a redundant `have` before proving the old model's constructor.
+The Empty arm's constructor equality is unavailable to the Node arm.
+Each arm relates its own constructor to the old model through the contract.
 
 ```c filename=model_alias.c
 void user(int32 *p) { }
@@ -40,9 +40,13 @@ void user(int32* p) {
     let { y: y } = identity(p, { x: x });
     match y.model {
         Model::Empty => { have old(x.model) == Model::Empty by { close(); } step_until(function.exit); close(); },
-        Model::Node(v) => { have old(x.model) == Model::Node(v) by { close(); } step_until(function.exit); close(); },
+        Model::Node(v) => {
+            have old(x.model) == Model::Node(v) by { close(); }
+            have old(x.model) == Model::Empty by { close(); }
+            step_until(function.exit);
+            close();
+        },
     }
-    have old(x.model) == Model::Empty by { close(); }
 }
 ```
 
