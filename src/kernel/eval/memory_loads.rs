@@ -4782,13 +4782,10 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
         static SEEN: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
-    if view.variable().is_some()
-        || !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some())
+    // Written forms that canonicalization preserves need no native spelling.
+    if !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some())
+        || keeps_written_condition(view)
     {
-        return;
-    }
-    if view.is_integer_comparison() {
-        // Mathematical comparisons preserve their written operands during canonicalization.
         return;
     }
     let written = view.native();
@@ -11319,6 +11316,10 @@ mod structural_read_connective_tests {
         for root in roots {
             let condition = StoredConditionTerm::from_root(root.clone()).unwrap();
             for truth in [false, true] {
+                let ((), violations) = count_canonical_at_creation_violations(|| {
+                    check_canonical_at_creation(condition.producer_view(), truth);
+                });
+                assert_eq!(violations, 0);
                 let fact = Proposition::condition_is(condition.clone(), truth);
                 let Proposition::ConditionIs(result, polarity) = canonical_condition_fact(&fact)
                 else {
