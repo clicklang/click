@@ -3533,6 +3533,9 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     }
                 }
             }
+            KernelTermNode::IntegerCompare { .. } => {
+                collect_condition_view_bound_variables(BooleanOperandView::Shared(root), variables);
+            }
             _ if root.ty() == &crate::kernel::KernelType::Bool => {
                 collect_condition_bound_variables(
                     &BooleanOperandView::Shared(root).native(),
@@ -10890,4 +10893,33 @@ fn variable_substitution_keeps_contract_displacements_retained() {
     let unchanged = substitute_bitvector_variable_in_stored_offset(&stored, Variable(999990), &to);
     assert_eq!(unchanged.root(), stored.root());
     assert!(!unchanged.has_cached_native_offset());
+}
+
+#[cfg(test)]
+#[test]
+fn collect_bound_variables_from_both_integer_comparison_operands_without_export() {
+    use crate::kernel::IntegerComparisonOperator as Op;
+    let _session = crate::kernel::VerificationSession::enter();
+    let [a, b, c] = [Variable(999991), Variable(999992), Variable(999993)];
+    let left = IntegerTerm::add(IntegerTerm::var(a), IntegerTerm::var(b));
+    let right = IntegerTerm::var(c);
+    for op in [
+        Op::Equal,
+        Op::NotEqual,
+        Op::LessThan,
+        Op::LessEqual,
+        Op::GreaterThan,
+        Op::GreaterEqual,
+    ] {
+        let condition = op.written(left.clone().into(), right.clone().into());
+        let mut variables = BTreeSet::new();
+        let exports = crate::kernel::KernelTermExport::integer_export_count();
+        collect_stored_condition_bound_variables(&condition, &mut variables);
+        assert_eq!(variables, BTreeSet::from([a, b, c]), "{op:?}");
+        assert_eq!(
+            crate::kernel::KernelTermExport::integer_export_count(),
+            exports,
+            "{op:?}"
+        );
+    }
 }

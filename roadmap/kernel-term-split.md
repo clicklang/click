@@ -559,6 +559,15 @@ down from 51 at PR 4763. Turning off that export at the proof-search revision
 made 65 tests fail. Of those, 31 first failed when admitting a stored
 assumption. All 484 passed with the exporter enabled.
 
+On the development branch with all six variants deleted, the library and
+fast-gate test binary compiled. The fixed workload passed 437 of 484 tests.
+Of the 47 failures, 38 first requested an old comparison during bound-variable
+collection. Reading both stored Integer operands there raised the result to
+466 of 484, with all 437 earlier passes preserved. Of the 31 tests that
+originally failed during assumption admission, 21 now pass. Seven of the
+18 remaining failures first request an old term during atomic proof checking.
+These results track the deletion branch while step 5 remains open upstream.
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |
