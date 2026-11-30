@@ -129,7 +129,7 @@ pub(in crate::surface) fn comparison_proposition(
         };
         let condition = match operator {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                OldConditionTerm::int64_equal(left, right).into()
+                OldConditionTerm::int64_equal(left, right)
             }
             ComparisonOperator::LessThan => {
                 crate::kernel::StoredConditionTerm::int64_signed_less_than(left, right)

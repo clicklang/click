@@ -438,13 +438,8 @@ impl TermRewrite<'_> {
             shared_narrowed_cast_identity(original, original_source, source)?;
         let (bounds, carrier) = shared_narrowed_cast_identity(rewritten, rewritten_source, source)?;
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(
-                original_bounds
-                    .into_iter()
-                    .flatten()
-                    .map(StoredConditionTerm::from),
-            );
-            collected.extend(bounds.into_iter().flatten().map(StoredConditionTerm::from));
+            collected.extend(original_bounds.into_iter().flatten());
+            collected.extend(bounds.into_iter().flatten());
             return None;
         }
         self.conditions?;
@@ -467,7 +462,7 @@ impl TermRewrite<'_> {
             return value;
         };
         if let Some(collected) = &mut self.collected_conditions {
-            collected.extend(guards.iter().cloned().map(StoredConditionTerm::from));
+            collected.extend(guards.iter().cloned());
         }
         if self.conditions.is_some() && guards.iter().all(|guard| self.shared_guard_holds(guard)) {
             replacement

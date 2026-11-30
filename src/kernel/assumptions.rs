@@ -12347,7 +12347,7 @@ fn observation_comparison_form(proposition: &Proposition) -> Proposition {
 
 /// The native comparison fact that an Integer comparison fact of exact
 /// observations of one machine type holds exactly when it does
-/// (`native_comparison_of_integer_observation`), or `None` for any other fact.
+/// (`native_comparison_from_integer_operands`), or `None` for any other fact.
 pub(crate) fn native_reading_of_integer_observation_fact(
     proposition: &Proposition,
 ) -> Option<Proposition> {

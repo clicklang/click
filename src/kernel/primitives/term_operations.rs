@@ -3417,7 +3417,7 @@ impl OldConditionTerm {
         }
         match distinct_word64_equality(left, right) {
             Word64Equality::Constant(value) => StoredConditionTerm::constant(value),
-            Word64Equality::Null(address) => Self::address_equal(*address, Address::null()).into(),
+            Word64Equality::Null(address) => Self::address_equal(*address, Address::null()),
             Word64Equality::Words(left, right) => {
                 StoredConditionTerm::from_native_input(Self::Compare {
                     format: MachineIntegerType::Int64,

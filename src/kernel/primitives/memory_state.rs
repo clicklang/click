@@ -8713,7 +8713,6 @@ impl SymbolicMemory {
     }
 
     #[cfg(test)]
-
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }

@@ -3764,7 +3764,7 @@ mod completion_operand_tests {
             // output on this same root. Exercise completion from a cold root
             // for both polarities before admitting that input.
             for polarity in [false, true] {
-                let native = Proposition::ConditionIs(condition.clone().into(), polarity);
+                let native = Proposition::ConditionIs(condition.clone(), polarity);
                 assert_eq!(
                     completion_truth(&completion_key(&native)),
                     expected.map(|value| value == polarity)

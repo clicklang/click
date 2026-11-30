@@ -128,7 +128,7 @@ fn decided_native_guards_reduce_shared_remainders_without_export() {
     );
     let guard = OldConditionTerm::uint64_less_than(n.clone(), OldMachineTerm::uint64_constant(5));
     let selected = term(AlgebraicTermNode::If {
-        condition: guard.into(),
+        condition: guard,
         then_term: none().into(),
         else_term: some(985203).into(),
     });

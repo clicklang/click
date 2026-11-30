@@ -6585,7 +6585,6 @@ fn transport_framed_atomic_condition(
                 transport_framed_atomic_bitvector(left, after, assumptions)?,
                 transport_framed_atomic_bitvector(right, after, assumptions)?,
             )
-            .into()
         }
     })
 }

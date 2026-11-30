@@ -811,7 +811,7 @@ mod conditional_tests {
         ] {
             for no in [IntegerTerm::Variable(other), IntegerTerm::constant_i64(3)] {
                 let input = IntegerTerm::If {
-                    condition: condition.clone().into(),
+                    condition: condition.clone(),
                     then_term: IntegerTerm::Variable(from).into(),
                     else_term: no.into(),
                 };

@@ -1105,7 +1105,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
         MachineBinaryOp::Add,
         word(1),
         OldMachineTerm::If {
-            condition: guard.into(),
+            condition: guard,
             then_term: word(0).into(),
             else_term: word(1).into(),
         },

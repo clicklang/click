@@ -4270,7 +4270,7 @@ fn checked_integer_substitution_keeps_the_polarity_of_a_negated_comparison() {
         crate::kernel::IntegerComparisonOperator::LessThan
             .condition(value, IntegerTerm::constant_i64(7))
     };
-    let stored = StoredConditionTerm::from(comparison(IntegerTerm::Variable(from))).negated();
+    let stored = comparison(IntegerTerm::Variable(from)).negated();
     for truth in [false, true] {
         let input = Proposition::condition_is(stored.clone(), truth);
         let result =

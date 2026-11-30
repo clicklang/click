@@ -200,9 +200,7 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(962_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut condition = crate::kernel::StoredConditionTerm::from(
-                crate::kernel::StoredConditionTerm::variable(Variable(963_000)),
-            );
+            let mut condition = crate::kernel::StoredConditionTerm::variable(Variable(963_000));
             for _ in 0..size {
                 condition = crate::kernel::StoredConditionTerm::boolean_if_raw(
                     crate::kernel::StoredConditionTerm::variable(Variable(963_001)),

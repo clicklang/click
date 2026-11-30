@@ -3530,8 +3530,7 @@ fn read_over_write_pointer_pair(
         if left_value.is_some() || right_value.is_some() {
             let left = left_value.unwrap_or_else(|| left.clone());
             let right = right_value.unwrap_or_else(|| right.clone());
-            let condition: StoredConditionTerm =
-                OldConditionTerm::pointer_equal(left, right).into();
+            let condition: StoredConditionTerm = OldConditionTerm::pointer_equal(left, right);
             let reflexive = condition.pointer_equality().is_some_and(|pair| {
                 pair.with_written(|pair| match pair {
                     WrittenPointerEquality::Address([a, b]) => a == b,

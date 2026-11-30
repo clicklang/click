@@ -150,8 +150,7 @@ mod tests {
                 OldConditionTerm::AlgebraicEqual(Box::new(raw.clone()), Box::new(left.clone())),
                 crate::kernel::StoredConditionTerm::constant(false),
             );
-            let stored = StoredConditionTerm::from(nested.clone());
-            let stored_root = stored
+            let stored_root = nested
                 .root()
                 .expect("shared equality over an algebraic conditional");
             let exact_guard = condition

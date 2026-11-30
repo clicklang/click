@@ -2686,7 +2686,7 @@ mod shared_atomic_premise_tests {
         let goal = Proposition::condition_is(StoredConditionTerm::constant(true), true);
         for condition in [
             written.clone(),
-            StoredConditionTerm::from(written),
+            written,
             StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
                 crate::kernel::KernelType::Bool,
                 "selected_call".into(),

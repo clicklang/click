@@ -1849,7 +1849,7 @@ mod protocol_value_tests {
         let x = AddressOffset::variable(Variable(982868));
         let y = AddressOffset::constant(7);
         let written = [
-            OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())).into(),
+            OldConditionTerm::AddressEqual(Box::new(a.clone()), Box::new(b.clone())),
             OldConditionTerm::AddressEqual(Box::new(b), Box::new(a)),
             OldConditionTerm::AddressOffsetEqual(Box::new(x.clone()), Box::new(y.clone())),
             OldConditionTerm::AddressOffsetEqual(Box::new(y), Box::new(x)),
@@ -1888,8 +1888,7 @@ mod protocol_value_tests {
                 crate::kernel::StoredConditionTerm::constant(true),
                 variable.clone(),
                 variable,
-            )
-            .into(),
+            ),
         ];
         for reverse in [false, true] {
             let mut indexed = ConditionFacts::default();

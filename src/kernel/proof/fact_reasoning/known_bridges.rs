@@ -1181,7 +1181,7 @@ mod tests {
         let a = IntegerTerm::var(Variable(995708));
         let b = IntegerTerm::var(Variable(995709));
         let value = IntegerTerm::If {
-            condition: guard.clone().into(),
+            condition: guard.clone(),
             then_term: a.clone().into(),
             else_term: b.clone().into(),
         };

@@ -467,9 +467,7 @@ mod tests {
     #[test]
     fn retained_boolean_checked_collection_preserves_work_refusal() {
         let _session = VerificationSession::enter();
-        let mut input = StoredConditionTerm::from(crate::kernel::StoredConditionTerm::variable(
-            Variable(992130),
-        ));
+        let mut input = StoredConditionTerm::variable(Variable(992130));
         for index in 0..32 {
             input = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 input,
