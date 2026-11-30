@@ -831,6 +831,28 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
 }
 
 #[test]
+fn intrinsic_call_equations_keep_reflexivity_and_leave_unknown_truth_open() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let call =
+        |name: &str| KernelTerm::checked_call(crate::kernel::KernelType::Bool, name.into(), vec![]);
+    let p = call("intrinsic_p");
+    let q = call("intrinsic_q");
+    for (right, reflexive) in [(p.clone(), true), (q.clone(), false)] {
+        let equation = KernelTerm::boolean_equal_raw([p.clone(), right]);
+        let guard = StoredConditionTerm::from_root(equation.clone()).unwrap();
+        for expected in [true, false] {
+            assert_eq!(
+                constant_spec_condition_value(&Proposition::condition_is(guard.clone(), expected)),
+                reflexive.then_some(expected)
+            );
+        }
+        assert!(equation.cached_condition_output().is_none());
+    }
+    assert!(p.cached_condition_output().is_none());
+    assert!(q.cached_condition_output().is_none());
+}
+
+#[test]
 fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();

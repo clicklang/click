@@ -294,11 +294,16 @@ total output accessor can force export without mentioning the variant.
 | 4a.4, deletion | 21 test-only sites plus the remaining bridge implementations | Convert fixtures alongside the owner they exercise. Remove the old constructors, both call-output arms and the enum variant. Compile all targets and run the integration gate. |
 
 After [PR 4730](https://github.com/clicklang/click/pull/4730) merged, the deletion
-experiment reported 57 direct locations in 33 files. With both old call
-exports disabled, the mixed array-call handoff passes. On the Boolean reader
-batch the surface round trip reaches intrinsic evaluation of equality between
-a call and its negation, and the Markdown proof reaches fact assumption.
-Both still request an old call there.
+experiment reported 57 direct locations in 33 files. Across three fixtures
+in fresh processes, [PR 4732](https://github.com/clicklang/click/pull/4732)
+reduced distinct recorded export stacks from 21 to 9. With both exporters
+disabled, only the mixed array-call handoff passed at that point.
+
+The Boolean equation reader experiment reduced that count to 5. The mixed
+array-call handoff and the two-polarity surface round trip both pass with
+both exporters disabled. All five remaining recorded stacks come from the
+Markdown proof. Its first strict failure occurs when fact assumption requests
+the written Boolean equation after unfolding a function.
 
 Keep the deletion experiment on one cutover branch. Batch equivalent edits,
 run focused checks during each batch, and run broad checks on the combined

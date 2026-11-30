@@ -2701,8 +2701,8 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         OldMachineTerm::ThreadHandle(id) => AlphaBitvectorKey::ThreadHandle(*id),
         OldMachineTerm::BoolCast { to, value } => AlphaBitvectorKey::BoolCast(
             *to,
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                value.old_form(),
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                value.producer_view(),
                 bindings,
                 next_binder,
             )?),
@@ -3088,11 +3088,98 @@ fn alpha_comparison_key<const ALLOW_LOADS: bool>(
     ))
 }
 
+fn alpha_boolean_application_key<const ALLOW_LOADS: bool>(
+    application: &crate::kernel::SharedPureApplication,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaConditionKey> {
+    Some(AlphaConditionKey::BoolApplication {
+        name: application.name().to_owned(),
+        arguments: application
+            .arguments()
+            .iter()
+            .map(|argument| {
+                alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
+                    argument,
+                    bindings,
+                    next_binder,
+                )
+            })
+            .collect::<Option<Vec<_>>>()?,
+    })
+}
+
 fn alpha_condition_key_with_bindings<const ALLOW_LOADS: bool>(
     condition: &OldConditionTerm,
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
+    alpha_condition_view_key::<ALLOW_LOADS>(
+        crate::kernel::BooleanOperandView::Native(condition),
+        bindings,
+        next_binder,
+    )
+}
+
+fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
+    operand: crate::kernel::BooleanOperandView<'_>,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaConditionKey> {
+    use crate::kernel::BooleanOperandView;
+    if let Some([guard, yes, no]) = operand.conditional() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::BoolIf(
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                guard,
+                bindings,
+                next_binder,
+            )?),
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                yes,
+                bindings,
+                next_binder,
+            )?),
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                no,
+                bindings,
+                next_binder,
+            )?),
+        ));
+    }
+    if let Some([left, right]) = operand.equality() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::BoolEqual(
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                left,
+                bindings,
+                next_binder,
+            )?),
+            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                right,
+                bindings,
+                next_binder,
+            )?),
+        ));
+    }
+    let field;
+    let condition = match operand {
+        BooleanOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Call { .. }) => {
+            alpha_work_checkpoint(bindings, 1)?;
+            let application = crate::kernel::KernelTermExport::written_boolean_call(root).ok()?;
+            return alpha_boolean_application_key::<ALLOW_LOADS>(
+                &application,
+                bindings,
+                next_binder,
+            );
+        }
+        BooleanOperandView::Shared(root) => {
+            // The enclosing field supplies the spelling used by this proof key.
+            field = crate::kernel::KernelTermExport::condition(root).ok()?;
+            &field
+        }
+        BooleanOperandView::Native(written) => written,
+    };
     if let Some((view, relation)) = alpha_comparison_view(condition) {
         return alpha_comparison_key::<ALLOW_LOADS>(
             view.format,
@@ -3185,53 +3272,9 @@ fn alpha_condition_key_with_bindings<const ALLOW_LOADS: bool>(
                 next_binder,
             )?),
         ),
-        OldConditionTerm::BoolApplication(application) => AlphaConditionKey::BoolApplication {
-            name: application.name().to_owned(),
-            arguments: application
-                .arguments()
-                .iter()
-                .map(|argument| {
-                    alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                        argument,
-                        bindings,
-                        next_binder,
-                    )
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
-        OldConditionTerm::BoolIf {
-            condition,
-            then_condition,
-            else_condition,
-        } => AlphaConditionKey::BoolIf(
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                condition,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                then_condition,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                else_condition,
-                bindings,
-                next_binder,
-            )?),
-        ),
-        OldConditionTerm::BoolEqual(left, right) => AlphaConditionKey::BoolEqual(
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                left,
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                right,
-                bindings,
-                next_binder,
-            )?),
-        ),
+        OldConditionTerm::BoolApplication(application) => {
+            alpha_boolean_application_key::<ALLOW_LOADS>(application, bindings, next_binder)?
+        }
         _ => return None,
     })
 }
@@ -3939,8 +3982,8 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
             )
         }
         Proposition::ConditionIs(condition, value) => AlphaPropositionKey::Condition(
-            alpha_condition_key_with_bindings::<ALLOW_LOADS>(
-                condition.old_form(),
+            alpha_condition_view_key::<ALLOW_LOADS>(
+                condition.producer_view(),
                 bindings,
                 next_binder,
             )?,
@@ -5554,6 +5597,46 @@ mod boolean_atom_tests {
     use super::*;
     use crate::kernel::StoredConditionTerm;
     use std::collections::hash_map::DefaultHasher;
+
+    #[test]
+    fn alpha_keys_read_boolean_connectives_without_exporting_the_call() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call =
+            KernelTerm::checked_call(crate::kernel::KernelType::Bool, "alpha_call".into(), vec![]);
+        let negation = KernelTerm::boolean_if_raw([
+            call.clone(),
+            KernelTerm::boolean_literal(false),
+            KernelTerm::boolean_literal(true),
+        ]);
+        let equation = KernelTerm::boolean_equal_raw([call.clone(), negation.clone()]);
+        let call_key = || {
+            Box::new(AlphaConditionKey::BoolApplication {
+                name: "alpha_call".into(),
+                arguments: vec![],
+            })
+        };
+        let expected = AlphaConditionKey::BoolEqual(
+            call_key(),
+            Box::new(AlphaConditionKey::BoolIf(
+                call_key(),
+                Box::new(AlphaConditionKey::Constant(false)),
+                Box::new(AlphaConditionKey::Constant(true)),
+            )),
+        );
+        for truth in [true, false] {
+            let fact = Proposition::ConditionIs(
+                StoredConditionTerm::from_root(equation.clone()).unwrap(),
+                truth,
+            );
+            assert_eq!(
+                alpha_proposition_key::<false>(&fact, &mut BTreeMap::new(), &mut 0),
+                Some(AlphaPropositionKey::Condition(expected.clone(), truth))
+            );
+        }
+        for root in [&equation, &negation, &call] {
+            assert!(root.cached_condition_output().is_none());
+        }
+    }
 
     #[test]
     fn stored_boolean_atoms_keep_written_hash_order_and_keys() {
