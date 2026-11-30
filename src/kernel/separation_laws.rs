@@ -277,22 +277,24 @@ pub(crate) fn prove_separation_rebase(
     };
     // Retain the declaration's exact observation premise even for unsigned
     // indices, where a native zero comparison would simplify to `true`.
-    let nonnegative = OldConditionTerm::IntegerLessEqual(
-        IntegerTerm::constant_i64(0).into(),
-        IntegerTerm::from_machine(format, lo.clone())
+    let nonnegative = crate::kernel::IntegerComparisonOperator::LessEqual.written_lookup(
+        &IntegerTerm::constant_i64(0).into(),
+        &IntegerTerm::from_machine(format, lo.clone())
             .expect("rebase admits machine integer bounds")
             .into(),
     );
     let ordered = OldConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
-    Theorem::new([nonnegative.into(), ordered].into_iter().rev().fold(
-        conclusion,
-        |body, condition| {
-            Proposition::Implies(
-                Box::new(Proposition::condition_is(condition, true)),
-                Box::new(body),
-            )
-        },
-    ))
+    Theorem::new(
+        [nonnegative, ordered]
+            .into_iter()
+            .rev()
+            .fold(conclusion, |body, condition| {
+                Proposition::Implies(
+                    Box::new(Proposition::condition_is(condition, true)),
+                    Box::new(body),
+                )
+            }),
+    )
 }
 
 /// An explicitly bounded index denotes one complete element of its interval.
