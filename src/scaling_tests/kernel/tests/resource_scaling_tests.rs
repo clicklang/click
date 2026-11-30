@@ -1919,11 +1919,11 @@ fn shared_view_offset_alias_lookup_is_indexed_and_preserves_occurrences() {
     let facts = PureFactContext::new()
         .assume_condition(address_equal(alias.clone(), displaced), true)
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::add(index, 4u32.into()),
                 16u32.into(),
             ),
@@ -2313,7 +2313,7 @@ fn footprint_composition_does_not_decide_every_alias_pair() {
                 997_000 + index - 1
             };
             facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(below)),
                     OldMachineTerm::Variable(Variable(997_000 + index)),
                 ),

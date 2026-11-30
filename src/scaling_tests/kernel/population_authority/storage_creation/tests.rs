@@ -90,7 +90,10 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
     let quantity = OldMachineTerm::Variable(Variable(940_150));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(
+                quantity.clone(),
+                OldMachineTerm::constant(0),
+            ),
             true,
         )
         .assume_condition_field(
@@ -280,7 +283,7 @@ fn opaque_symbolic_batch_transfer_work_ignores_unrelated_populations() {
     let quantity = OldMachineTerm::Variable(Variable(940_131));
     let description = member_description(AddressBase::ExternalArgument);
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::signed_greater_equal(quantity.clone(), OldMachineTerm::constant(0)),
         true,
     );
     for born_batch in [false, true] {
@@ -708,7 +711,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
             .unwrap();
         for quantity in [&first_quantity, &second_quantity] {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_greater_equal(
+                StoredConditionTerm::signed_greater_equal(
                     quantity.clone(),
                     OldMachineTerm::constant(0),
                 ),
@@ -815,7 +818,10 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 Some((true, total.clone()))
             );
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_greater_equal(total.clone(), OldMachineTerm::constant(0)),
+                StoredConditionTerm::signed_greater_equal(
+                    total.clone(),
+                    OldMachineTerm::constant(0),
+                ),
                 true,
             );
             assert!(

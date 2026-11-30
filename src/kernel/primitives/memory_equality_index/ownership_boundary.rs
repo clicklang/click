@@ -398,7 +398,7 @@ fn checked_pair(
         return None;
     }
     let lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        if facts.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+        if facts.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
             a.clone(),
             b.clone(),
         )) == Some(true)

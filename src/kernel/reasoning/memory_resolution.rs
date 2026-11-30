@@ -1727,11 +1727,11 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
     };
     let bounded = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(4)),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(4)),
             true,
         );
     for product in [
@@ -1816,7 +1816,7 @@ fn a_constant_index_outside_the_recorded_bounds_is_a_different_offset() {
     let index = OldMachineTerm::Variable(Variable(851));
     let scaled = AddressOffset::scale_int32(index.clone(), 4);
     let at_least_one = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), index.clone()),
         true,
     );
     for constant in [0, -4] {

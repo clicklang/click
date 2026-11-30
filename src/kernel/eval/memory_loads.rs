@@ -5734,7 +5734,7 @@ pub(crate) mod load_variable_fact_census {
         );
         let variable = load_variable_for_cell(&memory, &pointer, LoadKind::Int32);
         let native = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(
+            StoredConditionTerm::signed_less_than(
                 OldMachineTerm::Variable(variable),
                 OldMachineTerm::constant(5),
             ),

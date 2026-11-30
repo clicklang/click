@@ -1667,13 +1667,13 @@ impl PureFactContext {
                     right,
                 } => self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::signed_greater_than(
+                    .stored_value(&StoredConditionTerm::signed_greater_than(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ))
                     .or_else(|| {
                         self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_greater_equal(
+                            .stored_value(&StoredConditionTerm::signed_greater_equal(
                                 left.as_ref().clone(),
                                 right.as_ref().clone(),
                             ))
@@ -1686,13 +1686,13 @@ impl PureFactContext {
                     right,
                 } => self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::signed_greater_equal(
+                    .stored_value(&StoredConditionTerm::signed_greater_equal(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ))
                     .or_else(|| {
                         self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_greater_than(
+                            .stored_value(&StoredConditionTerm::signed_greater_than(
                                 left.as_ref().clone(),
                                 right.as_ref().clone(),
                             ))
@@ -1705,13 +1705,13 @@ impl PureFactContext {
                     right,
                 } => self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::signed_less_than(
+                    .stored_value(&StoredConditionTerm::signed_less_than(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ))
                     .or_else(|| {
                         self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_less_equal(
+                            .stored_value(&StoredConditionTerm::signed_less_equal(
                                 left.as_ref().clone(),
                                 right.as_ref().clone(),
                             ))
@@ -1724,13 +1724,13 @@ impl PureFactContext {
                     right,
                 } => self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::signed_less_equal(
+                    .stored_value(&StoredConditionTerm::signed_less_equal(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ))
                     .or_else(|| {
                         self.condition_facts
-                            .stored_value(&OldConditionTerm::signed_less_than(
+                            .stored_value(&StoredConditionTerm::signed_less_than(
                                 left.as_ref().clone(),
                                 right.as_ref().clone(),
                             ))
@@ -3181,18 +3181,18 @@ mod shared_order_pipeline_tests {
         let x = OldMachineTerm::Variable(Variable(997691));
         let y = OldMachineTerm::Variable(Variable(997692));
         let sum = OldMachineTerm::logical_machine_binary(ty, Op::Add, x.clone(), 1u32.into());
-        let native = OldConditionTerm::signed_less_equal(0u32.into(), sum.clone());
+        let native = StoredConditionTerm::signed_less_equal(0u32.into(), sum.clone());
         let shared = crate::kernel::machine_integer::comparison::retained_arithmetic_comparison(
             native.old_form(),
         )
         .unwrap();
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), x.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), x.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), 2u32.into()),
+                StoredConditionTerm::signed_less_equal(x.clone(), 2u32.into()),
                 true,
             );
         assert_eq!(
@@ -3661,14 +3661,14 @@ mod shared_equality_dispatch_tests {
                     }
                     13 => {
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::signed_greater_equal(
+                            StoredConditionTerm::signed_greater_equal(
                                 OldMachineTerm::Variable(Variable(981001)),
                                 OldMachineTerm::constant(3),
                             ),
                             true,
                         ));
                         sources.push(Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::Variable(Variable(981001)),
                                 OldMachineTerm::constant(5),
                             ),
@@ -4079,21 +4079,21 @@ mod shared_offset_evidence_tests {
             ],
             vec![
                 (
-                    OldConditionTerm::signed_less_equal(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_less_equal(x.clone(), y.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_less_than(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_less_than(x.clone(), y.clone()),
                     false,
                 ),
             ],
             vec![
                 (
-                    OldConditionTerm::signed_greater_equal(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_greater_equal(x.clone(), y.clone()),
                     true,
                 ),
                 (
-                    OldConditionTerm::signed_greater_than(x.clone(), y.clone()),
+                    StoredConditionTerm::signed_greater_than(x.clone(), y.clone()),
                     false,
                 ),
             ],

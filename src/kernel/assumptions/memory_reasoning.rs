@@ -3437,7 +3437,7 @@ impl PureFactContext {
         }
         forms.iter().any(|form| {
             let nonnegative =
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), form.clone());
             (self.selected_stored_comparison_value(&nonnegative) == Some(true)
                 || nonnegative.try_old_form().is_some_and(|guard| self.exact_ordering_modulo_canonical_atoms(guard)))
                 // A true `left < _` fact is an order fact filed under the
@@ -3591,12 +3591,15 @@ impl PureFactContext {
         }
         if left.element_width() == right.element_width()
             && (self.decide_boolean_operand(
-                OldConditionTerm::signed_less_equal(left.end().clone(), right.start().clone())
+                StoredConditionTerm::signed_less_equal(left.end().clone(), right.start().clone())
                     .producer_view(),
             ) == Some(true)
                 || self.decide_boolean_operand(
-                    OldConditionTerm::signed_less_equal(right.end().clone(), left.start().clone())
-                        .producer_view(),
+                    StoredConditionTerm::signed_less_equal(
+                        right.end().clone(),
+                        left.start().clone(),
+                    )
+                    .producer_view(),
                 ) == Some(true))
         {
             return false;
@@ -5109,7 +5112,7 @@ impl PureFactContext {
                                 || contains(address, 0)
                                 || contains(position, 1)
                                 || self.decide_boolean_operand(
-                                    OldConditionTerm::signed_less_than(
+                                    StoredConditionTerm::signed_less_than(
                                         OldMachineTerm::constant(0),
                                         count,
                                     )
@@ -6247,7 +6250,7 @@ mod nonnegative_successor_tests {
     #[test]
     fn successor_rule_ignores_unrelated_condition_facts() {
         let term = OldMachineTerm::Variable(Variable(96_000));
-        let goal = OldConditionTerm::signed_less_equal(
+        let goal = StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(0),
             OldMachineTerm::add(term.clone(), OldMachineTerm::constant(1)),
         );
@@ -6255,12 +6258,15 @@ mod nonnegative_successor_tests {
             .into_iter()
             .map(|unrelated| {
                 let mut context = PureFactContext::new().assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        term.clone(),
+                    ),
                     true,
                 );
                 for index in 0..unrelated {
                     context = context.assume_condition_field(
-                        OldConditionTerm::signed_less_than(
+                        StoredConditionTerm::signed_less_than(
                             OldMachineTerm::Variable(Variable(96_100 + index)),
                             OldMachineTerm::Variable(Variable(96_600 + index)),
                         ),
@@ -6859,8 +6865,8 @@ mod shared_range_index_tests {
         );
         let pointer = base.offset_by_int32_elements(absolute.clone());
         let range = MemoryRange::new(base.clone(), start.clone(), end.clone());
-        let lower = OldConditionTerm::signed_less_equal(start.clone(), absolute.clone());
-        let upper = OldConditionTerm::signed_less_than(absolute, end.clone());
+        let lower = StoredConditionTerm::signed_less_equal(start.clone(), absolute.clone());
+        let upper = StoredConditionTerm::signed_less_than(absolute, end.clone());
         let lower_only = PureFactContext::new().assume_condition_field(lower, true);
         let facts = lower_only.clone().assume_condition_field(upper, true);
         let delta = pointer

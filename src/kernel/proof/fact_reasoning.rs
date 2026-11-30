@@ -2466,9 +2466,9 @@ mod tests {
             let right = terms[to].clone();
             Proposition::condition_is(
                 if strict {
-                    OldConditionTerm::signed_less_than(left, right)
+                    StoredConditionTerm::signed_less_than(left, right)
                 } else {
-                    OldConditionTerm::signed_less_equal(left, right)
+                    StoredConditionTerm::signed_less_equal(left, right)
                 },
                 true,
             )
@@ -2498,7 +2498,7 @@ mod tests {
         let observed = |word| IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
         let retained = crate::kernel::IntegerComparisonOperator::LessThan
             .condition(observed(x.clone()), observed(y.clone()));
-        let native = OldConditionTerm::signed_less_than(x, y);
+        let native = StoredConditionTerm::signed_less_than(x, y);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
                 assert!(retained_comparison_equivalent(

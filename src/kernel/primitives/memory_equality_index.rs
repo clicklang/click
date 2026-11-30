@@ -1857,10 +1857,9 @@ impl ResourceContext {
                 let Some((start, end)) = range.int32_bounds() else {
                     return false;
                 };
-                if assumptions.exact_written_condition_value(&OldConditionTerm::signed_less_than(
-                    start.clone(),
-                    end.clone(),
-                )) == Some(true)
+                if assumptions.exact_written_condition_value(
+                    &StoredConditionTerm::signed_less_than(start.clone(), end.clone()),
+                ) == Some(true)
                 {
                     return true;
                 }
@@ -2969,7 +2968,7 @@ fn direct_endpoint_separation(
     assumptions: &PureFactContext,
 ) -> bool {
     if end == start
-        || assumptions.exact_written_condition_value(&OldConditionTerm::signed_less_equal(
+        || assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
             end.clone(),
             start.clone(),
         )) == Some(true)
@@ -3231,7 +3230,7 @@ mod tests {
         );
         let low_word = bounded
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::uint32_from_64(remaining.clone()),
                     OldMachineTerm::uint32_from_64(whole.clone()),
                 ),

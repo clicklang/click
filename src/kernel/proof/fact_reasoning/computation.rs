@@ -2051,7 +2051,7 @@ mod tests {
                     LoadKind::Int32,
                 );
                 let goal = Proposition::condition_is(
-                    OldConditionTerm::signed_greater_equal(read, 0u32.into()),
+                    StoredConditionTerm::signed_greater_equal(read, 0u32.into()),
                     true,
                 );
                 crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal))

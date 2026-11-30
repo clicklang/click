@@ -2592,11 +2592,11 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
     let index = OldMachineTerm::Variable(Variable(925_001));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(2)),
             true,
         );
     let unplaced = base.with_offset(AddressOffset::scale_int32(index, 4));

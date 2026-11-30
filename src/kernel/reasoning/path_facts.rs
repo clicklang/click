@@ -3272,11 +3272,14 @@ mod shared_reconstruction_tests {
         for v in [x, y] {
             bounded = bounded
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(v.clone(), OldMachineTerm::constant(0)),
+                    StoredConditionTerm::signed_greater_equal(
+                        v.clone(),
+                        OldMachineTerm::constant(0),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
+                    StoredConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
                     true,
                 );
         }

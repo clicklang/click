@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{
     Address, AddressOffset, OffsetTree, OldConditionTerm, Resource, ResourceFact, Variable,
 };
@@ -4341,11 +4342,11 @@ fn nested_view_reborrow_accepts_checked_offset_alias_and_preserves_authority() {
             true,
         )
         .assume_condition_field(
-            crate::kernel::OldConditionTerm::signed_less_equal(0u32.into(), offset.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), offset.clone()),
             true,
         )
         .assume_condition_field(
-            crate::kernel::OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::add(offset, 4u32.into()),
                 16u32.into(),
             ),

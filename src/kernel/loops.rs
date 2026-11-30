@@ -1921,7 +1921,7 @@ fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionT
             relation: CompareRelation::LessThan,
             left,
             right,
-        } => Some(OldConditionTerm::signed_greater_equal(
+        } => Some(StoredConditionTerm::signed_greater_equal(
             left.as_ref().clone(),
             right.as_ref().clone(),
         )),
@@ -1930,7 +1930,7 @@ fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionT
             relation: CompareRelation::LessEqual,
             left,
             right,
-        } => Some(OldConditionTerm::signed_greater_than(
+        } => Some(StoredConditionTerm::signed_greater_than(
             left.as_ref().clone(),
             right.as_ref().clone(),
         )),
@@ -1939,7 +1939,7 @@ fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionT
             relation: CompareRelation::GreaterThan,
             left,
             right,
-        } => Some(OldConditionTerm::signed_less_equal(
+        } => Some(StoredConditionTerm::signed_less_equal(
             left.as_ref().clone(),
             right.as_ref().clone(),
         )),
@@ -1948,7 +1948,7 @@ fn condition_complement(condition: &OldConditionTerm) -> Option<StoredConditionT
             relation: CompareRelation::GreaterEqual,
             left,
             right,
-        } => Some(OldConditionTerm::signed_less_than(
+        } => Some(StoredConditionTerm::signed_less_than(
             left.as_ref().clone(),
             right.as_ref().clone(),
         )),

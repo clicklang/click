@@ -355,7 +355,7 @@ mod memory_condition_match_tests {
             assert!(named.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             assert!(!base.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             let signed = base.clone().assume_condition_field(
-                OldConditionTerm::signed_less_than(sum.clone(), var(996_002)),
+                StoredConditionTerm::signed_less_than(sum.clone(), var(996_002)),
                 value,
             );
             assert!(!signed.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
@@ -384,7 +384,7 @@ mod memory_condition_match_tests {
             let left = OldMachineTerm::add(term, 1u32.into());
             let right = OldMachineTerm::Variable(Variable(999_001));
             match kind {
-                0 => OldConditionTerm::signed_less_than(left, right),
+                0 => StoredConditionTerm::signed_less_than(left, right),
                 1 => OldConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
@@ -428,7 +428,7 @@ mod memory_condition_match_tests {
             let left = OldMachineTerm::add(var(id), 1u32.into());
             let right = var(999_012);
             match kind {
-                0 => OldConditionTerm::signed_less_than(left, right),
+                0 => StoredConditionTerm::signed_less_than(left, right),
                 1 => OldConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
@@ -671,7 +671,7 @@ impl SelectedFacts<'_> {
                 left,
                 right,
             } if left.as_ref().add_const_base(1).is_some_and(|base| {
-                self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+                self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                     base,
                     right.as_ref().clone(),
                 )) == Some(true)
@@ -684,7 +684,7 @@ impl SelectedFacts<'_> {
                 relation: CompareRelation::LessThan,
                 left,
                 right,
-            } if self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+            } if self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                 left.as_ref().clone(),
                 binary_node!(
                     Int32,
@@ -712,7 +712,7 @@ impl SelectedFacts<'_> {
                 right,
             } if right.as_ref() == &OldMachineTerm::constant(0)
                 && left.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
+                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
                         base,
                         OldMachineTerm::constant(0),
                     )) == Some(true)
@@ -727,7 +727,7 @@ impl SelectedFacts<'_> {
                 right,
             } if left.as_ref() == &OldMachineTerm::constant(0)
                 && right.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
+                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
                         base,
                         OldMachineTerm::constant(0),
                     )) == Some(true)
@@ -742,10 +742,12 @@ impl SelectedFacts<'_> {
                 right,
             } if left.as_ref().subtract_one_base().is_some_and(|base| {
                 &base == right.as_ref()
-                    && self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
-                        base,
-                        OldMachineTerm::constant(0),
-                    )) == Some(true)
+                    && self.exact_written_condition_value(
+                        &StoredConditionTerm::signed_greater_than(
+                            base,
+                            OldMachineTerm::constant(0),
+                        ),
+                    ) == Some(true)
             }) =>
             {
                 Some(true)
@@ -919,7 +921,7 @@ impl SelectedFacts<'_> {
             left,
             right,
         } = condition
-            && self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+            && self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                 left.as_ref().clone(),
                 binary_node!(
                     Int32,
@@ -1169,7 +1171,7 @@ mod checking_attribution_tests {
                         };
                         instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
                         let context = PureFactContext::new();
-                        let query = OldConditionTerm::signed_less_than(
+                        let query = StoredConditionTerm::signed_less_than(
                             OldMachineTerm::Variable(Variable(945_000)),
                             OldMachineTerm::Variable(Variable(945_001)),
                         );
@@ -1312,14 +1314,14 @@ mod retained_order_tests {
         let body = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [a.clone(), binder]);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     OldMachineTerm::Variable(k),
                 ),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(k),
                     OldMachineTerm::constant(2),
                 ),

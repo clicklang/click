@@ -5937,7 +5937,7 @@ mod condition_fact_graph_equivalence_tests {
     }
 
     fn less_than(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
-        Proposition::condition_is(OldConditionTerm::signed_less_than(left, right), true)
+        Proposition::condition_is(StoredConditionTerm::signed_less_than(left, right), true)
     }
 
     #[test]
@@ -5982,7 +5982,7 @@ mod condition_fact_graph_equivalence_tests {
             &source, &target, &parent,
         ));
         let false_target = Proposition::condition_is(
-            OldConditionTerm::signed_less_than(sum(load(&before, b.clone())), var(93)),
+            StoredConditionTerm::signed_less_than(sum(load(&before, b.clone())), var(93)),
             false,
         );
         assert!(!program_condition_facts_equivalent_for_memory_resolution(
@@ -8580,7 +8580,7 @@ mod reversed_history_queries {
         let write = base.offset_by_elements(write_index.clone(), 4);
         let weak = PureFactContext::new();
         let strong = weak.clone().assume_condition_field(
-            OldConditionTerm::signed_less_than(read_index, write_index),
+            StoredConditionTerm::signed_less_than(read_index, write_index),
             true,
         );
         let before = SymbolicMemory::new().with_block("conditional-history", 64);

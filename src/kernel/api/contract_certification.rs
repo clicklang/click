@@ -3349,13 +3349,13 @@ pub(crate) fn condition_holds_by_memory_resolution(
                 || assumptions
                     .has_anchored_bitvector_equality_fact_for_memory_resolution(left, right)
                 || assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &OldConditionTerm::signed_less_equal(
+                    &StoredConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
                         right.as_ref().clone(),
                     ),
                     true,
                 ) && assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &OldConditionTerm::signed_less_equal(
+                    &StoredConditionTerm::signed_less_equal(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ),
@@ -3628,8 +3628,9 @@ mod shared_contract_operand_tests {
             4,
         );
         let empty = PureFactContext::new();
-        let lower = OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
-        let upper = OldConditionTerm::signed_less_equal(
+        let lower =
+            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
+        let upper = StoredConditionTerm::signed_less_equal(
             x.clone(),
             OldMachineTerm::constant(i32::MAX as u32 / 4),
         );

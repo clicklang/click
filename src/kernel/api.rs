@@ -231,10 +231,13 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
     }
     Some(vec![
         Proposition::condition_is(
-            OldConditionTerm::signed_greater_equal(cast.clone(), zero),
+            StoredConditionTerm::signed_greater_equal(cast.clone(), zero),
             true,
         ),
-        Proposition::condition_is(OldConditionTerm::signed_less_equal(cast.clone(), one), true),
+        Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(cast.clone(), one),
+            true,
+        ),
         disjunction,
     ])
 }
@@ -5008,7 +5011,7 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
 
 #[cfg(test)]
 pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
-    OldConditionTerm::signed_less_than(a, b)
+    StoredConditionTerm::signed_less_than(a, b)
 }
 
 #[cfg(test)]
@@ -6993,11 +6996,11 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 /// second and is not strictly less than it.
 pub fn prove_int32_le_antisymmetric(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
     let le_premise = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(left.clone(), right.clone()),
+        StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
         true,
     );
     let reverse_le_premise = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(right.clone(), left.clone()),
+        StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
         true,
     );
     let conclusion = Proposition::condition_is(

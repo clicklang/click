@@ -1538,7 +1538,7 @@ mod tests {
         let bound = OldMachineTerm::Variable(Variable(992203));
         let claim = |value| {
             Proposition::condition_is(
-                OldConditionTerm::signed_less_than(value, bound.clone()),
+                StoredConditionTerm::signed_less_than(value, bound.clone()),
                 true,
             )
         };

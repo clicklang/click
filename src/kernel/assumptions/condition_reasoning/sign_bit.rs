@@ -659,15 +659,15 @@ mod tests {
                 to: destination,
                 value: Box::new(operand.clone()),
             };
-            let query = OldConditionTerm::signed_greater_than(
+            let query = StoredConditionTerm::signed_greater_than(
                 cast,
                 OldMachineTerm::constant(maximum as u32),
             );
-            let lower = OldConditionTerm::signed_less_equal(
+            let lower = StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant((-maximum - 1) as u32),
                 operand.clone(),
             );
-            let upper = OldConditionTerm::signed_less_equal(
+            let upper = StoredConditionTerm::signed_less_equal(
                 operand,
                 OldMachineTerm::constant(maximum as u32),
             );
@@ -702,7 +702,8 @@ mod tests {
                 to: destination,
                 value: Box::new(operand.clone()),
             };
-            let query = OldConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
+            let query =
+                StoredConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
             assert!(shared_equivalents(&PureFactContext::new(), query.old_form()).is_none());
             let source = Proposition::condition_is(
                 OldConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),

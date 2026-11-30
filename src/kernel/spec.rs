@@ -5837,7 +5837,7 @@ fn lower_spec_memory_loadable_at_state_in(
                             guards
                         };
                         let ordered = Proposition::condition_is(
-                            OldConditionTerm::signed_less_equal(
+                            StoredConditionTerm::signed_less_equal(
                                 range_start.clone(),
                                 range_end.clone(),
                             ),
@@ -11497,7 +11497,7 @@ pub(super) fn program_value_comparison_proposition(
             if unsigned {
                 OldConditionTerm::unsigned_less_than(left, right)
             } else {
-                OldConditionTerm::signed_less_than(left, right)
+                StoredConditionTerm::signed_less_than(left, right)
             },
             true,
         ),
@@ -11505,7 +11505,7 @@ pub(super) fn program_value_comparison_proposition(
             if unsigned {
                 OldConditionTerm::unsigned_less_equal(left, right)
             } else {
-                OldConditionTerm::signed_less_equal(left, right)
+                StoredConditionTerm::signed_less_equal(left, right)
             },
             true,
         ),
@@ -11513,7 +11513,7 @@ pub(super) fn program_value_comparison_proposition(
             if unsigned {
                 OldConditionTerm::unsigned_greater_than(left, right)
             } else {
-                OldConditionTerm::signed_greater_than(left, right)
+                StoredConditionTerm::signed_greater_than(left, right)
             },
             true,
         ),
@@ -11521,7 +11521,7 @@ pub(super) fn program_value_comparison_proposition(
             if unsigned {
                 OldConditionTerm::unsigned_greater_equal(left, right)
             } else {
-                OldConditionTerm::signed_greater_equal(left, right)
+                StoredConditionTerm::signed_greater_equal(left, right)
             },
             true,
         ),

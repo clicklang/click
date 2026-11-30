@@ -158,6 +158,48 @@ impl StoredConditionTerm {
         Self::signed_word64_order(CompareRelation::GreaterEqual, left, right)
     }
 
+    fn signed_word32_order(
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let (left, right) = (left.into_word32(), right.into_word32());
+        if let (Some(a), Some(b)) = (left.as_const(), right.as_const()) {
+            return Self::constant(relation.holds(a as i32, b as i32));
+        }
+        Self::from_native_input(OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation,
+            left: Box::new(left),
+            right: Box::new(right),
+        })
+    }
+
+    pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
+        Self::signed_word32_order(CompareRelation::LessThan, left, right)
+    }
+
+    pub(in crate::kernel) fn signed_less_equal(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::signed_word32_order(CompareRelation::LessEqual, left, right)
+    }
+
+    pub(in crate::kernel) fn signed_greater_than(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::signed_word32_order(CompareRelation::GreaterThan, left, right)
+    }
+
+    pub(in crate::kernel) fn signed_greater_equal(
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        Self::signed_word32_order(CompareRelation::GreaterEqual, left, right)
+    }
+
     /// Fold two literal words and retain the written operands of a symbolic comparison.
     pub(crate) fn signed_word32_comparison(
         relation: CompareRelation,
@@ -2836,10 +2878,10 @@ impl OldConditionTerm {
                 Ty::Int8 | Ty::Int16 | Ty::UInt8 | Ty::UInt16 | Ty::Int128 | Ty::UInt128,
                 relation,
             ) => StoredConditionTerm::machine_compare(format, relation, left, right),
-            (Ty::Int32, R::LessThan) => Self::signed_less_than(left, right),
-            (Ty::Int32, R::LessEqual) => Self::signed_less_equal(left, right),
-            (Ty::Int32, R::GreaterThan) => Self::signed_greater_than(left, right),
-            (Ty::Int32, R::GreaterEqual) => Self::signed_greater_equal(left, right),
+            (Ty::Int32, R::LessThan) => StoredConditionTerm::signed_less_than(left, right),
+            (Ty::Int32, R::LessEqual) => StoredConditionTerm::signed_less_equal(left, right),
+            (Ty::Int32, R::GreaterThan) => StoredConditionTerm::signed_greater_than(left, right),
+            (Ty::Int32, R::GreaterEqual) => StoredConditionTerm::signed_greater_equal(left, right),
             (Ty::Int32, R::Equal) => Self::equal(left, right),
             (Ty::UInt32, R::Equal) => Self::uint32_equal(left, right),
             (Ty::UInt32, R::LessThan) => Self::unsigned_less_than(left, right),
@@ -3391,78 +3433,6 @@ impl OldConditionTerm {
             _ => StoredConditionTerm::from_native_input(Self::Compare {
                 format: MachineIntegerType::UInt32,
                 relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_less_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) < (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_less_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) <= (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_greater_than(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) > (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: Box::new(left),
-                right: Box::new(right),
-            }),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_greater_equal(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32) >= (right as i32))
-            }
-            _ => StoredConditionTerm::from_native_input(Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
                 left: Box::new(left),
                 right: Box::new(right),
             }),
@@ -5962,7 +5932,7 @@ mod connective_walk_tests {
     fn a_decided_connective_does_not_ask_its_right_side() {
         let side = |name: u64| {
             Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(name)),
                     OldMachineTerm::constant(0),
                 ),

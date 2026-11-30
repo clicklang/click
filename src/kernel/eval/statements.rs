@@ -303,11 +303,11 @@ fn indexed_store_bounds(
     }
     Some([
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
             true,
         ),
         Proposition::condition_is(
-            OldConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
             true,
         ),
     ])
@@ -2269,7 +2269,7 @@ impl RequestedAllocationSize {
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_equal(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
@@ -2288,7 +2288,7 @@ impl RequestedAllocationSize {
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_than(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
@@ -2540,7 +2540,7 @@ fn allocation_size_is_positive(
     let condition = if size.unsigned {
         OldConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     } else {
-        OldConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
@@ -2558,7 +2558,7 @@ fn allocation_size_fits_element_width(
     let condition = if size.unsigned {
         OldConditionTerm::unsigned_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     } else {
-        OldConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }

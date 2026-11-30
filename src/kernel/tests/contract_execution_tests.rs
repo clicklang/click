@@ -21,7 +21,7 @@ fn completed_candidate_forks_share_source_state_and_all_path_storage() {
                 let facts = (0..fact_count)
                     .map(|index| {
                         ExecutionPureFact::new(Proposition::condition_is(
-                            OldConditionTerm::signed_less_than(
+                            StoredConditionTerm::signed_less_than(
                                 OldMachineTerm::Variable(Variable(950_000 + index)),
                                 OldMachineTerm::constant(0),
                             ),
@@ -1092,15 +1092,18 @@ fn symbolic_add_uses_exact_intervals_to_rule_out_overflow() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_greater_equal(right_bits.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(
+                right_bits.clone(),
+                OldMachineTerm::constant(0),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(right_bits.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_equal(right_bits.clone(), OldMachineTerm::constant(1)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(right_bits, OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_less_than(right_bits, OldMachineTerm::constant(1)),
             false,
         );
 
@@ -1133,7 +1136,7 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
         crate::kernel::program_expression::variable("x"),
         crate::kernel::program_expression::int32_literal(1),
     ));
-    let x_lt_int_max = OldConditionTerm::signed_less_than(
+    let x_lt_int_max = StoredConditionTerm::signed_less_than(
         x_bits.clone(),
         OldMachineTerm::constant(i32::MAX as u32),
     );
@@ -1167,7 +1170,7 @@ fn symbolic_increment_uses_int_max_bound_to_rule_out_overflow() {
 fn symbolic_increment_uses_any_strict_upper_bound_to_rule_out_overflow() {
     let x_bits = OldMachineTerm::Variable(Variable(651));
     let upper_bits = OldMachineTerm::Variable(Variable(652));
-    let assumption = OldConditionTerm::signed_less_than(x_bits.clone(), upper_bits);
+    let assumption = StoredConditionTerm::signed_less_than(x_bits.clone(), upper_bits);
     let assumptions = PureFactContext::new().assume_condition_field(assumption, true);
 
     assert_eq!(
@@ -1186,19 +1189,19 @@ fn signed_addition_uses_both_operand_intervals_to_rule_out_overflow() {
     let million = OldMachineTerm::constant(1_000_000);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(left.clone(), million.clone()),
+            StoredConditionTerm::signed_less_equal(left.clone(), million.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), right.clone()),
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), right.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(right.clone(), million),
+            StoredConditionTerm::signed_less_equal(right.clone(), million),
             true,
         );
 
@@ -1218,19 +1221,19 @@ fn signed_addition_uses_negative_operand_intervals_to_rule_out_overflow() {
     let zero = OldMachineTerm::constant(0);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(negative_million.clone(), left.clone()),
+            StoredConditionTerm::signed_less_equal(negative_million.clone(), left.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(left.clone(), zero.clone()),
+            StoredConditionTerm::signed_less_equal(left.clone(), zero.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(negative_million, right.clone()),
+            StoredConditionTerm::signed_less_equal(negative_million, right.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(right.clone(), zero),
+            StoredConditionTerm::signed_less_equal(right.clone(), zero),
             true,
         );
 
@@ -1252,11 +1255,11 @@ fn signed_addition_ranges_nested_additions_only_when_each_level_is_safe() {
     for term in [&left, &middle, &right] {
         assumptions = assumptions
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), term.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(term.clone(), upper.clone()),
+                StoredConditionTerm::signed_less_equal(term.clone(), upper.clone()),
                 true,
             );
     }
@@ -1300,11 +1303,17 @@ fn signed_addition_matches_interval_facts_across_unchanged_states() {
     );
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), before_load.clone()),
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                before_load.clone(),
+            ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(before_load, OldMachineTerm::constant(1_000_000)),
+            StoredConditionTerm::signed_less_equal(
+                before_load,
+                OldMachineTerm::constant(1_000_000),
+            ),
             true,
         );
 
@@ -2408,7 +2417,7 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
     // one right after the other (in both orders) must not leak either
     // answer to the other.
     let x = OldMachineTerm::Variable(Variable(1));
-    let below = OldConditionTerm::signed_less_than(x.clone(), OldMachineTerm::constant(10));
+    let below = StoredConditionTerm::signed_less_than(x.clone(), OldMachineTerm::constant(10));
     let assumes_true = PureFactContext::new().assume_condition_field(below.clone(), true);
     let assumes_false = PureFactContext::new().assume_condition_field(below.clone(), false);
 
@@ -2430,7 +2439,7 @@ fn decision_memo_distinguishes_equal_shaped_fact_sets_by_content() {
 
 #[test]
 fn assumptions_clones_share_facts_and_cache_keys_are_content_stable() {
-    let condition = OldConditionTerm::signed_less_than(
+    let condition = StoredConditionTerm::signed_less_than(
         OldMachineTerm::Variable(Variable(9)),
         OldMachineTerm::constant(10),
     );

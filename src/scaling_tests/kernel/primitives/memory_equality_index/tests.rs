@@ -47,11 +47,11 @@ fn checked_read_endpoint_selects_framed_ranges_without_ambient_scan() {
         };
         let bounded = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(2u32.into(), count.clone()),
+                StoredConditionTerm::signed_less_equal(2u32.into(), count.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(count.clone(), 1000u32.into()),
+                StoredConditionTerm::signed_less_equal(count.clone(), 1000u32.into()),
                 true,
             );
         let context = bounded.clone().assume_proposition(separation);

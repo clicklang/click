@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::proof::PureFactStore;
 use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
 
@@ -415,7 +416,7 @@ fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
     );
     let bound = |word, upper| {
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(word, OldMachineTerm::constant(upper)),
+            StoredConditionTerm::signed_less_equal(word, OldMachineTerm::constant(upper)),
             true,
         )
     };

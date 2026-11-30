@@ -976,11 +976,11 @@ fn load_variables_compare_as_loads_under_bounds_pinned_indices() {
 
     let pinned = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(j.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::signed_less_equal(j.clone(), OldMachineTerm::constant(2)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(2)),
+            StoredConditionTerm::signed_less_than(j.clone(), OldMachineTerm::constant(2)),
             false,
         );
     assert!(pinned.bitvector_terms_proven_equal(&indexed, &third));
@@ -1337,11 +1337,11 @@ fn a_store_through_a_wrapping_index_sum_is_placed_by_the_word_itself() {
     let bounded = |word: &OldMachineTerm, low: u32| {
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), word.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(low), word.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(word.clone(), OldMachineTerm::constant(8)),
+                StoredConditionTerm::signed_less_than(word.clone(), OldMachineTerm::constant(8)),
                 true,
             )
     };

@@ -2202,10 +2202,10 @@ pub(in crate::kernel) fn pointer_order_condition(
     operator: ComparisonOperator,
 ) -> StoredConditionTerm {
     match operator {
-        ComparisonOperator::LessThan => OldConditionTerm::signed_less_than(left, right),
-        ComparisonOperator::LessEqual => OldConditionTerm::signed_less_equal(left, right),
-        ComparisonOperator::GreaterThan => OldConditionTerm::signed_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::signed_greater_equal(left, right),
+        ComparisonOperator::LessThan => StoredConditionTerm::signed_less_than(left, right),
+        ComparisonOperator::LessEqual => StoredConditionTerm::signed_less_equal(left, right),
+        ComparisonOperator::GreaterThan => StoredConditionTerm::signed_greater_than(left, right),
+        ComparisonOperator::GreaterEqual => StoredConditionTerm::signed_greater_equal(left, right),
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
             unreachable!("pointer order condition received equality operator")
         }
@@ -2361,9 +2361,10 @@ fn pointer_has_object_provenance_evidence(
                 Some((start, end)) => {
                     OldConditionTerm::uint64_less_than(start.clone(), end.clone())
                 }
-                None => {
-                    OldConditionTerm::signed_less_than(range.start().clone(), range.end().clone())
-                }
+                None => StoredConditionTerm::signed_less_than(
+                    range.start().clone(),
+                    range.end().clone(),
+                ),
             })
     };
     state
@@ -2394,7 +2395,7 @@ fn pointer_has_object_provenance_evidence(
                         bytes.old_form().clone(),
                     )
                 } else {
-                    OldConditionTerm::signed_greater_than(
+                    StoredConditionTerm::signed_greater_than(
                         bytes.old_form().clone(),
                         OldMachineTerm::constant(0),
                     )
@@ -3613,7 +3614,7 @@ fn address_base_bounds(
     ) {
         if offset < 0 || offset > i64::from(size) {
             return Some(vec![PointerFormationGuard {
-                condition: OldConditionTerm::signed_less_equal(
+                condition: StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(1),
                     OldMachineTerm::constant(0),
                 ),
@@ -5294,7 +5295,7 @@ fn apply_program_int32_with_valid_shift_count(
         );
     }
     let negative_count =
-        OldConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
+        StoredConditionTerm::signed_less_than(right.clone(), OldMachineTerm::constant(0));
     match decide_stored_with_facts(assumptions, &facts, &negative_count) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -5440,7 +5441,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
     let too_large_count = if unsigned_count {
         OldConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
     } else {
-        OldConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
     };
     split_on_undefined_behavior(
         too_large_count,
@@ -5463,7 +5464,7 @@ fn apply_program_int32_shift_left_valid_count(
     unsigned_count: bool,
 ) -> Vec<ExpressionPath> {
     let negative_left =
-        OldConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
+        StoredConditionTerm::signed_less_than(left.clone(), OldMachineTerm::constant(0));
     match decide_stored_with_facts(assumptions, &facts, &negative_left) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -6907,8 +6908,8 @@ mod word_tag_tests {
     fn tag_clearing_equations_require_bounds_and_no_carry() {
         let word = OldMachineTerm::Variable(Variable(997_090));
         let tag = OldMachineTerm::Variable(Variable(997_091));
-        let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
+        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative

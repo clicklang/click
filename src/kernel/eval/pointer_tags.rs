@@ -1426,8 +1426,8 @@ mod exact_word_address_tests {
             MachineCastSpelling::UInt64FromInt32,
             Box::new(tag.clone()),
         );
-        let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = OldConditionTerm::signed_less_equal(tag, 1u32.into());
+        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
+        let upper = StoredConditionTerm::signed_less_equal(tag, 1u32.into());
         for context in [
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(lower.clone(), true),

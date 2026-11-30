@@ -363,7 +363,7 @@ fn complete_pointer_read_registration_scales_with_new_definitions() {
         let mut facts = PureFactContext::new();
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(988_100 + i)),
                     1000u32.into(),
                 ),

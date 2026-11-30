@@ -101,11 +101,11 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
         }
         context = context
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
+                StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), tag.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
+                StoredConditionTerm::signed_less_equal(tag.clone(), OldMachineTerm::constant(1)),
                 true,
             );
         let inner = OldMachineTerm::uint64_bitwise_or(word, OldMachineTerm::uint64_from_int32(tag));

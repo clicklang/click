@@ -92,7 +92,7 @@ fn index_in_range(
 ) -> bool {
     proves(
         assumptions,
-        OldConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+        StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
     ) && proves(
         assumptions,
         OldConditionTerm::Compare {
@@ -120,7 +120,7 @@ fn index_out_of_range(
         },
     ) || proves(
         assumptions,
-        OldConditionTerm::signed_less_equal(iterated.upper().clone(), index.clone()),
+        StoredConditionTerm::signed_less_equal(iterated.upper().clone(), index.clone()),
     )
 }
 
@@ -525,7 +525,7 @@ fn every_guard(
     let hypotheses = assumptions
         .clone()
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
             true,
         ))
         .assume_proposition(Proposition::condition_is(
@@ -543,11 +543,11 @@ fn every_guard(
     }
     let antecedent = Proposition::And(
         Box::new(Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
+            StoredConditionTerm::signed_less_equal(iterated.lower().clone(), index.clone()),
             true,
         )),
         Box::new(Proposition::condition_is(
-            OldConditionTerm::signed_less_than(index, iterated.upper().clone()),
+            StoredConditionTerm::signed_less_than(index, iterated.upper().clone()),
             true,
         )),
     );

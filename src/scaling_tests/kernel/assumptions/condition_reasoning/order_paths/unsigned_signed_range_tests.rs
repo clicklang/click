@@ -19,7 +19,10 @@ fn signed_range_admission_ignores_unrelated_facts() {
         let x = OldMachineTerm::Variable(Variable(750_000));
         let query = OldConditionTerm::unsigned_less_equal(x.clone(), OldMachineTerm::constant(256));
         let expected = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), signed_uint32_term(x)),
+            StoredConditionTerm::signed_less_equal(
+                OldMachineTerm::constant(0),
+                signed_uint32_term(x),
+            ),
             true,
         );
         let (child, work) = crate::instrumentation::measure_deterministic_work(|| {

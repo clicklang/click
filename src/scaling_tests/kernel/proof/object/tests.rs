@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::kernel::StoredConditionTerm;
 
 #[test]
 fn close_on_exact_contradiction_uses_bounded_work() {
@@ -558,7 +559,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
         let ambient = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(if related {
                             binder
                         } else {

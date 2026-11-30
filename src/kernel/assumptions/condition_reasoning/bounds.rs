@@ -1207,12 +1207,12 @@ mod shared_bound_tests {
             let endpoint = if op == Op::Add { i32::MAX } else { i32::MIN };
             let safe = parent.clone().assume_condition_field(
                 if op == Op::Add {
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
                 } else {
-                    OldConditionTerm::signed_greater_than(
+                    StoredConditionTerm::signed_greater_than(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(endpoint as u32),
                     )
@@ -1311,11 +1311,11 @@ mod shared_offset_bound_consumers {
         let sub = shifted(MachineBinaryOp::Subtract);
         let parent = PureFactContext::new();
         let upper_only = parent.clone().assume_condition_field(
-            OldConditionTerm::signed_less_equal(written.clone(), OldMachineTerm::constant(10)),
+            StoredConditionTerm::signed_less_equal(written.clone(), OldMachineTerm::constant(10)),
             true,
         );
         let bounded = upper_only.clone().assume_condition_field(
-            OldConditionTerm::signed_greater_equal(written, OldMachineTerm::constant(0)),
+            StoredConditionTerm::signed_greater_equal(written, OldMachineTerm::constant(0)),
             true,
         );
         let eight = OldMachineTerm::constant(8);

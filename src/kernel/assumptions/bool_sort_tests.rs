@@ -16,7 +16,7 @@ pub(super) fn word(id: u64) -> OldMachineTerm {
 
 /// `x > 0` over the `int32` word `x`.
 pub(super) fn positive(id: u64) -> StoredConditionTerm {
-    OldConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
+    StoredConditionTerm::signed_greater_than(word(id), OldMachineTerm::constant(0))
 }
 
 /// The application `name(x)` of a `-> Bool` function to the `int32` word `x`.

@@ -17,7 +17,7 @@ fn exact_memory_condition_matches_ignore_other_facts() {
             Address::symbolic(Variable(right)),
         ),
         2 => OldConditionTerm::uint64_less_than(var(left), var(right)),
-        3 => OldConditionTerm::signed_less_than(
+        3 => StoredConditionTerm::signed_less_than(
             OldMachineTerm::add(var(left), 1u32.into()),
             var(right),
         ),
@@ -189,7 +189,7 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
             if unsigned {
                 OldConditionTerm::unsigned_less_than(left, right)
             } else {
-                OldConditionTerm::signed_less_than(left, right)
+                StoredConditionTerm::signed_less_than(left, right)
             }
         };
         let mut samples = Vec::new();
@@ -241,12 +241,12 @@ fn aliased_memory_condition_matches_ignore_unrelated_facts() {
             .assume_condition_field(OldConditionTerm::equal(var(993_000), var(993_001)), true);
         for id in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(var(id), var(id + 10_000)),
+                StoredConditionTerm::signed_less_than(var(id), var(id + 10_000)),
                 true,
             );
         }
-        let goal = OldConditionTerm::signed_greater_than(var(993_000), var(992_000));
-        let source = OldConditionTerm::signed_less_than(var(992_001), var(993_001));
+        let goal = StoredConditionTerm::signed_greater_than(var(993_000), var(992_000));
+        let source = StoredConditionTerm::signed_less_than(var(992_001), var(993_001));
         let (found, missing) = crate::instrumentation::measure_deterministic_work(|| {
             facts.has_matching_stored_condition_fact_for_memory_resolution(&goal, true)
         });
@@ -329,7 +329,7 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
                     if unsigned {
                         OldConditionTerm::unsigned_less_than(left, right)
                     } else {
-                        OldConditionTerm::signed_less_than(left, right)
+                        StoredConditionTerm::signed_less_than(left, right)
                     }
                 };
                 let mut facts = PureFactContext::new();
@@ -378,11 +378,11 @@ fn ordinary_condition_misses_do_not_walk_aliases_or_variable_buckets() {
                 let condition = if aliases {
                     OldConditionTerm::equal(var(0), var(id))
                 } else {
-                    OldConditionTerm::signed_less_than(var(0), var(id))
+                    StoredConditionTerm::signed_less_than(var(0), var(id))
                 };
                 context = context.assume_condition_field(condition, true);
             }
-            let goal = OldConditionTerm::signed_less_than(var(0), var(1000));
+            let goal = StoredConditionTerm::signed_less_than(var(0), var(1000));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..4 {
                     assert!(!context.has_condition_fact(goal.clone(), true));

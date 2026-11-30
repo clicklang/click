@@ -2916,7 +2916,7 @@ mod tests {
             crate::kernel::eval::record_load_access_width(memory.memory(), &address, bytes);
             let read = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
             let goal = Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(read, 7u32.into()),
+                StoredConditionTerm::signed_less_equal(read, 7u32.into()),
                 true,
             );
             let equality =

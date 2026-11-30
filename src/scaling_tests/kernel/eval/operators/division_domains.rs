@@ -68,7 +68,10 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
                     OldMachineTerm::Variable(Variable(972_100 + u64::from(index)))
                 };
                 facts.assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(value, OldMachineTerm::constant(!index)),
+                    StoredConditionTerm::signed_greater_equal(
+                        value,
+                        OldMachineTerm::constant(!index),
+                    ),
                     true,
                 )
             });
@@ -111,14 +114,14 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
                     false,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_than(
+                    StoredConditionTerm::signed_greater_than(
                         positive.clone(),
                         OldMachineTerm::constant(0),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(
+                    StoredConditionTerm::signed_greater_equal(
                         word.clone(),
                         OldMachineTerm::constant(0),
                     ),
@@ -131,7 +134,7 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
                     OldMachineTerm::var(Variable(973_100 + u64::from(index)))
                 };
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         value,
                         OldMachineTerm::constant(100 + index),
                     ),
