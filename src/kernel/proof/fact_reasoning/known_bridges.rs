@@ -1,5 +1,6 @@
 //! Root-local observation rules. Each query names its operands and performs
 //! a fixed number of exact premise lookups; it never derives an interval.
+use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::machine_integer::{conversion, identity};
 use crate::kernel::*;
 use num_bigint::BigInt;
@@ -21,18 +22,30 @@ fn comparison_holds(
     truth: bool,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    let condition = condition.into();
-    let premise = Proposition::condition_is(condition.clone(), truth);
-    holds(&premise, available)
-        || condition.try_old_form().and_then(|written|
-            crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
-                written, truth,
-            )
-        )
-        .is_some_and(|(condition, truth)| holds(&Proposition::condition_is(condition, truth), available))
-        || super::order_claim_forms(&premise)
+    comparison_premise_holds(&Proposition::condition_is(condition, truth), available)
+}
+
+fn comparison_premise_holds(
+    premise: &Proposition,
+    available: &impl Fn(&Proposition) -> bool,
+) -> bool {
+    use crate::kernel::machine_integer::comparison::structural_comparison_from_integer_operands;
+    let Proposition::ConditionIs(..) = premise else {
+        return false;
+    };
+    holds(premise, available)
+        || premise
+            .written_integer_comparison()
+            .and_then(|(op, operands, truth)| {
+                structural_comparison_from_integer_operands(op, operands.each_ref(), truth)?
+                    .boxed_condition()
+            })
+            .is_some_and(|(condition, truth)| {
+                holds(&Proposition::condition_is(condition, truth), available)
+            })
+        || super::order_claim_forms(premise)
             .iter()
-            .any(|form| form != &premise && available(form))
+            .any(|form| form != premise && available(form))
 }
 
 /// Compare the result of a retained fold against the same written operand.
@@ -369,15 +382,9 @@ fn unsigned_remainder_bound(
     let one = IntegerTerm::constant_i64(1).into();
     let divisor: SharedIntegerTerm = divisor.into();
     [
-        (
-            OldConditionTerm::IntegerEqual(divisor.clone(), zero.clone()),
-            false,
-        ),
-        (
-            OldConditionTerm::IntegerLessThan(zero, divisor.clone()),
-            true,
-        ),
-        (OldConditionTerm::IntegerLessEqual(one, divisor), true),
+        (Op::Equal.written(divisor.clone(), zero.clone()), false),
+        (Op::LessThan.written(zero, divisor.clone()), true),
+        (Op::LessEqual.written(one, divisor), true),
     ]
     .into_iter()
     .any(|(guard, truth)| comparison_holds(guard, truth, available))
@@ -426,22 +433,14 @@ fn signed_division_sign(
     };
     let zero: SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
     let ordered = |a: &SharedIntegerTerm, b: &SharedIntegerTerm| {
-        comparison_holds(
-            OldConditionTerm::IntegerLessEqual(a.clone(), b.clone()),
-            true,
-            available,
-        )
+        comparison_holds(Op::LessEqual.written(a.clone(), b.clone()), true, available)
     };
     let strict = |a: &SharedIntegerTerm, b: &SharedIntegerTerm| {
-        comparison_holds(
-            OldConditionTerm::IntegerLessThan(a.clone(), b.clone()),
-            true,
-            available,
-        )
+        comparison_holds(Op::LessThan.written(a.clone(), b.clone()), true, available)
     };
     let nonzero = || {
         comparison_holds(
-            OldConditionTerm::IntegerEqual(divisor.clone(), zero.clone()),
+            Op::Equal.written(divisor.clone(), zero.clone()),
             false,
             available,
         )
@@ -564,7 +563,7 @@ fn algebraic_arm(
 }
 
 pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
-    let Some((condition, true)) = goal.old_condition() else {
+    let Proposition::ConditionIs(condition, true) = goal else {
         return false;
     };
     let machine_division = |operand: MachineOperandView<'_>| {
@@ -573,28 +572,18 @@ pub(crate) fn is_quotient_remainder_order(goal: &Proposition) -> bool {
             Some((_, MachineBinaryOp::Divide | MachineBinaryOp::Remainder, _))
         )
     };
-    match condition {
-        OldConditionTerm::IntegerLessEqual(a, b) | OldConditionTerm::IntegerGreaterEqual(a, b) => {
-            [a.as_ref(), b.as_ref()]
-                .into_iter()
-                .any(|operand| match operand {
-                    IntegerTerm::TruncatingQuotient(..) | IntegerTerm::TruncatingRemainder(..) => {
-                        true
-                    }
-                    IntegerTerm::Machine(term) => machine_division(term.operand_view()),
-                    _ => false,
-                })
-        }
-        OldConditionTerm::Compare {
-            relation: CompareRelation::LessEqual | CompareRelation::GreaterEqual,
-            left,
-            right,
-            ..
-        } => [left.as_ref(), right.as_ref()]
-            .into_iter()
-            .any(|operand| machine_division(MachineOperandView::Old(operand))),
-        _ => false,
+    if let Some((Op::LessEqual | Op::GreaterEqual, operands, true)) =
+        goal.written_integer_comparison()
+    {
+        return operands.iter().any(|operand| match operand.as_ref() {
+            IntegerTerm::TruncatingQuotient(..) | IntegerTerm::TruncatingRemainder(..) => true,
+            IntegerTerm::Machine(term) => machine_division(term.operand_view()),
+            _ => false,
+        });
     }
+    matches!(condition.producer_view().comparison(),
+        Some((_, CompareRelation::LessEqual | CompareRelation::GreaterEqual, operands))
+            if operands.into_iter().any(machine_division))
 }
 
 /// The first range ends where the second starts. Ordering its endpoints
@@ -648,11 +637,9 @@ pub(in crate::kernel) fn known_uint32_from_defined_bytes(
 /// number of sign cases and the number of lookups per case are fixed.
 fn signed_product_bound(goal: &Proposition, available: &impl Fn(&Proposition) -> bool) -> bool {
     super::super::arithmetic_special::signed_product_guard_candidates(goal).any(|guards| {
-        guards.into_iter().all(|guard| {
-            guard.old_condition().is_some_and(|(condition, truth)| {
-                comparison_holds(condition.clone(), *truth, available)
-            })
-        })
+        guards
+            .into_iter()
+            .all(|guard| comparison_premise_holds(&guard, available))
     })
 }
 
@@ -731,11 +718,9 @@ pub(crate) fn known_bridge_leaf(
     };
     if promoted_right_shift_bound(goal) == Some(true)
         || shift_count_mask_requirements(goal).is_some_and(|bounds| {
-            bounds.iter().all(|bound| {
-                bound.old_condition().is_some_and(|(condition, truth)| {
-                    comparison_holds(condition.clone(), *truth, available)
-                })
-            })
+            bounds
+                .iter()
+                .all(|bound| comparison_premise_holds(bound, available))
         })
     {
         return true;
@@ -751,11 +736,8 @@ pub(crate) fn known_bridge_leaf(
     };
     if rounded_integer_float_bound(goal, None)
         || finite_integer_conversion(goal)
-        || odd_product_nonzero_requirement(goal).is_some_and(|premise| {
-            premise.old_condition().is_some_and(|(condition, truth)| {
-                comparison_holds(condition.clone(), *truth, available)
-            })
-        })
+        || odd_product_nonzero_requirement(goal)
+            .is_some_and(|premise| comparison_premise_holds(&premise, available))
         || float_finiteness_source(goal).is_some_and(|source| holds(&source, available))
         || super::super::arithmetic_special::float_zero_product_premise(goal)
             .as_ref()
@@ -794,7 +776,7 @@ pub(crate) fn known_bridge_leaf(
             if let Some(wide) = condition.try_old_form().and_then(pointer_projection_source) =>
         {
             comparison_holds(
-                OldConditionTerm::IntegerLessEqual(
+                Op::LessEqual.written(
                     wide.into(),
                     IntegerTerm::constant_i64(i64::from(i32::MAX)).into(),
                 ),
@@ -829,44 +811,33 @@ pub(crate) fn known_bridge_leaf(
                     }
             })
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
-        {
-            identity(a.as_ref(), b.as_ref(), available)
-                || identity(b.as_ref(), a.as_ref(), available)
-                || signed_quotient_observation(a, b, available)
-                || signed_quotient_observation(b, a, available)
-                || super::super::arithmetic_special::signed_max_shift_identity_count_bound(a, b)
+        goal if let Some((Op::Equal, [a, b], true)) = goal.written_integer_comparison() => {
+            identity(&a, &b, available)
+                || identity(&b, &a, available)
+                || signed_quotient_observation(&a, &b, available)
+                || signed_quotient_observation(&b, &a, available)
+                || super::super::arithmetic_special::signed_max_shift_identity_count_bound(&a, &b)
                     .is_some_and(|bound| holds(&bound, available))
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::IntegerLessEqual(a, b)
-                | OldConditionTerm::IntegerGreaterEqual(b, a),
-                _,
-            )) = condition_source_0.old_condition() =>
+        goal if let Some((op @ (Op::LessEqual | Op::GreaterEqual), operands, true)) =
+            goal.written_integer_comparison() =>
         {
+            let [left, right] = operands.each_ref();
+            let (a, b) = if op == Op::LessEqual {
+                (left, right)
+            } else {
+                (right, left)
+            };
             mask_bound(a, b, available)
                 || ((matches!(a.as_ref(), IntegerTerm::Multiply(..)) && b.as_const().is_some()
                     || matches!(b.as_ref(), IntegerTerm::Multiply(..)) && a.as_const().is_some())
-                    && signed_product_bound(condition_source_0, available))
+                    && signed_product_bound(goal, available))
                 || unsigned_remainder_bound(a, b, available)
                 || signed_division_sign(a, b, available)
-                || condition_source_0
-                    .old_condition()
-                    .is_some_and(|(condition, _)| {
-                        condition
-                            .nonnegative_division_bound_guards()
-                            .is_some_and(|guards| {
-                                guards.into_iter().all(|guard| {
-                                    holds(
-                                        &Proposition::condition_is(guard.clone(), true),
-                                        available,
-                                    )
-                                })
-                            })
-                    })
+                || crate::kernel::machine_integer::comparison::structural_comparison_from_integer_operands(
+                    op, operands.each_ref(), true
+                ).and_then(|view| view.nonnegative_division_bound_guards()).is_some_and(|guards|
+                    guards.into_iter().all(|guard| holds(&Proposition::condition_is(guard, true), available)))
         }
         Proposition::Equal(Term::Algebraic(a), Term::Algebraic(b)) => {
             algebraic_arm(a.old_form(), b.old_form(), available)

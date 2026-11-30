@@ -1589,6 +1589,15 @@ pub(in crate::surface::proof) fn reverse_kernel_equality(
 ) -> Option<Proposition> {
     match proposition {
         Proposition::Equal(left, right) => Some(Proposition::Equal(right, left)),
+        ref p
+            if let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
+                p.written_integer_comparison() =>
+        {
+            Some(Proposition::condition_is(
+                crate::kernel::IntegerComparisonOperator::Equal.written(right, left),
+                true,
+            ))
+        }
         ref condition_source_0 @ Proposition::ConditionIs(_, true)
             if let Some((
                 OldConditionTerm::Compare {
@@ -1607,16 +1616,6 @@ pub(in crate::surface::proof) fn reverse_kernel_equality(
                     left: right.clone(),
                     right: left.clone(),
                 },
-                true,
-            ))
-        }
-        ref condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::Equal
-                    .written(right.clone(), left.clone()),
                 true,
             ))
         }

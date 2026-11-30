@@ -1,5 +1,6 @@
 //! Ordinary observation and conditional bridges from explicitly selected facts.
 use super::*;
+use crate::kernel::IntegerComparisonOperator as Op;
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Decide only whether this local rule can consume the selected context.
@@ -35,36 +36,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 || known_bridge_leaf(goal, &|p| facts.pure_known_available(p))
         };
         Ok(mirrored || check(goal) || readings.iter().any(check))
-    }
-}
-
-fn integer_parts(
-    proposition: &Proposition,
-) -> Option<(
-    &crate::kernel::SharedIntegerTerm,
-    &crate::kernel::SharedIntegerTerm,
-)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::IntegerLessEqual(a, b)
-                | OldConditionTerm::IntegerLessThan(a, b)
-                | OldConditionTerm::IntegerEqual(a, b),
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((a, b))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::IntegerGreaterEqual(a, b)
-                | OldConditionTerm::IntegerGreaterThan(a, b),
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((b, a))
-        }
-        _ => None,
     }
 }
 
@@ -498,7 +469,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         if !roots
             .iter()
-            .any(|root| integer_parts(root).is_some_and(|(a, b)| has_root(a) || has_root(b)))
+            .any(|root| matches!(root.written_integer_comparison(), Some((op, operands, true)) if op != Op::NotEqual && operands.iter().any(has_root)))
         {
             return Ok(None);
         }
@@ -529,7 +500,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some((ka, kb)) = readings
             .iter()
             .filter_map(integer_parts)
-            .find(|(a, b)| has_root(a) || has_root(b))
+            .find(|[a, b]| has_root(&a) || has_root(&b))
         else {
             return Ok(None);
         };
@@ -1035,12 +1006,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             known_bridge_leaf, order_claim_forms,
                         };
                         if matches!(
-                            lowered.old_condition(),
+                            lowered.written_integer_comparison(),
                             Some((
-                                OldConditionTerm::IntegerLessThan(..)
-                                    | OldConditionTerm::IntegerLessEqual(..)
-                                    | OldConditionTerm::IntegerGreaterThan(..)
-                                    | OldConditionTerm::IntegerGreaterEqual(..),
+                                Op::LessThan | Op::LessEqual | Op::GreaterThan | Op::GreaterEqual,
+                                _,
                                 _
                             ))
                         ) && order_claim_forms(&lowered)

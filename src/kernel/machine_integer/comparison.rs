@@ -150,16 +150,6 @@ pub(in crate::kernel) fn integer_comparison_operands(
     })
 }
 
-/// An Integer comparison as `left REL right` with its truth folded in:
-/// `>`/`>=` swap their operands, and a false comparison is negated.
-pub(in crate::kernel) fn integer_relation(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<(Relation, &SharedIntegerTerm, &SharedIntegerTerm)> {
-    let (operator, operands) = integer_comparison_operands(condition)?;
-    Some(order_integer_operands(operator, operands, value))
-}
-
 pub(crate) fn order_integer_operands<T>(
     operator: IntegerComparisonOperator,
     [left, right]: [T; 2],
@@ -1389,23 +1379,12 @@ fn structural_native_comparison_from_operands(
 /// ([`representation::spells_comparison_natively`]). One match on the root
 /// and the two sides.
 pub(crate) fn reads_wide_integer_observations(proposition: &Proposition) -> bool {
-    let Proposition::ConditionIs(condition, value) = proposition else {
+    let Some((operator, operands, value)) = proposition.written_integer_comparison() else {
         return false;
     };
-    condition
-        .written_numeric_comparison()
-        .and_then(|written| comparison_view_at_format(written, *value))
-        .is_some_and(|view| !representation::spells_comparison_natively(view.format))
-}
-
-/// [`native_comparison_of_integer_observation`] at every format, whatever
-/// its spelling: the forward map the converse reading checks against.
-fn comparison_view_at_format(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<NativeComparisonView<'static>> {
-    let (relation, left, right) = integer_relation(condition, value)?;
+    let (relation, left, right) = order_integer_operands(operator, operands.each_ref(), value);
     comparison_view_at_format_from_handles(relation, left, right)
+        .is_some_and(|view| !representation::spells_comparison_natively(view.format))
 }
 
 fn comparison_view_at_format_from_handles(

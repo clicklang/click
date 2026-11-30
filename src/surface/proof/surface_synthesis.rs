@@ -3284,16 +3284,18 @@ fn synthesize_surface_atomic_proposition(
             let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
                 crate::kernel::IntegerTerm::from_machine(*format, term.clone()).map(Into::into)
             };
-            let (l, r) = (observe(left)?, observe(right)?);
-            let integer = match relation {
-                CompareRelation::LessThan => OldConditionTerm::IntegerLessThan(l, r),
-                CompareRelation::LessEqual => OldConditionTerm::IntegerLessEqual(l, r),
-                CompareRelation::GreaterThan => OldConditionTerm::IntegerGreaterThan(l, r),
-                CompareRelation::GreaterEqual => OldConditionTerm::IntegerGreaterEqual(l, r),
-                CompareRelation::Equal => OldConditionTerm::IntegerEqual(l, r),
+            use crate::kernel::IntegerComparisonOperator as Op;
+            let operator = match relation {
+                CompareRelation::LessThan => Op::LessThan,
+                CompareRelation::LessEqual => Op::LessEqual,
+                CompareRelation::GreaterThan => Op::GreaterThan,
+                CompareRelation::GreaterEqual => Op::GreaterEqual,
+                CompareRelation::Equal => Op::Equal,
             };
-            return synthesize_surface_atomic_proposition(
-                &Proposition::condition_is(integer, *value),
+            return raise_integer_comparison(
+                operator,
+                &[observe(left)?, observe(right)?],
+                *value,
                 parameter_binding,
                 state,
                 bound_variables,
