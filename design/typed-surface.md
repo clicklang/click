@@ -430,6 +430,11 @@ from typing: a base that is a C value with no fields stays `Untyped`, so
 lowering refuses it as before. A read through a region's parameter or
 result, at another state (`old`, `at`, `exact`), or through `result` stays
 `Untyped` too.
+A value claimed as a proposition elaborates where lowering reads it without
+building another proposition: a written `true` or `false` is
+`SurfaceProposition::Truth`, and a `bool` value `v` the comparison
+`v == true`. A value lowering reduces, specializes as a `Prop` function,
+binds with `let`, or reads at another state stays `Untyped`.
 A `defined(e)` proposition whose operand is native, neither an Integer, an
 algebraic value nor a sequence, elaborates to `SurfaceProposition::Defined`
 with `e` elaborated as a native comparison's operand is

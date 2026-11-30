@@ -60,6 +60,11 @@ impl Elaborator<'_> {
                         *node = comparison;
                     }
                 }
+                SurfaceProposition::Untyped(SyntaxProposition::Value(expression)) => {
+                    if let Some(value) = self.elaborate_proposition_value(expression, typing) {
+                        *node = value;
+                    }
+                }
                 SurfaceProposition::Untyped(SyntaxProposition::Defined { expression }) => {
                     if let Some(operand) = self.native_operand(expression, typing) {
                         *node = SurfaceProposition::Defined { operand };
@@ -69,6 +74,50 @@ impl Elaborator<'_> {
             }
         }
         surface
+    }
+
+    /// The Surface form of a value claimed as a proposition, where lowering
+    /// reads it without building another proposition: a written `true` or
+    /// `false` is that truth value, and a `bool` value `v` is the comparison
+    /// `v == true`. A value lowering reduces, specializes, binds or reads at
+    /// another state, or whose comparison fails to elaborate, stays
+    /// `Untyped`, so lowering reads it as before.
+    fn elaborate_proposition_value(
+        &self,
+        expression: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        if !matches!(lambdas::reduce_head(expression), Ok(None)) {
+            return None;
+        }
+        if let Some(value) = crate::surface::bool_literal_value(expression) {
+            return Some(SurfaceProposition::Truth(value));
+        }
+        let lowered_otherwise = match expression {
+            SyntaxTerm::Call { name, .. } => self
+                .definitions
+                .functions
+                .get(name)
+                .is_some_and(|definition| definition.return_type() == &ClickType::Proposition),
+            SyntaxTerm::Proposition(_) | SyntaxTerm::At { .. } | SyntaxTerm::Let { .. } => true,
+            _ => false,
+        };
+        if lowered_otherwise
+            || self.contract_expression_click_type_in_scope(expression, typing, &mut Vec::new())
+                != Some(ClickType::Program(InterfaceType::Bool))
+        {
+            return None;
+        }
+        let SyntaxProposition::Comparison {
+            left,
+            operator,
+            right,
+        } = crate::surface::bool_truth(expression.clone())
+        else {
+            unreachable!("a bool truth is a comparison");
+        };
+        self.elaborate_comparison(&left, operator, &right, typing)
+            .ok()
     }
 
     /// The slice type of a comparison operand that reads a program slice,
@@ -291,6 +340,7 @@ impl AnnotationLowerer<'_> {
                     lowered
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
+                SurfaceProposition::Truth(value) => lowered.push(SpecProposition::Truth(*value)),
                 // As the Syntax lowering checks definedness: the operand is
                 // lowered in a context that checks its operations.
                 SurfaceProposition::Defined { operand } => {
