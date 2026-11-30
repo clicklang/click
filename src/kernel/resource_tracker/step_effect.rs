@@ -936,7 +936,9 @@ pub(in crate::kernel) fn seeded_loads_preserve_base(step: &MemoryDerivation) -> 
     };
     crate::instrumentation::record_deterministic_work(1);
     matches!(run.value_mode(), RunValueMode::Load)
-        && run.source().read_identity() == base.read_identity()
+        && run
+            .source()
+            .is_some_and(|source| source.read_identity() == base.read_identity())
         && run.element_type() != ProgramType::Bool
         && run.element_width() >= run.value_width()
 }

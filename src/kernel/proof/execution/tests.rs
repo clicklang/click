@@ -3362,7 +3362,7 @@ fn resource_run_naming_checks_the_source_without_expanding_slots() {
         });
         checked.unwrap();
         let run = named.cells.runs().next().unwrap();
-        assert!(point.names_exact_read(run.source_point()));
+        assert!(point.names_exact_read(run.reading_source()));
         work
     };
 

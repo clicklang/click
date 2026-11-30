@@ -141,7 +141,7 @@ fn external_array_copy_statement_retains_the_uncached_source_point() {
         let mut runs = copied.memory().cells.runs_in_block(&target.base);
         let run = runs.next().expect("a compact run for the unknown lanes");
         assert!(runs.next().is_none());
-        assert_eq!(run.source_point().id(), point.id());
+        assert_eq!(run.reading_source().id(), point.id());
         assert_eq!(run.count(), count);
         let ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::MemoryLoad(
             version,

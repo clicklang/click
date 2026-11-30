@@ -6378,7 +6378,9 @@ fn symbolic_storage_run_shared_variables(
     crate::instrumentation::record_deterministic_work(1);
     let mut shared = BTreeSet::new();
     collect_pointer_bitvector_variables(run.base(), &mut shared);
-    collect_shared_memory_bitvector_variables(run.source(), &mut shared);
+    if let Some(source) = run.source() {
+        collect_shared_memory_bitvector_variables(source, &mut shared);
+    }
     shared
 }
 

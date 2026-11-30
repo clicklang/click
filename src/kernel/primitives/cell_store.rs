@@ -299,7 +299,9 @@ pub struct CellRun {
     element_width: u32,
     element_type: ProgramType,
     count: u32,
-    source: ProgramPoint,
+    /// Where the run's slots are read: none for a constant run, whose slots
+    /// hold its constant.
+    source: Option<ProgramPoint>,
     mode: RunValueMode,
     holes: IndexIntervals,
     /// Whether the run names cells the memory already held, observed rather
@@ -329,6 +331,7 @@ impl CellRun {
     }
 
     /// [`Self::new`] for a run whose values `mode` spells.
+    #[cfg(test)]
     pub(crate) fn new_with_mode(
         base: Address,
         element_width: u32,
@@ -338,6 +341,9 @@ impl CellRun {
         mode: RunValueMode,
         holes: IndexIntervals,
     ) -> Self {
+        if let RunValueMode::Constant(value) = mode {
+            return Self::constant(base, element_width, element_type, count, value, holes);
+        }
         Self::new_at(
             base,
             element_width,
@@ -349,6 +355,28 @@ impl CellRun {
         )
     }
 
+    /// A run whose every live slot holds `value`. It reads nothing, so it
+    /// has no source.
+    pub(crate) fn constant(
+        base: Address,
+        element_width: u32,
+        element_type: ProgramType,
+        count: u32,
+        value: ProgramValue,
+        holes: IndexIntervals,
+    ) -> Self {
+        Self {
+            base,
+            element_width,
+            element_type,
+            count,
+            source: None,
+            mode: RunValueMode::Constant(value),
+            holes,
+            observed: false,
+        }
+    }
+
     pub(crate) fn new_at(
         base: Address,
         element_width: u32,
@@ -358,12 +386,15 @@ impl CellRun {
         mode: RunValueMode,
         holes: IndexIntervals,
     ) -> Self {
+        if let RunValueMode::Constant(value) = mode {
+            return Self::constant(base, element_width, element_type, count, value, holes);
+        }
         Self {
             base,
             element_width,
             element_type,
             count,
-            source: source.for_exact_read(),
+            source: Some(source.for_exact_read()),
             mode,
             holes,
             observed: false,
@@ -420,7 +451,7 @@ impl CellRun {
                 return None;
             }
         }
-        Some(self.source().clone())
+        self.source().cloned()
     }
 
     /// How the run spells each element's value.
@@ -484,21 +515,30 @@ impl CellRun {
     }
 
     /// The memory every slot's load reads.
-    pub(crate) fn source(&self) -> &SharedMemory {
-        self.source.shared_memory()
+    /// The memory the run's slots are read in; none for a constant run.
+    pub(crate) fn source(&self) -> Option<&SharedMemory> {
+        self.source.as_ref().map(ProgramPoint::shared_memory)
     }
 
-    pub(crate) fn source_point(&self) -> &ProgramPoint {
-        &self.source
+    /// The point the run's slots are read at; none for a constant run.
+    pub(crate) fn source_point(&self) -> Option<&ProgramPoint> {
+        self.source.as_ref()
+    }
+
+    /// The source of a run that reads: a load or copy run.
+    pub(crate) fn reading_source(&self) -> &ProgramPoint {
+        self.source
+            .as_ref()
+            .expect("a load or copy run has a source")
     }
 
     fn source_key(&self) -> RunSource {
         RunSource {
             point: self
                 .source
-                .read_version_id()
-                .map(|_| self.source.read_key()),
-            view: self.source().clone(),
+                .as_ref()
+                .and_then(|source| source.read_version_id().map(|_| source.read_key())),
+            view: self.source().cloned(),
         }
     }
 
@@ -506,8 +546,8 @@ impl CellRun {
         matches!(self.mode, RunValueMode::Load)
             && self.element_width >= self.value_width()
             && (self.element_type != ProgramType::Bool || self.element_width == self.value_width())
-            && source.names_exact_read(&self.source)
-            && source.shared_memory().arena_id() == self.source().arena_id()
+            && source.names_exact_read(self.reading_source())
+            && source.shared_memory().arena_id() == self.reading_source().shared_memory().arena_id()
     }
 
     /// The memory range the run's elements span, element 0 up to `count`.
@@ -609,12 +649,16 @@ impl CellRun {
         if !matches!(self.element_type, ProgramType::Parameter(_)) {
             // The run knows the element width even at a symbolic address.
             crate::kernel::eval::record_load_access_width(
-                self.source.memory(),
+                self.reading_source().memory(),
                 &pointer,
                 self.element_type.byte_width(),
             );
         }
-        crate::kernel::eval::canonical_cell_value(&self.source, &pointer, self.element_type)
+        crate::kernel::eval::canonical_cell_value(
+            self.reading_source(),
+            &pointer,
+            self.element_type,
+        )
     }
 
     pub(crate) fn live_count(&self) -> u64 {
@@ -748,7 +792,8 @@ impl Ord for CellRun {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RunSource {
     point: Option<ReadKey>,
-    view: SharedMemory,
+    /// None for a constant run.
+    view: Option<SharedMemory>,
 }
 
 impl PartialOrd for RunSource {
@@ -759,18 +804,22 @@ impl PartialOrd for RunSource {
 
 impl Ord for RunSource {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.point.cmp(&other.point).then_with(|| {
-            self.view
-                .content_hash
-                .cmp(&other.view.content_hash)
-                .then_with(|| {
-                    if self.view == other.view {
-                        std::cmp::Ordering::Equal
-                    } else {
-                        self.view.memory.cmp(&other.view.memory)
-                    }
-                })
-        })
+        self.point
+            .cmp(&other.point)
+            .then_with(|| match (&self.view, &other.view) {
+                (None, None) => std::cmp::Ordering::Equal,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (Some(left), Some(right)) => {
+                    left.content_hash.cmp(&right.content_hash).then_with(|| {
+                        if left == right {
+                            std::cmp::Ordering::Equal
+                        } else {
+                            left.memory.cmp(&right.memory)
+                        }
+                    })
+                }
+            })
     }
 }
 
@@ -2664,7 +2713,9 @@ impl CellStore {
         for (old, new) in self.run_diff(other) {
             if let (None, Some(run)) = (old, new)
                 && matches!(run.value_mode(), RunValueMode::Load)
-                && run.source_point().read_version_id().is_some()
+                && run
+                    .source_point()
+                    .is_some_and(|source| source.read_version_id().is_some())
             {
                 if !run.names_cells_at(source) {
                     return Err("added a run without its selected source point");
@@ -3910,7 +3961,7 @@ mod tests {
                                 plain.element_width(),
                                 plain.element_type(),
                                 plain.count(),
-                                plain.source().clone(),
+                                plain.reading_source().shared_memory().clone(),
                                 mode,
                                 IndexIntervals::default(),
                             )

@@ -239,7 +239,9 @@ pub(in crate::kernel) fn memories_match_up_to_cached_reads(
             run.value_mode(),
             crate::kernel::primitives::RunValueMode::Load
         ) || run.element_width() != run.value_width()
-            || base.read_identity() != run.source().read_identity()
+            || run
+                .source()
+                .is_none_or(|source| base.read_identity() != source.read_identity())
         {
             return false;
         }

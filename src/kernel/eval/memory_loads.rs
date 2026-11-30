@@ -2572,7 +2572,7 @@ fn symbolic_index_run_load(
         RunValueMode::Constant(value) => return value_type.read_cell(value),
         RunValueMode::Load => {
             if let Some(value) =
-                point_named_symbolic_float_read(Some(run.source_point()), pointer, value_type)
+                point_named_symbolic_float_read(Some(run.reading_source()), pointer, value_type)
             {
                 return Some(value);
             }
@@ -2599,7 +2599,7 @@ fn symbolic_index_run_load(
                 )
             };
             copied_address = source_base.with_offset(offset);
-            let source = run.source_point();
+            let source = run.reading_source();
             if let Some(read) = point_named_cell_load(source, &copied_address, value_type) {
                 return Some(crate::kernel::cell_run_value(value_type, read));
             }
@@ -2607,8 +2607,8 @@ fn symbolic_index_run_load(
         }
     };
     canonicalized_symbolic_load_value_with_identity(
-        run.source().memory(),
-        Some(run.source_point()),
+        run.reading_source().memory(),
+        Some(run.reading_source()),
         address,
         value_type,
         facts,
