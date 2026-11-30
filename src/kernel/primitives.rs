@@ -15269,6 +15269,13 @@ impl KernelProposition {
 
     /// Selected native condition-payload inspection. This view borrows the
     /// original payload and truth marker without rebuilding a proposition.
+    pub(crate) fn written_numeric_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
+        let Self::ConditionIs(condition, truth) = self else {
+            return None;
+        };
+        Some((condition.written_numeric_comparison()?, truth))
+    }
+
     pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
         match self {
             Self::ConditionIs(condition, truth) => Some((condition.old_form(), truth)),

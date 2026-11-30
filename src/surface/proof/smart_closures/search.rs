@@ -8859,7 +8859,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 right,
             },
             true,
-        )) = search_input.goal().and_then(Proposition::old_condition)
+        )) = search_input
+            .goal()
+            .and_then(Proposition::written_numeric_condition)
         else {
             return Ok(None);
         };

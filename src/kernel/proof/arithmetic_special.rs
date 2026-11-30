@@ -568,7 +568,10 @@ fn legacy_bitvector_equal_after_payload_check(
 /// uses the convenience `uint64_as_const` recognizer, whose implementation is
 /// recursive for constant expressions; keeping it behind this bounded walk
 /// makes attacker-controlled depth fail before that helper is reached.
-pub(crate) fn checked_pointer_alignment(condition: &OldConditionTerm) -> Option<(&Address, u64)> {
+pub(crate) fn checked_pointer_alignment(
+    field: &crate::kernel::StoredConditionTerm,
+) -> Option<(&Address, u64)> {
+    let condition = field.written_numeric_comparison()?;
     use crate::kernel::MachineOperandView;
     let is_mask = |operand: MachineOperandView<'_>| {
         matches!(
@@ -1581,10 +1584,7 @@ pub(crate) fn known_pointer_alignment(result: &Proposition, facts: &PureFactCont
     let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
-    let Some((pointer, alignment)) = condition
-        .written_numeric_comparison()
-        .and_then(checked_pointer_alignment)
-    else {
+    let Some((pointer, alignment)) = checked_pointer_alignment(condition) else {
         return false;
     };
     charge_pointer(pointer)
@@ -1599,10 +1599,7 @@ fn pointer_alignment(premise: Option<&Proposition>, result: &Proposition) -> boo
     let Proposition::ConditionIs(condition, expected) = result else {
         return false;
     };
-    let Some((goal_pointer, goal_alignment)) = condition
-        .written_numeric_comparison()
-        .and_then(checked_pointer_alignment)
-    else {
+    let Some((goal_pointer, goal_alignment)) = checked_pointer_alignment(condition) else {
         return false;
     };
     if !charge_pointer(goal_pointer) {
@@ -1612,9 +1609,7 @@ fn pointer_alignment(premise: Option<&Proposition>, result: &Proposition) -> boo
         let Proposition::ConditionIs(condition, true) = proposition else {
             return None;
         };
-        condition
-            .written_numeric_comparison()
-            .and_then(checked_pointer_alignment)
+        checked_pointer_alignment(condition)
     });
     if premise.is_some() && premise_alignment.is_none() {
         return false;
@@ -2589,7 +2584,7 @@ fn pointer_word_equality(
         let Proposition::ConditionIs(condition, true) = premise else {
             return false;
         };
-        let Some((pointer, alignment)) = checked_pointer_alignment(condition.old_form()) else {
+        let Some((pointer, alignment)) = checked_pointer_alignment(condition) else {
             return false;
         };
         if !charge_pointer(pointer) {
@@ -2658,7 +2653,7 @@ fn pointer_word_from_alignment(alignment_premises: &[&Proposition], result: &Pro
         let Proposition::ConditionIs(condition, true) = premise else {
             return false;
         };
-        if checked_pointer_alignment(condition.old_form()).is_none() {
+        if checked_pointer_alignment(condition).is_none() {
             return false;
         }
     }
@@ -2668,8 +2663,7 @@ fn pointer_word_from_alignment(alignment_premises: &[&Proposition], result: &Pro
             let Proposition::ConditionIs(condition, true) = premise else {
                 unreachable!("alignment premises were checked above");
             };
-            checked_pointer_alignment(condition.old_form())
-                .expect("alignment premises were checked above")
+            checked_pointer_alignment(condition).expect("alignment premises were checked above")
         })
         .collect::<Vec<_>>();
     let alignment_index = AlignmentIndex::new(&alignments);

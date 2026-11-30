@@ -535,7 +535,7 @@ pub(super) fn observed_native_surface_comparison(
     if crate::kernel::machine_integer::comparison::integer_readings_with_promotions(kernel)
         .is_empty()
         && !matches!(kernel, Proposition::ConditionIs(condition, _)
-            if crate::kernel::machine_integer::comparison::structural_comparison_view(condition.old_form()).is_some())
+            if crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition.producer_view()).is_some())
         && !crate::kernel::machine_integer::comparison::reads_wide_integer_observations(kernel)
     {
         return written.clone();
@@ -544,7 +544,7 @@ pub(super) fn observed_native_surface_comparison(
     // Preserve that carrier when its sides become Integer observations;
     // observing the original narrow source instead changes the certificate.
     let native_int32 = matches!(kernel, Proposition::ConditionIs(condition, _)
-        if crate::kernel::machine_integer::comparison::structural_comparison_view(condition.old_form())
+        if crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition.producer_view())
             .is_some_and(|view| view.format == MachineIntegerType::Int32));
     // An operand already written as an Integer (an unsuffixed literal, an
     // observation, or arithmetic over one) keeps its spelling.
@@ -1442,9 +1442,10 @@ fn kernel_upper_bound_split_candidate(
     let Proposition::ConditionIs(condition, true) = proposition else {
         return None;
     };
-    let comparison = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
-    )?;
+    let comparison =
+        crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+            condition.producer_view(),
+        )?;
     if comparison.format != MachineIntegerType::Int32 || comparison.negated {
         return None;
     }
@@ -1736,9 +1737,11 @@ impl<'a> Proof<'a> {
             let Proposition::ConditionIs(condition, true) = lowered else {
                 continue;
             };
-            let Some(view) = crate::kernel::machine_integer::comparison::structural_comparison_view(
-                condition.old_form(),
-            ) else {
+            let Some(view) =
+                crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                    condition.producer_view(),
+                )
+            else {
                 continue;
             };
             if !matches!(
@@ -1791,9 +1794,11 @@ impl<'a> Proof<'a> {
         else {
             return false;
         };
-        let Some(view) = crate::kernel::machine_integer::comparison::structural_comparison_view(
-            condition.old_form(),
-        ) else {
+        let Some(view) =
+            crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                condition.producer_view(),
+            )
+        else {
             return false;
         };
         if view.format != MachineIntegerType::Int32
@@ -1955,9 +1960,10 @@ impl<'a> Proof<'a> {
             let Proposition::ConditionIs(condition, true) = self.goal()? else {
                 return None;
             };
-            let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-                condition.old_form(),
-            )?;
+            let view =
+                crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                    condition.producer_view(),
+                )?;
             if view.negated || view.relation != crate::kernel::CompareRelation::LessEqual {
                 return None;
             }
@@ -5776,7 +5782,7 @@ fn unsigned_order_parts(
             right,
         },
         true,
-    )) = proposition.old_condition()
+    )) = proposition.written_numeric_condition()
     else {
         return None;
     };
