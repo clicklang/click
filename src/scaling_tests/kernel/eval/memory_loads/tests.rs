@@ -1512,8 +1512,7 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         let base = SymbolicMemory::new();
         let origin = intern_memory_ref(&base);
         for i in 0..size {
-            base.symbolic_pointer_load(
-                None,
+            base.symbolic_pointer_load_here(
                 &Address::symbolic(Variable(990_000 + i)),
                 ProgramType::Int32Pointer,
             );
@@ -1528,8 +1527,8 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
-        let first = base.symbolic_pointer_load(None, &field_a, ProgramType::Int32Pointer);
-        let second = base.symbolic_pointer_load(None, &field_b, ProgramType::Int32Pointer);
+        let first = base.symbolic_pointer_load_here(&field_a, ProgramType::Int32Pointer);
+        let second = base.symbolic_pointer_load_here(&field_b, ProgramType::Int32Pointer);
         let slot_a = Address::new("local:raw-a".into(), AddressOffset::constant(0));
         let slot_b = Address::new("local:raw-b".into(), AddressOffset::constant(0));
         let memory = base
