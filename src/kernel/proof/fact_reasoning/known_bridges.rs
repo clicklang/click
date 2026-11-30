@@ -771,9 +771,8 @@ pub(crate) fn known_bridge_leaf(
             true
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = condition
-                .try_old_form()
-                .and_then(super::closed_integer_if_comparison)
+            if let Some(reduced) =
+                super::closed_integer_if_comparison(condition.operand_view())
                 && comparison_holds(reduced, *truth, available) =>
         {
             true
