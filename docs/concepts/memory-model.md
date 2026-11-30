@@ -106,6 +106,14 @@ When a checked call initializes a whole integer local with an unknown value,
 Click and C name a matching typed read by the call's recorded output point.
 An effect that can write the local retires that version.
 
+A call whose contract states its result as the entry value of a place a
+parameter points at, `ensures result == old(*o)`, returns the caller's own
+load of `*o` at the call: the result is the value the caller already holds
+facts about, not a fresh one the ensure equates with it, so a branch on it is
+decided as a branch on that value would be. Only that shape in the contract's
+text binds the result
+(`mdtests/a_call_stating_its_result_as_an_entry_value_returns_the_callers_load.md`).
+
 An integer read of static storage uses the function-entry version when the
 whole-object index shows that the object is unchanged. This includes reads
 of array elements at symbolic indices. For fixed-offset reads, the index
