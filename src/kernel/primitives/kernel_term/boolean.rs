@@ -625,7 +625,12 @@ impl<'a> BooleanOperandView<'a> {
                 } => Some((
                     *format,
                     *relation,
-                    arguments.each_ref().map(MachineOperandView::Shared),
+                    arguments.each_ref().map(|operand| {
+                        operand
+                            .retained_machine_input()
+                            .map(MachineOperandView::Old)
+                            .unwrap_or(MachineOperandView::Shared(operand))
+                    }),
                 )),
                 _ => None,
             },
@@ -906,6 +911,9 @@ impl KernelTermExport {
     ) -> Result<OldMachineTerm, &'static str> {
         // Fixed-size atoms have their exact written form already. Only a
         // compound guard operand needs the remaining Boolean export boundary.
+        if let Some(written) = term.retained_machine_input() {
+            return Ok(written.clone());
+        }
         if let Some(atom) = term.written_machine_atom() {
             return Ok(atom);
         }

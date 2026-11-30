@@ -1540,6 +1540,25 @@ impl PartialEq for StoredConditionTerm {
         // Normalized Boolean words share their two literal branches. Comparing
         // the supplied guard spellings avoids building an entire storage key
         // for each candidate when looking up a local with the same cast.
+        fn byte_local_guard(root: &KernelTerm) -> Option<Variable> {
+            let KernelTermNode::BoolCompare {
+                format: MachineIntegerType::UInt8,
+                relation: CompareRelation::Equal,
+                arguments: [word, zero],
+            } = root.node()
+            else {
+                return None;
+            };
+            let KernelTermNode::Variable(variable) = word.node() else {
+                return None;
+            };
+            let KernelTermNode::MachineLiteral(literal) = zero.node() else {
+                return None;
+            };
+            (!crate::kernel::is_load_variable(variable)
+                && literal.constant_at(MachineIntegerType::UInt8)?.bits() == 0)
+                .then_some(*variable)
+        }
         if let (Some(left), Some(right)) = (self.root(), other.root()) {
             if left == right {
                 return true;
@@ -1554,10 +1573,15 @@ impl PartialEq for StoredConditionTerm {
             ) = (left.node(), right.node())
                 && a_yes == b_yes
                 && a_no == b_no
-                && let (Some(a), Some(b)) =
-                    (a.cached_condition_output(), b.cached_condition_output())
             {
-                return a == b;
+                if let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b)) {
+                    return a == b;
+                }
+                if let (Some(a), Some(b)) =
+                    (a.cached_condition_output(), b.cached_condition_output())
+                {
+                    return a == b;
+                }
             }
         }
         self.cmp(other).is_eq()
