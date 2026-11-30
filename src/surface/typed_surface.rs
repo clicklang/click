@@ -113,6 +113,13 @@ pub(crate) enum SurfaceTerm {
         index: Box<SurfaceTerm>,
         element: super::ProgramType,
     },
+    /// `(target_type) operand` of a native operand, under the cast's
+    /// integer rule.
+    Cast {
+        operand: Box<SurfaceTerm>,
+        target_type: super::ProgramType,
+        integer_mode: crate::kernel::IntegerCastMode,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {

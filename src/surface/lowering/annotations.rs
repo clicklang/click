@@ -6813,22 +6813,7 @@ impl AnnotationLowerer<'_> {
                                     .to_string(),
                             );
                         }
-                        Ok(
-                            if *integer_mode == crate::kernel::IntegerCastMode::PointerCoercion {
-                                SpecExpression::PointerCoercion(Box::new(value), *target_type)
-                            } else if *integer_mode
-                                == crate::kernel::IntegerCastMode::ResultConversion
-                            {
-                                // A pure function's body is at its result
-                                // type (G2).
-                                SpecExpression::Cast(
-                                    Box::new(value.at_machine_type(*target_type)),
-                                    *target_type,
-                                )
-                            } else {
-                                SpecExpression::Cast(Box::new(value), *target_type)
-                            },
-                        )
+                        Ok(cast_to_spec(value, *target_type, *integer_mode))
                     }
                     ProgramExpression::PointerOffsetBytes { bytes, .. } => {
                         Ok(SpecExpression::PointerOffset {
@@ -11250,6 +11235,23 @@ fn copied_parameter_pointer_width(
 
 /// The call region, parameter and accesses of `expression` when it reads
 /// through `R.parameter(v)`: a chain of fields and indexes rooted there.
+/// The lowered `value` cast to `target_type` under the cast's integer
+/// rule.
+pub(super) fn cast_to_spec(
+    value: SpecExpression,
+    target_type: ProgramType,
+    integer_mode: crate::kernel::IntegerCastMode,
+) -> SpecExpression {
+    if integer_mode == crate::kernel::IntegerCastMode::PointerCoercion {
+        SpecExpression::PointerCoercion(Box::new(value), target_type)
+    } else if integer_mode == crate::kernel::IntegerCastMode::ResultConversion {
+        // A pure function's body is at its result type (G2).
+        SpecExpression::Cast(Box::new(value.at_machine_type(target_type)), target_type)
+    } else {
+        SpecExpression::Cast(Box::new(value), target_type)
+    }
+}
+
 /// A lowered argument as its parameter takes it: an object pointer's with
 /// its object class.
 fn object_pointer_argument(
