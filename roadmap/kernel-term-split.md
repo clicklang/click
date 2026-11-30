@@ -537,7 +537,11 @@ With scalar evidence indexing, proof-search keys, transport matching and
 conversion bounds migrated, the deletion check flagged 46 production lines
 in 21 files and 169 additional test-only lines in 48 files. The operation
 bound tests now build shared comparisons for quantified antecedents, signed
-definedness and nonwrapping bounds.
+definedness and nonwrapping bounds. [PR 4774](https://github.com/clicklang/click/pull/4774)
+
+Memory framing, canonicalization and mixed-offset lookup now read the stored
+Integer comparison operands. The deletion check flagged 41 production lines
+in 19 files and 168 additional test-only lines in 47 files.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
