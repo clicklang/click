@@ -20,7 +20,8 @@ pub(super) fn check(
     if bounds.len() != 4 {
         return Err(Error::InvalidIntegerDivisionBounds(node));
     }
-    let (goal_left, goal_right) = order(result).ok_or(Error::InvalidOperator(node))?;
+    let goal = order(result).ok_or(Error::InvalidOperator(node))?;
+    let [goal_left, goal_right] = &goal;
     let (expression, target, lower) = if let Some(target) = goal_left.as_const() {
         (goal_right, target, true)
     } else if let Some(target) = goal_right.as_const() {
@@ -36,18 +37,24 @@ pub(super) fn check(
     let mut endpoints = Vec::with_capacity(4);
     for (position, index) in bounds.iter().enumerate() {
         let premise = premises.get(*index).ok_or(Error::InvalidPremise(*index))?;
-        let (first, second) = order(premise).ok_or(Error::InvalidIntegerDivisionBounds(node))?;
+        let [first, second] = order(premise).ok_or(Error::InvalidIntegerDivisionBounds(node))?;
         let operand = if position < 2 { left } else { right };
-        let endpoint = if position % 2 == 0 && second == operand {
-            first.as_const()
-        } else if position % 2 == 1 && first == operand {
-            second.as_const()
+        let endpoint = if position % 2 == 0 && &second == operand {
+            first
+        } else if position % 2 == 1 && &first == operand {
+            second
         } else {
-            None
+            return Err(Error::InvalidIntegerDivisionBounds(node));
+        };
+        if endpoint.as_const().is_none() {
+            return Err(Error::InvalidIntegerDivisionBounds(node));
         }
-        .ok_or(Error::InvalidIntegerDivisionBounds(node))?;
         endpoints.push(endpoint);
     }
+    let endpoints = endpoints
+        .iter()
+        .map(|term| term.as_const().expect("checked constant endpoint"))
+        .collect::<Vec<_>>();
     let bits = |value: &BigInt| {
         usize::try_from(value.bits())
             .unwrap_or(usize::MAX)

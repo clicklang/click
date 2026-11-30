@@ -698,6 +698,13 @@ pub(crate) fn known_bridge_leaf(
     crate::instrumentation::record_deterministic_work(1);
     if let Proposition::ConditionIs(condition, truth) = goal {
         let view = condition.producer_view();
+        if *truth
+            && let Some((IntegerComparisonOperator::Equal, [left, right])) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+            && (integer_arm(&left, &right, available) || integer_arm(&right, &left, available))
+        {
+            return true;
+        }
         if let Some([left, right]) = view.equality() {
             return *truth
                 && (bool_arm(left, |arm| arm.syntax_equal(right), available)
@@ -826,9 +833,7 @@ pub(crate) fn known_bridge_leaf(
             if let Some((OldConditionTerm::IntegerEqual(a, b), _)) =
                 condition_source_0.old_condition() =>
         {
-            integer_arm(a, b, available)
-                || integer_arm(b, a, available)
-                || identity(a.as_ref(), b.as_ref(), available)
+            identity(a.as_ref(), b.as_ref(), available)
                 || identity(b.as_ref(), a.as_ref(), available)
                 || signed_quotient_observation(a, b, available)
                 || signed_quotient_observation(b, a, available)

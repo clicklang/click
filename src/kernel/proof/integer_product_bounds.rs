@@ -3,20 +3,17 @@
 //! meaning and definedness of any machine operation they relate to this product.
 
 use super::arithmetic_special::ArithmeticRuleError as Error;
-use crate::kernel::{IntegerTerm, OldConditionTerm, Proposition, SharedIntegerTerm};
+use crate::kernel::{IntegerComparisonOperator, IntegerTerm, Proposition, SharedIntegerTerm};
 use num_bigint::BigInt;
 
 /// The two sides of an Integer `<=` fact.
-pub(super) fn order(proposition: &Proposition) -> Option<(&SharedIntegerTerm, &SharedIntegerTerm)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::IntegerLessEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        _ => None,
-    }
+pub(super) fn order(proposition: &Proposition) -> Option<[SharedIntegerTerm; 2]> {
+    let (IntegerComparisonOperator::LessEqual, operands, true) =
+        proposition.written_integer_comparison()?
+    else {
+        return None;
+    };
+    Some(operands)
 }
 
 pub(super) fn check(
@@ -31,7 +28,8 @@ pub(super) fn check(
     if bounds.len() != 4 {
         return Err(Error::InvalidIntegerProductBounds(node));
     }
-    let (goal_left, goal_right) = order(result).ok_or(Error::InvalidOperator(node))?;
+    let goal = order(result).ok_or(Error::InvalidOperator(node))?;
+    let [goal_left, goal_right] = &goal;
     let (product, target, lower) = if let Some(target) = goal_left.as_const() {
         (goal_right, target, true)
     } else if let Some(target) = goal_right.as_const() {
@@ -45,7 +43,7 @@ pub(super) fn check(
     let mut endpoints = Vec::with_capacity(4);
     for (position, index) in bounds.iter().enumerate() {
         let premise = premises.get(*index).ok_or(Error::InvalidPremise(*index))?;
-        let (first, second) = order(premise).ok_or(Error::InvalidIntegerProductBounds(node))?;
+        let [first, second] = order(premise).ok_or(Error::InvalidIntegerProductBounds(node))?;
         let operand = if position < 2 { left } else { right };
         // A bound may name the operand or any observation with its value
         // reading (rule W): a narrow operand of a product is read through its
@@ -53,16 +51,22 @@ pub(super) fn check(
         let names = |bounded: &SharedIntegerTerm| {
             bounded == operand || bounded.value_read() == operand.value_read()
         };
-        let endpoint = if position % 2 == 0 && names(second) {
-            first.as_const()
-        } else if position % 2 == 1 && names(first) {
-            second.as_const()
+        let endpoint = if position % 2 == 0 && names(&second) {
+            first
+        } else if position % 2 == 1 && names(&first) {
+            second
         } else {
-            None
+            return Err(Error::InvalidIntegerProductBounds(node));
+        };
+        if endpoint.as_const().is_none() {
+            return Err(Error::InvalidIntegerProductBounds(node));
         }
-        .ok_or(Error::InvalidIntegerProductBounds(node))?;
         endpoints.push(endpoint);
     }
+    let endpoints = endpoints
+        .iter()
+        .map(|term| term.as_const().expect("checked constant endpoint"))
+        .collect::<Vec<_>>();
     let bits = |value: &BigInt| {
         usize::try_from(value.bits())
             .unwrap_or(usize::MAX)

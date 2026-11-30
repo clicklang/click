@@ -17,15 +17,15 @@ pub(super) fn check(
     if bounds.len() != 2 {
         return Err(Error::InvalidIntegerQuotientBound(node));
     }
-    let (left, right) = order(result).ok_or(Error::InvalidOperator(node))?;
+    let [left, right] = &order(result).ok_or(Error::InvalidOperator(node))?;
     let premise = |index| premises.get(index).ok_or(Error::InvalidPremise(index));
-    let (positive, divisor) =
-        order(premise(bounds[1])?).ok_or(Error::InvalidIntegerQuotientBound(node))?;
+    let [positive, divisor] =
+        &order(premise(bounds[1])?).ok_or(Error::InvalidIntegerQuotientBound(node))?;
     if positive.as_const().is_none_or(|value| !value.is_one()) {
         return Err(Error::InvalidIntegerQuotientBound(node));
     }
-    let (scaled_left, scaled_right) =
-        order(premise(bounds[0])?).ok_or(Error::InvalidIntegerQuotientBound(node))?;
+    let [scaled_left, scaled_right] =
+        &order(premise(bounds[0])?).ok_or(Error::InvalidIntegerQuotientBound(node))?;
     // Either side of the goal may itself be a quotient. Select the rule by
     // the named numerator/divisor identities, never by an opaque bound's kind.
     let (d, bound, product) = match (left.as_ref(), right.as_ref()) {
