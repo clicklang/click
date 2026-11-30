@@ -3920,16 +3920,11 @@ fn quantified_external_range_goal(goal: &Proposition) -> bool {
             {
                 saw_range = true;
             }
-            condition_source_0 @ Proposition::ConditionIs(_, _)
-                if let Some((
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: _,
-                        right: _,
-                    },
-                    _,
-                )) = condition_source_0.old_condition() =>
+            Proposition::ConditionIs(field, _)
+                if matches!(
+                    field.producer_view().overflow(),
+                    Some((MachineIntegerType::Int32, OverflowOperation::Add, _))
+                ) =>
             {
                 return false;
             }

@@ -699,41 +699,38 @@ pub(crate) enum ArithmeticRuleError {
     WorkLimitExceeded,
 }
 
-/// The operation a `defined` claim over `int32` or `int64` addition or
-/// subtraction names: its width, its two operands, and whether it subtracts.
+/// The signed operation and ordered operands named by an explicit nonoverflow guard.
 pub(crate) fn signed_definedness_operands(
     proposition: &Proposition,
-) -> Option<(SignedDefinedWidth, &OldMachineTerm, &OldMachineTerm, bool)> {
+) -> Option<SignedDefinedOperation<'_>> {
+    use crate::kernel::machine_integer::comparison::ComparisonOperand;
+    use crate::kernel::{KernelTermExport, MachineOperandView};
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
-    match condition.try_old_form()? {
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => Some((SignedDefinedWidth::Int32, left, right, false)),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => Some((SignedDefinedWidth::Int32, left, right, true)),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => Some((SignedDefinedWidth::Int64, left, right, false)),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => Some((SignedDefinedWidth::Int64, left, right, true)),
-        _ => None,
-    }
+    let (format, operation, operands) = condition.producer_view().overflow()?;
+    let width = match format {
+        MachineIntegerType::Int32 => SignedDefinedWidth::Int32,
+        MachineIntegerType::Int64 => SignedDefinedWidth::Int64,
+        _ => return None,
+    };
+    let subtract = match operation {
+        OverflowOperation::Add => false,
+        OverflowOperation::Subtract => true,
+        _ => return None,
+    };
+    let [left, right] = operands.map(|side| match side {
+        MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
+        MachineOperandView::Shared(root) => side
+            .try_retain(format)
+            .map(ComparisonOperand::Observation)
+            .or_else(|| {
+                KernelTermExport::condition_machine_operand(root)
+                    .ok()
+                    .map(ComparisonOperand::Constant)
+            }),
+    });
+    Some((width, [left?, right?], subtract))
 }
 
 /// The signed value of `term` when it is a constant of `width`.
@@ -853,7 +850,7 @@ enum IntervalLeaf<'a> {
 
 impl<'a> IntervalLeaf<'a> {
     fn operation(&self) -> Option<SignedDefinedOperation<'a>> {
-        use crate::kernel::machine_integer::{Operation, comparison::ComparisonOperand};
+        use crate::kernel::machine_integer::Operation;
         match self {
             Self::Arithmetic(query) => {
                 let width = match query.format {
@@ -868,17 +865,7 @@ impl<'a> IntervalLeaf<'a> {
                 };
                 Some((width, query.operands.clone(), subtract))
             }
-            Self::Written(proposition) => {
-                let (width, left, right, subtract) = signed_definedness_operands(proposition)?;
-                Some((
-                    width,
-                    [
-                        ComparisonOperand::Written(left),
-                        ComparisonOperand::Written(right),
-                    ],
-                    subtract,
-                ))
-            }
+            Self::Written(proposition) => signed_definedness_operands(proposition),
         }
     }
 }
@@ -5060,6 +5047,68 @@ mod tests {
         }
     }
 
+    fn legacy_signed_definedness_operands(
+        proposition: &Proposition,
+    ) -> Option<(SignedDefinedWidth, &OldMachineTerm, &OldMachineTerm, bool)> {
+        let (
+            OldConditionTerm::Overflows {
+                format,
+                op,
+                left,
+                right,
+            },
+            false,
+        ) = proposition.old_condition()?
+        else {
+            return None;
+        };
+        let width = match format {
+            MachineIntegerType::Int32 => SignedDefinedWidth::Int32,
+            MachineIntegerType::Int64 => SignedDefinedWidth::Int64,
+            _ => return None,
+        };
+        match op {
+            OverflowOperation::Add => Some((width, left, right, false)),
+            OverflowOperation::Subtract => Some((width, left, right, true)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn signed_domain_keeps_shared_operands_in_written_order() {
+        use crate::kernel::{
+            KernelTermExport, KernelTermImport, MachineOperandView, StoredConditionTerm, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let term = OldMachineTerm::add(
+            OldMachineTerm::Variable(Variable(986307)),
+            OldMachineTerm::constant(2),
+        );
+        let left = KernelTermImport::default()
+            .machine_arithmetic(format, &term)
+            .unwrap();
+        let right = KernelTermImport::default()
+            .machine_arithmetic(format, &OldMachineTerm::constant(9))
+            .unwrap();
+        let sides = [&left, &right].map(MachineOperandView::Shared);
+        let condition =
+            StoredConditionTerm::written_overflow(format, OverflowOperation::Subtract, sides);
+        let exports = KernelTermExport::machine_export_count();
+        let goal = Proposition::condition_is(condition.clone(), false);
+        let (width, actual, subtract) = signed_definedness_query(&goal).unwrap();
+        assert_eq!(width, SignedDefinedWidth::Int32);
+        assert!(subtract);
+        for (actual, expected) in actual.iter().zip(sides) {
+            assert_eq!(
+                actual.operand_view().retain(format),
+                expected.retain(format)
+            );
+        }
+        assert!(condition.available_written().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     #[test]
     fn signed_domain_query_views_match_legacy_interval_shapes() {
         use crate::kernel::machine_integer::definedness::{
@@ -5111,8 +5160,9 @@ mod tests {
                 }
                 for proposition in forms {
                     let adapted = interval_query_form(&proposition);
-                    let expected =
-                        signed_definedness_operands(adapted.as_ref().unwrap_or(&proposition));
+                    let expected = legacy_signed_definedness_operands(
+                        adapted.as_ref().unwrap_or(&proposition),
+                    );
                     let query = signed_definedness_query(&proposition);
                     assert_eq!(query.is_some(), expected.is_some());
                     if let (

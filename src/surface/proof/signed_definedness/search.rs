@@ -107,13 +107,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let interval_query = crate::kernel::machine_integer::definedness::interval_query_form(goal);
-        let goal = interval_query.as_ref().unwrap_or(goal);
-        let Some((width, left, right, _)) = signed_definedness_operands(goal) else {
+        let Some((width, operands, _)) = signed_definedness_query(goal) else {
             // `defined(a + b)` over operands that carry definedness of their
             // own lowers to a conjunction; its outermost operation is the
             // overflow conjunct no other conjunct takes as an operand.
-            for (width, left, right) in outermost_overflow_conjuncts(goal) {
+            for (width, sides, _) in outermost_overflow_conjuncts(goal) {
+                let [left, right] = sides.each_ref().map(|side| side.boxed_value());
                 let operands = [(left, surface_left), (right, surface_right)];
                 if let Some(closed) =
                     crate::kernel::search::ProofSearch::try_signed_definedness_with_operand_definedness(search_input, width, operands)?
@@ -128,6 +127,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             return Ok(None);
         };
+        let [left, right] = operands.each_ref().map(|side| side.boxed_value());
         let premises = crate::kernel::search::ProofSearch::signed_operand_bound_premises(
             search_input,
             width,
