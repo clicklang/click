@@ -47,9 +47,7 @@ The walk is deleted, not kept as a fallback. Two defects motivate it:
 
 - **Quadratic naming.** For a cell no store wrote, the walk costs the stores
   into its block since the block's last version, so naming a fresh cell
-  after each of `n` stores costs quadratic total work
-  (`legacy_walk_naming_of_fresh_cells_still_grows_with_same_block_stores`,
-  `src/scaling_tests/kernel/resource_tracker/tests.rs`).
+  after each of `n` stores costs quadratic total work.
   `known_legacy_fresh_reads_through_a_loaded_pointer_cost_the_same_at_every_position`
   (`step_shape_scaling_tests.rs`) is a step shape that still reaches it.
 - **Mixed read naming.** A slice must move every producer of a read kind
@@ -103,9 +101,9 @@ diagnostic comparisons in tests; production selection stays indexed. Keep the
 and their expansion/replay controls passing, and keep negative fixtures
 reaching their intended refusals rather than prerequisite failures.
 
-**Intended regression.** The two legacy-walk tests above flip: per-read work
-stays within `O(log n)` of the history, so `n` fresh reads stay near
-`n log n`, and the loaded-pointer shape no longer reaches the walk.
+**Intended regression.** The loaded-pointer step shape above flips: per-read
+work stays within `O(log n)` of the history, so `n` fresh reads stay near
+`n log n`, and the shape no longer reaches the walk.
 
 **Violated invariant.** A read is named by its version point alone; checking
 does not scan execution history, and every producer of a read kind names it

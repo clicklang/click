@@ -418,43 +418,6 @@ fn a_block_does_not_cross_its_own_declaration_or_an_unseparated_one() {
     );
 }
 
-/// Releasing an object proven distinct from this one leaves everything the
-/// block contains, so both resources cross it — and releasing the block's own
-/// object is a change, not a missing separation.
-///
-/// A heap allocation is the reachable case: `mdtests/…_freeing_the_array.md` is
-/// the user's view of the negative, and the positive is here because a `free`
-/// of a distinct object is only reachable after a `malloc`, whose branch
-/// continuation the recorded execution does not connect across.
-#[test]
-fn a_release_of_another_object_keeps_one_version() {
-    let heap = AddressBase::Heap(1);
-    let fresh = Address::new(heap.clone(), AddressOffset::constant(0));
-    let live = entry_memory()
-        .with_heap_allocation_claim(fresh.clone(), AllocationSize::int32(16))
-        .expect("a fresh allocation claim");
-    let freed = live
-        .clone()
-        .free_heap_block(&fresh, &PureFactContext::new())
-        .expect("the allocation is live, so it can be released");
-
-    // This asks the walk directly whether it crossed the release rather than
-    // comparing two program points across it.
-    let crossed = last_same(TrackedResource::Block(&block("global:g")), &point(&freed))
-        .expect("a block always has a last-same point");
-    assert_ne!(
-        crossed.point,
-        point(&freed),
-        "a released heap object is proven distinct from a global, so the walk crosses it"
-    );
-
-    let own = last_same(TrackedResource::Block(&heap), &point(&freed))
-        .expect("a block always has a last-same point");
-    assert_eq!(own.point, point(&freed));
-    assert_eq!(own.stopped_by.change, Change::Free { allocation: fresh });
-    assert_eq!(own.stopped_by.reason, StopReason::Affected);
-}
-
 /// A release edge's base is the memory the `free` started from, with the
 /// constructor that made it: a trace legend explains it, and a walk across
 /// the release reaches the history before it. A base interned after the
@@ -479,35 +442,6 @@ fn a_release_is_based_on_the_memory_it_started_from() {
     assert!(
         base.memory().diagnostic_construction().is_some(),
         "the base keeps the constructor that produced it"
-    );
-}
-
-/// An allocation the caller's object could be a subrange of is not separate
-/// from it: a contract may claim `ExternalArgument` memory, which is the block
-/// every array parameter of a function shares.
-#[test]
-fn a_release_inside_the_argument_object_stops_a_block_fact() {
-    let inside = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let live = entry_memory()
-        .with_heap_allocation_claim(inside.clone(), AllocationSize::int32(16))
-        .expect("a fresh allocation claim");
-    let freed = live
-        .free_heap_block(&inside, &PureFactContext::new())
-        .expect("the allocation is live, so it can be released");
-    let stopped = last_same(
-        TrackedResource::Block(&AddressBase::ExternalArgument),
-        &point(&freed),
-    )
-    .expect("a block always has a last-same point");
-    assert_eq!(
-        stopped.point,
-        point(&freed),
-        "a release inside the argument object must stop the walk"
-    );
-    assert_eq!(
-        stopped.stopped_by.reason,
-        StopReason::Affected,
-        "the object released is the one the fact reads through"
     );
 }
 
@@ -720,30 +654,6 @@ fn a_version_mismatch_names_the_resource_and_both_points() {
     assert_eq!(version_mismatch(&fact(&after), &other), None);
 }
 
-/// The version memos are keyed by interned state, and interning dedups by
-/// content, so an entry left behind by one verification would answer a
-/// content-equal query in the next one from a history that verification never
-/// built. `VerificationSession` clears them with the other canonical-form
-/// caches.
-#[test]
-fn a_session_reset_empties_the_version_memos() {
-    let memory = entry_memory().store(at(block("local:f:i"), 0), one());
-    last_same_version_point(
-        TrackedResource::Block(&AddressBase::ExternalArgument),
-        &point(&memory),
-    );
-    assert!(
-        block_version_memo_len() > 0,
-        "the walk should have recorded its answer"
-    );
-    crate::kernel::memory_history::clear_canonical_form_caches();
-    assert_eq!(
-        block_version_memo_len(),
-        0,
-        "a session reset must not leave one verification's versions for the next"
-    );
-}
-
 /// The kinds whose versions are values in two saved states rather than points
 /// on the memory history: a model field. It has no naming walk and no recorded
 /// edge, so `same_at_states` is its whole interface, and every answer here is one keyed lookup per state plus one term
@@ -888,17 +798,6 @@ mod saved_states {
             same_at_states(field, StatePoint::at(&after), StatePoint::at(&entry)),
             not_held(true, true)
         );
-    }
-
-    /// A model field has no naming path: no term is named by one of these
-    /// points, so there is no oldest point to be, exactly as for a footprint.
-    #[test]
-    fn a_model_field_has_no_naming_walk() {
-        let memory = entry_memory();
-        let resource = rank();
-        assert!(last_same_version_point(resource, &point(&memory)).is_none());
-        assert!(last_same(resource, &point(&memory)).is_none());
-        assert!(resource.lives_in_a_saved_state());
     }
 
     /// The explanation a refusal is built from carries the answer and no
@@ -1369,43 +1268,6 @@ fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
 }
 
 #[test]
-fn named_cell_stop_retains_the_decision_made_by_its_walk() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let read = Address::symbolic(crate::kernel::Variable(981_201));
-    let write = Address::symbolic(crate::kernel::Variable(981_202));
-    let memory = intern_memory(SymbolicMemory::new().store(write.clone(), one()));
-    let here = ProgramPoint::at(&memory);
-    let named = last_same_named_cell(&read, crate::kernel::AccessExtent::from(4), &here)
-        .expect("named cell");
-    assert!(matches!(
-        named.stopped_by.reason,
-        StopReason::NotShownSeparate(_)
-    ));
-
-    // Producer definitions may grow the shared naming graph after the walk.
-    // Reading its retained decision must neither reclassify the stop nor
-    // re-enter that graph, which a read-definition consumer can already hold.
-    naming_context()
-        .equality_graph
-        .add_checked_read_equality(&read, &write);
-    let (retained, work) = crate::instrumentation::measure_deterministic_work(|| {
-        last_same(
-            TrackedResource::Cell {
-                pointer: &read,
-                bytes: crate::kernel::AccessExtent::from(4),
-            },
-            &here,
-        )
-        .expect("retained stop")
-    });
-    assert_eq!(retained, named);
-    assert_eq!(
-        work, 0,
-        "a retained stop runs no equality or history checks"
-    );
-}
-
-#[test]
 fn a_forgotten_observation_retains_only_its_complete_typed_value() {
     use super::cell_source::{CellWalkStop, memory_dag_cell_source_with_stop};
     use crate::kernel::{LoadKind, ProgramType};
@@ -1490,47 +1352,6 @@ fn structural_read_dependencies_keep_the_observed_point_and_exact_width() {
     );
     assert_eq!(reads[0].point, ProgramPoint::at(&origin));
     assert_eq!(crate::kernel::eval::load_variable_registry_len(), 0);
-}
-
-/// A read's version point does not depend on which point was asked first.
-/// A loop that writes only `g` leaves `h` alone, as the block rule says; a
-/// cell of `h` crosses it too, so a read of `h[0]` after a store to `h[1]`
-/// and one right after the loop name the same point in either order.
-#[test]
-fn a_cell_version_point_is_the_same_whichever_point_is_asked_first() {
-    let entry = entry_memory();
-    let ranges = vec![MemoryRange::new(
-        at(block("global:g"), 0),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
-    )];
-    let after_loop = entry.clone().with_loop_memory_havoc_preserving_borrows(
-        Variable(904),
-        &std::collections::BTreeSet::new(),
-        Some(&ranges),
-        None,
-    );
-    let after_store = after_loop.clone().store(at(block("global:h"), 4), one());
-    let cell = at(block("global:h"), 0);
-    let ask = |memory: &SymbolicMemory| {
-        cell_last_same_version_point(
-            &intern_memory(memory.clone()),
-            &cell,
-            crate::kernel::AccessExtent::from(4),
-        )
-    };
-    clear_version_memos();
-    let store_first = (ask(&after_store), ask(&after_loop));
-    clear_version_memos();
-    let after_loop_answer = ask(&after_loop);
-    let loop_first = (ask(&after_store), after_loop_answer);
-    assert_eq!(store_first, loop_first);
-    assert_eq!(store_first.0, store_first.1);
-    assert_ne!(
-        store_first.0,
-        Some(intern_memory(after_loop.clone())),
-        "a loop that writes only `g` is crossed by a read of `h`"
-    );
 }
 
 #[test]
@@ -1788,38 +1609,6 @@ fn a_path_version_is_the_point_after_the_last_store_to_the_cell() {
     );
 }
 
-#[test]
-fn a_path_version_crosses_an_unchanged_continuation_from_a_named_cell_view() {
-    let start = start_with(&["slot"]);
-    let state = &path_of_stores(&start, &[("slot", 7)])[0];
-    let source = state.program_point().id();
-    let external = Address::symbolic(Variable(999_351));
-    let memory = state.memory().clone().materialize_cell_from_source(
-        external,
-        ProgramType::Int32,
-        intern_memory_ref(state.memory()),
-    );
-    let named = state
-        .clone()
-        .with_materialized_memory_at_current_point(memory);
-    assert_eq!(named.program_point_id(), source);
-
-    // The continuation records no writes. Its predecessor's execution node
-    // still holds the original memory, while this edge uses the named view.
-    let continued = named.clone().with_memory(named.memory().clone());
-    assert_ne!(continued.program_point_id(), source);
-    let pointer = at(block("slot"), 0);
-    assert_eq!(
-        cell_last_same_version_point(
-            continued.program_point().shared_memory(),
-            &pointer,
-            4.into()
-        ),
-        Some(intern_memory_ref(state.memory())),
-    );
-    assert_eq!(version_on_path(&continued, "slot"), source);
-}
-
 /// Two paths that end in one interned memory are each named on their own
 /// path, where the arena keeps only the first path's history.
 #[test]
@@ -1898,153 +1687,4 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
             },
         ],
     );
-}
-
-#[test]
-fn static_array_version_stops_at_an_aliasing_write_before_disjoint_calls() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let array = block("global:g");
-    let alias = Address::symbolic(Variable(935_100));
-    let barrier = entry_memory().store(alias, one());
-    let after = barrier.clone().with_storage_memory_havoc(
-        Variable(935_101),
-        &[MemoryRange::new(
-            at(block("global:h"), 0),
-            0u32.into(),
-            4u32.into(),
-        )],
-        &PureFactContext::new(),
-    );
-    assert_eq!(
-        last_same_version_point(TrackedResource::Block(&array), &point(&after)),
-        Some(point(&barrier))
-    );
-}
-
-#[test]
-fn static_array_version_uses_derivations_attached_after_a_suffix_was_recorded() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let array = block("global:g");
-    let entry = SymbolicMemory::new().with_block(array.clone(), 4);
-    let sibling = block("global:h");
-    let mut pending = entry.clone();
-    std::sync::Arc::make_mut(&mut pending.blocks).insert(sibling.clone(), MemoryBlock::new(4));
-    let root = intern_memory(pending.clone());
-    let after = pending.clone().store(at(sibling.clone(), 0), one());
-    let current = point(&after);
-    let query = || last_same_version_point(TrackedResource::Block(&array), &current);
-    assert!(root.derivation().is_none());
-    assert_eq!(query(), Some(point(&pending)));
-
-    record_memory_derivation(
-        &mut pending,
-        MemoryDerivation::BlockDeclared {
-            base: intern_memory(entry.clone()),
-            block: sibling,
-        },
-    );
-    assert!(root.derivation().is_some());
-    assert_eq!(query(), Some(point(&entry)));
-}
-
-#[test]
-fn indexed_static_cell_names_the_latest_overlapping_write() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let array = block("global:g");
-    let address = at(array.clone(), 0);
-    let entry = SymbolicMemory::new().with_block(array.clone(), 32);
-    let wide = entry.clone().store(address.clone(), one());
-    let narrow = wide.clone().store(address.clone(), crate::kernel::uint8(2));
-    let after = narrow.clone().store(at(array.clone(), 16), one());
-    let source = point(&after);
-    for (address, bytes, expected) in [
-        (address.clone(), 1, &narrow),
-        (address.offset_by_bytes(1), 1, &wide),
-        (address.clone(), 4, &narrow),
-    ] {
-        let named = last_same_named_cell(&address, bytes.into(), &source).expect("cell version");
-        assert_eq!(named.point, point(expected));
-        assert_eq!(named.stopped_by.reason, StopReason::Affected);
-    }
-    let untouched =
-        last_same_named_cell(&at(array, 8), 4.into(), &source).expect("entry cell version");
-    assert_eq!(
-        untouched.point.shared_memory(),
-        &point(&entry).shared_memory().unchanged_bytes_source()
-    );
-    assert_eq!(untouched.stopped_by.reason, StopReason::HistoryEnds);
-}
-
-#[test]
-fn indexed_static_cell_orders_call_ranges_and_stores_on_each_path() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let array = block("global:g");
-    let entry = SymbolicMemory::new().with_block(array.clone(), 1 << 26);
-    let store = entry.store(at(array.clone(), 0), one());
-    let havoc = |before: SymbolicMemory, offset, elements: u32, id| {
-        before.with_storage_memory_havoc(
-            Variable(id),
-            &[MemoryRange::new(
-                at(array.clone(), offset),
-                0u32.into(),
-                elements.into(),
-            )],
-            &PureFactContext::new(),
-        )
-    };
-    let disjoint = havoc(store.clone(), 16, 1u32 << 22, 935_110);
-    let overlap = havoc(disjoint.clone(), 4, 1u32, 935_111);
-    let later = havoc(overlap.clone(), 16, 1u32, 935_112);
-    let rewritten = later
-        .clone()
-        .store(at(array.clone(), 0), crate::kernel::int32(2));
-    let query = |memory: &SymbolicMemory, bytes: u32| {
-        last_same_named_cell(&at(array.clone(), 0), bytes.into(), &point(memory))
-            .expect("cell version")
-    };
-    for memory in [&disjoint, &later] {
-        let read = query(memory, 4);
-        assert_eq!(read.point, point(&store));
-        assert_eq!(read.stopped_by.reason, StopReason::Affected);
-    }
-    let read = query(&later, 8);
-    assert_eq!(read.point, point(&overlap));
-    assert_eq!(
-        read.stopped_by.reason,
-        StopReason::NotShownSeparate(SeparationCheck::RangeDisjointness)
-    );
-    let read = query(&rewritten, 8);
-    assert_eq!(read.point, point(&rewritten));
-    assert_eq!(read.stopped_by.reason, StopReason::Affected);
-    assert_eq!(query(&disjoint, 8).point, point(&store));
-
-    let read_in_large_range =
-        last_same_named_cell(&at(array.clone(), 128), 4.into(), &point(&later))
-            .expect("cell version");
-    assert_eq!(read_in_large_range.point, point(&disjoint));
-
-    let narrow = havoc(store, 16, 1u32, 935_113);
-    let (_, narrow_work) =
-        crate::instrumentation::measure_deterministic_work(|| havoc(narrow, 4, 1u32, 935_114));
-    let (_, wide_work) =
-        crate::instrumentation::measure_deterministic_work(|| havoc(disjoint, 4, 1u32, 935_115));
-    assert!(wide_work < narrow_work + 128, "{narrow_work}, {wide_work}");
-}
-
-#[test]
-fn indexed_static_cell_still_stops_at_a_symbolic_store() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let array = block("global:g");
-    let earlier = entry_memory().store(at(array.clone(), 0), one());
-    let symbolic =
-        at(array.clone(), 0).offset_by_int32_elements(OldMachineTerm::Variable(Variable(935_104)));
-    let barrier = earlier.store(symbolic, one());
-    let after = barrier.clone().store(at(array.clone(), 12), one());
-    let named =
-        last_same_named_cell(&at(array, 0), 4.into(), &point(&after)).expect("cell version");
-    assert_eq!(named.point, point(&barrier));
-    assert!(matches!(
-        named.stopped_by.reason,
-        StopReason::NotShownSeparate(_)
-    ));
 }

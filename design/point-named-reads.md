@@ -1,9 +1,8 @@
 # Point-named reads: one name, and the relations it needs
 
-Status: approved (2026-11-23). P0 is implemented. P1 has begun: logical
-integer reads ask `ProgramPoint::read_version`. The plan was reordered on
-2026-11-23: points are attached everywhere first ("Plan"). Stage 1 is under
-way: legacy reads record their read site (2026-11-24).
+Status: approved (2026-11-23); plan revised 2026-11-30 ("Plan"): read terms
+lose their memory snapshot in four steps. P0 is implemented, and logical
+integer reads ask `ProgramPoint::read_version`.
 
 ## Problem
 
@@ -162,6 +161,61 @@ Design check
 
 ## Plan
 
+Revised 2026-11-30. The goal is a read term that holds a program point and a
+cell, and nothing else: no memory snapshot. Such a term is serializable, and
+nothing can reason from a snapshot that rides along with a read.
+
+Every read is one of three shapes today:
+
+1. **Memory only**: its point is `ProgramPoint::unplaced(memory)`.
+2. **Point and memory**: every other read. A "point-named" read
+   (`ReadKey::Point`) differs only in what it compares by; it still holds
+   the memory, and code still reads that memory.
+3. **Point only**: does not exist yet.
+
+The plan moves every read to shape 3. Each step is a change whose effect can
+be read off the code; a step that needs a census to choose is too large and is
+split further.
+
+1. **No memory-only reads.** Give every `ProgramPoint::unplaced` read a real
+   point, one call chain at a time: the caller passes the point it has, or the
+   read site gets a decision about what point it has. A place is no part of a
+   read's identity, so no proof changes. Ends with deleting
+   `ProgramPoint::unplaced` and `OldMachineTerm::memory_read`. Tests that use
+   memory-only reads as fixtures for other features are converted to point
+   reads.
+2. **Every use of a read's memory is visible.** Route every place that takes
+   the memory out of a read term through one accessor. No behaviour change;
+   the accessor's callers are the work list.
+3. **Move callers off the read's memory, one at a time.** Where the read's
+   memory is its point's own state, take it from the point. Where it is a view
+   of that state (a substitution, a projection for one read) or a state the
+   legacy walk found, decide what that information becomes, case by case:
+   usually a fact, or a different point.
+4. **Remove the memory from read terms.** When the accessor has no callers,
+   delete the field. Every read is shape 3, and the legacy walk, which starts
+   from that memory, goes with it.
+
+A read's cell is an address, and an address can hold reads (a loaded pointer
+base); those inner reads move by the same steps.
+
+Acceptance case from the Rust slices work (`design/rust-slice-values.md`,
+step 3c-i): after `let view = whole(bytes);`, the proof's
+`have at(statement(0).exit, view[0]) == bytes[0];` is not proved, because
+`view[0]` reads through the call result's data pointer, which has no point,
+while `bytes[0]` is named at the entry point
+(`tests/fixtures/rust-verification/slice-returns`,
+`charon_slice_returns_are_one_slice`). When it closes, drop the limit from
+`design/rust-slice-values.md` and `docs/reference/rust.md`.
+
+Tests whose subject is the legacy walk or memory-named naming are deleted
+rather than kept: they pin the behaviour this plan removes. The first batch
+went with this revision.
+
+Earlier stage list, kept for its findings (the 2026-11-23 attempts and the
+stage 1 census) but superseded by the steps above:
+
+
 The migration has three stages, in this order:
 
 1. **A point everywhere.** Every read and every point carries its place on a
@@ -171,7 +225,7 @@ The migration has three stages, in this order:
    and relations from snapshots to points.
 3. **No snapshots.** The legacy walk and `ReadKey::Memory` are deleted.
 
-### Why points come first
+#### Why points come first
 
 Stage 2 cannot run ahead of stage 1. Tried on 2026-11-23 (local branches
 `codex/p1-comparison-identity`, `codex/p1-naming-bisect`):
@@ -213,7 +267,7 @@ built inside the kernel, by functions handed a `SharedMemory` that wrap it in
 | `read_observations::record` | 7,652 | this design |
 | the legacy walk's own results (`resource_tracker`) | 8,676 | goes with the walk |
 
-### Stage 1: a point everywhere
+#### Stage 1: a point everywhere
 
 A read named by the legacy walk is identified by an older memory snapshot,
 and the walk that found it is what knew where on the path that snapshot sits.
@@ -264,7 +318,7 @@ What remains:
 | legacy-walk endpoint probes (`LoadCellWalks`) | 864 | comparison terms inside the memory-keyed walk history, never kept; they go with the walk |
 | exact-cell and canonical rebuilds of reads that arrived without a site | ~1,800 | fall as their inputs gain sites |
 
-### Stage 2: reasoning on points
+#### Stage 2: reasoning on points
 
 0. **P0** (done). One constructor and the construction ratchet.
 1. **P1.** Route producers to one selector, `read_version` then the point
@@ -283,7 +337,7 @@ What remains:
    and heap storage, as `read_version` entries. Exit per slice: the harnesses
    pass and the `click audit legacy-walk` count falls.
 
-### Stage 3: no snapshots
+#### Stage 3: no snapshots
 
 Delete the walk and `ReadKey::Memory` when no producer reaches them on the
 corpus.
