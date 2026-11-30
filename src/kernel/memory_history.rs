@@ -4726,10 +4726,9 @@ fn prove_program_condition_fact_transport_with_assumptions(
     // expansion stack.
     match fact {
         Proposition::ConditionIs(condition, value) => {
-            let written = condition.try_old_form()?;
             let (transported, premises) = crate::kernel::collect_consulted_premises(|| {
                 crate::kernel::capture_implicit_consulted_premises(|| {
-                    transport_framed_atomic_condition(written, after, assumptions)
+                    transport_framed_atomic_condition(condition, after, assumptions)
                 })
             });
             let transported = transported?;
@@ -4748,7 +4747,7 @@ fn prove_program_condition_fact_transport_with_assumptions(
                         context.assume_proposition(premise)
                     })
                     .assume_proposition(fact.clone());
-                if transport_framed_atomic_condition(written, after, Some((&restricted, direct)))
+                if transport_framed_atomic_condition(condition, after, Some((&restricted, direct)))
                     != Some(transported.clone())
                 {
                     return None;
@@ -5548,14 +5547,13 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             }
             AtomicCanonicalizationTask::VisitCondition(field)
                 if field.producer_view().is_bool_value_form()
-                    || field.producer_view().constant().is_some() =>
+                    || field.producer_view().constant().is_some()
+                    || field.producer_view().is_integer_comparison() =>
             {
                 condition_results.push(field.clone())
             }
             AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
-                OldConditionTerm::AlgebraicEqual(_, _)
-                | OldConditionTerm::PointerEqual(..)
-                | crate::kernel::integer_comparison_condition!(_, _) => {
+                OldConditionTerm::AlgebraicEqual(_, _) | OldConditionTerm::PointerEqual(..) => {
                     condition_results.push(field.clone())
                 }
                 OldConditionTerm::Float32(float_condition) => {
@@ -6252,6 +6250,20 @@ fn collect_condition_operand_memories(
                     );
                 }
             });
+        } else if let Some((operator, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+        {
+            if let Some(view) =
+                crate::kernel::machine_integer::comparison::structural_integer_comparison_view(
+                    operator,
+                    operands.each_ref(),
+                )
+            {
+                let mut seen = BTreeSet::new();
+                for operand in &view.operands {
+                    collect_operand_memories(operand.operand_view(), memories, &mut seen);
+                }
+            }
         } else {
             let written = leaf.native();
             match written.as_ref() {
@@ -6266,18 +6278,6 @@ fn collect_condition_operand_memories(
                 OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
                     float
                         .for_each_bitvector_term(|term| collect_bitvector_memories(term, memories));
-                }
-                crate::kernel::integer_comparison_condition!(_, _) => {
-                    if let Some(view) =
-                        crate::kernel::machine_integer::comparison::structural_comparison_view(
-                            &written,
-                        )
-                    {
-                        let mut seen = BTreeSet::new();
-                        for operand in &view.operands {
-                            collect_operand_memories(operand.operand_view(), memories, &mut seen);
-                        }
-                    }
                 }
                 _ => {}
             }
@@ -6496,34 +6496,37 @@ pub(in crate::kernel) fn transport_framed_common_condition(
             )
         }
         _ => {
-            let native = crate::kernel::BooleanOperandView::Shared(condition).native();
-            let mapped = transport_framed_atomic_condition(&native, after, assumptions)?;
-            Some(if mapped.try_old_form() == Some(native.as_ref()) {
-                // Match the existing index mapper's unchanged-guard rule.
-                condition.clone()
-            } else {
-                crate::kernel::KernelTermImport::for_exact_field_inputs().stored_condition(&mapped)
-            })
+            let field = StoredConditionTerm::from_root(condition.clone())?;
+            let mapped = transport_framed_atomic_condition(&field, after, assumptions)?;
+            Some(
+                if mapped
+                    .try_old_form()
+                    .is_some_and(|written| field.try_old_form() == Some(written))
+                {
+                    // Match the existing index mapper's unchanged-guard rule.
+                    condition.clone()
+                } else {
+                    crate::kernel::KernelTermImport::for_exact_field_inputs()
+                        .stored_condition(&mapped)
+                },
+            )
         }
     }
 }
 
 fn transport_framed_atomic_condition(
-    condition: &OldConditionTerm,
+    field: &StoredConditionTerm,
     after: &ProgramPoint,
     assumptions: Option<(&PureFactContext, bool)>,
 ) -> Option<StoredConditionTerm> {
+    use crate::kernel::machine_integer::comparison::{
+        condition_for_operand_views, structural_integer_comparison_view, written_integer_comparison,
+    };
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
-    if matches!(
-        condition,
-        crate::kernel::integer_comparison_condition!(_, _)
-    ) {
-        use crate::kernel::machine_integer::comparison::{
-            condition_for_operand_views, structural_comparison_view,
-        };
-        let view = structural_comparison_view(condition)?;
+    if let Some((operator, operands)) = written_integer_comparison(field.producer_view()) {
+        let view = structural_integer_comparison_view(operator, operands.each_ref())?;
         let [left, right] = view
             .operands
             .each_ref()
@@ -6541,7 +6544,7 @@ fn transport_framed_atomic_condition(
             )
         });
     }
-    Some(match condition {
+    Some(match field.try_old_form()? {
         // Do not claim a state bridge through an opaque algebraic value.
         OldConditionTerm::PointerEqual(left, right) => OldConditionTerm::PointerEqual(
             Box::new(transport_framed_atomic_pointer_value(
@@ -6579,10 +6582,6 @@ fn transport_framed_atomic_condition(
             transport_framed_atomic_pointer(left, after, assumptions)?,
             transport_framed_atomic_pointer(right, after, assumptions)?,
         ),
-        // Machine observations were handled above. Other mathematical integer
-        // forms are outside this memory transport path.
-        crate::kernel::integer_comparison_condition!(_, _) => return None,
-        // Nor does it for `Bool` values yet: they are not transported.
         condition => {
             let (op, left, right) = condition
                 .as_bitvector_comparison()
@@ -6798,11 +6797,7 @@ fn transport_framed_atomic_bitvector(
             then_term,
             else_term,
         } => OldMachineTerm::If {
-            condition: transport_framed_atomic_condition(
-                condition.try_old_form()?,
-                after,
-                assumptions,
-            )?,
+            condition: transport_framed_atomic_condition(condition, after, assumptions)?,
             then_term: Box::new(transport_framed_atomic_bitvector(
                 then_term,
                 after,
@@ -6848,7 +6843,7 @@ fn transport_framed_atomic_bitvector(
         }
         OldMachineTerm::BoolCast { to, value } => OldMachineTerm::BoolCast {
             to: *to,
-            value: transport_framed_atomic_condition(value.try_old_form()?, after, assumptions)?,
+            value: transport_framed_atomic_condition(value, after, assumptions)?,
         },
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
@@ -9142,7 +9137,7 @@ mod common_boolean_transport_tests {
         ] {
             let root = KernelTermImport::default().condition(&source);
             let expected = transport_framed_atomic_condition(
-                &source,
+                &source.clone().into(),
                 &crate::kernel::ProgramPoint::of_memory(&after),
                 None,
             )
@@ -9179,7 +9174,7 @@ mod common_boolean_transport_tests {
         );
         assert_eq!(
             transport_framed_atomic_condition(
-                &source,
+                &source.clone().into(),
                 &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
                 None
             ),
@@ -9212,7 +9207,7 @@ mod common_boolean_transport_tests {
         let after = crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new());
         let source = OldConditionTerm::PointerEqual(Box::new(slice.clone()), Box::new(other));
         assert_eq!(
-            transport_framed_atomic_condition(&source, &after, None),
+            transport_framed_atomic_condition(&source.clone().into(), &after, None),
             Some(source.into())
         );
         let count = slice.len().expect("a slice has a count");
@@ -9229,16 +9224,14 @@ mod common_boolean_transport_tests {
             crate::kernel::StoredConditionTerm::constant(true),
             crate::kernel::StoredConditionTerm::variable(Variable(972_002)),
         ] {
-            if let Some(written) = source.try_old_form() {
-                assert!(
-                    transport_framed_atomic_condition(
-                        written,
-                        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
-                        None
-                    )
-                    .is_none()
-                );
-            }
+            assert!(
+                transport_framed_atomic_condition(
+                    &source,
+                    &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+                    None
+                )
+                .is_none()
+            );
             let root = source.kernel_operand();
             assert!(
                 transport_framed_common_condition(
