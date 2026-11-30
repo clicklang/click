@@ -2761,8 +2761,8 @@ fn orient_surface_bitvector_equality(
     let Proposition::ConditionIs(condition, true) = step.premise() else {
         return None;
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_machine_comparison_view(
+        condition.producer_view(),
     )?;
     if view.negated
         || view.relation != CompareRelation::Equal

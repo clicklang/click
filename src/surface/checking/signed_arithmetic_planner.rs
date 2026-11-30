@@ -16,7 +16,7 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OldConditionTerm, OldMachineTerm, Proposition};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32, int64_constant, uint64_constant};
+use crate::kernel::{bits32_constant, constant_u32};
 use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive, Zero};
 use std::collections::{BTreeMap, HashMap};
@@ -1011,66 +1011,47 @@ fn equality_direction(source: &SignedArithmeticClaim, reverse: bool) -> SignedAr
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct DefinednessKey {
-    operator: u8,
-    left: u64,
-    right: u64,
-}
+type DefinednessIndex = HashMap<OverflowOperation, HashMap<[SignedArithmeticAtom; 2], usize>>;
 
-fn definedness_parts_from_term(
+fn defined_operation(
     term: &OldMachineTerm,
-) -> Option<(u8, &OldMachineTerm, &OldMachineTerm)> {
+) -> Option<(OverflowOperation, &OldMachineTerm, &OldMachineTerm)> {
     Some(match term {
-        binary_term!(Int32, Add, left, right) => (0, left, right),
-        binary_term!(Int32, Subtract, left, right) => (1, left, right),
-        binary_term!(Int32, Multiply, left, right) => (2, left, right),
-        binary_term!(Int32, ShiftLeft, left, right) => (3, left, right),
-        binary_term!(Int32, Remainder, left, right) => (4, left, right),
+        binary_term!(Int32, Add, left, right) => (OverflowOperation::Add, left, right),
+        binary_term!(Int32, Subtract, left, right) => (OverflowOperation::Subtract, left, right),
+        binary_term!(Int32, Multiply, left, right) => (OverflowOperation::Multiply, left, right),
+        binary_term!(Int32, ShiftLeft, left, right) => (OverflowOperation::ShiftLeft, left, right),
+        binary_term!(Int32, Remainder, left, right) => (OverflowOperation::Divide, left, right),
         _ => return None,
     })
 }
 
-fn definedness_parts_from_proposition(
+fn defined_premise(
     proposition: &Proposition,
-) -> Option<(u8, &OldMachineTerm, &OldMachineTerm)> {
-    let Proposition::ConditionIs(condition, false) = proposition else {
+) -> Option<(OverflowOperation, [SignedArithmeticAtom; 2])> {
+    let ordinary =
+        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard_view(proposition);
+    let (format, operation, [left, right]) = if let Some(query) = &ordinary {
+        (
+            query.format,
+            query.operation_kind(),
+            query.operands.each_ref().map(|side| side.operand_view()),
+        )
+    } else if let Proposition::ConditionIs(condition, false) = proposition {
+        condition.producer_view().overflow()?
+    } else {
         return None;
     };
-    condition.producer_view().overflow()?;
-    Some(match condition.old_form() {
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        } => (0, left, right),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left,
-            right,
-        } => (1, left, right),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            left,
-            right,
-        } => (2, left, right),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            left,
-            right,
-        } => (3, left, right),
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            left,
-            right,
-        } => (4, left, right),
-        _ => return None,
-    })
+    if format != MachineIntegerType::Int32 {
+        return None;
+    }
+    Some((
+        operation,
+        [
+            SignedArithmeticAtom::from_operand(left)?,
+            SignedArithmeticAtom::from_operand(right)?,
+        ],
+    ))
 }
 
 #[derive(Clone, Copy)]
@@ -1109,10 +1090,8 @@ struct Planner<'a> {
     nodes: Vec<SignedArithmeticNode>,
     intervals: Vec<Option<SignedArithmeticInterval>>,
     interval_cache: HashMap<SignedArithmeticAtom, usize>,
-    defined_cache: HashMap<DefinednessKey, Option<usize>>,
-    definedness_index: Option<HashMap<DefinednessKey, Vec<usize>>>,
+    definedness_index: Option<DefinednessIndex>,
     bound_index: Option<HashMap<SignedArithmeticAtom, BoundCandidates>>,
-    term_hash_cache: HashMap<usize, u64>,
     premise_cache: HashMap<usize, usize>,
     /// The atoms whose bounds `derived_bound` is deriving, outermost first:
     /// a bound reached through another derived bound never revisits one.
@@ -1135,10 +1114,8 @@ impl<'a> Planner<'a> {
             nodes: Vec::new(),
             intervals: Vec::new(),
             interval_cache: HashMap::new(),
-            defined_cache: HashMap::new(),
             definedness_index: None,
             bound_index: None,
-            term_hash_cache: HashMap::new(),
             premise_cache: HashMap::new(),
             deriving: Vec::new(),
         }
@@ -1726,28 +1703,14 @@ impl<'a> Planner<'a> {
     }
 
     fn defined(&mut self, term: &OldMachineTerm) -> Option<usize> {
-        let cache_key = self.definedness_key_from_term(term)?;
-        if let Some(index) = self.defined_cache.get(&cache_key) {
-            return index.and_then(|index| {
-                self.push(SignedArithmeticNode::DefinedPremise {
-                    index,
-                    carrier: SignedArithmeticCarrier::SignedInt32,
-                    term: term.clone(),
-                })
-            });
-        }
+        let (operation, left, right) = defined_operation(term)?;
         self.ensure_definedness_index()?;
-        let index = self
-            .definedness_index
-            .as_ref()?
-            .get(&cache_key)
-            .and_then(|candidates| {
-                candidates.iter().copied().find(|candidate| {
-                    charge_work(1).is_some() && exact_definedness(&self.premises[*candidate], term)
-                })
-            });
-        self.defined_cache.insert(cache_key, index);
-        let index = index?;
+        let candidates = self.definedness_index.as_ref()?.get(&operation)?;
+        let operands = [
+            SignedArithmeticAtom::from_term(left)?,
+            SignedArithmeticAtom::from_term(right)?,
+        ];
+        let index = *candidates.get(&operands)?;
         self.push(SignedArithmeticNode::DefinedPremise {
             index,
             carrier: SignedArithmeticCarrier::SignedInt32,
@@ -1755,138 +1718,20 @@ impl<'a> Planner<'a> {
         })
     }
 
-    fn definedness_key_from_term(&mut self, term: &OldMachineTerm) -> Option<DefinednessKey> {
-        let (operator, left, right) = definedness_parts_from_term(term)?;
-        Some(DefinednessKey {
-            operator,
-            left: self.term_hash(left)?,
-            right: self.term_hash(right)?,
-        })
-    }
-
-    fn term_hash(&mut self, root: &OldMachineTerm) -> Option<u64> {
-        let root_key = root as *const OldMachineTerm as usize;
-        if let Some(hash) = self.term_hash_cache.get(&root_key) {
-            return Some(*hash);
-        }
-        enum Task<'a> {
-            Visit(&'a OldMachineTerm),
-            Finish(&'a OldMachineTerm),
-        }
-        let mut tasks = vec![Task::Visit(root)];
-        while let Some(task) = tasks.pop() {
-            charge_work(1)?;
-            match task {
-                Task::Visit(term) => {
-                    let key = term as *const OldMachineTerm as usize;
-                    if self.term_hash_cache.contains_key(&key) {
-                        continue;
-                    }
-                    match term {
-                        bits32_constant!(_)
-                        | int64_constant!(_)
-                        | uint64_constant!(_)
-                        | OldMachineTerm::Variable(_) => {
-                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                            std::mem::discriminant(term).hash(&mut hasher);
-                            term.hash(&mut hasher);
-                            self.term_hash_cache.insert(key, hasher.finish());
-                        }
-                        OldMachineTerm::MemoryLoad(..) => {
-                            let atom = SignedArithmeticAtom::from_term(term)?;
-                            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                            atom.hash(&mut hasher);
-                            self.term_hash_cache.insert(key, hasher.finish());
-                        }
-                        OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                            tasks.push(Task::Finish(term));
-                            tasks.extend(arguments.iter().rev().map(Task::Visit));
-                        }
-                        crate::kernel::binary_bitvector32_term!(left, right) => {
-                            tasks.push(Task::Finish(term));
-                            tasks.push(Task::Visit(right));
-                            tasks.push(Task::Visit(left));
-                        }
-                        unary_term!(Int32, BitwiseNot, operand)
-                        | cast_term!(Int64From32, operand)
-                        | cast_term!(UInt64From32, operand)
-                        | cast_term!(UInt32From64, operand)
-                        | cast_term!(Int64FromUInt32, operand)
-                        | cast_term!(UInt64FromInt32, operand)
-                        | cast_term!(UInt64FromInt64, operand) => {
-                            tasks.push(Task::Finish(term));
-                            tasks.push(Task::Visit(operand));
-                        }
-                        _ => return None,
-                    }
-                }
-                Task::Finish(term) => {
-                    let key = term as *const OldMachineTerm as usize;
-                    if self.term_hash_cache.contains_key(&key) {
-                        continue;
-                    }
-                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                    std::mem::discriminant(term).hash(&mut hasher);
-                    term.machine_operator().hash(&mut hasher);
-                    match term {
-                        OldMachineTerm::PureFunctionApplication { name, arguments } => {
-                            name.hash(&mut hasher);
-                            arguments.len().hash(&mut hasher);
-                            for argument in arguments {
-                                self.term_hash_cache
-                                    .get(&(argument as *const OldMachineTerm as usize))?
-                                    .hash(&mut hasher);
-                            }
-                        }
-                        crate::kernel::binary_bitvector32_term!(left, right) => {
-                            self.term_hash_cache
-                                .get(&(left.as_ref() as *const OldMachineTerm as usize))?
-                                .hash(&mut hasher);
-                            self.term_hash_cache
-                                .get(&(right.as_ref() as *const OldMachineTerm as usize))?
-                                .hash(&mut hasher);
-                        }
-                        unary_term!(Int32, BitwiseNot, operand)
-                        | cast_term!(Int64From32, operand)
-                        | cast_term!(UInt64From32, operand)
-                        | cast_term!(UInt32From64, operand)
-                        | cast_term!(Int64FromUInt32, operand)
-                        | cast_term!(UInt64FromInt32, operand)
-                        | cast_term!(UInt64FromInt64, operand) => {
-                            self.term_hash_cache
-                                .get(&(operand.as_ref() as *const OldMachineTerm as usize))?
-                                .hash(&mut hasher);
-                        }
-                        _ => return None,
-                    }
-                    self.term_hash_cache.insert(key, hasher.finish());
-                }
-            }
-        }
-        self.term_hash_cache.get(&root_key).copied()
-    }
-
     fn ensure_definedness_index(&mut self) -> Option<()> {
         if self.definedness_index.is_some() {
             return Some(());
         }
-        let mut index: HashMap<DefinednessKey, Vec<usize>> = HashMap::new();
-        for (candidate, proposition) in self.premises.iter().enumerate() {
+        let mut index = DefinednessIndex::new();
+        for (position, premise) in self.premises.iter().enumerate() {
             charge_work(1)?;
-            let ordinary =
-                crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(proposition)
-                    .map(|condition| Proposition::condition_is(condition, false));
-            let Some((operator, left, right)) =
-                definedness_parts_from_proposition(ordinary.as_ref().unwrap_or(proposition))
-            else {
-                continue;
-            };
-            let key = DefinednessKey {
-                operator,
-                left: self.term_hash(left)?,
-                right: self.term_hash(right)?,
-            };
-            index.entry(key).or_default().push(candidate);
+            if let Some((operation, operands)) = defined_premise(premise) {
+                index
+                    .entry(operation)
+                    .or_default()
+                    .entry(operands)
+                    .or_insert(position);
+            }
         }
         self.definedness_index = Some(index);
         Some(())
@@ -2724,67 +2569,6 @@ impl<'a> Planner<'a> {
     }
 }
 
-fn exact_definedness(proposition: &Proposition, term: &OldMachineTerm) -> bool {
-    let ordinary =
-        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(proposition)
-            .map(|condition| Proposition::condition_is(condition, false));
-    let Proposition::ConditionIs(condition, false) = ordinary.as_ref().unwrap_or(proposition)
-    else {
-        return false;
-    };
-    if condition.producer_view().overflow().is_none() {
-        return false;
-    }
-    match (condition.old_form(), term) {
-        (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left,
-                right,
-            },
-            binary_term!(Int32, Add, a, b),
-        )
-        | (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left,
-                right,
-            },
-            binary_term!(Int32, Subtract, a, b),
-        )
-        | (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left,
-                right,
-            },
-            binary_term!(Int32, Multiply, a, b),
-        )
-        | (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left,
-                right,
-            },
-            binary_term!(Int32, ShiftLeft, a, b),
-        )
-        | (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            },
-            binary_term!(Int32, Remainder, a, b),
-        ) => terms_equal(left, a) && terms_equal(right, b),
-        _ => false,
-    }
-}
-
 fn terms_equal(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
     let (Some(left), Some(right)) = (
         SignedArithmeticAtom::from_term(left),
@@ -3363,6 +3147,46 @@ mod tests {
                 .iter()
                 .any(|node| matches!(node, SignedArithmeticNode::Add { .. }))
         );
+    }
+
+    #[test]
+    fn overflow_index_keeps_the_first_matching_premise_in_written_order() {
+        use crate::kernel::{MachineOperandView, StoredConditionTerm};
+        let (a, b) = (var(1), var(2));
+        let stored = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            [&a, &b].map(MachineOperandView::Old),
+        );
+        let native = |left: &OldMachineTerm, right: &OldMachineTerm| {
+            StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
+                format: MachineIntegerType::Int32,
+                op: OverflowOperation::Subtract,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            })
+        };
+        let term = binary_node!(Int32, Subtract, Box::new(a.clone()), Box::new(b.clone()));
+        for pair in [
+            [stored.clone(), native(&a, &b)],
+            [native(&a, &b), stored.clone()],
+        ] {
+            let [first, second] = pair;
+            let premises = [
+                proposition(stored.clone(), true),
+                proposition(native(&b, &a), false),
+                proposition(first, false),
+                proposition(second, false),
+            ];
+            let mut planner = Planner::new(&premises, &[], false);
+            let node = planner
+                .defined(&term)
+                .expect("matching nonoverflow premise");
+            assert!(matches!(
+                planner.nodes[node],
+                SignedArithmeticNode::DefinedPremise { index: 2, .. }
+            ));
+        }
     }
 
     #[test]

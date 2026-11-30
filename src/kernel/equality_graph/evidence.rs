@@ -2,7 +2,7 @@
 use super::*;
 use crate::kernel::assumptions::equality_graph_term_key;
 use crate::kernel::machine_integer::comparison::{
-    StructuralComparisonView, structural_comparison_view,
+    StructuralComparisonView, structural_machine_comparison_view,
 };
 use crate::kernel::{BitvectorEqualityDerivationStep, OldConditionTerm, Proposition};
 use crate::kernel::{
@@ -33,15 +33,13 @@ pub(in crate::kernel) fn scalar_evidence_pair(
 }
 
 fn scalar_word_equality(condition: &OldConditionTerm) -> Option<StructuralComparisonView<'_>> {
-    if let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        relation: CompareRelation::Equal,
-        ..
-    } = condition
-    {
-        return structural_comparison_view(condition);
-    }
-    None
+    let view =
+        structural_machine_comparison_view(crate::kernel::BooleanOperandView::Native(condition))?;
+    (matches!(
+        view.format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    ) && view.relation == CompareRelation::Equal)
+        .then_some(view)
 }
 
 fn offset_evidence_pair(
