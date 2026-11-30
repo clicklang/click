@@ -15,6 +15,16 @@ impl KernelMachineLiteral {
             if format == Ty::Int32 && operation == Op::Subtract && right.word32() == Some(0) {
                 return Some(false);
             }
+            if format == Ty::Int32 {
+                use crate::kernel::machine_integer::Operation;
+                let a = self.word32()? as i32;
+                let b = right.word32()? as i32;
+                return Some(match arithmetic {
+                    Operation::Add => a.overflowing_add(b).1,
+                    Operation::Subtract => a.overflowing_sub(b).1,
+                    Operation::Multiply => a.overflowing_mul(b).1,
+                });
+            }
             // Signed 64-bit arithmetic also accepts an unsigned literal's bits.
             let (a, b) = if format == Ty::Int64 {
                 (self.signed64()?.into(), right.signed64()?.into())
