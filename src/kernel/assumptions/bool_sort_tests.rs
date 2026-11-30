@@ -38,18 +38,17 @@ fn unfolding_equation(name: &str, id: u64, body: OldConditionTerm) -> Propositio
 }
 
 pub(super) fn bool_if(
-    condition: OldConditionTerm,
-    then_condition: OldConditionTerm,
-    else_condition: OldConditionTerm,
-) -> OldConditionTerm {
-    OldConditionTerm::BoolIf {
-        condition: Box::new(condition),
-        then_condition: Box::new(then_condition),
-        else_condition: Box::new(else_condition),
-    }
+    condition: impl Into<StoredConditionTerm>,
+    then_condition: impl Into<StoredConditionTerm>,
+    else_condition: impl Into<StoredConditionTerm>,
+) -> StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::boolean_if_raw(condition, then_condition, else_condition)
 }
 
-pub(super) fn bool_equal(left: OldConditionTerm, right: OldConditionTerm) -> StoredConditionTerm {
+pub(super) fn bool_equal(
+    left: impl Into<StoredConditionTerm>,
+    right: impl Into<StoredConditionTerm>,
+) -> StoredConditionTerm {
     StoredConditionTerm::boolean_equal_raw(left, right)
 }
 
@@ -57,23 +56,20 @@ pub(super) fn bool_equal(left: OldConditionTerm, right: OldConditionTerm) -> Sto
 fn the_constructors_fold_only_what_their_shape_decides() {
     let _session = VerificationSession::enter();
     let (c, a, b) = (positive(1), binder(2), binder(3));
+    let [c, a, b] = [c, a, b].map(|value| StoredConditionTerm::from(value).kernel_operand());
     assert_eq!(
-        OldConditionTerm::bool_if(OldConditionTerm::Constant(true), a.clone(), b.clone()),
+        KernelTerm::boolean_if([KernelTerm::boolean_literal(true), a.clone(), b.clone()]),
         a
     );
     assert_eq!(
-        OldConditionTerm::bool_if(OldConditionTerm::Constant(false), a.clone(), b.clone()),
+        KernelTerm::boolean_if([KernelTerm::boolean_literal(false), a.clone(), b.clone()]),
         b
     );
+    assert_eq!(KernelTerm::boolean_if([c.clone(), a.clone(), a.clone()]), a);
     assert_eq!(
-        OldConditionTerm::bool_if(c.clone(), a.clone(), a.clone()),
-        a
+        KernelTerm::boolean_if([c.clone(), a.clone(), b.clone()]),
+        KernelTerm::boolean_if_raw([c, a.clone(), b.clone()])
     );
-    assert_eq!(
-        OldConditionTerm::bool_if(c.clone(), a.clone(), b.clone()),
-        bool_if(c, a.clone(), b.clone())
-    );
-    let [a, b] = [a, b].map(|value| StoredConditionTerm::from(value).kernel_operand());
     assert_eq!(
         KernelTerm::boolean_equal([a.clone(), a.clone()]),
         KernelTerm::boolean_literal(true)
@@ -102,7 +98,10 @@ fn opening_a_conditional_is_its_case_split() {
             )),
         ))
     );
-    assert_eq!(binder(13).open_bool_if(true), None);
+    assert_eq!(
+        StoredConditionTerm::from(binder(13)).open_bool_if(true),
+        None
+    );
 }
 
 /// Rule L-If, decided on demand: a known condition selects its branch,
@@ -115,32 +114,50 @@ fn a_conditional_is_decided_by_its_condition_or_by_branches_that_agree() {
     let (c, a, b) = (positive(20), binder(21), binder(22));
     let conditional = bool_if(c.clone(), a.clone(), b.clone());
     let context = PureFactContext::new();
-    assert_eq!(context.decide(&conditional), None);
+    assert_eq!(
+        context.decide_boolean_operand(conditional.operand_view()),
+        None
+    );
 
     let selected = context
         .clone()
         .assume_condition(c.clone(), true)
         .assume_condition(a.clone(), true);
-    assert_eq!(selected.decide(&conditional), Some(true));
+    assert_eq!(
+        selected.decide_boolean_operand(conditional.operand_view()),
+        Some(true)
+    );
     let other = context
         .clone()
         .assume_condition(c.clone(), false)
         .assume_condition(b.clone(), false);
-    assert_eq!(other.decide(&conditional), Some(false));
+    assert_eq!(
+        other.decide_boolean_operand(conditional.operand_view()),
+        Some(false)
+    );
 
     let agreeing = context
         .clone()
         .assume_condition(a.clone(), true)
         .assume_condition(b.clone(), true);
-    assert_eq!(agreeing.decide(&conditional), Some(true));
+    assert_eq!(
+        agreeing.decide_boolean_operand(conditional.operand_view()),
+        Some(true)
+    );
     let disagreeing = context
         .clone()
         .assume_condition(a.clone(), true)
         .assume_condition(b.clone(), false);
-    assert_eq!(disagreeing.decide(&conditional), None);
+    assert_eq!(
+        disagreeing.decide_boolean_operand(conditional.operand_view()),
+        None
+    );
 
-    let assumed = context.assume_condition(conditional.clone(), true);
-    assert_eq!(assumed.decide(&conditional), Some(true));
+    let assumed = context.assume_proposition(Proposition::condition_is(conditional.clone(), true));
+    assert_eq!(
+        assumed.decide_boolean_operand(conditional.operand_view()),
+        Some(true)
+    );
     assert_eq!(assumed.decide(&c), None);
     assert_eq!(assumed.decide(&a), None);
 }
@@ -459,7 +476,7 @@ fn a_bool_read_is_one_value_per_cell() {
     let _session = VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let read = || {
-        OldConditionTerm::boolean_cell_read(
+        crate::kernel::StoredConditionTerm::boolean_cell_read(
             crate::kernel::ProgramPoint::at(&memory),
             Address::symbolic(Variable(70)),
         )
@@ -470,7 +487,10 @@ fn a_bool_read_is_one_value_per_cell() {
             true,
         ))
         .assume_condition(binder(71), true);
-    assert_eq!(context.decide(&read()), Some(true));
+    assert_eq!(
+        context.decide_boolean_operand(read().operand_view()),
+        Some(true)
+    );
 }
 
 /// Substituting a word variable reaches a `Bool` value's comparisons,

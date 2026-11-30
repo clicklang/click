@@ -157,7 +157,7 @@ mod tests {
                 assert_eq!(
                     super::super::written_substitution_result(&actual),
                     super::super::written_substitution_result(&wrap(
-                        KernelTermImport::for_exact_field_inputs().condition(&expected)
+                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
                     )),
                     "{source:?}"
                 );
@@ -172,22 +172,22 @@ mod tests {
                 let expected = if nested {
                     // Keep the address comparison in a branch, where pointer substitution
                     // preserves its written predicate even when both addresses coincide.
-                    let branch = OldConditionTerm::BoolIf {
-                        condition: Box::new(OldConditionTerm::Variable(Variable(999012))),
-                        then_condition: Box::new(source.clone()),
-                        else_condition: Box::new(OldConditionTerm::Constant(false)),
-                    };
-                    let mut rewrite =
-                        crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+                    let branch = crate::kernel::StoredConditionTerm::boolean_if_raw(
+                        OldConditionTerm::Variable(Variable(999012)),
+                        source.clone(),
+                        OldConditionTerm::Constant(false),
+                    );
+                    let Proposition::ConditionIs(rewritten, true) =
+                        crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
+                            &Proposition::condition_is(branch, true),
                             Variable(999001),
                             &target,
-                        );
-                    let OldConditionTerm::BoolIf { then_condition, .. } =
-                        rewrite.condition(&branch)
+                        )
                     else {
-                        panic!("the independent guard remains symbolic")
+                        panic!("the independent guard remains symbolic");
                     };
-                    KernelTermImport::for_exact_field_inputs().condition(&then_condition)
+                    let [_, then_condition, _] = rewritten.producer_view().conditional().unwrap();
+                    then_condition.stored_field().kernel_operand()
                 } else {
                     expected.kernel_operand()
                 };

@@ -525,9 +525,9 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
             vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
         )),
     );
-    assert_eq!(rewritten, substituted);
+    assert_eq!(rewritten.old_form(), &substituted);
     let mut rewritten_variables = BTreeSet::new();
-    collect_condition_bitvector_variables(&rewritten, &mut rewritten_variables);
+    collect_condition_bitvector_variables(rewritten.old_form(), &mut rewritten_variables);
     assert!(rewritten_variables.is_empty());
     let value = OldMachineTerm::If {
         condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
@@ -7362,22 +7362,33 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
             ),
         );
         assert_ne!(
-            TermRewrite::for_conditions(&no_wrap).condition(&different_base),
-            OldConditionTerm::Constant(true)
+            TermRewrite::for_conditions(&no_wrap)
+                .condition(&different_base)
+                .operand_view()
+                .constant(),
+            Some(true)
         );
         for goal in [&condition, &reversed, &based] {
             assert_eq!(
-                TermRewrite::for_conditions(&no_wrap).condition(goal),
-                OldConditionTerm::Constant(true)
+                TermRewrite::for_conditions(&no_wrap)
+                    .condition(goal)
+                    .operand_view()
+                    .constant(),
+                Some(true)
             );
             assert_ne!(
-                TermRewrite::for_conditions(&HashMap::new()).condition(goal),
-                OldConditionTerm::Constant(true)
+                TermRewrite::for_conditions(&HashMap::new())
+                    .condition(goal)
+                    .operand_view()
+                    .constant(),
+                Some(true)
             );
             assert_ne!(
                 TermRewrite::for_conditions(&HashMap::from([(overflow.clone(), true)]))
-                    .condition(goal),
-                OldConditionTerm::Constant(true)
+                    .condition(goal)
+                    .operand_view()
+                    .constant(),
+                Some(true)
             );
         }
         let wrong_stride = OldConditionTerm::address_offset_equal(
@@ -7393,8 +7404,11 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         );
         for goal in [wrong_stride, wrong_index] {
             assert_ne!(
-                TermRewrite::for_conditions(&no_wrap).condition(&goal),
-                OldConditionTerm::Constant(true)
+                TermRewrite::for_conditions(&no_wrap)
+                    .condition(&goal)
+                    .operand_view()
+                    .constant(),
+                Some(true)
             );
         }
     }
@@ -7408,8 +7422,11 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         AddressOffset::scale_int32(OldMachineTerm::add(max, OldMachineTerm::constant(4)), 1);
     let false_goal = OldConditionTerm::address_offset_equal(exact, wrapped);
     assert_ne!(
-        TermRewrite::for_conditions(&HashMap::new()).condition(&false_goal),
-        OldConditionTerm::Constant(true)
+        TermRewrite::for_conditions(&HashMap::new())
+            .condition(&false_goal)
+            .operand_view()
+            .constant(),
+        Some(true)
     );
 }
 

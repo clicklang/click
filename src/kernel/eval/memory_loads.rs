@@ -406,8 +406,8 @@ pub(in crate::kernel) fn evaluate_indexed_read(
             .indexed_stored_value()
             .and_then(|stored| stored.value().boolean())
             .expect("indexed Boolean store");
-        let read = OldConditionTerm::boolean_cell_read(version, pointer.clone());
-        let read_root = KernelTermImport::for_exact_field_inputs().condition(&read);
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(version, pointer.clone());
+        let read_root = KernelTermImport::for_exact_field_inputs().stored_condition(&read);
         let equality = KernelTerm::boolean_equal([read_root, stored]);
         facts.push(ExecutionPureFact {
             logical_read_equation: true,
@@ -417,7 +417,7 @@ pub(in crate::kernel) fn evaluate_indexed_read(
             ))
         });
         return ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::of_bool(read)),
+            outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(read)),
             facts,
             obligations,
         };
@@ -531,7 +531,7 @@ fn exact_logical_read_value(
     let point = point.for_exact_read();
     record_load_access_width(point.memory(), pointer, value_type.byte_width());
     let value = if value_type == ProgramType::Bool {
-        ProgramValue::of_bool(OldConditionTerm::boolean_cell_read(
+        ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
             point.clone(),
             pointer.clone(),
         ))
@@ -5605,7 +5605,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 || offset_mentions_a_memory_load(&right.offset)
         }
         crate::kernel::integer_comparison_condition!(_, _) => false,
-        _ => true,
     }
 }
 
@@ -6512,10 +6511,12 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
             parameter,
         )),
         ProgramType::Void | ProgramType::VoidPointer => None,
-        ProgramType::Bool => Some(ProgramValue::of_bool(OldConditionTerm::boolean_cell_read(
-            ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
-            pointer.clone(),
-        ))),
+        ProgramType::Bool => Some(ProgramValue::of_stored_bool(
+            crate::kernel::StoredConditionTerm::boolean_cell_read(
+                ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
+                pointer.clone(),
+            ),
+        )),
         ProgramType::Int8 => Some(memory.symbolic_int8_load(site, pointer)),
         ProgramType::Int16 => Some(memory.symbolic_int16_load(site, pointer)),
         ProgramType::Int32 => Some(memory.symbolic_int32_load(site, pointer)),

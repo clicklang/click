@@ -74,7 +74,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             TermRewrite::for_conditions(&facts).condition(&goal)
         });
-        assert_eq!(result, C::Constant(true));
+        assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
     }
     assert!(
@@ -114,7 +114,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             TermRewrite::for_conditions(&facts).condition(&goal)
         });
-        assert_eq!(result, C::Constant(true));
+        assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
     }
     assert!(

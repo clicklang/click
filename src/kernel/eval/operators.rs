@@ -71,13 +71,7 @@ fn split_on_undefined_behavior(
     assumptions: &PureFactContext,
     defined: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    // Decide the same condition that branch admission will record, which
-    // reads a negated guard as the underlying condition at opposite polarity.
-    let decision = if let Some(condition) = undefined.bool_negation_operand() {
-        decide_with_facts(assumptions, &facts, condition).map(|value| !value)
-    } else {
-        decide_with_facts(assumptions, &facts, &undefined)
-    };
+    let decision = decide_with_facts(assumptions, &facts, &undefined);
     match decision {
         Some(true) => vec![ExpressionPath {
             outcome: ExpressionOutcome::UndefinedBehavior(behavior),
@@ -144,9 +138,6 @@ fn add_arithmetic_branch_fact(
     condition: OldConditionTerm,
     value: bool,
 ) -> Option<()> {
-    if let Some(inner) = condition.bool_negation_operand() {
-        return add_condition_path_fact(facts, assumptions, inner.clone(), !value);
-    }
     if let OldConditionTerm::Overflows {
         format,
         op,

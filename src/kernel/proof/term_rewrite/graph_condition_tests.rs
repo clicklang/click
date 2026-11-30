@@ -310,8 +310,11 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
     let empty = HashMap::new();
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
-        rewrite.condition(&OldConditionTerm::equal(a.clone(), b.clone())),
-        OldConditionTerm::Constant(true)
+        rewrite
+            .condition(&OldConditionTerm::equal(a.clone(), b.clone()))
+            .operand_view()
+            .constant(),
+        Some(true)
     );
     for condition in [
         OldConditionTerm::equal(b.clone(), c),
@@ -330,7 +333,7 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
                 .into(),
         ),
     ] {
-        assert_eq!(rewrite.condition(&condition), condition);
+        assert_eq!(rewrite.condition(&condition).old_form(), &condition);
     }
 }
 

@@ -3932,7 +3932,6 @@ fn collect_predicate_capture_variables(
             }
             collect_shared_integer_bitvector_capture_variables(right, variables, integer_seen);
         }
-        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 
@@ -5056,7 +5055,6 @@ fn collect_predicate_scope_summary(
             summary.merge(collect_integer_scope_summary_shared(right, summaries));
             summary
         }
-        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 
@@ -5785,7 +5783,6 @@ fn collect_predicate_binder_variables(
             );
         }
         OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
-        _ => unreachable!("logical condition reached the predicate reader"),
     }
 }
 

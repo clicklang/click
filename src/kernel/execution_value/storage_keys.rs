@@ -175,17 +175,11 @@ impl ConditionStorageKey {
     }
 
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
-        term.fold_bool_connectives(
-            |term| {
-                let key = match BooleanOperandView::Native(term).call_identity() {
-                    Some(identity) => AtomicConditionKey::Call(identity),
-                    None => AtomicConditionKey::Written(term.clone()),
-                };
-                Some(Self::new(ConditionShape::Atom(key)))
-            },
-            |arguments| Self::new(ConditionShape::If(arguments)),
-        )
-        .expect("every Boolean leaf has a storage key")
+        let key = match BooleanOperandView::Native(term).call_identity() {
+            Some(identity) => AtomicConditionKey::Call(identity),
+            None => AtomicConditionKey::Written(term.clone()),
+        };
+        Self::new(ConditionShape::Atom(key))
     }
 }
 impl ConditionShape {

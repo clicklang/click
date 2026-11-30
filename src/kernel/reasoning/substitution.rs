@@ -30,7 +30,7 @@ trait VariableSubstitution {
     /// The address of a local's storage slot.
     fn local_slot(&self, pointer: &Address) -> Address;
     fn term(&self, term: &Term) -> Term;
-    fn condition(&self, condition: &OldConditionTerm) -> OldConditionTerm;
+    fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm;
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm>;
     fn stored_condition(&self, condition: &StoredConditionTerm) -> StoredConditionTerm {
         if let Some(root) = condition.root().and_then(|root| self.condition_root(root)) {
@@ -41,7 +41,7 @@ trait VariableSubstitution {
         {
             return StoredConditionTerm::from_root(mapped).expect("Boolean variable substitution");
         }
-        self.condition(condition.old_form()).into()
+        self.condition(condition.old_form())
     }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue;
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue;
@@ -167,7 +167,7 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn term(&self, term: &Term) -> Term {
         substitute_bitvector_variable_in_term(term, self.from, self.to)
     }
-    fn condition(&self, condition: &OldConditionTerm) -> OldConditionTerm {
+    fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm {
         substitute_bitvector_variable_in_condition(condition, self.from, self.to)
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
@@ -245,7 +245,7 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     fn term(&self, term: &Term) -> Term {
         substitute_pointer_variable_in_term(term, self.from, self.to)
     }
-    fn condition(&self, condition: &OldConditionTerm) -> OldConditionTerm {
+    fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm {
         substitute_pointer_variable_in_condition(condition, self.from, self.to)
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
@@ -3824,7 +3824,6 @@ fn collect_predicate_bound_variables(
             collect_pointer_offset_bound_variables(&left.offset, variables);
             collect_pointer_offset_bound_variables(&right.offset, variables);
         }
-        _ => unreachable!("Boolean value handled by the condition input traversal"),
     }
 }
 
@@ -4264,9 +4263,7 @@ fn checked_integer_substitution_keeps_the_polarity_of_a_negated_comparison() {
     let replacement = IntegerTerm::Variable(Variable(87654005));
     let comparison =
         |value| OldConditionTerm::integer_less_than(value, IntegerTerm::constant_i64(7));
-    let negation = OldConditionTerm::bool_not(comparison(IntegerTerm::Variable(from)));
-    let root = KernelTermImport::default().condition(&negation);
-    let stored = StoredConditionTerm::from_root(root).unwrap();
+    let stored = StoredConditionTerm::from(comparison(IntegerTerm::Variable(from))).negated();
     for truth in [false, true] {
         let input = Proposition::condition_is(stored.clone(), truth);
         let result =
@@ -5652,8 +5649,9 @@ mod machine_integer_substitution_tests {
                     right: Box::new(word(5)),
                 };
                 assert_eq!(
-                    substitute_bitvector_variable_in_condition(&condition, variable, &word(9)),
-                    expected
+                    substitute_bitvector_variable_in_condition(&condition, variable, &word(9))
+                        .old_form(),
+                    &expected
                 );
                 let root = crate::kernel::KernelTermImport::default().condition(&condition);
                 let mapped =
@@ -5874,9 +5872,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                 ]));
             }
             let native = crate::kernel::BooleanOperandView::Shared(leaf).native();
-            Ok(crate::kernel::KernelTermImport::default().condition(
-                &substitute_bitvector_variable_in_condition(&native, from, to),
-            ))
+            Ok(substitute_bitvector_variable_in_condition(&native, from, to).kernel_operand())
         })
         .ok()
 }
@@ -5952,7 +5948,7 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     let native = crate::kernel::BooleanOperandView::Shared(condition).native();
     Some(
         crate::kernel::KernelTermImport::default()
-            .condition(&substitute_pointer_variable_in_condition(&native, from, to)),
+            .stored_condition(&substitute_pointer_variable_in_condition(&native, from, to)),
     )
 }
 
@@ -5960,7 +5956,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     condition: &OldConditionTerm,
     from: Variable,
     to: &OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     match condition {
         OldConditionTerm::Constant(value) => OldConditionTerm::Constant(*value),
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
@@ -5974,7 +5970,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
         // A `Bool` binder (Stage 5) instantiated with a `bool` value's word
         // takes that value's truth.
         OldConditionTerm::Variable(variable) if *variable == from => {
-            OldConditionTerm::truth_of_bool_word(to)
+            return StoredConditionTerm::truth_of_bool_word(to);
         }
         OldConditionTerm::Variable(variable) => OldConditionTerm::Variable(*variable),
         OldConditionTerm::Compare {
@@ -6065,11 +6061,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             substitute_bitvector_variable_in_pointer(left, from, to),
             substitute_bitvector_variable_in_pointer(right, from, to),
         ),
-        condition if condition.is_bool_value_form() => condition
-            .map_bool_value_form(|child| {
-                substitute_bitvector_variable_in_condition(child, from, to)
-            })
-            .expect("a `Bool` value form maps"),
         OldConditionTerm::Compare {
             format,
             relation,
@@ -6119,6 +6110,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             }
         }
     }
+    .into()
 }
 
 fn substitute_through_load_variable(
@@ -7265,7 +7257,7 @@ fn substitute_pointer_variable_in_condition(
     condition: &OldConditionTerm,
     from: Variable,
     to: &Address,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     match condition {
         OldConditionTerm::IntegerLessThan(..)
         | OldConditionTerm::IntegerLessEqual(..)
@@ -7273,8 +7265,8 @@ fn substitute_pointer_variable_in_condition(
         | OldConditionTerm::IntegerGreaterEqual(..)
         | OldConditionTerm::IntegerEqual(..)
         | OldConditionTerm::IntegerNotEqual(..) => {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition)
+            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+                .condition(condition);
         }
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_pointer_variable_in_algebraic_term(
@@ -7285,20 +7277,16 @@ fn substitute_pointer_variable_in_condition(
             )),
         ),
         OldConditionTerm::PointerEqual(..) => {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition)
+            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+                .condition(condition);
         }
         OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::address_equal(
             substitute_pointer_variable_in_pointer(left, from, to),
             substitute_pointer_variable_in_pointer(right, from, to),
         ),
-        // A `Bool` value's arguments and reads may name the pointer.
-        condition if condition.is_bool_value_form() => {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition)
-        }
         condition => condition.clone(),
     }
+    .into()
 }
 
 fn substitute_pointer_variable_in_program_value(

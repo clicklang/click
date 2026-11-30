@@ -715,17 +715,20 @@ mod tests {
                     ProgramValue::Bool(OldMachineTerm::Variable(unrelated)),
                 ),
         );
-        let native = OldConditionTerm::boolean_cell_read(ProgramPoint::at(&memory), address);
-        let root = KernelTermImport::default().condition(&native);
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
+            ProgramPoint::at(&memory),
+            address,
+        );
+        let guard = read.operand_view().conditional().unwrap()[0].stored_field();
         for (connections, frame) in [(false, false), (true, false), (true, true), (true, false)] {
             let expected = condition_variables_in_scope(
-                BooleanOperandView::Native(&native),
+                BooleanOperandView::Native(guard.old_form()),
                 FoldVariableRead::ExpressionFree,
                 connections,
                 frame,
             );
             let actual = condition_variables_in_scope(
-                BooleanOperandView::Shared(&root),
+                read.operand_view(),
                 FoldVariableRead::ExpressionFree,
                 connections,
                 frame,
@@ -1277,22 +1280,25 @@ mod tests {
     fn retained_boolean_call_arguments_preserve_dependency_modes() {
         use crate::kernel::BooleanOperandView as V;
         let _session = crate::kernel::VerificationSession::enter();
-        let argument = KernelTermImport::default().condition(&OldConditionTerm::BoolIf {
-            condition: Box::new(OldConditionTerm::Variable(Variable(999560))),
-            then_condition: Box::new(OldConditionTerm::IntegerEqual(
+        let argument = crate::kernel::StoredConditionTerm::boolean_if_raw(
+            OldConditionTerm::Variable(Variable(999560)),
+            OldConditionTerm::IntegerEqual(
                 IntegerTerm::Variable(Variable(999561)).into(),
                 IntegerTerm::Variable(Variable(999562)).into(),
-            )),
-            else_condition: Box::new(OldConditionTerm::boolean_cell_read(
+            ),
+            crate::kernel::StoredConditionTerm::boolean_cell_read(
                 crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
                     SymbolicMemory::new(),
                 )),
                 Address::symbolic(Variable(999563)),
-            )),
-        });
+            ),
+        )
+        .kernel_operand();
         let application = SharedPureApplication::intern(
             "boolean_dependency_handoff".into(),
-            vec![argument.old_boolean_argument().unwrap().clone()],
+            vec![PureFunctionArgument::Value(
+                argument.boolean_value().unwrap(),
+            )],
         );
         let common =
             KernelTerm::checked_call(KernelType::Bool, application.name().into(), vec![argument]);
@@ -1381,24 +1387,23 @@ mod tests {
             IntegerTerm::Variable(Variable(970_001)).into(),
             IntegerTerm::Variable(Variable(970_002)).into(),
         );
-        for source in [
-            OldConditionTerm::boolean_cell_read(
-                crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
-                    crate::kernel::SymbolicMemory::new()
-                        .with_block("bool-dependencies", 4)
-                        .store(
-                            crate::kernel::SymbolicMemory::global_pointer("bool-dependencies"),
-                            ProgramValue::Int32(OldMachineTerm::Variable(Variable(970_030))),
-                        ),
-                )),
-                Address::new(
-                    AddressBase::Symbolic(Variable(970_031)),
-                    AddressOffset::scaled_int32_node(
-                        OldMachineTerm::Variable(Variable(970_032)),
-                        4,
+        let read = crate::kernel::StoredConditionTerm::boolean_cell_read(
+            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory(
+                crate::kernel::SymbolicMemory::new()
+                    .with_block("bool-dependencies", 4)
+                    .store(
+                        crate::kernel::SymbolicMemory::global_pointer("bool-dependencies"),
+                        ProgramValue::Int32(OldMachineTerm::Variable(Variable(970_030))),
                     ),
-                ),
+            )),
+            Address::new(
+                AddressBase::Symbolic(Variable(970_031)),
+                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(970_032)), 4),
             ),
+        );
+        let read_atom = read.operand_view().conditional().unwrap()[0].stored_field();
+        for source in [
+            read_atom.old_form().clone(),
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
                 op: crate::kernel::OverflowOperation::Add,

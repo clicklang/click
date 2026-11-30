@@ -5996,13 +5996,13 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             "p",
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         );
-    let detached = OldConditionTerm::boolean_cell_read(
+    let detached = crate::kernel::StoredConditionTerm::boolean_cell_read(
         crate::kernel::ProgramPoint::of_memory(state.memory()),
         pointer.clone(),
     );
     assert!(
         synthesize_boolean_cell_read(
-            crate::kernel::BooleanOperandView::Native(detached.bool_negation_operand().unwrap()),
+            detached.operand_view().conditional().unwrap()[0],
             ParameterBinding::default(),
             &state,
             &BTreeMap::new(),
@@ -6029,8 +6029,8 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     let ProgramValue::Bool(word) = value else {
         panic!("the typed source read is a Boolean");
     };
-    let condition = OldConditionTerm::truth_of_bool_word(&word);
-    let root = crate::kernel::KernelTermImport::default().condition(&condition);
+    let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(&word);
+    let root = condition.kernel_operand();
     let surface = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
         .expect("name of the Boolean cell read");
     let text = diagnostics::describe_contract_expression(&surface);
@@ -6062,9 +6062,9 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             &PureFactContext::new(),
         )
         .unwrap();
-    assert_eq!(value, ProgramValue::of_bool(condition.clone()));
+    assert_eq!(value, ProgramValue::of_stored_bool(condition.clone()));
     for truth in [false, true] {
-        let goal = condition.truth_claim(truth);
+        let goal = condition.operand_view().truth_claim(truth);
         let spelled =
             synthesize_surface_proposition(&goal, ParameterBinding::default(), &state).unwrap();
         let text = crate::surface::printing::source_click_proposition(&spelled);
@@ -6092,7 +6092,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             &RecordedStates::new(),
         )
         .unwrap(),
-        condition.truth_claim(true),
+        condition.operand_view().truth_claim(true),
     );
 
     let byte_memory = crate::kernel::intern_memory(SymbolicMemory::new().with_classed_block(
@@ -6100,11 +6100,13 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
         Some(CAccessClass::Scalar(CScalarClass::Char)),
         1,
     ));
-    let byte_test =
-        OldConditionTerm::boolean_cell_read(crate::kernel::ProgramPoint::at(&byte_memory), pointer);
+    let byte_test = crate::kernel::StoredConditionTerm::boolean_cell_read(
+        crate::kernel::ProgramPoint::at(&byte_memory),
+        pointer,
+    );
     assert!(
         synthesize_boolean_cell_read(
-            crate::kernel::BooleanOperandView::Native(byte_test.bool_negation_operand().unwrap()),
+            byte_test.operand_view().conditional().unwrap()[0],
             ParameterBinding::default(),
             &state,
             &BTreeMap::new(),

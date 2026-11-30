@@ -313,12 +313,8 @@ impl StoredAlgebraicTerm {
 pub struct StoredConditionTerm(StoredCondition);
 #[derive(Clone)]
 enum StoredCondition {
-    Input(Arc<NativeConditionInput>),
+    Input(Arc<OldConditionTerm>),
     Shared(KernelTerm),
-}
-struct NativeConditionInput {
-    value: OldConditionTerm,
-    connective_key: std::sync::OnceLock<ConditionStorageKey>,
 }
 fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
@@ -512,14 +508,6 @@ fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     }
 }
 
-fn is_written_algebraic_program_value(value: &ProgramValue) -> bool {
-    match value {
-        ProgramValue::Pointer(_) => true,
-        crate::kernel::arithmetic_c_value!(word) => is_written_scalar_atom(word),
-        _ => false,
-    }
-}
-
 fn has_exact_guard_operand_import(term: &OldMachineTerm) -> bool {
     let operand = match term {
         OldMachineTerm::Cast {
@@ -562,72 +550,6 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
     }
 }
 
-fn push_exact_algebraic_fields<'a>(
-    fields: &'a [AlgebraicValue],
-    pending: &mut Vec<&'a AlgebraicTerm>,
-) -> bool {
-    for field in fields {
-        match field {
-            AlgebraicValue::Algebraic(child) => pending.push(child),
-            AlgebraicValue::Program(ProgramValue::Parameter(child)) => pending.push(child),
-            AlgebraicValue::Integer(value) if value.is_mathematical() => {}
-            AlgebraicValue::Program(value) if is_written_algebraic_program_value(value) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Algebraic children retain their own schemas. Pointer values and shared
-/// Integer arguments already carry the producer's operand handle.
-fn has_exact_algebraic_import(term: &AlgebraicTerm) -> bool {
-    let mut pending = vec![term];
-    while let Some(term) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        match &term.node {
-            AlgebraicTermNode::Variable(_) => {}
-            AlgebraicTermNode::If {
-                condition,
-                then_term,
-                else_term,
-            } if condition.root().is_some() || has_exact_condition_import(condition.old_form()) => {
-                pending.push(else_term);
-                pending.push(then_term);
-            }
-            AlgebraicTermNode::Constructor { fields, .. } => {
-                if !push_exact_algebraic_fields(fields, &mut pending) {
-                    return false;
-                }
-            }
-            AlgebraicTermNode::Match { scrutinee, arms } => {
-                pending.push(scrutinee);
-                for arm in arms {
-                    if !push_exact_algebraic_fields(&arm.bindings, &mut pending) {
-                        return false;
-                    }
-                    pending.push(&arm.body);
-                }
-            }
-            AlgebraicTermNode::PureFunctionApplication { arguments, .. } => {
-                for argument in arguments {
-                    match argument {
-                        PureFunctionArgument::Algebraic(child) => pending.push(child),
-                        PureFunctionArgument::Value(ProgramValue::Parameter(child)) => {
-                            pending.push(child)
-                        }
-                        PureFunctionArgument::Integer(_) => {}
-                        PureFunctionArgument::Value(value)
-                            if is_written_algebraic_program_value(value) => {}
-                        _ => return false,
-                    }
-                }
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
 fn written_predicate_root(
     value: &OldConditionTerm,
     import: &mut KernelTermImport,
@@ -665,25 +587,6 @@ impl From<OldConditionTerm> for StoredConditionTerm {
                     KernelType::Bool,
                     *variable,
                 )));
-            }
-            OldConditionTerm::BoolIf { .. } => {
-                let mut import = KernelTermImport::for_exact_field_inputs();
-                let root = value.fold_bool_connectives(
-                    |leaf| match leaf {
-                        OldConditionTerm::AlgebraicEqual(left, right)
-                            if has_exact_algebraic_import(left)
-                                && has_exact_algebraic_import(right) =>
-                        {
-                            Some(import.condition(leaf))
-                        }
-                        _ => written_predicate_root(leaf, &mut import),
-                    },
-                    KernelTerm::boolean_if_raw,
-                );
-                return match root {
-                    Some(root) => Self(StoredCondition::Shared(root)),
-                    None => Self::from_native_input(value),
-                };
             }
             OldConditionTerm::AlgebraicEqual(..) => {
                 KernelTermImport::for_exact_field_inputs().condition(&value)
@@ -914,10 +817,7 @@ impl PointerEquality<'_> {
 }
 impl StoredConditionTerm {
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
-        Self(StoredCondition::Input(Arc::new(NativeConditionInput {
-            value,
-            connective_key: std::sync::OnceLock::new(),
-        })))
+        Self(StoredCondition::Input(Arc::new(value)))
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -1090,6 +990,20 @@ impl StoredConditionTerm {
         .expect("signed int32 comparison")
     }
 
+    #[cfg(test)]
+    pub(crate) fn boolean_if_raw(
+        guard: impl Into<Self>,
+        yes: impl Into<Self>,
+        no: impl Into<Self>,
+    ) -> Self {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let arguments =
+            [guard.into(), yes.into(), no.into()].map(|field| import.stored_condition(&field));
+        Self(StoredCondition::Shared(KernelTerm::boolean_if_raw(
+            arguments,
+        )))
+    }
+
     pub(crate) fn boolean_equal_raw(left: impl Into<Self>, right: impl Into<Self>) -> Self {
         let mut import = KernelTermImport::for_exact_field_inputs();
         Self(StoredCondition::Shared(KernelTerm::boolean_equal_raw([
@@ -1137,7 +1051,7 @@ impl StoredConditionTerm {
     /// An exact input or an output already supplied by this producer.
     pub(in crate::kernel) fn available_written(&self) -> Option<&OldConditionTerm> {
         match &self.0 {
-            StoredCondition::Input(input) => Some(&input.value),
+            StoredCondition::Input(input) => Some(input),
             StoredCondition::Shared(root) => root.cached_condition_output(),
         }
     }
@@ -1195,7 +1109,7 @@ impl StoredConditionTerm {
     }
     pub(crate) fn try_old_form(&self) -> Option<&OldConditionTerm> {
         match &self.0 {
-            StoredCondition::Input(input) => Some(&input.value),
+            StoredCondition::Input(input) => Some(input),
             StoredCondition::Shared(root) => {
                 if let KernelTermNode::BoolLiteral(value) = root.node() {
                     return Some(if *value {
@@ -1386,7 +1300,7 @@ impl StoredConditionTerm {
     /// already hold the operands that the identity borrows.
     fn with_atomic_identity<R>(&self, read: impl FnOnce(ConditionIdentity<'_>) -> R) -> R {
         let root = match &self.0 {
-            StoredCondition::Input(input) => return read(input.value.identity()),
+            StoredCondition::Input(input) => return read(input.identity()),
             StoredCondition::Shared(root) => root,
         };
         if let Some(written) = root.cached_condition_output() {
@@ -1480,16 +1394,6 @@ impl StoredConditionTerm {
             {
                 Some(root.condition_storage_key())
             }
-            StoredCondition::Input(input)
-                if matches!(input.value, OldConditionTerm::BoolIf { .. }) =>
-            {
-                Some(
-                    input
-                        .connective_key
-                        .get_or_init(|| ConditionStorageKey::native(&input.value))
-                        .clone(),
-                )
-            }
             _ => None,
         }
     }
@@ -1497,26 +1401,29 @@ impl StoredConditionTerm {
 impl PartialEq for StoredConditionTerm {
     fn eq(&self, other: &Self) -> bool {
         if let (StoredCondition::Input(left), StoredCondition::Input(right)) = (&self.0, &other.0) {
-            if Arc::ptr_eq(left, right) {
+            return Arc::ptr_eq(left, right) || left == right;
+        }
+        // Normalized Boolean words share their two literal branches. Comparing
+        // the supplied guard spellings avoids building an entire storage key
+        // for each candidate when looking up a local with the same cast.
+        if let (Some(left), Some(right)) = (self.root(), other.root()) {
+            if left == right {
                 return true;
             }
-            // A shallow written word can reject a different local at its first
-            // leaf. Building connective storage keys would traverse every leaf
-            // for each candidate. Deeper connectives use the iterative keys.
-            let connective =
-                |term: &OldConditionTerm| matches!(term, OldConditionTerm::BoolIf { .. });
-            let shallow = match &left.value {
-                OldConditionTerm::BoolIf {
-                    condition,
-                    then_condition,
-                    else_condition,
-                } => ![condition, then_condition, else_condition]
-                    .into_iter()
-                    .any(|child| connective(child)),
-                _ => true,
-            };
-            if shallow {
-                return left.value == right.value;
+            if let (
+                KernelTermNode::BoolIf {
+                    arguments: [a, a_yes, a_no],
+                },
+                KernelTermNode::BoolIf {
+                    arguments: [b, b_yes, b_no],
+                },
+            ) = (left.node(), right.node())
+                && a_yes == b_yes
+                && a_no == b_no
+                && let (Some(a), Some(b)) =
+                    (a.cached_condition_output(), b.cached_condition_output())
+            {
+                return a == b;
             }
         }
         self.cmp(other).is_eq()
@@ -1991,11 +1898,11 @@ mod protocol_value_tests {
                 OldConditionTerm::Constant(false),
                 OldConditionTerm::Constant(true),
             ),
-            OldConditionTerm::BoolIf {
-                condition: Box::new(OldConditionTerm::Constant(true)),
-                then_condition: Box::new(variable.clone()),
-                else_condition: Box::new(variable),
-            }
+            crate::kernel::StoredConditionTerm::boolean_if_raw(
+                OldConditionTerm::Constant(true),
+                variable.clone(),
+                variable,
+            )
             .into(),
         ];
         for reverse in [false, true] {

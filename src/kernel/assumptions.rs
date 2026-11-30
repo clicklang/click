@@ -2285,7 +2285,6 @@ fn hash_memory_blind_predicate<H: std::hash::Hasher>(condition: &OldConditionTer
             std::hash::Hash::hash(left, hasher);
             std::hash::Hash::hash(right, hasher);
         }
-        _ => unreachable!("logical value in scalar predicate fingerprint"),
     }
 }
 
@@ -2821,7 +2820,6 @@ fn collect_condition_atom_memory_loads(
             collect_integer_memory_loads(right, current_memory, loads, seen_integers)
         }
         OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => Ok(()),
-        _ => Err("unrecognized condition may hide a current memory load".into()),
     }
 }
 
@@ -8112,11 +8110,6 @@ impl PureFactContext {
 
         self.adjust_condition_match_indexes(condition, value, &proposition);
         self.equality_graph.add_condition(condition, value);
-        // A `Bool` value's binders take the truths their own facts gave them
-        // (rule L-Eq): those facts may predate the value's classes.
-        if condition.is_bool_value_form() {
-            self.admit_bool_binder_truths(crate::kernel::BooleanOperandView::Native(condition));
-        }
         self.content_fingerprint ^= Self::fingerprint(1, &(condition, value));
         self.admit_shared_exact_propagation(proposition);
         self
@@ -14233,7 +14226,6 @@ mod shared_load_atom_comparison_tests {
 
     #[test]
     fn common_composite_guards_do_not_inherit_load_matching_authority() {
-        use crate::kernel::{BooleanOperandView as B, KernelTermImport};
         let _session = crate::kernel::VerificationSession::enter();
         let (a, b, _, _) = load_pair(MachineIntegerType::Int32);
         let atom = |value| OldConditionTerm::Compare {
@@ -14252,21 +14244,18 @@ mod shared_load_atom_comparison_tests {
             be.operand_view(),
             &|_, _| true
         ));
-        let [a, b] = [a, b].map(|guard| OldConditionTerm::BoolIf {
-            condition: Box::new(guard),
-            then_condition: Box::new(OldConditionTerm::Constant(true)),
-            else_condition: Box::new(OldConditionTerm::Constant(false)),
+        let [a, b] = [a, b].map(|guard| {
+            crate::kernel::StoredConditionTerm::boolean_if_raw(
+                guard,
+                OldConditionTerm::Constant(true),
+                OldConditionTerm::Constant(false),
+            )
         });
-        let ar = KernelTermImport::default().condition(&a);
-        let br = KernelTermImport::default().condition(&b);
-        assert!(!conditions_equal_with_load_atoms(&a, &b, &|_, _| true));
-        for left in [B::Native(&a), B::Shared(&ar)] {
-            assert!(!boolean_operands_equal_with_load_atoms(
-                left,
-                B::Shared(&br),
-                &|_, _| true
-            ));
-        }
+        assert!(!boolean_operands_equal_with_load_atoms(
+            a.operand_view(),
+            b.operand_view(),
+            &|_, _| true
+        ));
     }
 
     #[test]

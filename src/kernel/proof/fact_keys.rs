@@ -662,9 +662,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         crate::kernel::integer_comparison_condition!(_, _) => {
             unreachable!("integer conditions use the exact proposition index")
         }
-        OldConditionTerm::BoolIf { .. } => {
-            unreachable!("`Bool` values use the exact proposition index")
-        }
     }
 }
 

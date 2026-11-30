@@ -3043,7 +3043,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_pointer(left, variable)
                     || integer_carrier_in_pointer(right, variable)
             }
-            _ => true,
         }
     }
 
@@ -11271,7 +11270,7 @@ fn bool_comparison_proposition(
     let operands = if words.iter().all(|word| word.bool_cast_operand().is_some()) {
         words.map(|word| import.truth_of_bool_word(word))
     } else {
-        words.map(|word| import.condition(&OldConditionTerm::nonzero_bool_word(word)))
+        words.map(|word| StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
     };
     let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(

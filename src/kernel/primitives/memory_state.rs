@@ -747,19 +747,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Pointer(*left));
                     }
-                    OldConditionTerm::BoolIf {
-                        condition,
-                        then_condition,
-                        else_condition,
-                    } => {
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            "bif(",
-                            [condition, then_condition, else_condition]
-                                .map(|v| HavocIdentityTask::Condition(*v)),
-                        );
-                    }
                 }
             }
         }

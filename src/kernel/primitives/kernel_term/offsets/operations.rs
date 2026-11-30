@@ -563,7 +563,7 @@ mod identity_tests {
                 super::super::super::boolean::written_substitution_result(&actual),
                 super::super::super::boolean::written_substitution_result(
                     &KernelTerm::boolean_equal([
-                        KernelTermImport::for_exact_field_inputs().condition(&expected),
+                        KernelTermImport::for_exact_field_inputs().stored_condition(&expected),
                         KernelTerm::boolean_literal(false)
                     ])
                 )

@@ -991,7 +991,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
         OldConditionTerm::Constant(_) => "constant condition",
         OldConditionTerm::Variable(_) => "condition variable",
-        _ => unreachable!("logical condition kinds were classified from their operands"),
     }
 }
 
@@ -9127,8 +9126,6 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         | crate::kernel::OldConditionTerm::Overflows { .. } => {
             unreachable!("bitvector comparisons are described above")
         }
-        _ => describe_logical_condition(crate::kernel::BooleanOperandView::Native(condition))
-            .expect("remaining condition is a Boolean call or connective"),
     }
 }
 

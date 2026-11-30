@@ -6,9 +6,7 @@ impl TermRewrite<'_> {
         if let KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) = root.node() {
             if let Some(replacement) =
                 self.typed_boolean_replacement(BooleanOperandView::Shared(root))
-                && replacement
-                    .try_old_form()
-                    .is_none_or(|value| !scalar_boolean_profile(value))
+                && !scalar_boolean_profile(&replacement)
             {
                 return None;
             }
@@ -21,7 +19,10 @@ impl TermRewrite<'_> {
             if self.checked_work_exhausted() {
                 return None;
             }
-            if result == native {
+            if result
+                .producer_view()
+                .syntax_equal(BooleanOperandView::Native(&native))
+            {
                 return Some(root.clone());
             }
             // Native variable replacement is simultaneous: import this already
@@ -29,7 +30,7 @@ impl TermRewrite<'_> {
             if !scalar_boolean_profile(&result) {
                 return None;
             }
-            return Some(KernelTermImport::for_exact_field_inputs().condition(&result));
+            return Some(KernelTermImport::for_exact_field_inputs().stored_condition(&result));
         }
         if self.condition_exact.is_some()
             || self.conditions.is_some()
@@ -122,30 +123,24 @@ impl TermRewrite<'_> {
     }
 }
 
-fn scalar_boolean_profile(root: &OldConditionTerm) -> bool {
-    let mut pending = vec![root];
-    while let Some(value) = pending.pop() {
-        match value {
-            OldConditionTerm::Constant(_)
-            | OldConditionTerm::Variable(_)
-            | OldConditionTerm::Compare { .. }
-            | OldConditionTerm::Overflows { .. }
-            | OldConditionTerm::IntegerLessThan(..)
-            | OldConditionTerm::IntegerLessEqual(..)
-            | OldConditionTerm::IntegerGreaterThan(..)
-            | OldConditionTerm::IntegerGreaterEqual(..)
-            | OldConditionTerm::IntegerEqual(..)
-            | OldConditionTerm::IntegerNotEqual(..) => {}
-            OldConditionTerm::BoolIf {
-                condition,
-                then_condition,
-                else_condition,
-            } => pending.extend([
-                condition.as_ref(),
-                then_condition.as_ref(),
-                else_condition.as_ref(),
-            ]),
-            _ => return false,
+fn scalar_boolean_profile(root: &StoredConditionTerm) -> bool {
+    let mut pending = vec![root.producer_view()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(view) = pending.pop() {
+        if let BooleanOperandView::Shared(root) = view
+            && !seen.insert(root.id())
+        {
+            continue;
+        }
+        if let Some(children) = view.conditional() {
+            pending.extend(children);
+        } else if view.constant().is_none()
+            && view.variable().is_none()
+            && view.comparison().is_none()
+            && view.overflow().is_none()
+            && !view.is_integer_comparison()
+        {
+            return false;
         }
     }
     true
@@ -158,13 +153,14 @@ mod tests {
     fn assert_output(
         root: &KernelTerm,
         result: &KernelTerm,
-        expected: &OldConditionTerm,
+        expected: &StoredConditionTerm,
         exports: usize,
     ) {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
         assert!(!result.has_cached_native_argument());
         let actual = KernelTermExport::condition(result).unwrap();
+        let expected = expected.old_form();
         assert_eq!(&actual, expected);
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         let expected_root = KernelTermImport::for_exact_field_inputs().condition(expected);

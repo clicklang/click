@@ -785,19 +785,6 @@ impl Printer<'_> {
         }
     }
 
-    fn condition(
-        &mut self,
-        condition: &OldConditionTerm,
-        polarity: bool,
-        depth: usize,
-    ) -> Option<Spelled> {
-        self.condition_operand(
-            crate::kernel::BooleanOperandView::Native(condition),
-            polarity,
-            depth,
-        )
-    }
-
     fn condition_operand(
         &mut self,
         view: crate::kernel::BooleanOperandView<'_>,

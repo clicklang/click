@@ -535,6 +535,7 @@ pub(super) struct TermClasses {
     // after union; callers use root(), and persistent clones isolate branches.
     shared_machine_classes:
         PersistentMap<(u64, crate::kernel::CarrierWidth), (crate::kernel::KernelTerm, u64)>,
+    shared_boolean_classes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     scalar_witnesses: constants::ScalarWitnesses,
     scalar_conflicts: PersistentSet<u64>,
     /// Source propositions follow address and condition classes. Only the moved class is

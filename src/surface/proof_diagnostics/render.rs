@@ -2212,10 +2212,6 @@ impl Renderer<'_> {
         }
         self.depth -= 1;
     }
-    fn condition(&mut self, c: &OldConditionTerm) {
-        self.condition_operand(BooleanOperandView::Native(c));
-    }
-
     fn condition_operand(&mut self, view: BooleanOperandView<'_>) {
         if !self.visit() {
             return;
