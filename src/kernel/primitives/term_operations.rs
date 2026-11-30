@@ -77,7 +77,53 @@ fn alignment_words(pointer: &Address, alignment: u64) -> [OldMachineTerm; 2] {
     ]
 }
 
+impl IntegerTerm {
+    pub(in crate::kernel) fn pointer_alignment(
+        [left, right]: [&Self; 2],
+    ) -> Option<(&Address, u64)> {
+        let word = if right.as_const().is_some_and(|n| n == &0.into()) {
+            left
+        } else if left.as_const().is_some_and(|n| n == &0.into()) {
+            right
+        } else {
+            return None;
+        };
+        let IntegerTerm::Machine(word) = word else {
+            return None;
+        };
+        if word.ty().format().bits() != 64 {
+            return None;
+        }
+        let masked = word.operand_view();
+        written_alignment(masked)
+    }
+}
+
 impl StoredConditionTerm {
+    pub(in crate::kernel) fn integer_alignment_sides(&self) -> Option<[&IntegerTerm; 2]> {
+        let (IntegerComparisonOperator::Equal, roots) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison_roots(
+                self.producer_view(),
+            )?
+        else {
+            return None;
+        };
+        let [left, right] = roots.map(KernelTerm::integer_native_compat);
+        Some([left?, right?])
+    }
+
+    pub(in crate::kernel) fn as_pointer_alignment(&self) -> Option<(&Address, u64)> {
+        if let Some(sides) = self.integer_alignment_sides() {
+            return IntegerTerm::pointer_alignment(sides);
+        }
+        let (MachineIntegerType::Int64, CompareRelation::Equal, _) =
+            self.producer_view().comparison()?
+        else {
+            return None;
+        };
+        self.written_numeric_comparison()?.as_pointer_alignment()
+    }
+
     fn signed_word64_order(
         relation: CompareRelation,
         left: OldMachineTerm,
@@ -3370,21 +3416,7 @@ impl OldConditionTerm {
         else {
             return None;
         };
-        let word = if right.as_const().is_some_and(|n| n == &0.into()) {
-            left
-        } else if left.as_const().is_some_and(|n| n == &0.into()) {
-            right
-        } else {
-            return None;
-        };
-        let IntegerTerm::Machine(word) = word.as_ref() else {
-            return None;
-        };
-        if word.ty().format().bits() != 64 {
-            return None;
-        }
-        let masked = word.operand_view();
-        written_alignment(masked)
+        IntegerTerm::pointer_alignment([left.as_ref(), right.as_ref()])
     }
 
     pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
