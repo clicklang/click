@@ -116,11 +116,11 @@ pub(crate) enum SurfaceTerm {
     /// `base.field` or `base->field` of a C object the base points to or
     /// names: the read the front end resolved, which has the field's type.
     Field { read: super::ProgramExpression },
-    /// The Integer application of the Click function `function`, whose
-    /// parameters elaboration read from its definition: an Integer
-    /// parameter's argument is typed, any other's stays as written.
+    /// The Integer application of a Click function, at the definition
+    /// elaboration instantiated for this call: an Integer parameter's
+    /// argument is typed, any other's stays as written.
     Apply {
-        function: String,
+        definition: Box<super::ClickFunctionDefinition>,
         arguments: Vec<SurfaceArgument>,
     },
     /// `truncating_quotient(left, right)`, or `truncating_remainder` when
