@@ -312,10 +312,7 @@ fn observation_alias_source_lookup_does_not_scan_supports() {
                 let variable = if related { 991900 } else { 991900 + n };
                 let bound = IntegerTerm::Add(constant(n as i64), constant(100 - n as i64)).into();
                 index.adjust(
-                    &OldConditionTerm::IntegerLessEqual(
-                        observe(MachineIntegerType::UInt32, variable),
-                        bound,
-                    ),
+                    &Op::LessEqual.written(observe(MachineIntegerType::UInt32, variable), bound),
                     true,
                 );
             }

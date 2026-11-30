@@ -5212,12 +5212,12 @@ impl PureFactContext {
         self.difference_graph.assume(condition, value);
 
         self.checked_scalar_facts.adjust(condition, value);
-        self.observation_comparisons.adjust(condition, value);
         self.observation_comparisons
             .adjust_native_equality(condition, value, source);
         let Proposition::ConditionIs(stored, _) = source else {
             unreachable!("condition index source is a condition fact");
         };
+        self.observation_comparisons.adjust(stored, value);
         self.contradictions.adjust(stored, value);
         if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {
