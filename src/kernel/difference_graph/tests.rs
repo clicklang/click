@@ -2384,7 +2384,9 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
     use crate::kernel::machine_integer::comparison::{
         comparison_view, condition_for_operand_views,
     };
-    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineOperandView as V};
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineOperandView as V, StoredConditionTerm,
+    };
     let _session = crate::kernel::VerificationSession::enter();
     for format in [
         MachineIntegerType::Int8,
@@ -2410,12 +2412,18 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
         ] {
             let query =
                 condition_for_operand_views(format, relation, [V::Shared(&root), V::Old(&seven)]);
-            let native_query = OldConditionTerm::machine_compare(
+            let constructed = StoredConditionTerm::machine_compare(
                 format,
                 relation,
                 native_root.clone(),
                 seven.clone(),
             );
+            let native_query = StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(native_root.clone()),
+                right: Box::new(seven.clone()),
+            });
             for truth in [false, true] {
                 let parent = ContextDifferenceGraph::default();
                 let decide = |g: &DifferenceGraph| {
@@ -2444,6 +2452,11 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
                     Some(truth),
                     "shared source, native query: {format:?} {relation:?} {truth}"
                 );
+                assert_eq!(
+                    child.built().unwrap().decide_stored(&constructed),
+                    Some(truth)
+                );
+                assert_eq!(decide(&graph(&[(constructed.clone(), truth)])), Some(truth));
                 let native_graph = graph(&[(native_query.clone(), truth)]);
                 assert_eq!(native_graph.decide_stored(&native_query), Some(truth));
                 assert_eq!(

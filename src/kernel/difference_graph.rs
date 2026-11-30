@@ -41,6 +41,27 @@ use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
 
+/// Read an Integer observation or a stored narrow machine predicate before
+/// widening its operands for the graph. Native predicates keep their existing
+/// admission rules.
+fn stored_graph_comparison(
+    field: &crate::kernel::StoredConditionTerm,
+    value: bool,
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    use crate::kernel::machine_integer::comparison::{
+        comparison_field_view, native_comparison_view,
+    };
+    let producer = field.producer_view();
+    if let crate::kernel::BooleanOperandView::Shared(_) = producer
+        && producer
+            .comparison()
+            .is_some_and(|(format, _, _)| format.format().bits() < 32)
+    {
+        return comparison_field_view(producer, value);
+    }
+    native_comparison_view(producer, value)
+}
+
 fn order_domain(format: MachineIntegerType) -> Option<Domain> {
     Some(match format {
         MachineIntegerType::Int32 => Domain::Int32,
@@ -251,10 +272,7 @@ impl DifferenceGraph {
         field: &crate::kernel::StoredConditionTerm,
         value: bool,
     ) {
-        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-            field.producer_view(),
-            value,
-        ) {
+        if let Some(view) = stored_graph_comparison(field, value) {
             if view.format.format().bits() < 32 {
                 if view.relation == crate::kernel::machine_integer::Relation::Equal
                     && self.alias_equality_views(
@@ -1260,10 +1278,7 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
-        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-            field.producer_view(),
-            true,
-        ) {
+        if let Some(view) = stored_graph_comparison(field, true) {
             use crate::kernel::machine_integer::Relation;
             let view = view.widened().unwrap_or(view);
             if !matches!(
@@ -2131,16 +2146,11 @@ impl ContextDifferenceGraph {
     /// graph stays cleared until its rebuild.
     pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
         if let Some(graph) = self.0.get() {
-            let eligible = if condition.producer_view().is_integer_comparison() {
-                crate::kernel::machine_integer::comparison::native_comparison_view(
-                    condition.producer_view(),
-                    value,
-                )
-                .is_some_and(|view| {
-                    order_domain(view.format).is_some() || view.format.format().bits() < 32
-                })
+            let eligible = if let Some(view) = stored_graph_comparison(condition, value) {
+                order_domain(view.format).is_some() || view.format.format().bits() < 32
             } else {
-                condition.try_old_form().is_some_and(expresses)
+                !condition.producer_view().is_integer_comparison()
+                    && condition.try_old_form().is_some_and(expresses)
             };
             if eligible {
                 let mut graph = graph.clone();

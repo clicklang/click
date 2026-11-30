@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(test)]
+use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
-use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp, OverflowOperation};
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{
@@ -2817,39 +2819,10 @@ impl OldConditionTerm {
         }
     }
 
-    /// The native comparison `left REL right` of two 8- or 16-bit values of
-    /// `format`, at that format: two constants fold. One match on each
-    /// root.
-    pub(crate) fn narrow_compare(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        crate::instrumentation::record_deterministic_work(1);
-        let value = |term: &OldMachineTerm| {
-            format
-                .constant_from_term(term)
-                .and_then(crate::kernel::MachineIntegerConstant::to_i128)
-        };
-        if let (Some(a), Some(b)) = (value(&left), value(&right)) {
-            return StoredConditionTerm::constant(relation.holds(a, b));
-        }
-        // Two constants fold; a comparison of a term with itself keeps its
-        // structure, as the 32-bit constructors keep it: a reflexive
-        // equality is a `transport` source naming its operand.
-        StoredConditionTerm::from_native_input(Self::Compare {
-            format,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        })
-    }
-
     /// The comparison `left REL right` at `format`, through the folding
     /// constructor of its width (`signed_less_than`, `uint64_less_than`,
     /// ...). An 8- or 16-bit comparison is a native comparison of its own
-    /// format ([`Self::narrow_compare`]).
+    /// format ([`StoredConditionTerm::machine_compare`]).
     pub(crate) fn machine_compare(
         format: MachineIntegerType,
         relation: CompareRelation,
@@ -2859,9 +2832,10 @@ impl OldConditionTerm {
         use CompareRelation as R;
         use MachineIntegerType as Ty;
         match (format, relation) {
-            (Ty::Int8 | Ty::Int16 | Ty::UInt8 | Ty::UInt16, relation) => {
-                Self::narrow_compare(format, relation, left, right)
-            }
+            (
+                Ty::Int8 | Ty::Int16 | Ty::UInt8 | Ty::UInt16 | Ty::Int128 | Ty::UInt128,
+                relation,
+            ) => StoredConditionTerm::machine_compare(format, relation, left, right),
             (Ty::Int32, R::LessThan) => Self::signed_less_than(left, right),
             (Ty::Int32, R::LessEqual) => Self::signed_less_equal(left, right),
             (Ty::Int32, R::GreaterThan) => Self::signed_greater_than(left, right),
@@ -2885,38 +2859,6 @@ impl OldConditionTerm {
             (Ty::UInt64, R::LessEqual) => Self::uint64_less_equal(left, right),
             (Ty::UInt64, R::GreaterThan) => Self::uint64_greater_than(left, right),
             (Ty::UInt64, R::GreaterEqual) => Self::uint64_greater_equal(left, right),
-            // Equality reads no sign: it is filed at the signed format.
-            (Ty::Int128 | Ty::UInt128, R::Equal) => {
-                match (
-                    machine_constant_value(format, &left),
-                    machine_constant_value(format, &right),
-                ) {
-                    (Some(left), Some(right)) => StoredConditionTerm::constant(left == right),
-                    _ if left == right => StoredConditionTerm::constant(true),
-                    _ => StoredConditionTerm::from_native_input(Self::Compare {
-                        format: Ty::Int128,
-                        relation,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    }),
-                }
-            }
-            (Ty::Int128 | Ty::UInt128, relation) => {
-                match (
-                    machine_constant_value(format, &left),
-                    machine_constant_value(format, &right),
-                ) {
-                    (Some(left), Some(right)) => {
-                        StoredConditionTerm::constant(relation.holds(left, right))
-                    }
-                    _ => StoredConditionTerm::from_native_input(Self::Compare {
-                        format,
-                        relation,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    }),
-                }
-            }
         }
     }
 
@@ -3595,21 +3537,6 @@ impl OldConditionTerm {
 
     pub fn address_equal(left: Address, right: Address) -> StoredConditionTerm {
         StoredConditionTerm::address_equal(&left, &right)
-    }
-}
-
-/// The value of a constant word read at `format`, or `None` for any other
-/// term. Only constant nodes are read, so a symbolic operand costs one match.
-fn machine_constant_value(
-    format: MachineIntegerType,
-    term: &OldMachineTerm,
-) -> Option<num_bigint::BigInt> {
-    if !matches!(term, OldMachineTerm::Constant { .. }) {
-        return None;
-    }
-    match IntegerTerm::from_machine(format, term.clone())? {
-        IntegerTerm::Constant(value) => Some(value),
-        _ => None,
     }
 }
 

@@ -26,7 +26,7 @@ fn equal(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::narrow_compare(format, CompareRelation::Equal, left, right)
+    crate::kernel::StoredConditionTerm::machine_compare(format, CompareRelation::Equal, left, right)
 }
 
 /// The signed/unsigned pairs every byte test checks: both halves of the

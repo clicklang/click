@@ -162,6 +162,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn narrow_comparisons_fold_only_literals_of_the_written_format() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+        ] {
+            let zero = OldMachineTerm::narrow_constant(format, 0);
+            let high_bit =
+                OldMachineTerm::narrow_constant(format, 1 << (format.format().bits() - 1));
+            let compare = |left, right| {
+                StoredConditionTerm::machine_compare(format, CompareRelation::LessThan, left, right)
+            };
+            assert_eq!(
+                compare(high_bit, zero.clone()).operand_view().constant(),
+                Some(matches!(
+                    format,
+                    MachineIntegerType::Int8 | MachineIntegerType::Int16
+                ))
+            );
+            let word = OldMachineTerm::constant(0);
+            let stored = compare(word.clone(), zero.clone());
+            assert!(stored.available_written().is_none());
+            let (ty, relation, [left, right]) = stored.producer_view().comparison().unwrap();
+            assert_eq!((ty, relation), (format, CompareRelation::LessThan));
+            assert_eq!(left.literal(), Some(word));
+            assert_eq!(right.literal(), Some(zero));
+        }
+    }
+
+    #[test]
+    fn comparisons_of_full_width_128_bit_values_keep_signed_order_and_word_equality() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let literal = |bits| {
+                OldMachineTerm::machine_constant(MachineIntegerConstant::from_term_bits(
+                    format.format(),
+                    bits,
+                ))
+            };
+            let compare =
+                |op, left, right| StoredConditionTerm::machine_compare(format, op, left, right);
+            let high_bit = 1_u128 << 127;
+            let less = compare(
+                CompareRelation::LessThan,
+                literal(high_bit),
+                literal(high_bit - 1),
+            );
+            assert_eq!(
+                less.operand_view().constant(),
+                Some(format == MachineIntegerType::Int128)
+            );
+            let x = OldMachineTerm::Variable(Variable(971_109));
+            let reflexive = compare(CompareRelation::Equal, x.clone(), x.clone());
+            assert_eq!(reflexive.operand_view().constant(), Some(true));
+            let equal = compare(CompareRelation::Equal, x, literal(high_bit));
+            let (ty, relation, [left, right]) = equal.producer_view().comparison().unwrap();
+            assert_eq!(
+                (ty, relation),
+                (MachineIntegerType::Int128, CompareRelation::Equal)
+            );
+            assert_eq!(left.variable(), Some(&Variable(971_109)));
+            assert_eq!(right.literal(), Some(literal(high_bit)));
+        }
+    }
+
+    #[test]
     fn retained_comparison_constructors_match_native_reductions() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {

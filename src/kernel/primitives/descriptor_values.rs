@@ -970,6 +970,23 @@ impl StoredConditionTerm {
         })
     }
 
+    /// Compare the exact written operands with the folding rules of their machine format.
+    pub(crate) fn machine_compare(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let operands = [&left, &right].map(|word| {
+            written_arithmetic_operand(format, word, &mut import, false)
+                .unwrap_or_else(|| KernelTerm::written_machine_operand(format, word))
+        });
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison(
+            format, relation, operands,
+        )))
+    }
+
     pub(crate) fn machine_overflows(
         format: MachineIntegerType,
         op: OverflowOperation,
@@ -1523,6 +1540,25 @@ impl PartialEq for StoredConditionTerm {
         // Normalized Boolean words share their two literal branches. Comparing
         // the supplied guard spellings avoids building an entire storage key
         // for each candidate when looking up a local with the same cast.
+        fn byte_local_guard(root: &KernelTerm) -> Option<Variable> {
+            let KernelTermNode::BoolCompare {
+                format: MachineIntegerType::UInt8,
+                relation: CompareRelation::Equal,
+                arguments: [word, zero],
+            } = root.node()
+            else {
+                return None;
+            };
+            let KernelTermNode::Variable(variable) = word.node() else {
+                return None;
+            };
+            let KernelTermNode::MachineLiteral(literal) = zero.node() else {
+                return None;
+            };
+            (!crate::kernel::is_load_variable(variable)
+                && literal.constant_at(MachineIntegerType::UInt8)?.bits() == 0)
+                .then_some(*variable)
+        }
         if let (Some(left), Some(right)) = (self.root(), other.root()) {
             if left == right {
                 return true;
@@ -1537,10 +1573,15 @@ impl PartialEq for StoredConditionTerm {
             ) = (left.node(), right.node())
                 && a_yes == b_yes
                 && a_no == b_no
-                && let (Some(a), Some(b)) =
-                    (a.cached_condition_output(), b.cached_condition_output())
             {
-                return a == b;
+                if let (Some(a), Some(b)) = (byte_local_guard(a), byte_local_guard(b)) {
+                    return a == b;
+                }
+                if let (Some(a), Some(b)) =
+                    (a.cached_condition_output(), b.cached_condition_output())
+                {
+                    return a == b;
+                }
             }
         }
         self.cmp(other).is_eq()
@@ -2064,7 +2105,7 @@ mod protocol_value_tests {
     }
 
     #[test]
-    fn nested_boolean_comparison_keeps_the_written_machine_operands() {
+    fn nested_boolean_comparison_keeps_the_overflow_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         let value = OldMachineTerm::Variable(Variable(10994006));
         let cast = OldMachineTerm::cast_node(

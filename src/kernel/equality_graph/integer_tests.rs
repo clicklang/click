@@ -414,7 +414,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     .expect("retained index");
     let observed = SharedMachineIntegerTerm::intern(M::UInt64, index);
     let bound = |index| {
-        OldConditionTerm::narrow_compare(
+        crate::kernel::StoredConditionTerm::machine_compare(
             M::UInt8,
             crate::kernel::CompareRelation::LessEqual,
             OldMachineTerm::Constant {
