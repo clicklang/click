@@ -84,7 +84,7 @@ fn pointer_index_keys_match_native_arithmetic_and_opaque_binders() {
             x.clone(),
             fold.clone(),
             OldMachineTerm::If {
-                condition: OldConditionTerm::Variable(Variable(1019004)).into(),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(1019004)),
                 then_term: x.clone().into(),
                 else_term: OldMachineTerm::constant(3).into(),
             },

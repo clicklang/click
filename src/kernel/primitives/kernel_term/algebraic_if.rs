@@ -201,9 +201,7 @@ mod tests {
         let native = AlgebraicTerm {
             algebraic_type: source.algebraic_type.clone(),
             node: AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Variable(Variable(999729)),
-                ),
+                condition: crate::kernel::StoredConditionTerm::variable(Variable(999729)),
                 then_term: Box::new(source),
                 else_term: Box::new(variable.clone()),
             },
@@ -315,15 +313,19 @@ mod tests {
                     *source
                 );
             }
-            let condition = OldConditionTerm::Variable(Variable(999731));
+            let condition = crate::kernel::StoredConditionTerm::variable(Variable(999731));
             let reduced = KernelTerm::algebraic_if([
-                KernelTermImport::default().condition(&condition),
+                condition.kernel_operand(),
                 roots[0].clone(),
                 roots[1].clone(),
             ]);
             assert_eq!(
                 KernelTermExport::default().algebraic(&reduced).unwrap(),
-                AlgebraicTerm::if_then_else(condition, sources[0].clone(), sources[1].clone())
+                AlgebraicTerm::if_then_else_stored(
+                    condition,
+                    sources[0].clone(),
+                    sources[1].clone()
+                )
             );
         }
     }

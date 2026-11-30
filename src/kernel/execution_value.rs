@@ -78,7 +78,7 @@ impl ExecutionValue {
     ) -> &'a ProgramValue {
         match self {
             Self::Native(value) => value,
-            Self::Shared(root) if root.is_compound_boolean() => {
+            Self::Shared(root) if root.requires_stored_boolean() => {
                 output.get_or_init(|| Box::new(root.boolean_value().expect("logical Bool")))
             }
             Self::Shared(root) => root
@@ -595,7 +595,10 @@ impl StoredKey {
 
 impl StoredExecutionValue {
     pub fn native_payload(&self) -> Option<&ProgramValue> {
-        if self.shared().is_some_and(KernelTerm::is_compound_boolean) {
+        if self
+            .shared()
+            .is_some_and(KernelTerm::requires_stored_boolean)
+        {
             return Some(self.0.value.stored_native(&self.0.boolean_output));
         }
         self.0.value.native_payload()

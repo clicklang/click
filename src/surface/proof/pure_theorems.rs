@@ -914,10 +914,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                 InterfaceType::Void => unreachable!("pure theorem parameters cannot be void"),
                 // A `Bool` parameter is a binder of the kernel sort (Stage 5),
                 // carried as its cast to `uint8` (rule C1).
-                InterfaceType::Bool => ProgramValue::Bool(OldMachineTerm::bool_cast(
-                    crate::kernel::MachineIntegerType::UInt8,
-                    crate::kernel::OldConditionTerm::Variable(Variable(index as u64)),
-                )),
+                InterfaceType::Bool => ProgramValue::bool_variable(Variable(index as u64)),
                 InterfaceType::VoidPointer
                 | InterfaceType::VoidPointerPointer
                 | InterfaceType::Pointer => ProgramValue::typed_pointer(

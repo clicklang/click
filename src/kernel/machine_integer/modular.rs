@@ -238,7 +238,9 @@ mod tests {
                     IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                         ty,
                         OldMachineTerm::If {
-                            condition: OldConditionTerm::Variable(Variable(1007101)).into(),
+                            condition: crate::kernel::StoredConditionTerm::variable(Variable(
+                                1007101,
+                            )),
                             then_term: OldMachineTerm::Variable(Variable(1007102)).into(),
                             else_term: OldMachineTerm::Variable(Variable(1007103)).into(),
                         },

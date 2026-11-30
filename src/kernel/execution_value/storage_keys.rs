@@ -158,6 +158,9 @@ impl ConditionStorageKey {
                 };
                 Self::new(ConditionShape::Atom(AtomicConditionKey::Call(identity)))
             }
+            KernelTermNode::Variable(variable) => Self::new(ConditionShape::Atom(
+                AtomicConditionKey::Variable(*variable),
+            )),
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }

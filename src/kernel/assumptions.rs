@@ -2241,6 +2241,9 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
                 // Applications include every argument, including its memory state.
                 1u8.hash(&mut hasher);
                 call.hash(&mut hasher);
+            } else if let Some(variable) = leaf.variable() {
+                2u8.hash(&mut hasher);
+                variable.hash(&mut hasher);
             } else {
                 0u8.hash(&mut hasher);
                 hash_memory_blind_predicate(&leaf.native(), &mut hasher);
@@ -2265,7 +2268,6 @@ fn hash_memory_blind_predicate<H: std::hash::Hasher>(condition: &OldConditionTer
             std::hash::Hash::hash(left, hasher);
             std::hash::Hash::hash(right, hasher);
         }
-        OldConditionTerm::Variable(variable) => std::hash::Hash::hash(variable, hasher),
         crate::kernel::binary_bitvector_condition!(left, right) => {
             hash_memory_blind_bitvector(left, hasher);
             hash_memory_blind_bitvector(right, hasher);
@@ -2652,7 +2654,10 @@ fn collect_condition_operand_memory_loads(
     seen_integers: &mut BTreeSet<u64>,
 ) -> Result<(), String> {
     condition.try_for_each_dependency_leaf(|leaf| {
-        if leaf.is_bool_value_form() {
+        if leaf.variable().is_some() {
+            return Ok(());
+        }
+        if leaf.call_name().is_some() {
             return Err("opaque Click function may hide a current memory load".into());
         }
         if let Some((
@@ -2819,7 +2824,7 @@ fn collect_condition_atom_memory_loads(
             collect_integer_memory_loads(left, current_memory, loads, seen_integers)?;
             collect_integer_memory_loads(right, current_memory, loads, seen_integers)
         }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => Ok(()),
+        OldConditionTerm::Constant(_) => Ok(()),
     }
 }
 
@@ -7695,7 +7700,9 @@ impl PureFactContext {
         {
             if matches!(
                 root.node(),
-                KernelTermNode::BoolEqual { .. } | KernelTermNode::BoolIf { .. }
+                KernelTermNode::Variable(_)
+                    | KernelTermNode::BoolEqual { .. }
+                    | KernelTermNode::BoolIf { .. }
             ) {
                 return self.assume_retained_boolean(source, None, value, known);
             }
@@ -8140,11 +8147,10 @@ impl PureFactContext {
     /// merge can carry it. One indexed lookup per binder of the value.
     fn admit_bool_binder_truths(&mut self, view: crate::kernel::BooleanOperandView<'_>) {
         view.for_each_dependency_leaf(|leaf| {
-            if let Some(variable) = leaf.variable() {
-                let binder = OldConditionTerm::Variable(*variable);
-                if let Some(truth) = self.condition_facts.get(&binder).copied() {
-                    self.equality_graph.add_condition(&binder, truth);
-                }
+            if leaf.variable().is_some()
+                && let Some(truth) = self.condition_facts.stored_value(&leaf.stored_field())
+            {
+                self.equality_graph.add_bool_connective(leaf, truth);
             }
         });
     }
@@ -14731,9 +14737,9 @@ mod pointer_index_walk_tests {
         let mut call_hash = DefaultHasher::new();
         1u8.hash(&mut call_hash);
         application.identity().hash(&mut call_hash);
-        let flag_hash = memory_blind_condition_fingerprint(BooleanOperandView::Native(
-            &OldConditionTerm::Variable(Variable(1007211)),
-        ));
+        let flag_hash = memory_blind_condition_fingerprint(
+            crate::kernel::StoredConditionTerm::variable(Variable(1007211)).operand_view(),
+        );
         let mut expected = DefaultHasher::new();
         2usize.hash(&mut expected);
         [call_hash.finish(), flag_hash].hash(&mut expected);

@@ -432,9 +432,14 @@ variants.
 Boolean conditionals now use the shared guard and branch operands throughout
 construction, substitution, decision and rendering. Nested decisions reuse
 the equality graph nodes registered for their inner branches. Local Boolean
-word lookup retains the written comparison of its guard. Removing the old
-conditional leaves 16 condition variants. Constants and variables remain in
-step 4b.
+word lookup retains the written comparison of its guard. The conditional
+deletion landed with 16 condition variants remaining. [PR 4752](https://github.com/clicklang/click/pull/4752)
+
+Boolean binders now use a variable of kernel sort `Bool`. Registering a
+binder before or after an equality carries its truth to the other operand.
+Width checks, proof rewrites, and memory queries read the binder directly.
+Removing the old variable leaves 15 condition variants. The constant is the
+last form in step 4b.
 
 For subsequent variants, use the same repeatable batch.
 

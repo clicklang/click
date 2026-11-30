@@ -3413,7 +3413,7 @@ fn add_retained_local_range_facts(
     value: &ExecutionValue,
 ) {
     if let Some(root) = value.shared()
-        && root.is_compound_boolean()
+        && root.requires_stored_boolean()
     {
         let word = root.boolean_value().expect("logical Boolean");
         return add_narrow_integer_range_execution_pure_facts(facts, assumptions, &word);

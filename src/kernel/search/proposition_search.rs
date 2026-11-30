@@ -2660,10 +2660,10 @@ mod shared_atomic_premise_tests {
     #[test]
     fn connected_selection_and_restriction_keep_the_original_condition_producer() {
         let _session = VerificationSession::enter();
-        let written = OldConditionTerm::Variable(Variable(994868));
+        let written = crate::kernel::StoredConditionTerm::variable(Variable(994868));
         let goal = Proposition::condition_is(StoredConditionTerm::constant(true), true);
         for condition in [
-            StoredConditionTerm::from_native_input(written.clone()),
+            written.clone(),
             StoredConditionTerm::from(written),
             StoredConditionTerm::from_root(crate::kernel::KernelTerm::checked_call(
                 crate::kernel::KernelType::Bool,
@@ -2673,8 +2673,10 @@ mod shared_atomic_premise_tests {
             .unwrap(),
         ] {
             let source = Proposition::condition_is(condition.clone(), false);
-            let different =
-                Proposition::condition_is(OldConditionTerm::Variable(Variable(994869)), true);
+            let different = Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::variable(Variable(994869)),
+                true,
+            );
             let available = PureFactContext::new()
                 .assume_proposition(source.clone())
                 .assume_proposition(different);

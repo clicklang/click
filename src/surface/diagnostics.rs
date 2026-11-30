@@ -790,6 +790,9 @@ pub(in crate::surface) fn value_naming_tables(
 /// The kind of comparison or check a kernel condition makes, for a
 /// diagnostic that has no source spelling of its operands.
 pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'static str {
+    if view.variable().is_some() {
+        return "condition variable";
+    }
     if view.call_name().is_some() {
         return "Bool function application";
     }
@@ -990,7 +993,6 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
         OldConditionTerm::Constant(_) => "constant condition",
-        OldConditionTerm::Variable(_) => "condition variable",
     }
 }
 
@@ -9107,7 +9109,6 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
             describe_integer_comparison(left, "!=", right)
         }
         OldConditionTerm::Constant(value) => value.to_string(),
-        OldConditionTerm::Variable(variable) => lowering_only_variable("cond", variable.0),
         OldConditionTerm::Float32(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::Float64(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::AddressOffsetEqual(left, right) => format!(
@@ -9130,6 +9131,9 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
 }
 
 fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    if let Some(variable) = view.variable() {
+        return Some(lowering_only_variable("cond", variable.0));
+    }
     if let Some(name) = view.call_name() {
         return Some(format!("{name}(<typed Click arguments>)"));
     }

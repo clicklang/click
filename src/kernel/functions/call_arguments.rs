@@ -522,9 +522,7 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::Void => ProgramValue::Void,
         // A `bool` is a binder of the kernel sort `Bool` (Stage 5), carried
         // as its cast (rule C1), so the binder is the parameter's own name.
-        ProgramType::Bool => {
-            ProgramValue::of_bool(crate::kernel::OldConditionTerm::Variable(variable))
-        }
+        ProgramType::Bool => ProgramValue::bool_variable(variable),
         ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }

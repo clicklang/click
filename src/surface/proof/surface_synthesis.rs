@@ -2569,23 +2569,26 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
+    if let Some(variable) = view.variable() {
+        if let Some(name) =
+            folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
+        {
+            return Some(name.reference());
+        }
+        return synthesize_surface_bitvector(
+            &OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                crate::kernel::StoredConditionTerm::variable(*variable),
+            ),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let written = view.native();
     let condition = written.as_ref();
     match condition {
         OldConditionTerm::Constant(value) => Some(bool_literal(*value)),
-        OldConditionTerm::Variable(variable) => {
-            if let Some(name) = folds::binder_name(false, *variable)
-                .or_else(|| bound_variables.get(variable).cloned())
-            {
-                return Some(name.reference());
-            }
-            synthesize_surface_bitvector(
-                &OldMachineTerm::bool_cast(MachineIntegerType::UInt8, condition.clone()),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }
         OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_) => raise_kernel_term(
             &crate::kernel::KernelTermImport::default().condition(condition),
             parameter_binding,
@@ -4830,8 +4833,8 @@ fn raise_kernel_term_dispatch(
         Node::PointerEqual(_) | Node::AddressEqual { .. } | Node::AddressOffsetEqual { .. } => {
             raise_pointer_comparison(term, parameter_binding, state, bound_variables)?
         }
-        Node::Variable(variable) if term.ty() == &KernelType::Bool => synthesize_surface_bool(
-            crate::kernel::BooleanOperandView::Native(&OldConditionTerm::Variable(*variable)),
+        Node::Variable(_) if term.ty() == &KernelType::Bool => synthesize_surface_bool(
+            crate::kernel::BooleanOperandView::Shared(term),
             parameter_binding,
             state,
             bound_variables,

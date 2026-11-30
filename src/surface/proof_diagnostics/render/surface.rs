@@ -826,8 +826,6 @@ impl Printer<'_> {
                 operand(right, ATOM)
             )));
         }
-        let written = view.native();
-        let condition = written.as_ref();
         let negate = |text: String, polarity: bool| {
             if polarity {
                 atom(text)
@@ -835,6 +833,16 @@ impl Printer<'_> {
                 negation(atom(text))
             }
         };
+        if let Some(variable) = view.variable() {
+            let name = match self.variable_name(*variable) {
+                Some(name) => name,
+                None if self.source_mode() => self.unnamed_variable(*variable),
+                None => return None,
+            };
+            return Some(negate(name, polarity));
+        }
+        let written = view.native();
+        let condition = written.as_ref();
         let comparison = |operator: &str, polarity: bool| -> &'static str {
             match (operator, polarity) {
                 ("==", true) | ("!=", false) => "==",
@@ -848,14 +856,6 @@ impl Printer<'_> {
         match condition {
             OldConditionTerm::Constant(value) => {
                 return Some(atom((value == &polarity).to_string()));
-            }
-            OldConditionTerm::Variable(variable) => {
-                let name = match self.variable_name(*variable) {
-                    Some(name) => name,
-                    None if self.source_mode() => self.unnamed_variable(*variable),
-                    None => return None,
-                };
-                return Some(negate(name, polarity));
             }
             OldConditionTerm::PointerEqual(left, right) => {
                 if self.source_mode()

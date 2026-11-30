@@ -1404,7 +1404,7 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_integer_shared_carriers(right, variables, &mut seen);
         }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
+        OldConditionTerm::Constant(_) => {}
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_carriers(left, variables);
             if variables.exhausted() {
@@ -6726,31 +6726,8 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
-        // A `Bool` atom guards the value it is read in, as the condition of
-        // a conditional does: a fact about it decides that value. So does a
-        // `Bool` conditional's condition.
-        if let Some(conditions) = &mut self.collected_conditions {
-            let view = BooleanOperandView::Native(v);
-            if view.variable().is_some() || view.call_name().is_some() {
-                conditions.push(v.clone().into());
-            }
-        }
-        // A `Bool` binder (Stage 5) is renamed with its scope and replaced
-        // by the truth of the `Bool` word it is instantiated with.
-        if let OldConditionTerm::Variable(variable) = v {
-            if let Some(mapped) = self.scope.program_values.get(variable) {
-                return OldConditionTerm::Variable(*mapped).into();
-            }
-            if let Some(replacements) = &self.typed_variables
-                && let Some(TypedProgramValueReplacement::Bitvector(replacement)) =
-                    replacements.program_values.get(variable)
-            {
-                self.changed = true;
-                return StoredConditionTerm::truth_of_bool_word(replacement);
-            }
-        }
         let result = match v {
-            OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => v.clone(),
+            OldConditionTerm::Constant(_) => v.clone(),
             OldConditionTerm::AlgebraicEqual(a, b) => OldConditionTerm::AlgebraicEqual(
                 Box::new(self.algebraic(a)),
                 Box::new(self.algebraic(b)),
@@ -9374,7 +9351,7 @@ mod tests {
             for facts in [
                 HashMap::from([(written.flipped(), false)]),
                 HashMap::from([(written.clone(), true), (written.flipped(), false)]),
-                HashMap::from([(OldConditionTerm::Variable(Variable(99845)), false)]),
+                HashMap::from([(OldConditionTerm::Constant(false), false)]),
             ] {
                 let expected = TermRewrite::for_conditions(&facts).condition(&written);
                 for polarity in [true, false] {

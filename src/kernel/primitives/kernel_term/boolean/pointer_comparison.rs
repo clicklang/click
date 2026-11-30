@@ -173,7 +173,7 @@ mod tests {
                     // Keep the address comparison in a branch, where pointer substitution
                     // preserves its written predicate even when both addresses coincide.
                     let branch = crate::kernel::StoredConditionTerm::boolean_if_raw(
-                        OldConditionTerm::Variable(Variable(999012)),
+                        crate::kernel::StoredConditionTerm::variable(Variable(999012)),
                         source.clone(),
                         OldConditionTerm::Constant(false),
                     );

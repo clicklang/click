@@ -10612,15 +10612,10 @@ fn recorded_pointer_call_results_scale_and_follow_replacement() {
 
 #[test]
 fn recorded_call_results_scale_and_replace_execution_occurrences() {
-    use crate::kernel::{MachineIntegerType, OldConditionTerm, OldMachineTerm, Variable};
+    use crate::kernel::Variable;
     for size in [16usize, 64, 256, 1024] {
         let mut retained_states = RecordedStates::new();
-        let value = |index| {
-            ProgramValue::Bool(OldMachineTerm::bool_cast(
-                MachineIntegerType::UInt8,
-                OldConditionTerm::Variable(Variable(700_000 + index)),
-            ))
-        };
+        let value = |index| ProgramValue::bool_variable(Variable(700_000 + index));
         for index in 0..size {
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 retained_states.record_call_result(index, Some(value(index as u64)));

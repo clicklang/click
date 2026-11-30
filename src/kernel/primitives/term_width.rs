@@ -534,7 +534,7 @@ fn value_site(value: &ProgramValue) -> &'static str {
 fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<WidthMismatch> {
     condition.producer_view().fold_connectives(
         |leaf| {
-            if leaf.call_name().is_some() {
+            if leaf.variable().is_some() || leaf.call_name().is_some() {
                 None
             } else {
                 condition_width_mismatch(&leaf.native())

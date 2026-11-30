@@ -393,17 +393,11 @@ impl TermRewrite<'_> {
                         let (guard, preserve) = if fold_child {
                             // Keep the native guard check and its collection
                             // rules while the Integer arms stay in the DAG.
-                            let guard = KernelTermExport::condition(&arguments[0]).ok()?;
-                            if let Some(conditions) = &mut self.collected_conditions {
-                                conditions.push(guard.clone().into());
-                            }
-                            let preserve = self.preserves_closed_value_conditional(&guard);
-                            let guard = self.condition(&guard);
-                            let guard = if preserve {
-                                guard
-                            } else {
-                                folded_stored_machine_condition(guard)
-                            };
+                            let original = arguments[0].written_boolean_atom()?;
+                            let preserve = original.try_old_form().is_some_and(|guard| {
+                                self.preserves_closed_value_conditional(guard)
+                            });
+                            let guard = self.rewrite_conditional_guard(&original, preserve);
                             if self.checked_work_exhausted() {
                                 return None;
                             }
@@ -810,10 +804,10 @@ mod conditional_tests {
         for condition in [
             OldConditionTerm::Constant(false).into(),
             OldConditionTerm::Constant(true).into(),
-            OldConditionTerm::Variable(guard).into(),
+            crate::kernel::StoredConditionTerm::variable(guard),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                OldConditionTerm::Variable(guard),
-                OldConditionTerm::Variable(guard),
+                crate::kernel::StoredConditionTerm::variable(guard),
+                crate::kernel::StoredConditionTerm::variable(guard),
             ),
         ] {
             for no in [IntegerTerm::Variable(other), IntegerTerm::constant_i64(3)] {
@@ -824,13 +818,13 @@ mod conditional_tests {
                 };
                 let root = KernelTermImport::default().integer(&input.clone().into());
                 for truth in [
-                    OldConditionTerm::Constant(false),
-                    OldConditionTerm::Constant(true),
-                    OldConditionTerm::Variable(Variable(995103)),
+                    StoredConditionTerm::constant(false),
+                    StoredConditionTerm::constant(true),
+                    crate::kernel::StoredConditionTerm::variable(Variable(995103)),
                 ] {
                     let program = BTreeMap::from([(
                         guard,
-                        TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast(
+                        TypedProgramValueReplacement::Bitvector(OldMachineTerm::bool_cast_stored(
                             MachineIntegerType::UInt8,
                             truth,
                         )),
@@ -930,7 +924,7 @@ mod conditional_tests {
         let from = Variable(995121);
         let to = Variable(995122);
         let input = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(995123)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(995123)),
             then_term: IntegerTerm::Variable(from).into(),
             else_term: IntegerTerm::Variable(to).into(),
         };
@@ -971,7 +965,7 @@ mod conditional_tests {
                     [IntegerTerm::constant_i64(3), large.clone()]
                 };
                 let input = IntegerTerm::If {
-                    condition: OldConditionTerm::Variable(guard).into(),
+                    condition: crate::kernel::StoredConditionTerm::variable(guard),
                     then_term: arms[0].clone().into(),
                     else_term: arms[1].clone().into(),
                 };

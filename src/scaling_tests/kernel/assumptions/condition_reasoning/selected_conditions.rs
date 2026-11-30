@@ -491,8 +491,7 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
         let _session = crate::kernel::VerificationSession::enter();
         let a = Variable(993531);
         let b = Variable(993532);
-        let guard =
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(993533)));
+        let guard = crate::kernel::StoredConditionTerm::variable(Variable(993533)).kernel_operand();
         let mut left = KernelTerm::variable(KernelType::Program(ty.program_type()), a);
         let mut right = KernelTerm::variable(KernelType::Program(ty.program_type()), b);
         for _ in 0..size {

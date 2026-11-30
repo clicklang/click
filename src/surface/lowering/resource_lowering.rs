@@ -326,9 +326,7 @@ fn input_arguments(
             // A `Bool` parameter is a binder of the kernel sort (Stage 5).
             InterfaceType::Bool => {
                 arguments.push(ProgramExpression::Value(
-                    crate::kernel::ProgramValue::of_bool(
-                        crate::kernel::OldConditionTerm::Variable(Variable(arguments.len() as u64)),
-                    ),
+                    crate::kernel::ProgramValue::bool_variable(Variable(arguments.len() as u64)),
                 ));
             }
             InterfaceType::VoidPointer

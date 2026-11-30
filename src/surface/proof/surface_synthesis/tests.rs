@@ -4032,14 +4032,14 @@ fn array_index_spelling_keeps_the_source_index_at_each_integer_width() {
 #[test]
 fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let file = parser::parse("function positive(x: int32) -> Bool { x > 0 } function choose(flag: Bool, x: int32) -> Bool { if flag { positive(x) } else { false } }").unwrap();
-    let flag = OldConditionTerm::Variable(Variable(9001));
+    let flag = crate::kernel::StoredConditionTerm::variable(Variable(9001));
     let x = OldMachineTerm::Variable(Variable(9002));
     let state = ExecutionState::new()
-        .with_local("flag", ProgramValue::of_bool(flag.clone()))
+        .with_local("flag", ProgramValue::of_stored_bool(flag.clone()))
         .with_local("x", ProgramValue::Int32(x.clone()));
     use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
     let x = KernelTermImport::default().machine(MachineIntegerType::Int32, &x);
-    let flag = KernelTermImport::default().condition(&flag);
+    let flag = flag.kernel_operand();
     let positive = KernelTerm::checked_call(KernelType::Bool, "positive".into(), vec![x.clone()]);
     let chosen = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
     let yes = KernelTerm::boolean_literal(true);
@@ -7336,7 +7336,7 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
         ProgramValue::of_bool(OldConditionTerm::Constant(true)),
         ProgramValue::of_bool(OldConditionTerm::Constant(false)),
-        ProgramValue::of_bool(OldConditionTerm::Variable(variable)),
+        ProgramValue::bool_variable(variable),
     ] {
         let mut native =
             KernelMatch::test_scrutinee(vec![crate::kernel::AlgebraicValueType::Program(
@@ -8356,7 +8356,9 @@ impl<'a> ConditionalRoundTrip<'a> {
             )
             .with_local(
                 "flag",
-                ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999711))),
+                ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(
+                    Variable(999711),
+                )),
             );
         Self {
             spelling,
@@ -8565,7 +8567,9 @@ fn boolean_equality_guards_round_trip_after_rewrite() {
         for (name, id) in [("a", 999712), ("b", 999713)] {
             fixture.state = fixture.state.with_local(
                 name,
-                ProgramValue::of_bool(OldConditionTerm::Variable(Variable(id))),
+                ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(
+                    Variable(id),
+                )),
             );
         }
         for replacement in [
@@ -8802,7 +8806,9 @@ fn nested_machine_conditionals_round_trip_after_rewrite() {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
         fixture.state = fixture.state.with_local(
             "inner",
-            ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999712))),
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(Variable(
+                999712,
+            ))),
         );
         for replacement in [
             "y".into(),
@@ -9653,7 +9659,9 @@ fn pure_machine_conditional_operands_round_trip_after_rewrite() {
         let mut fixture = ConditionalRoundTrip::new(format, spelling);
         fixture.state = fixture.state.with_local(
             "inner",
-            ProgramValue::of_bool(OldConditionTerm::Variable(Variable(999712))),
+            ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::variable(Variable(
+                999712,
+            ))),
         );
         for replacement in [
             "y",

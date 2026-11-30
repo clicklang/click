@@ -880,7 +880,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Proposition::ConditionIs(c, _) = p else {
                 return false;
             };
-            crate::kernel::machine_integer::comparison::structural_comparison_view(c.old_form())
+            c.try_old_form()
+                .and_then(crate::kernel::machine_integer::comparison::structural_comparison_view)
                 .is_some_and(|v| v.format.format().bits() == 64)
         });
         if !native_word_goal {
@@ -940,7 +941,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         for premise in premises {
             let kernel = input.lower_cited_surface_proposition(premise, "address-word relation")?;
-            let word_relation = matches!(&kernel,Proposition::ConditionIs(c,true) if crate::kernel::machine_integer::comparison::structural_comparison_view(c.old_form()).is_some_and(|v|v.format.format().bits()==64));
+            let word_relation = matches!(&kernel,Proposition::ConditionIs(c,true) if c.try_old_form().and_then(crate::kernel::machine_integer::comparison::structural_comparison_view).is_some_and(|v|v.format.format().bits()==64));
             if !word_relation {
                 continue;
             }

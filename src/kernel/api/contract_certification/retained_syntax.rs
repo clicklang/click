@@ -146,7 +146,6 @@ impl Comparison {
                     && self.machine(Operand::Old(av), Operand::Old(bv))
             }
             (C::Constant(a), C::Constant(b)) => a == b,
-            (C::Variable(a), C::Variable(b)) => a == b,
             // Other logical domains retain the existing certification route.
             _ => false,
         }
@@ -345,13 +344,16 @@ impl Comparison {
                         else_term: be,
                     },
                 ) => {
-                    if ac.producer_view().is_bool_value_form()
-                        || bc.producer_view().is_bool_value_form()
-                        || !ac
+                    let equal = match (ac.producer_view().variable(), bc.producer_view().variable())
+                    {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => ac
                             .try_old_form()
                             .zip(bc.try_old_form())
-                            .is_some_and(|(a, b)| self.condition(a, b))
-                    {
+                            .is_some_and(|(a, b)| self.condition(a, b)),
+                        _ => false,
+                    };
+                    if !equal {
                         return false;
                     }
                     pending.extend([
@@ -830,7 +832,6 @@ mod tests {
         for condition in [
             OldConditionTerm::Constant(false),
             OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(999983)),
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::LessThan,
@@ -845,8 +846,13 @@ mod tests {
             )));
             cases.push((root, native));
         }
+        let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
+        cases.push((
+            binder.kernel_operand(),
+            A::Value(ProgramValue::of_stored_bool(binder)),
+        ));
         let conditional = crate::kernel::StoredConditionTerm::boolean_if_raw(
-            OldConditionTerm::Variable(Variable(999983)),
+            crate::kernel::StoredConditionTerm::variable(Variable(999983)),
             OldConditionTerm::Constant(true),
             OldConditionTerm::Constant(false),
         );

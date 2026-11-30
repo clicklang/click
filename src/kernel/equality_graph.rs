@@ -2424,7 +2424,11 @@ impl EqualityGraph {
         value: bool,
     ) {
         let mut state = self.state.lock().expect("equality graph");
-        state.terms.admit_bool_connective(condition, value);
+        if let Some(variable) = condition.variable() {
+            state.terms.admit_bool_binder(*variable, value);
+        } else {
+            state.terms.admit_bool_connective(condition, value);
+        }
         state.close(Vec::new());
     }
 
@@ -2503,14 +2507,7 @@ impl EqualityGraph {
         {
             state.terms.admit_observation_comparison(&view);
         }
-        // A `Bool` value or binder (`design/machine-integers.md`, Stage 5):
-        // its class's truth, and for a true equality the merge of its
-        // operands (rule L-Eq).
-        let supported = if matches!(condition, OldConditionTerm::Variable(_)) {
-            state.terms.admit_bool_condition(condition, value)
-        } else {
-            state.terms.admit_condition(condition, value)
-        };
+        let supported = state.terms.admit_condition(condition, value);
         state.close(Vec::new());
         // Predicate truth is scoped state, not a value equality. Resource
         // indexes apply only admitted equations; unrelated comparisons must
@@ -2551,6 +2548,9 @@ impl EqualityGraph {
         value: bool,
     ) -> bool {
         let mut state = self.state.lock().expect("equality graph");
+        if let Some(variable) = condition.variable() {
+            return state.terms.knows_bool_binder(*variable, value);
+        }
         let known = state.terms.knows_bool_condition(condition, value);
         state.close(Vec::new());
         known
@@ -2615,9 +2615,6 @@ impl EqualityGraph {
             }
         }
         let mut state = self.state.lock().expect("equality graph");
-        if let OldConditionTerm::Variable(variable) = condition {
-            return state.terms.knows_bool_binder(*variable, value);
-        }
         if !state.terms.may_know_condition(condition, value) {
             return false;
         }

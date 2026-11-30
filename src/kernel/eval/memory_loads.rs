@@ -4780,7 +4780,9 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
         static SEEN: std::cell::RefCell<std::collections::BTreeSet<(String, String)>> =
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
-    if !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some()) {
+    if view.variable().is_some()
+        || !CANONICAL_AT_CREATION_VIOLATIONS.with(|count| count.get().is_some())
+    {
         return;
     }
     let written = view.native();
@@ -4934,7 +4936,6 @@ fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
             BooleanOperandView::Native(condition) => matches!(
                 condition,
                 OldConditionTerm::Constant(_)
-                    | OldConditionTerm::Variable(_)
                     | OldConditionTerm::AlgebraicEqual(..)
                     | OldConditionTerm::PointerEqual(..)
             ),
@@ -5586,7 +5587,7 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
         // Until memory canonicalization traverses ADTs, conservatively disable
         // the memory-free fast path for this logical condition.
         OldConditionTerm::AlgebraicEqual(_, _) => true,
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => false,
+        OldConditionTerm::Constant(_) => false,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }

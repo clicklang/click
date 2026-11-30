@@ -144,9 +144,9 @@ mod tests {
         );
         assert_eq!(*pointer, replacement);
 
-        let condition = OldConditionTerm::Variable(Variable(59));
+        let condition = crate::kernel::StoredConditionTerm::variable(Variable(59));
         let conditional = OldMachineTerm::If {
-            condition: crate::kernel::StoredConditionTerm::from_native_input(condition.clone()),
+            condition: condition.clone(),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
@@ -160,10 +160,11 @@ mod tests {
         };
         let fold = KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
         let conditions = HashMap::from([(condition, true)]);
-        let mut old = TermRewrite::for_conditions(&conditions);
+        let native_conditions = HashMap::new();
+        let mut old = TermRewrite::for_decided_guards(&native_conditions, &conditions);
         let expected = old.bits(&native);
         assert_eq!(old.refusal(), None);
-        let mut new = TermRewrite::for_conditions(&conditions);
+        let mut new = TermRewrite::for_decided_guards(&native_conditions, &conditions);
         let result = new.retained_fold(&fold).unwrap();
         assert_eq!(result.arguments[3], fold.arguments[3]);
         assert_eq!(result.export_machine().unwrap(), expected);

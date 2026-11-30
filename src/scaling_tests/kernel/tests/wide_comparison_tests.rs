@@ -15,8 +15,10 @@ fn wide_comparison_queries_ignore_unrelated_ambient_facts() {
             for size in [8, 32, 128, 512] {
                 let mut context = PureFactContext::new();
                 for i in 0..size {
-                    context = context
-                        .assume_condition(OldConditionTerm::Variable(Variable(167_000 + i)), true);
+                    context = context.assume_proposition(crate::kernel::Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(167_000 + i)),
+                        true,
+                    ));
                 }
                 context = context.assume_condition(guard.clone(), false);
                 let (output, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -180,9 +180,13 @@ fn shared_tag_bounds_reuse_growing_dags_across_contexts() {
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                context = context
-                    .clone()
-                    .assume_condition(OldConditionTerm::Variable(Variable(985400 + index)), true);
+                context =
+                    context
+                        .clone()
+                        .assume_proposition(crate::kernel::Proposition::condition_is(
+                            crate::kernel::StoredConditionTerm::variable(Variable(985400 + index)),
+                            true,
+                        ));
                 root = KernelTerm::machine_binary_shared(
                     ty,
                     MachineBinaryOp::BitwiseOr,

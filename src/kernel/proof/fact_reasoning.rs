@@ -4158,7 +4158,10 @@ mod integer_reflexivity_tests {
             normalize_using_conditions(&goal, &[], &parent),
             Err(ConditionalNormalizationError::DoesNotNormalize)
         ));
-        let missing = Proposition::condition_is(OldConditionTerm::Variable(Variable(96_103)), true);
+        let missing = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(96_103)),
+            true,
+        );
         assert!(matches!(
             normalize_using_conditions(&goal, &[missing], &branch),
             Err(ConditionalNormalizationError::UnavailablePremise(0))

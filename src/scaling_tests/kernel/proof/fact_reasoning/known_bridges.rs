@@ -448,9 +448,9 @@ fn finite_float_reflexivity_uses_one_exact_classification() {
 #[test]
 fn non_numeric_arm_equations_use_only_the_written_guard() {
     let _session = VerificationSession::enter();
-    let guard = OldConditionTerm::Variable(Variable(998000));
-    let a = OldConditionTerm::Variable(Variable(998001));
-    let b = OldConditionTerm::Variable(Variable(998002));
+    let guard = crate::kernel::StoredConditionTerm::variable(Variable(998000));
+    let a = crate::kernel::StoredConditionTerm::variable(Variable(998001));
+    let b = crate::kernel::StoredConditionTerm::variable(Variable(998002));
     let boolean = Proposition::condition_is(
         crate::kernel::StoredConditionTerm::boolean_equal_raw(
             crate::kernel::StoredConditionTerm::boolean_if_raw(guard.clone(), a.clone(), b),
@@ -489,18 +489,22 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
     let a = constructor("A");
     let algebraic = Proposition::Equal(
         Term::Algebraic(
-            AlgebraicTerm::if_then_else(guard.clone(), a.clone(), constructor("B")).into(),
+            AlgebraicTerm::if_then_else_stored(guard.clone(), a.clone(), constructor("B")).into(),
         ),
         Term::Algebraic(a.into()),
     );
     let mut costs = Vec::new();
     for size in [8, 32, 128, 512] {
         let unrelated = (0..size)
-            .map(|index| OldConditionTerm::Variable(Variable(998100 + index)).truth_claim(true))
+            .map(|index| {
+                crate::kernel::StoredConditionTerm::variable(Variable(998100 + index))
+                    .operand_view()
+                    .truth_claim(true)
+            })
             .collect::<Vec<_>>();
         let contexts = [None, Some(false), Some(true)].map(|polarity| {
             let mut premises = unrelated.clone();
-            premises.extend(polarity.map(|polarity| guard.truth_claim(polarity)));
+            premises.extend(polarity.map(|polarity| guard.operand_view().truth_claim(polarity)));
             (polarity, PureFactStore::from_ordered(&premises))
         });
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -509,8 +513,8 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
                     assert_eq!(
                         known_bridge_leaf(goal, &|premise| {
                             assert!(
-                                premise == &guard.truth_claim(true)
-                                    || premise == &guard.truth_claim(false)
+                                premise == &guard.operand_view().truth_claim(true)
+                                    || premise == &guard.operand_view().truth_claim(false)
                             );
                             facts.pure_known_available(premise)
                         }),

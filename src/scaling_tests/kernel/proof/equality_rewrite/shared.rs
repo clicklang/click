@@ -104,7 +104,7 @@ fn opaque_replacement_rewrites_keep_cold_dags_shared() {
                 let _session = VerificationSession::enter();
                 let x = OldMachineTerm::Variable(Variable(1006500));
                 let to = OldMachineTerm::If {
-                    condition: OldConditionTerm::Variable(Variable(1006501)).into(),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006501)),
                     then_term: x.clone().into(),
                     else_term: OldMachineTerm::Variable(Variable(1006502)).into(),
                 };
@@ -161,7 +161,7 @@ fn opaque_sources_match_growing_sources_and_shared_goals_linearly() {
                 let _session = VerificationSession::enter();
                 let ty = T::Int32;
                 let leaf = OldMachineTerm::If {
-                    condition: OldConditionTerm::Variable(Variable(1006700)).into(),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006700)),
                     then_term: OldMachineTerm::Variable(Variable(1006701)).into(),
                     else_term: OldMachineTerm::Variable(Variable(1006702)).into(),
                 };

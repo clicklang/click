@@ -2368,27 +2368,19 @@ impl TermClasses {
     /// fact is admitted only once some `Bool` value has interned the binder,
     /// so a fact no `Bool` value names adds nothing. One node per subterm,
     /// one merge.
-    pub(in crate::kernel::equality_graph) fn admit_bool_condition(
+    pub(in crate::kernel::equality_graph) fn admit_bool_binder(
         &mut self,
-        condition: &C,
+        variable: crate::kernel::Variable,
         value: bool,
-    ) -> bool {
+    ) {
         let truth = if value { 1 } else { 2 };
-        let (node, kind) = match condition {
-            C::Variable(variable) => {
-                let known = self.bool_binder_truth.get(variable).copied().unwrap_or(0);
-                if known | truth != known {
-                    self.bool_binder_truth.insert(*variable, known | truth);
-                }
-                match self.nodes.get(&Node::BoolVariable(*variable)) {
-                    Some(node) => (*node, None),
-                    None => return false,
-                }
-            }
-            _ => return false,
-        };
-        self.admit_bool_node(node, kind, value);
-        true
+        let known = self.bool_binder_truth.get(&variable).copied().unwrap_or(0);
+        if known | truth != known {
+            self.bool_binder_truth.insert(variable, known | truth);
+        }
+        if let Some(node) = self.nodes.get(&Node::BoolVariable(variable)).copied() {
+            self.admit_bool_node(node, None, value);
+        }
     }
 
     pub(in crate::kernel::equality_graph) fn admit_bool_connective(

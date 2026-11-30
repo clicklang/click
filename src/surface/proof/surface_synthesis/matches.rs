@@ -286,9 +286,9 @@ mod tests {
             }
         }
         for width in [MachineIntegerType::UInt8, MachineIntegerType::UInt32] {
-            values.push(ProgramValue::Bool(OldMachineTerm::bool_cast(
+            values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                 width,
-                OldConditionTerm::Variable(variable),
+                crate::kernel::StoredConditionTerm::variable(variable),
             )));
         }
         for value in values {
@@ -317,9 +317,9 @@ mod tests {
         for (ty, value) in [
             (
                 AlgebraicValueType::Program(ProgramType::Bool),
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast(
+                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
-                    OldConditionTerm::Variable(variable),
+                    crate::kernel::StoredConditionTerm::variable(variable),
                 ))),
             ),
             (

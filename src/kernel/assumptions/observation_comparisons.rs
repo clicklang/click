@@ -809,7 +809,10 @@ mod compound_observation_lookup_tests {
             IntegerTerm::Machine(retained.clone()),
             IntegerTerm::constant_i64(-1),
         );
-        let other = Proposition::condition_is(OldConditionTerm::Variable(Variable(989003)), true);
+        let other = Proposition::condition_is(
+            crate::kernel::StoredConditionTerm::variable(Variable(989003)),
+            true,
+        );
         let guard = |condition, truth| {
             Proposition::Or(
                 Box::new(Proposition::condition_is(condition, truth)),

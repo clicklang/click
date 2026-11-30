@@ -3022,7 +3022,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
             }
-            OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => false,
+            OldConditionTerm::Constant(_) => false,
             OldConditionTerm::Float32(float_condition)
             | OldConditionTerm::Float64(float_condition) => {
                 let mut found = false;
@@ -11060,12 +11060,7 @@ impl SingleCondition {
     pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {
         use std::borrow::Cow;
         Some(match self {
-            Self::Stored(condition) => match condition.root().map(KernelTerm::node) {
-                Some(KernelTermNode::Variable(variable)) => {
-                    Cow::Owned(OldConditionTerm::Variable(*variable))
-                }
-                _ => Cow::Borrowed(condition.try_old_form()?),
-            },
+            Self::Stored(condition) => Cow::Borrowed(condition.try_old_form()?),
             Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
                 Box::new(left.old_form().clone()),
                 Box::new(right.old_form().clone()),

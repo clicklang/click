@@ -658,6 +658,8 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                 let view = BooleanOperandView::Shared(&root);
                 if let Some(call) = view.call_identity() {
                     write_havoc_call(&mut identity, &call);
+                } else if let Some(variable) = view.variable() {
+                    let _ = write!(identity, "cv{};", variable.0);
                 } else if let KernelTermNode::BoolIf { arguments } = root.node() {
                     push_havoc_connective(
                         &mut identity,
@@ -690,9 +692,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     }
                     OldConditionTerm::Constant(value) => {
                         let _ = write!(identity, "cc{value};");
-                    }
-                    OldConditionTerm::Variable(variable) => {
-                        let _ = write!(identity, "cv{};", variable.0);
                     }
                     OldConditionTerm::Compare {
                         format,

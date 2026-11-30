@@ -284,7 +284,7 @@ mod tests {
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996906)),
             KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(996902)),
             KernelTerm::variable(KernelType::Program(ProgramType::Float64), Variable(996903)),
-            KernelTermImport::default().condition(&OldConditionTerm::Variable(Variable(996904))),
+            crate::kernel::StoredConditionTerm::variable(Variable(996904)).kernel_operand(),
             KernelTerm::shared_pointer_value(pointer.shared().clone()),
             KernelTerm::variable(
                 KernelType::Algebraic(crate::kernel::AlgebraicType::parameter("T".into())),

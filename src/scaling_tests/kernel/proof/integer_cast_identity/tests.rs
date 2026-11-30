@@ -40,7 +40,10 @@ fn integer_cast_identity_identifies_only_the_widening_of_a_narrow_value() {
             let mut costs = Vec::new();
             for ambient in [0, 16, 64, 256, 1024] {
                 premises.resize_with(ambient + 2, || {
-                    Proposition::condition_is(OldConditionTerm::Variable(Variable(168_011)), true)
+                    Proposition::condition_is(
+                        crate::kernel::StoredConditionTerm::variable(Variable(168_011)),
+                        true,
+                    )
                 });
 
                 let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -110,7 +113,10 @@ fn integer_conversion_identity_ignores_unrelated_premises_and_operand_size() {
                 le(z.clone(), IntegerTerm::constant(hi.clone())),
             ];
             premises.resize_with(ambient + 2, || {
-                Proposition::condition_is(OldConditionTerm::Variable(Variable(168_202)), true)
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::variable(Variable(168_202)),
+                    true,
+                )
             });
 
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {

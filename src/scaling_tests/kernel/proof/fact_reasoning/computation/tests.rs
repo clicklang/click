@@ -21,9 +21,9 @@ fn selected_constructor_payload_check_scales_with_written_fields() {
             let variable = Variable(id);
             match ty {
                 AlgebraicValueType::Integer => AlgebraicValue::Integer(IntegerTerm::var(variable)),
-                AlgebraicValueType::Program(ProgramType::Bool) => AlgebraicValue::Program(
-                    ProgramValue::of_bool(OldConditionTerm::Variable(variable)),
-                ),
+                AlgebraicValueType::Program(ProgramType::Bool) => {
+                    AlgebraicValue::Program(ProgramValue::bool_variable(variable))
+                }
                 AlgebraicValueType::Program(program_type) => AlgebraicValue::Program(
                     MachineIntegerType::from_program_type(*program_type)
                         .unwrap()
@@ -265,9 +265,7 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                 },
             };
             body = value(AlgebraicTermNode::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::Variable(flag),
-                ),
+                condition: crate::kernel::StoredConditionTerm::variable(flag),
                 then_term: Box::new(body),
                 else_term: Box::new(link(end.clone())),
             });
@@ -281,9 +279,9 @@ fn nested_constructor_selection_reuses_closed_payloads() {
                     binding_names: Default::default(),
                     bindings: vec![
                         AlgebraicValue::Algebraic(variable(0)),
-                        AlgebraicValue::Program(ProgramValue::of_bool(OldConditionTerm::Variable(
-                            flag,
-                        ))),
+                        AlgebraicValue::Program(ProgramValue::of_stored_bool(
+                            crate::kernel::StoredConditionTerm::variable(flag),
+                        )),
                     ],
                     body,
                 }],

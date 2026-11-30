@@ -4911,7 +4911,7 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 | OldMachineTerm::IntegerToMachine { .. } => {}
             },
             Node::Condition(condition, depth) => match condition {
-                OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
+                OldConditionTerm::Constant(_) => {}
                 crate::kernel::binary_bitvector_condition!(left, right) => {
                     pending.push(Node::Term(right, depth + 1));
                     pending.push(Node::Term(left, depth + 1));
@@ -5555,8 +5555,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 OldConditionTerm::AlgebraicEqual(_, _)
                 | OldConditionTerm::PointerEqual(..)
                 | crate::kernel::integer_comparison_condition!(_, _)
-                | OldConditionTerm::Constant(_)
-                | OldConditionTerm::Variable(_) => condition_results.push(field.clone()),
+                | OldConditionTerm::Constant(_) => condition_results.push(field.clone()),
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
                         FloatCondition::Comparison { .. } => 2,
@@ -6577,7 +6576,7 @@ fn transport_framed_atomic_condition(
             transport_framed_atomic_pointer(left, after, assumptions)?,
             transport_framed_atomic_pointer(right, after, assumptions)?,
         ),
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => return None,
+        OldConditionTerm::Constant(_) => return None,
         // Machine observations were handled above. Other mathematical integer
         // forms are outside this memory transport path.
         crate::kernel::integer_comparison_condition!(_, _) => return None,
@@ -9218,18 +9217,20 @@ mod common_boolean_transport_tests {
     fn common_boolean_transport_keeps_composite_and_load_refusals() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         for source in [
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(972_002)),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::variable(Variable(972_002)),
         ] {
-            assert!(
-                transport_framed_atomic_condition(
-                    &source,
-                    &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
-                    None
-                )
-                .is_none()
-            );
-            let root = KernelTermImport::default().condition(&source);
+            if let Some(written) = source.try_old_form() {
+                assert!(
+                    transport_framed_atomic_condition(
+                        written,
+                        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+                        None
+                    )
+                    .is_none()
+                );
+            }
+            let root = source.kernel_operand();
             assert!(
                 transport_framed_common_condition(
                     &root,

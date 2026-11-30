@@ -281,9 +281,9 @@ mod conditional_contract_tests {
         ];
         let retained: Vec<_> = values.iter().cloned().map(IntegerResult::from).collect();
         for condition in [
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Variable(Variable(1009892)),
+            crate::kernel::StoredConditionTerm::constant(true),
+            crate::kernel::StoredConditionTerm::constant(false),
+            crate::kernel::StoredConditionTerm::variable(Variable(1009892)),
         ] {
             for (i, left) in values.iter().enumerate() {
                 for (j, right) in values.iter().enumerate() {
@@ -292,15 +292,18 @@ mod conditional_contract_tests {
                         left == right,
                         "result equality {i}/{j}"
                     );
-                    let expected =
-                        IntegerTerm::if_then_else(condition.clone(), left.clone(), right.clone());
+                    let expected = IntegerTerm::if_then_else_stored(
+                        condition.clone(),
+                        left.clone(),
+                        right.clone(),
+                    );
                     let result = IntegerResult::conditional(
-                        KernelTermImport::default().condition(&condition),
+                        condition.kernel_operand(),
                         retained[i].clone(),
                         retained[j].clone(),
                     );
                     assert_eq!(result.clone().into_native_compat(), expected, "{i}/{j}");
-                    if !matches!(condition, OldConditionTerm::Constant(false)) && left == right {
+                    if condition.operand_view().constant() != Some(false) && left == right {
                         assert_eq!(
                             result.0, retained[i].0,
                             "equal arms retain the left producer"

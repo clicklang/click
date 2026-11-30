@@ -337,9 +337,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         let endpoint = |shared| {
             if conditional {
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        OldConditionTerm::Variable(Variable(982798)),
-                    ),
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(982798)),
                     then_term: Box::new(difference(shared)),
                     else_term: Box::new(OldMachineTerm::uint64_constant(2)),
                 }

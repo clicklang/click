@@ -2245,6 +2245,11 @@ impl Renderer<'_> {
             self.push(")");
             return;
         }
+        if let Some(variable) = view.variable() {
+            let name = self.variable_name(*variable, "condition");
+            self.push(&name);
+            return;
+        }
         let written = view.native();
         let c = written.as_ref();
         // Definedness of a partial machine operation is the condition a
@@ -2262,10 +2267,6 @@ impl Renderer<'_> {
         }
         match c {
             OldConditionTerm::Constant(v) => self.push(if *v { "true" } else { "false" }),
-            OldConditionTerm::Variable(v) => {
-                let name = self.variable_name(*v, "condition");
-                self.push(&name);
-            }
             crate::kernel::integer_comparison_condition!(a, b) => {
                 self.push("integer-condition(");
                 self.integer_shared(a);

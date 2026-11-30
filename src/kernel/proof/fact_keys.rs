@@ -386,7 +386,10 @@ fn memory_erased_proposition_key_one(proposition: &Proposition) -> MemoryErasedP
         }
         // `Bool` values have no state-blind key yet: they are filed
         // exactly until their checked memory bridge has a structural view.
-        Proposition::ConditionIs(condition, _) if condition.operand_view().is_bool_value_form() => {
+        Proposition::ConditionIs(condition, _)
+            if condition.operand_view().is_bool_value_form()
+                && condition.operand_view().variable().is_none() =>
+        {
             MemoryErasedPropositionKey::Exact(proposition.clone())
         }
         Proposition::ConditionIs(condition, value) => MemoryErasedPropositionKey::Condition(
@@ -638,7 +641,6 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
         OldConditionTerm::AlgebraicEqual(left, right) => {
             MemoryErasedConditionKey::AlgebraicEqual(left.clone(), right.clone())
         }
-        OldConditionTerm::Variable(variable) => MemoryErasedConditionKey::Variable(*variable),
         OldConditionTerm::Float32(float_condition) => {
             MemoryErasedConditionKey::Float32(memory_erased_float_condition_key(float_condition))
         }
@@ -3146,6 +3148,16 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         return alpha_boolean_application_key::<ALLOW_LOADS>(&call, bindings, next_binder);
     }
+    if let Some(variable) = operand.variable() {
+        alpha_work_checkpoint(bindings, 1)?;
+        return Some(AlphaConditionKey::Variable(
+            alpha_variable_key_with_bindings::<ALLOW_LOADS>(
+                *variable,
+                bindings,
+                &bindings.bitvector,
+            )?,
+        ));
+    }
     let field;
     let condition = match operand {
         BooleanOperandView::Shared(root) => {
@@ -3178,13 +3190,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     }
     Some(match condition {
         OldConditionTerm::Constant(value) => AlphaConditionKey::Constant(*value),
-        OldConditionTerm::Variable(variable) => {
-            AlphaConditionKey::Variable(alpha_variable_key_with_bindings::<ALLOW_LOADS>(
-                *variable,
-                bindings,
-                &bindings.bitvector,
-            )?)
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => AlphaConditionKey::AddressOffsetEqual(
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
             alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
@@ -5616,8 +5621,6 @@ mod boolean_atom_tests {
         let atoms = [
             OldConditionTerm::Constant(false),
             OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(998651)),
-            OldConditionTerm::Variable(Variable(998652)),
         ];
         let stored = atoms
             .each_ref()
@@ -5634,6 +5637,15 @@ mod boolean_atom_tests {
             assert_stored_proposition_keys(
                 term.root().unwrap(),
                 &memory_erased_condition_key(atom),
+            );
+        }
+        let variables = [Variable(998651), Variable(998652)];
+        let binders = variables.map(StoredConditionTerm::variable);
+        assert!(stored[1] < binders[0] && binders[0] < binders[1]);
+        for (binder, variable) in binders.iter().zip(variables) {
+            assert_stored_proposition_keys(
+                binder.root().unwrap(),
+                &MemoryErasedConditionKey::Variable(variable),
             );
         }
     }

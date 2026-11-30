@@ -1810,8 +1810,10 @@ mod tests {
             MachineIntegerType::UInt32,
             MachineIntegerType::Int64,
         ] {
-            let term =
-                OldMachineTerm::bool_cast(format, OldConditionTerm::Variable(Variable(998325)));
+            let term = OldMachineTerm::bool_cast_stored(
+                format,
+                crate::kernel::StoredConditionTerm::variable(Variable(998325)),
+            );
             let expected =
                 crate::kernel::program_bool_cast_range_facts(&format.value_from_term(term.clone()))
                     .unwrap();

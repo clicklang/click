@@ -3776,6 +3776,7 @@ fn collect_condition_view_bound_variables(
         return;
     }
     visit_checked_condition_inputs(view, |input| match input {
+        ConditionInput::Variable(_) => {}
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }
@@ -3803,7 +3804,7 @@ fn collect_predicate_bound_variables(
             left.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
             right.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
         }
-        OldConditionTerm::Constant(_) | OldConditionTerm::Variable(_) => {}
+        OldConditionTerm::Constant(_) => {}
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
@@ -5748,8 +5749,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     substitute_bitvector_variable_in_pure_function_argument(&argument, from, to);
                 return Ok(KernelTermImport::default().boolean_call_operand(mapped));
             }
-            if crate::kernel::BooleanOperandView::Shared(leaf).variable() == Some(&from) {
-                return Ok(KernelTermImport::default().truth_of_bool_word(to));
+            if let Some(variable) = crate::kernel::BooleanOperandView::Shared(leaf).variable() {
+                return Ok(if *variable == from { KernelTermImport::default().truth_of_bool_word(to) } else { leaf.clone() });
             }
             if let crate::kernel::KernelTermNode::BoolCompare {
                 format,
@@ -5967,12 +5968,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
                 right, from, to,
             )),
         ),
-        // A `Bool` binder (Stage 5) instantiated with a `bool` value's word
-        // takes that value's truth.
-        OldConditionTerm::Variable(variable) if *variable == from => {
-            return StoredConditionTerm::truth_of_bool_word(to);
-        }
-        OldConditionTerm::Variable(variable) => OldConditionTerm::Variable(*variable),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,

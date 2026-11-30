@@ -768,15 +768,15 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
 #[test]
 fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let _session = VerificationSession::enter();
-    let condition = OldConditionTerm::Variable(Variable(999440));
-    let native = ProgramValue::Bool(OldMachineTerm::bool_cast(
+    let condition = crate::kernel::StoredConditionTerm::variable(Variable(999440));
+    let native = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
         MachineIntegerType::UInt8,
         condition.clone(),
     ));
-    let left = SpecValue::Shared(KernelTermImport::default().condition(&condition));
-    let right_condition = OldConditionTerm::Variable(Variable(999441));
-    let right = SpecValue::Shared(KernelTermImport::default().condition(&right_condition));
-    let guard = Proposition::condition_is(OldConditionTerm::Variable(Variable(999442)), false);
+    let left = SpecValue::Shared(condition.kernel_operand());
+    let right_condition = crate::kernel::StoredConditionTerm::variable(Variable(999441));
+    let right = SpecValue::Shared(right_condition.kernel_operand());
+    let guard = Proposition::condition_is(crate::kernel::StoredConditionTerm::variable(Variable(999442)), false);
     let combined = SpecValue::conditional(&guard, &left, &right, true)
         .unwrap()
         .unwrap();

@@ -2763,7 +2763,7 @@ mod tests {
             next_id: 0,
         };
         let child: SharedIntegerTerm = IntegerTerm::If {
-            condition: OldConditionTerm::Variable(Variable(790_100)).into(),
+            condition: crate::kernel::StoredConditionTerm::variable(Variable(790_100)),
             then_term: IntegerTerm::constant_i64(31).into(),
             else_term: IntegerTerm::constant_i64(32).into(),
         }

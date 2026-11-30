@@ -316,8 +316,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Proposition::ConditionIs(condition, _) = goal else {
             return Ok(None);
         };
-        if crate::kernel::PureFactContext::new()
-            .widened_unsigned_sum_bound_premises(condition.old_form())
+        if condition
+            .try_old_form()
+            .and_then(|written| {
+                crate::kernel::PureFactContext::new().widened_unsigned_sum_bound_premises(written)
+            })
             .is_none()
             || signed_intervals::has_retained_read_source(surface)
             || premises

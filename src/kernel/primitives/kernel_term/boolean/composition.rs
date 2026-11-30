@@ -98,9 +98,9 @@ mod tests {
             },
             OldMachineTerm::constant(1),
             OldMachineTerm::Variable(Variable(999421)),
-            OldMachineTerm::bool_cast(
+            OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::Int64,
-                OldConditionTerm::Variable(Variable(999421)),
+                crate::kernel::StoredConditionTerm::variable(Variable(999421)),
             ),
         ] {
             let root = KernelTermImport::default().truth_of_bool_word(&word);
@@ -138,15 +138,10 @@ mod tests {
     #[test]
     fn boolean_composition_matches_native_root_reductions() {
         let _session = crate::kernel::VerificationSession::enter();
-        let values = [
-            OldConditionTerm::Constant(false),
-            OldConditionTerm::Constant(true),
-            OldConditionTerm::Variable(Variable(999420)),
-        ];
+        let no = KernelTerm::boolean_literal(false);
+        let yes = KernelTerm::boolean_literal(true);
+        let variable = KernelTerm::variable(KernelType::Bool, Variable(999420));
         let call = KernelTerm::checked_call(KernelType::Bool, "bool_composed".into(), vec![]);
-        let [no, yes, variable] = values
-            .clone()
-            .map(|value| KernelTermImport::default().condition(&value));
         let roots = [no.clone(), yes.clone(), variable, call.clone()];
         for guard in &roots {
             for left in &roots {
@@ -190,13 +185,15 @@ mod tests {
             assert!(
                 matches!(cast.node(), KernelTermNode::BoolCast { operand, .. } if operand == &call)
             );
-            for value in &values {
-                let root =
-                    KernelTerm::boolean_cast(format, KernelTermImport::default().condition(value));
+            for value in &roots[..3] {
+                let root = KernelTerm::boolean_cast(format, value.clone());
                 assert!(root.is_shared_machine_operand());
                 assert_eq!(
                     KernelTermExport::machine(&root).unwrap(),
-                    OldMachineTerm::bool_cast(format, value.clone())
+                    OldMachineTerm::bool_cast_stored(
+                        format,
+                        StoredConditionTerm::from_root(value.clone()).unwrap()
+                    )
                 );
             }
         }
