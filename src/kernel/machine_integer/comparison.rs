@@ -1466,15 +1466,14 @@ fn comparison_view_at_format_from_operands(
 /// observation the two sides name is tried; nothing else is visited.
 #[cfg(test)]
 pub(crate) fn native_comparison_through_integer_operations(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(
     OldConditionTerm,
     bool,
     Vec<identity::IntegerOperationRangeBound>,
 )> {
-    let (view, bounds) =
-        comparison_view_through_integer_operations(BooleanOperandView::Native(condition), value)?;
+    let (view, bounds) = comparison_view_through_integer_operations(condition, value)?;
     let (native, truth) = view.boxed_condition()?;
     Some((native.try_old_form()?.clone(), truth, bounds))
 }

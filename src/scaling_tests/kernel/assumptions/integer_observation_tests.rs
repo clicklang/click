@@ -44,18 +44,19 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
                 true,
             );
         }
-        let guard = OldConditionTerm::IntegerLessEqual(
+        let guard = crate::kernel::IntegerComparisonOperator::LessEqual.written(
             observe(MachineIntegerType::UInt32, 1),
             uint32_difference_from(4_294_967_295, 2),
         );
-        let upper = OldConditionTerm::IntegerLessEqual(difference(3, 4), constant(2_147_483_647));
-        let lower =
-            OldConditionTerm::IntegerGreaterEqual(difference(3, 4), constant(-2_147_483_648));
-        let context = context.assume_condition(upper, true);
+        let upper = crate::kernel::IntegerComparisonOperator::LessEqual
+            .written(difference(3, 4), constant(2_147_483_647));
+        let lower = crate::kernel::IntegerComparisonOperator::GreaterEqual
+            .written(difference(3, 4), constant(-2_147_483_648));
+        let context = context.assume_condition_field(upper, true);
         let (context, work) = crate::persistent::measure_persistent_work(|| {
             context
-                .assume_condition(guard, true)
-                .assume_condition(lower, true)
+                .assume_condition_field(guard, true)
+                .assume_condition_field(lower, true)
         });
         assert_eq!(
             context.decide_boolean_operand(uint32_guard(u32::MAX, 1, 2).producer_view()),
@@ -94,12 +95,10 @@ fn filing_a_quantified_integer_antecedent_visits_only_its_own_bounds() {
         }
         let sum: SharedIntegerTerm =
             IntegerTerm::Add(observe(MachineIntegerType::UInt64, 831), constant(1)).into();
-        let reading = OldConditionTerm::IntegerLessThan(
-            observe(MachineIntegerType::UInt64, 830),
-            sum.clone(),
-        );
+        let reading = crate::kernel::IntegerComparisonOperator::LessThan
+            .written(observe(MachineIntegerType::UInt64, 830), sum.clone());
         let (native, truth, _) =
-            native_comparison_through_integer_operations(&reading, true).unwrap();
+            native_comparison_through_integer_operations(reading.producer_view(), true).unwrap();
         let context = context.assume_condition_field(
             crate::kernel::IntegerComparisonOperator::LessEqual.written(sum, uint64_max()),
             true,
