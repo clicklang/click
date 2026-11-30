@@ -73,14 +73,14 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut facts = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::signed_add_overflows(var(61000), var(61001)),
+                StoredConditionTerm::signed_add_overflows(var(61000), var(61001)),
                 false,
             );
             for index in 0..size {
                 facts = facts
                     .assume_proposition(eq(var(61000), var(62000 + index)))
                     .assume_condition_field(
-                        OldConditionTerm::signed_add_overflows(
+                        StoredConditionTerm::signed_add_overflows(
                             var(63000 + index),
                             var(64000 + index),
                         ),
@@ -88,7 +88,7 @@ fn signed_addition_definedness_lookup_scales_with_alias_delta() {
                     );
                 assert_eq!(
                     facts.decide_boolean_operand(
-                        OldConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
+                        StoredConditionTerm::signed_add_overflows(var(62000 + index), var(61001))
                             .producer_view()
                     ),
                     Some(false)

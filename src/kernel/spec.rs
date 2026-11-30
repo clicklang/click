@@ -7093,7 +7093,7 @@ fn evaluate_resource_count_paths(
                     if let Some((true, quantity)) = &symbolic.symbolic_delta
                         && symbolic.delta > 0
                     {
-                        let overflow = OldConditionTerm::signed_add_overflows(
+                        let overflow = StoredConditionTerm::signed_add_overflows(
                             quantity.clone(),
                             OldMachineTerm::constant(symbolic.delta as u32),
                         );
@@ -7119,7 +7119,7 @@ fn evaluate_resource_count_paths(
                     let count = match delta {
                         None => entry,
                         Some((true, quantity)) => {
-                            let overflow = OldConditionTerm::signed_add_overflows(
+                            let overflow = StoredConditionTerm::signed_add_overflows(
                                 entry.clone(),
                                 quantity.clone(),
                             );

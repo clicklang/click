@@ -94,7 +94,10 @@ fn opaque_symbolic_birth_composes_numeric_custody_and_scales() {
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_add_overflows(quantity.clone(), OldMachineTerm::constant(3)),
+            StoredConditionTerm::signed_add_overflows(
+                quantity.clone(),
+                OldMachineTerm::constant(3),
+            ),
             false,
         );
     let work = [16, 64, 256].map(|size| {
@@ -735,7 +738,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
         );
         let current = OldMachineTerm::add(OldMachineTerm::constant(0), first_quantity.clone());
         facts = facts.assume_condition_field(
-            OldConditionTerm::signed_add_overflows(current, second_quantity.clone()),
+            StoredConditionTerm::signed_add_overflows(current, second_quantity.clone()),
             false,
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1031,7 +1034,10 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
             let entry = entry.import_observable_named_authority(&scope).unwrap();
             let count = entry.observe_symbolic(&scope).unwrap().entry_count;
             let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-                OldConditionTerm::signed_add_overflows(count.clone(), OldMachineTerm::constant(1)),
+                StoredConditionTerm::signed_add_overflows(
+                    count.clone(),
+                    OldMachineTerm::constant(1),
+                ),
                 false,
             ));
             let (_, work) = crate::persistent::measure_persistent_work(|| {

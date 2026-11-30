@@ -62,7 +62,7 @@ fn filing_an_integer_reading_through_an_operation_visits_only_its_own_bounds() {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
+                StoredConditionTerm::signed_subtract_overflows(word(3), word(4)).producer_view()
             ),
             Some(false)
         );

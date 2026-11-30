@@ -3282,7 +3282,10 @@ fn declared_resource_quantity_work_ignores_the_numeric_coefficient() {
             true,
         );
         let assumptions = assumptions.assume_condition_field(
-            OldConditionTerm::signed_add_overflows(quantity.clone(), OldMachineTerm::constant(1)),
+            StoredConditionTerm::signed_add_overflows(
+                quantity.clone(),
+                OldMachineTerm::constant(1),
+            ),
             false,
         );
         let context = ResourceContext::new().unchecked_with_facts([
@@ -5924,7 +5927,7 @@ mod population_quantity_totals {
                 None
             );
             let assumptions = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::signed_add_overflows(quantity.clone(), right.clone()),
+                StoredConditionTerm::signed_add_overflows(quantity.clone(), right.clone()),
                 false,
             );
             assert_eq!(
@@ -6202,11 +6205,11 @@ mod residue_bounds {
         assert_eq!(split(&available, &required, &PureFactContext::new()), None);
         let no_carry = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_add_overflows(index.clone(), constant(1)),
+                StoredConditionTerm::signed_add_overflows(index.clone(), constant(1)),
                 false,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_add_overflows(index.clone(), constant(2)),
+                StoredConditionTerm::signed_add_overflows(index.clone(), constant(2)),
                 false,
             );
         assert!(split(&available, &required, &no_carry).is_some());

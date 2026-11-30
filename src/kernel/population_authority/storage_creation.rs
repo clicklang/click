@@ -2826,7 +2826,7 @@ impl CreationEvents {
                                     high + i64::from(amount) <= i64::from(i32::MAX)
                                 })
                             || PureFactContext::decide_intrinsic_operand(
-                                crate::kernel::OldConditionTerm::signed_add_overflows(
+                                crate::kernel::StoredConditionTerm::signed_add_overflows(
                                     current.clone(),
                                     amount_word,
                                 )

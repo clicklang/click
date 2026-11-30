@@ -133,15 +133,15 @@ fn int64_guard_work_is_independent_of_unrelated_facts() {
         let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
             [
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_divide_overflows(n.clone(), d.clone())
+                    StoredConditionTerm::int64_signed_divide_overflows(n.clone(), d.clone())
                         .producer_view(),
                 ),
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_multiply_overflows(n.clone(), constant(2))
+                    StoredConditionTerm::int64_signed_multiply_overflows(n.clone(), constant(2))
                         .producer_view(),
                 ),
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_subtract_overflows(n.clone(), n.clone())
+                    StoredConditionTerm::int64_signed_subtract_overflows(n.clone(), n.clone())
                         .producer_view(),
                 ),
             ]
@@ -179,15 +179,15 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
         let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
             [
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_add_overflows(x.clone(), zero.clone())
+                    StoredConditionTerm::int64_signed_add_overflows(x.clone(), zero.clone())
                         .producer_view(),
                 ),
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_add_overflows(zero.clone(), x.clone())
+                    StoredConditionTerm::int64_signed_add_overflows(zero.clone(), x.clone())
                         .producer_view(),
                 ),
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_subtract_overflows(x.clone(), zero.clone())
+                    StoredConditionTerm::int64_signed_subtract_overflows(x.clone(), zero.clone())
                         .producer_view(),
                 ),
                 facts.decide_boolean_operand(
@@ -235,21 +235,21 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
         // An unknown nonzero addend/subtrahend can still overflow.
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::int64_signed_add_overflows(x.clone(), constant(1))
+                StoredConditionTerm::int64_signed_add_overflows(x.clone(), constant(1))
                     .producer_view()
             ),
             None
         );
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::int64_signed_subtract_overflows(x.clone(), constant(1))
+                StoredConditionTerm::int64_signed_subtract_overflows(x.clone(), constant(1))
                     .producer_view()
             ),
             None
         );
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::int64_signed_subtract_overflows(zero.clone(), x.clone())
+                StoredConditionTerm::int64_signed_subtract_overflows(zero.clone(), x.clone())
                     .producer_view()
             ),
             None
@@ -262,14 +262,14 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
         );
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::int64_signed_add_overflows(constant(edge), zero.clone())
+                StoredConditionTerm::int64_signed_add_overflows(constant(edge), zero.clone())
                     .producer_view()
             ),
             Some(false)
         );
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::int64_signed_subtract_overflows(constant(edge), zero.clone())
+                StoredConditionTerm::int64_signed_subtract_overflows(constant(edge), zero.clone())
                     .producer_view()
             ),
             Some(false)

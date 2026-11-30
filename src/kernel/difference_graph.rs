@@ -1480,7 +1480,7 @@ impl DifferenceGraph {
         {
             // `a / b` overflows when `a` is the domain's least value and `b`
             // is `-1`. The `int64` condition also holds for a zero divisor
-            // (`OldConditionTerm::int64_signed_divide_overflows`); the `int32`
+            // (`StoredConditionTerm::int64_signed_divide_overflows`); the `int32`
             // one leaves zero to a separate check. As above, only the
             // absence is answered.
             let int64 = matches!(

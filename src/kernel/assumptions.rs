@@ -12716,7 +12716,8 @@ mod integer_observation_tests {
             facts.signed_interval_past_exclusions(&x),
             Some((-2147483647, 2147483647))
         );
-        let overflow = OldConditionTerm::signed_subtract_overflows(OldMachineTerm::constant(0), x);
+        let overflow =
+            StoredConditionTerm::signed_subtract_overflows(OldMachineTerm::constant(0), x);
         assert_eq!(
             facts.decide_boolean_operand(overflow.producer_view()),
             Some(false)
@@ -12970,7 +12971,7 @@ mod integer_observation_tests {
             MachineIntegerType::Int32,
             byte.clone(),
         );
-        let condition = OldConditionTerm::machine_overflows(
+        let condition = StoredConditionTerm::machine_overflows(
             MachineIntegerType::Int32,
             OverflowOperation::Add,
             OldMachineTerm::Variable(Variable(822)),
@@ -13215,7 +13216,7 @@ mod integer_observation_tests {
 
     #[test]
     fn both_integer_bounds_of_a_signed_difference_file_its_definedness() {
-        let overflow = OldConditionTerm::signed_subtract_overflows(word(1), word(2));
+        let overflow = StoredConditionTerm::signed_subtract_overflows(word(1), word(2));
         let upper = crate::kernel::IntegerComparisonOperator::LessEqual
             .written(difference(1, 2), constant(2_147_483_647));
         let lowers = [

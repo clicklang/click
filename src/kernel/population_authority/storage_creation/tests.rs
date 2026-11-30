@@ -1082,7 +1082,7 @@ fn opaque_symbolic_birth_returns_exact_batch_without_moving_framed_population() 
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_add_overflows(entry_count.clone(), quantity.clone()),
+            StoredConditionTerm::signed_add_overflows(entry_count.clone(), quantity.clone()),
             false,
         );
     let entry = CreationEvents::new()
@@ -2993,7 +2993,7 @@ mod wildcard_scope_tests {
         assert_eq!(count.entry_owned_members, 0);
         assert!(!entry.owns_imported_population_member(&member));
         let bounded = PureFactContext::new().assume_condition_field(
-            crate::kernel::OldConditionTerm::signed_add_overflows(
+            crate::kernel::StoredConditionTerm::signed_add_overflows(
                 count.entry_count.clone(),
                 OldMachineTerm::constant(1),
             ),

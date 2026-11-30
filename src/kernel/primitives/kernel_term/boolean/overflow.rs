@@ -145,7 +145,7 @@ mod tests {
         values
     }
     #[test]
-    fn overflow_conditions_preserve_native_constructor_and_raw_shape() {
+    fn overflow_conditions_agree_for_stored_and_imported_operands() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
             for operation in operations() {
@@ -169,7 +169,7 @@ mod tests {
                             KernelTermImport::default().machine(format, b),
                         ];
                         let actual = KernelTerm::boolean_overflow(format, operation, args);
-                        let expected = OldConditionTerm::machine_overflows(
+                        let expected = StoredConditionTerm::machine_overflows(
                             format,
                             operation,
                             a.clone(),
@@ -185,6 +185,45 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn signed_division_guards_preserve_each_widths_zero_divisor_rule() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, left, right, expected) in [
+            (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(1),
+                OldMachineTerm::constant(0),
+                false,
+            ),
+            (
+                MachineIntegerType::Int64,
+                OldMachineTerm::int64_constant(1),
+                OldMachineTerm::int64_constant(0),
+                true,
+            ),
+            (
+                MachineIntegerType::Int32,
+                OldMachineTerm::constant(i32::MIN as u32),
+                OldMachineTerm::constant(u32::MAX),
+                true,
+            ),
+            (
+                MachineIntegerType::Int64,
+                OldMachineTerm::int64_constant(i64::MIN),
+                OldMachineTerm::int64_constant(-1),
+                true,
+            ),
+        ] {
+            let guard = StoredConditionTerm::machine_overflows(
+                format,
+                OverflowOperation::Divide,
+                left,
+                right,
+            );
+            assert_eq!(guard.producer_view().constant(), Some(expected));
+        }
+    }
+
     #[test]
     fn retained_literal_guards_match_imported_guards() {
         use MachineIntegerType as Ty;
@@ -213,7 +252,7 @@ mod tests {
             let args = [retained, KernelTermImport::default().machine(format, &b)];
             for op in operations() {
                 let expected =
-                    OldConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
+                    StoredConditionTerm::machine_overflows(format, op, a.clone(), b.clone());
                 assert_eq!(
                     KernelTerm::boolean_overflow(format, op, args.clone()),
                     expected.kernel_operand(),

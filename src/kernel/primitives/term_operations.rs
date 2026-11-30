@@ -2920,57 +2920,6 @@ impl OldConditionTerm {
         }
     }
 
-    /// The overflow test of `left op right` at `format`, through the folding
-    /// constructor of its format.
-    pub(crate) fn machine_overflows(
-        format: MachineIntegerType,
-        op: OverflowOperation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        use MachineIntegerType as Ty;
-        use OverflowOperation as O;
-        // A 32-bit overflow test reads its operands' words (rule K1).
-        let (left, right) = if format.format().bits() == 32 {
-            (left.into_word32(), right.into_word32())
-        } else {
-            (left, right)
-        };
-        match (format, op) {
-            (Ty::Int32, O::Add) => Self::signed_add_overflows(left, right),
-            (Ty::Int32, O::Subtract) => Self::signed_subtract_overflows(left, right),
-            (Ty::Int32, O::Multiply) => Self::signed_multiply_overflows(left, right),
-            (Ty::Int32, O::Divide) => Self::signed_divide_overflows(left, right),
-            (Ty::Int32, O::ShiftLeft) => Self::signed_shift_left_overflows(left, right),
-            (Ty::Int64, O::Add) => Self::int64_signed_add_overflows(left, right),
-            (Ty::Int64, O::Subtract) => Self::int64_signed_subtract_overflows(left, right),
-            (Ty::Int64, O::Multiply) => Self::int64_signed_multiply_overflows(left, right),
-            (Ty::Int64, O::Divide) => Self::int64_signed_divide_overflows(left, right),
-            (Ty::Int64, O::ShiftLeft) => Self::int64_signed_shift_left_overflows(left, right),
-            // Every other format folds constant operands by the exact
-            // result's range: an unsigned overflow is a wrap, a narrow one
-            // leaves the narrow range.
-            (format, op) => {
-                if let Some(operation) =
-                    crate::kernel::machine_integer::Operation::from_overflow(op)
-                    && let (Some(a), Some(b)) = (
-                        machine_constant_value(format, &left),
-                        machine_constant_value(format, &right),
-                    )
-                {
-                    return StoredConditionTerm::constant(operation.overflows(format, a, b));
-                }
-                Self::Overflows {
-                    format,
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                }
-                .into()
-            }
-        }
-    }
-
     /// Checked full-width guards for truncated index bounds and order.
     /// Order requires the upper endpoint to fit in the signed word range;
     /// low-word equality follows from exact full-width equality.
@@ -3434,112 +3383,6 @@ impl OldConditionTerm {
         Self::int64_equal(left, right)
     }
 
-    pub(crate) fn int64_signed_add_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.int64_as_const(), right.int64_as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant(left.checked_add(right).is_none())
-            }
-            _ if int64_add_interval_fits(
-                left.int64_width_interval(),
-                right.int64_width_interval(),
-            ) =>
-            {
-                StoredConditionTerm::constant(false)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Add,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(crate) fn int64_signed_subtract_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.int64_as_const(), right.int64_as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant(left.checked_sub(right).is_none())
-            }
-            _ if int64_subtract_interval_fits(
-                left.int64_width_interval(),
-                right.int64_width_interval(),
-            ) =>
-            {
-                StoredConditionTerm::constant(false)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Subtract,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(crate) fn int64_signed_multiply_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.int64_as_const(), right.int64_as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant(left.checked_mul(right).is_none())
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Multiply,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(crate) fn int64_signed_divide_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.int64_as_const(), right.int64_as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant(left.checked_div(right).is_none())
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Divide,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(crate) fn int64_signed_shift_left_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        match (left.int64_as_const(), int64_shift_count_constant(&right)) {
-            (Some(left), Some(count)) => StoredConditionTerm::constant(
-                MachineBinaryOp::ShiftLeft
-                    .evaluate_int64(left, i64::from(count))
-                    .is_none(),
-            ),
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::ShiftLeft,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
     /// The `uint32` order `left < right`: a native comparison at `uint32`.
     /// A value whose unsigned bound (a constant, a constant mask) lies below
     /// a constant bound decides it.
@@ -3707,113 +3550,6 @@ impl OldConditionTerm {
     pub(crate) fn uint32_equal(left: OldMachineTerm, right: OldMachineTerm) -> StoredConditionTerm {
         let (left, right) = (left.into_word32(), right.into_word32());
         Self::uint32_compare(CompareRelation::Equal, left, right)
-    }
-
-    pub(crate) fn signed_add_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32).overflowing_add(right as i32).1)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_subtract_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        if right.as_const() == Some(0) {
-            return StoredConditionTerm::constant(false);
-        }
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32).overflowing_sub(right as i32).1)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_multiply_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant((left as i32).overflowing_mul(right as i32).1)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_divide_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left), Some(right)) => {
-                StoredConditionTerm::constant(left == i32::MIN as u32 && right == (-1i32) as u32)
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
-    }
-
-    pub(in crate::kernel) fn signed_shift_left_overflows(
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> StoredConditionTerm {
-        let (left, right) = (left.into_word32(), right.into_word32());
-        match (left.as_const(), right.as_const()) {
-            (Some(left_value), Some(right_value)) => {
-                match signed_shift_left_overflows_const(left_value, right_value) {
-                    Some(overflows) => StoredConditionTerm::constant(overflows),
-                    None => Self::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    }
-                    .into(),
-                }
-            }
-            _ => Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left: Box::new(left),
-                right: Box::new(right),
-            }
-            .into(),
-        }
     }
 
     pub(in crate::kernel) fn address_offset_equal(
@@ -5830,7 +5566,10 @@ mod shift_overflow_refusal_tests {
             "the helper must refuse to decide an out-of-range count"
         );
         assert_eq!(
-            OldConditionTerm::signed_shift_left_overflows(left.clone(), right.clone()),
+            crate::kernel::StoredConditionTerm::signed_shift_left_overflows(
+                left.clone(),
+                right.clone()
+            ),
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
                 op: OverflowOperation::ShiftLeft,

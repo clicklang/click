@@ -219,8 +219,8 @@ fn fact_lookup_uses_pointer_read_congruence_after_a_late_address_alias() {
 
 #[test]
 fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
-    let source = OldConditionTerm::signed_add_overflows(var(60000), var(60001));
-    let target = OldConditionTerm::signed_add_overflows(var(60002), var(60003));
+    let source = StoredConditionTerm::signed_add_overflows(var(60000), var(60001));
+    let target = StoredConditionTerm::signed_add_overflows(var(60002), var(60003));
     let aliases = [eq(var(60000), var(60002)), eq(var(60001), var(60003))];
     for early in [false, true] {
         for truth in [false, true] {
@@ -243,7 +243,8 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::signed_add_overflows(var(60003), var(60002)).producer_view()
+                    StoredConditionTerm::signed_add_overflows(var(60003), var(60002))
+                        .producer_view()
                 ),
                 Some(truth)
             );
@@ -251,14 +252,14 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
             assert!(!facts.contains_known(&Proposition::condition_is(target.clone(), !truth)));
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::signed_subtract_overflows(var(60002), var(60003))
+                    StoredConditionTerm::signed_subtract_overflows(var(60002), var(60003))
                         .producer_view()
                 ),
                 None
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
+                    StoredConditionTerm::int64_signed_add_overflows(var(60002), var(60003))
                         .producer_view()
                 ),
                 None
@@ -270,10 +271,10 @@ fn signed_addition_definedness_follows_early_and_late_operand_equalities() {
 #[test]
 fn signed_addition_definedness_stays_scoped() {
     let source = Proposition::condition_is(
-        OldConditionTerm::signed_add_overflows(var(60100), var(60101)),
+        StoredConditionTerm::signed_add_overflows(var(60100), var(60101)),
         false,
     );
-    let target = OldConditionTerm::signed_add_overflows(var(60102), var(60101));
+    let target = StoredConditionTerm::signed_add_overflows(var(60102), var(60101));
     let alias = eq(var(60100), var(60102));
     let parent = PureFactContext::new().assume_proposition(source.clone());
     let child = parent.clone().assume_proposition(alias.clone());

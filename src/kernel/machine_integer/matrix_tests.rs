@@ -15,7 +15,8 @@ use crate::kernel::binary_node;
 
 use crate::kernel::{
     IntegerTerm, MachineIntegerConstant, MachineIntegerType as Ty, OldConditionTerm,
-    OldMachineTerm, OverflowOperation, Proposition, SharedMachineIntegerTerm, Variable,
+    OldMachineTerm, OverflowOperation, Proposition, SharedMachineIntegerTerm, StoredConditionTerm,
+    Variable,
 };
 use num_bigint::BigInt;
 use num_traits::{One, Signed, Zero};
@@ -423,7 +424,7 @@ fn folded_overflow(
         Operation::Subtract => OverflowOperation::Subtract,
         Operation::Multiply => OverflowOperation::Multiply,
     };
-    OldConditionTerm::machine_overflows(ty, op, left, right)
+    StoredConditionTerm::machine_overflows(ty, op, left, right)
 }
 
 #[test]

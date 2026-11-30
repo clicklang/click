@@ -4185,7 +4185,7 @@ mod integer_reflexivity_tests {
     #[test]
     fn ordinary_domain_still_supplies_a_legacy_normalization_query() {
         let _session = crate::kernel::VerificationSession::enter();
-        let condition = OldConditionTerm::signed_add_overflows(
+        let condition = StoredConditionTerm::signed_add_overflows(
             OldMachineTerm::add(
                 OldMachineTerm::Variable(Variable(975011)),
                 OldMachineTerm::Variable(Variable(975012)),

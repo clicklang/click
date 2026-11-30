@@ -892,7 +892,9 @@ fn word_domain_view(term: V<'_>) -> Domain {
 mod tests {
     use super::*;
     use crate::kernel::machine_integer::{Operation as Op, definedness::OverflowQueryView};
-    use crate::kernel::{KernelTermExport, KernelTermImport, SharedMachineIntegerTerm, Variable};
+    use crate::kernel::{
+        KernelTermExport, KernelTermImport, SharedMachineIntegerTerm, StoredConditionTerm, Variable,
+    };
 
     #[test]
     fn named_read_bounds_are_available_to_structural_indices() {
@@ -1118,7 +1120,7 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(997821));
         let y = OldMachineTerm::Variable(Variable(997822));
         let product = OldMachineTerm::multiply(x, y.clone());
-        let source = OldConditionTerm::signed_add_overflows(product.clone(), y.clone());
+        let source = StoredConditionTerm::signed_add_overflows(product.clone(), y.clone());
         let parent = DifferenceGraph::new();
         let mut child = parent.clone();
         child.assume_stored_condition(&source, false);
