@@ -4988,14 +4988,16 @@ impl AnnotationLowerer<'_> {
             elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope))
         });
         // Debug builds, while lowering still answers typing queries from the
-        // lowering context: elaborating there gives the same Surface.
+        // lowering context: the declarations' elaboration refines the
+        // lowering context's (`SurfaceProposition::refines`).
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
-            assert_eq!(
-                self.elaborator()
-                    .elaborate_clause(proposition, &TypingEnvironment::of(environment)),
-                surface,
-                "clause `{proposition:?}` elaborates differently from its declarations"
+            let here = self
+                .elaborator()
+                .elaborate_clause(proposition, &TypingEnvironment::of(environment));
+            assert!(
+                surface.refines(&here),
+                "clause `{proposition:?}` elaborates from its declarations to what does not refine its lowering-context elaboration\n declared: {surface:?}\n     here: {here:?}"
             );
         });
         self.lower_surface_proposition(&surface, environment)
