@@ -76,17 +76,27 @@ pub(crate) fn structural_comparison_view(
 pub(crate) fn written_integer_comparison(
     condition: crate::kernel::BooleanOperandView<'_>,
 ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2])> {
-    use crate::kernel::BooleanOperandView as B;
+    let (operator, roots) = written_integer_comparison_roots(condition)?;
+    Some((
+        operator,
+        roots.map(|root| SharedIntegerTerm::from_root(root.clone())),
+    ))
+}
+
+/// Borrow the producer's operands for readers that return a reference into one side.
+pub(in crate::kernel) fn written_integer_comparison_roots(
+    condition: BooleanOperandView<'_>,
+) -> Option<(IntegerComparisonOperator, [&KernelTerm; 2])> {
     match condition {
-        B::Native(native) => {
+        BooleanOperandView::Native(native) => {
             let (operator, operands) = integer_comparison_operands(native)?;
-            Some((operator, operands.map(Clone::clone)))
+            Some((operator, operands.map(SharedIntegerTerm::root)))
         }
-        B::Shared(root) => {
+        BooleanOperandView::Shared(root) => {
             if let Some(native) = root.cached_condition_output() {
-                return written_integer_comparison(B::Native(native));
+                return written_integer_comparison_roots(BooleanOperandView::Native(native));
             }
-            integer_comparison_field(root)
+            integer_comparison_field_roots(root)
         }
     }
 }
@@ -95,6 +105,16 @@ pub(crate) fn written_integer_comparison(
 pub(in crate::kernel) fn integer_comparison_field(
     root: &KernelTerm,
 ) -> Option<(IntegerComparisonOperator, [SharedIntegerTerm; 2])> {
+    let (operator, roots) = integer_comparison_field_roots(root)?;
+    Some((
+        operator,
+        roots.map(|root| SharedIntegerTerm::from_root(root.clone())),
+    ))
+}
+
+fn integer_comparison_field_roots(
+    root: &KernelTerm,
+) -> Option<(IntegerComparisonOperator, [&KernelTerm; 2])> {
     let KernelTermNode::IntegerCompare {
         operator,
         arguments,
@@ -102,14 +122,16 @@ pub(in crate::kernel) fn integer_comparison_field(
     else {
         return None;
     };
-    Some((*operator, arguments.each_ref().map(written_integer_operand)))
+    Some((
+        *operator,
+        arguments.each_ref().map(written_integer_operand_root),
+    ))
 }
 
-/// A written argument slot can carry its own spelling of the Integer operand.
-pub(in crate::kernel) fn written_integer_operand(root: &KernelTerm) -> SharedIntegerTerm {
+pub(in crate::kernel) fn written_integer_operand_root(root: &KernelTerm) -> &KernelTerm {
     match root.written_argument() {
-        Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.clone(),
-        _ => SharedIntegerTerm::from_root(root.clone()),
+        Some(crate::kernel::PureFunctionArgument::Integer(integer)) => integer.root(),
+        _ => root,
     }
 }
 
@@ -1271,10 +1293,12 @@ pub(crate) fn native_comparison_from_integer_operands(
 }
 
 pub(crate) fn structural_native_comparison_of_integer_observation(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
-    structural_native_comparison_view(condition, value)?.boxed_condition()
+    let (operator, operands) = written_integer_comparison(condition)?;
+    structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
+        .boxed_condition()
 }
 
 /// The machine spelling of a specification comparison, when its immediate

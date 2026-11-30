@@ -3360,7 +3360,7 @@ mod tests {
             Variable(41),
             Sort::Integer,
             Proposition::condition_is(
-                crate::kernel::OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     crate::kernel::IntegerTerm::var(Variable(41)).into(),
                     crate::kernel::IntegerTerm::var(Variable(41)).into(),
                 ),
@@ -3372,7 +3372,7 @@ mod tests {
         let goal = Proposition::And(
             Box::new(source.clone()),
             Box::new(Proposition::condition_is(
-                crate::kernel::OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     crate::kernel::IntegerTerm::var(collision).into(),
                     crate::kernel::IntegerTerm::var(collision).into(),
                 ),
@@ -3405,7 +3405,7 @@ mod tests {
             Variable(51),
             Sort::Integer,
             Proposition::condition_is(
-                crate::kernel::OldConditionTerm::IntegerEqual(
+                crate::kernel::IntegerComparisonOperator::Equal.written(
                     crate::kernel::IntegerTerm::var(Variable(51)).into(),
                     crate::kernel::IntegerTerm::var(Variable(51)).into(),
                 ),

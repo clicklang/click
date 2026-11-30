@@ -356,6 +356,26 @@ fn retained_pointer_masks_admit_alignment_without_exporting_operands() {
     .unwrap()
     .value;
     let exports = KernelTermExport::machine_export_count();
+    let word = crate::kernel::SharedMachineIntegerTerm::from_shared(f, masked.clone()).unwrap();
+    let observed: crate::kernel::SharedIntegerTerm = IntegerTerm::Machine(word).into();
+    let zero: crate::kernel::SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
+    for (a, b) in [(&observed, &zero), (&zero, &observed)] {
+        let equality =
+            crate::kernel::IntegerComparisonOperator::Equal.written(a.clone(), b.clone());
+        assert_eq!(equality.as_pointer_alignment(), Some((&pointer, 8)));
+        assert_eq!(
+            crate::kernel::proof::arithmetic_special::checked_pointer_alignment(&equality),
+            Some((&pointer, 8))
+        );
+        assert!(equality.available_written().is_none());
+        let disequality =
+            crate::kernel::IntegerComparisonOperator::NotEqual.written(a.clone(), b.clone());
+        assert!(
+            crate::kernel::proof::arithmetic_special::checked_pointer_alignment(&disequality)
+                .is_none()
+        );
+        assert!(disequality.available_written().is_none());
+    }
     let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
         f,
         CompareRelation::Equal,

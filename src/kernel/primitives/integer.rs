@@ -2910,8 +2910,8 @@ mod tests {
         let Proposition::Implies(_, conclusion) = empty.proposition() else {
             unreachable!()
         };
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -2929,8 +2929,8 @@ mod tests {
             unreachable!()
         };
         assert!(matches!(guard.as_ref(), Proposition::ConditionIs(_, true)));
-        let Some((OldConditionTerm::IntegerEqual(left, _), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, _], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -2997,8 +2997,8 @@ mod tests {
                     right: _
                 }, _))))
         );
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -3044,8 +3044,8 @@ mod tests {
             .count();
         assert_eq!(defining, 2, "both defining equations must be premises");
         assert!(premises.iter().any(|premise| matches!(premise.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, _], true)) if (left.as_ref() == &prior))));
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -3231,14 +3231,14 @@ mod tests {
             let Proposition::Implies(_, conclusion) = theorem.proposition() else {
                 unreachable!()
             };
-            let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-                conclusion.as_ref().old_condition()
+            let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+                conclusion.written_integer_comparison()
             else {
                 unreachable!()
             };
             assert_eq!(
-                eval_integer(left, &mut BTreeMap::new(), &mut BTreeMap::new()),
-                eval_integer(right, &mut BTreeMap::new(), &mut BTreeMap::new())
+                eval_integer(&left, &mut BTreeMap::new(), &mut BTreeMap::new()),
+                eval_integer(&right, &mut BTreeMap::new(), &mut BTreeMap::new())
             );
         }
         let huge: BigInt = BigInt::from(1_u64) << 100;
@@ -3258,14 +3258,14 @@ mod tests {
         let Proposition::Implies(_, conclusion) = theorem.proposition() else {
             unreachable!()
         };
-        let Some((OldConditionTerm::IntegerEqual(left, right), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, right], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
         assert_eq!(
-            eval_integer(left, &mut BTreeMap::new(), &mut BTreeMap::new()),
-            eval_integer(right, &mut BTreeMap::new(), &mut BTreeMap::new())
+            eval_integer(&left, &mut BTreeMap::new(), &mut BTreeMap::new()),
+            eval_integer(&right, &mut BTreeMap::new(), &mut BTreeMap::new())
         );
     }
 
@@ -3289,8 +3289,8 @@ mod tests {
         let Proposition::Implies(_, conclusion) = theorem.proposition() else {
             unreachable!()
         };
-        let Some((OldConditionTerm::IntegerEqual(left, _), true)) =
-            conclusion.as_ref().old_condition()
+        let Some((IntegerComparisonOperator::Equal, [left, _], true)) =
+            conclusion.written_integer_comparison()
         else {
             unreachable!()
         };
@@ -3428,12 +3428,17 @@ mod tests {
             StoredConditionTerm::constant(true)
         );
         let x = IntegerTerm::var(Variable(17));
-        assert!(matches!(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .condition(x.clone(), x)
-                .try_old_form(),
-            Some(OldConditionTerm::IntegerEqual(_, _))
-        ));
+        let equality = IntegerComparisonOperator::Equal.condition(x.clone(), x.clone());
+        let shape = crate::kernel::machine_integer::comparison::written_integer_comparison(
+            equality.producer_view(),
+        );
+        assert_eq!(
+            shape,
+            Some((
+                IntegerComparisonOperator::Equal,
+                [x.clone().into(), x.into()]
+            ))
+        );
     }
 
     #[test]

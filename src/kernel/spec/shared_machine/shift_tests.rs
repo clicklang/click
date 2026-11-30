@@ -24,29 +24,27 @@ fn input(format: MachineIntegerType, value: &OldMachineTerm, shared: bool) -> Sp
 // Compare the guards as mathematical relations, folding polarity and native
 // machine comparisons while materializing operands only in this oracle.
 fn native_domain(value: &Proposition) -> Proposition {
-    use OldConditionTerm as C;
+    use crate::kernel::IntegerComparisonOperator as Op;
     match value {
         Proposition::And(a, b) => {
             Proposition::And(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        Proposition::ConditionIs(condition, truth)
-            if let Some(native) = condition.try_old_form() =>
-        {
-            if matches!(native, C::Compare { .. }) {
-                let lifted =
-                    crate::kernel::machine_integer::comparison::comparison_view(native, *truth)
-                        .unwrap()
-                        .integer_proposition();
-                return native_domain(&lifted);
-            }
-            let (a, b, less, negated) = match native {
-                C::IntegerLessThan(a, b) => (a, b, true, !truth),
-                C::IntegerGreaterThan(a, b) => (b, a, true, !truth),
-                C::IntegerLessEqual(a, b) => (a, b, false, !truth),
-                C::IntegerGreaterEqual(a, b) => (b, a, false, !truth),
+        Proposition::ConditionIs(condition, truth) if condition.producer_view().comparison().is_some() => {
+            let native = condition.written_numeric_comparison().expect("machine comparison");
+            let lifted = crate::kernel::machine_integer::comparison::comparison_view(native, *truth)
+                .unwrap().integer_proposition();
+            native_domain(&lifted)
+        }
+        comparison if let Some((op, [a, b], truth)) = comparison.written_integer_comparison() => {
+            let (a, b, less) = match op {
+                Op::LessThan => (a, b, true),
+                Op::GreaterThan => (b, a, true),
+                Op::LessEqual => (a, b, false),
+                Op::GreaterEqual => (b, a, false),
                 _ => return value.clone(),
             };
-            let (a, b) = (native_integer(a), native_integer(b));
+            let negated = !truth;
+            let (a, b) = (native_integer(&a), native_integer(&b));
             let (a, b, less) = if negated { (b, a, !less) } else { (a, b, less) };
             Proposition::condition_is(
                 if less {

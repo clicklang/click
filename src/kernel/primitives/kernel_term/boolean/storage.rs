@@ -142,14 +142,8 @@ impl KernelTerm {
     }
 
     pub(crate) fn requires_stored_boolean(&self) -> bool {
-        self.ty() == &KernelType::Bool
-            && matches!(
-                self.node(),
-                KernelTermNode::Variable(_)
-                    | KernelTermNode::Call { .. }
-                    | KernelTermNode::BoolEqual { .. }
-                    | KernelTermNode::BoolIf { .. }
-            )
+        BooleanOperandView::Shared(self).is_bool_value_form()
+            || matches!(self.node(), KernelTermNode::IntegerCompare { .. })
     }
 
     pub(crate) fn boolean_value(&self) -> Option<ProgramValue> {

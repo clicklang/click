@@ -656,10 +656,12 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
                         collect_mathematical_integer_carriers(argument, variables);
                     } else {
                         let integer =
-                            crate::kernel::machine_integer::comparison::written_integer_operand(
-                                argument,
-                            );
-                        collect_integer_shared_carriers(&integer, variables, &mut seen);
+                            crate::kernel::machine_integer::comparison::written_integer_operand_root(argument);
+                        collect_integer_shared_carriers(
+                            &SharedIntegerTerm::from_root(integer.clone()),
+                            variables,
+                            &mut seen,
+                        );
                     }
                     if variables.exhausted() {
                         return;

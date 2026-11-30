@@ -1896,7 +1896,7 @@ impl SelectedFacts<'_> {
             let Proposition::ConditionIs(condition, value) = proposition else {
                 return false;
             };
-            let Some((pointer, alignment)) = condition.old_form().as_pointer_alignment() else {
+            let Some((pointer, alignment)) = condition.as_pointer_alignment() else {
                 return false;
             };
             // Check against exactly the retained base fact (or none for a

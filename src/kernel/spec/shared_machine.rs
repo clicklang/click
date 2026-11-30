@@ -438,8 +438,8 @@ mod tests {
     fn boxed_domain(value: &Proposition) -> Proposition {
         match value {
             Proposition::And(a, b) => Proposition::And(Box::new(boxed_domain(a)), Box::new(boxed_domain(b))),
-            Proposition::ConditionIs(condition, truth) if let Some(native) = condition.try_old_form() => {
-                crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(native, *truth)
+            Proposition::ConditionIs(condition, truth) => {
+                crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(condition.producer_view(), *truth)
                     .map(|(condition, truth)| Proposition::condition_is(condition, truth))
                     .unwrap_or_else(|| value.clone())
             }
@@ -749,19 +749,19 @@ mod tests {
                 }
                 (Proposition::ConditionIs(a, av), Proposition::ConditionIs(b, bv)) => {
                     assert_eq!(av, bv);
-                    match (a.try_old_form(), b.try_old_form()) {
-                        (
-                            Some(OldConditionTerm::IntegerLessEqual(a, b)),
-                            Some(OldConditionTerm::IntegerLessEqual(c, d)),
-                        )
-                        | (
-                            Some(OldConditionTerm::IntegerGreaterEqual(a, b)),
-                            Some(OldConditionTerm::IntegerGreaterEqual(c, d)),
-                        ) => {
-                            same_integer(a, c);
-                            same_integer(b, d);
-                        }
-                        _ => assert_eq!(a, b),
+                    use crate::kernel::IntegerComparisonOperator as Op;
+                    if let (
+                        Some((op @ (Op::LessEqual | Op::GreaterEqual), [a, b], _)),
+                        Some((other, [c, d], _)),
+                    ) = (
+                        left.written_integer_comparison(),
+                        right.written_integer_comparison(),
+                    ) && op == other
+                    {
+                        same_integer(&a, &c);
+                        same_integer(&b, &d);
+                    } else {
+                        assert_eq!(a, b);
                     }
                 }
                 _ => assert_eq!(left, right),

@@ -4245,13 +4245,10 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
-    let observed = goal
-        .old_condition()
-        .and_then(|(condition, truth)| {
-            crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(
-                condition, *truth,
-            )
-        })
+    let observed = match goal {
+        Proposition::ConditionIs(condition, truth) => crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(condition.producer_view(), *truth),
+        _ => None,
+    }
         .map(|(condition, truth)| Proposition::condition_is(condition, truth));
     let (predecessor, goal_upper) = goal_exact_less_equal_parts(observed.as_ref().unwrap_or(goal))?;
     let binary_term!(Int32, Subtract, value, amount) = predecessor else {

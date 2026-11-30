@@ -352,7 +352,10 @@ mod tests {
                                     guards
                                         .into_iter()
                                         .map(|condition| {
-                                            condition.try_old_form().and_then(|written| structural_native_comparison_of_integer_observation(written, true))
+                                            structural_native_comparison_of_integer_observation(
+                                                condition.producer_view(),
+                                                true,
+                                            )
                                             .map(|(native, truth)| {
                                                 assert!(truth);
                                                 native

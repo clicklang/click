@@ -571,7 +571,6 @@ fn legacy_bitvector_equal_after_payload_check(
 pub(crate) fn checked_pointer_alignment(
     field: &crate::kernel::StoredConditionTerm,
 ) -> Option<(&Address, u64)> {
-    let condition = field.written_numeric_comparison()?;
     use crate::kernel::MachineOperandView;
     let is_mask = |operand: MachineOperandView<'_>| {
         matches!(
@@ -579,35 +578,36 @@ pub(crate) fn checked_pointer_alignment(
             Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, _))
         )
     };
-    match condition {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => {
-            if !(is_mask(MachineOperandView::Old(left)) || is_mask(MachineOperandView::Old(right)))
-                || !charge_bitvector(left)
-                || !charge_bitvector(right)
-            {
-                return None;
+    if let Some(sides) = field.integer_alignment_sides() {
+        if !sides
+            .into_iter()
+            .any(|side| matches!(side, IntegerTerm::Machine(word) if is_mask(word.operand_view())))
+        {
+            return None;
+        }
+        for side in sides {
+            match side {
+                IntegerTerm::Machine(word) if word_view::charge(Word(word.operand_view())) => {}
+                IntegerTerm::Constant(_) => {}
+                _ => return None,
             }
         }
-        OldConditionTerm::IntegerEqual(left, right) => {
-            if ![left, right].into_iter().any(|operand| {
-                matches!(operand.as_ref(), IntegerTerm::Machine(word) if is_mask(word.operand_view()))
-            }) {
-                return None;
-            }
-            for side in [left, right] {
-                match side.as_ref() {
-                    IntegerTerm::Machine(word) if word_view::charge(Word(word.operand_view())) => {}
-                    IntegerTerm::Constant(_) => {}
-                    _ => return None,
-                }
-            }
-        }
-        _ => return None,
+        return IntegerTerm::pointer_alignment(sides);
+    }
+    let (MachineIntegerType::Int64, CompareRelation::Equal, _) =
+        field.producer_view().comparison()?
+    else {
+        return None;
+    };
+    let condition = field.written_numeric_comparison()?;
+    let OldConditionTerm::Compare { left, right, .. } = condition else {
+        return None;
+    };
+    if !(is_mask(MachineOperandView::Old(left)) || is_mask(MachineOperandView::Old(right)))
+        || !charge_bitvector(left)
+        || !charge_bitvector(right)
+    {
+        return None;
     }
     condition.as_pointer_alignment()
 }

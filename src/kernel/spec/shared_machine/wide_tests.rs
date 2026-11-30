@@ -44,28 +44,20 @@ fn native_term(term: &OldMachineTerm) -> OldMachineTerm {
     }
 }
 fn domain(value: &Proposition) -> Proposition {
+    use crate::kernel::IntegerComparisonOperator as Op;
     match value {
         Proposition::And(a, b) => Proposition::And(Box::new(domain(a)), Box::new(domain(b))),
         Proposition::Or(a, b) => Proposition::Or(Box::new(domain(a)), Box::new(domain(b))),
-        Proposition::ConditionIs(c, t) if let Some(native) = c.try_old_form() => {
-            Proposition::condition_is(
-                match native {
-                    OldConditionTerm::IntegerEqual(a, b) => {
-                        crate::kernel::IntegerComparisonOperator::Equal
-                            .condition(integer(a), integer(b))
-                    }
-                    OldConditionTerm::IntegerLessEqual(a, b) => {
-                        crate::kernel::IntegerComparisonOperator::LessEqual
-                            .condition(integer(a), integer(b))
-                    }
-                    OldConditionTerm::IntegerGreaterEqual(a, b) => {
-                        crate::kernel::IntegerComparisonOperator::GreaterEqual
-                            .condition(integer(a), integer(b))
-                    }
-                    c => c.clone().into(),
-                },
-                *t,
-            )
+        comparison if let Some((op @ (Op::Equal | Op::LessEqual | Op::GreaterEqual), [a, b], truth)) =
+            comparison.written_integer_comparison() =>
+        {
+            Proposition::condition_is(op.condition(integer(&a), integer(&b)), truth)
+        }
+        Proposition::ConditionIs(condition, truth)
+            if !condition.producer_view().is_integer_comparison()
+                && let Some(written) = condition.try_old_form() =>
+        {
+            Proposition::condition_is(written.clone(), *truth)
         }
         p => p.clone(),
     }
