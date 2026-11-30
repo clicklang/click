@@ -7492,18 +7492,15 @@ impl AnnotationLowerer<'_> {
                 );
                 if value_is_algebraic {
                     let value = self.lower_contract_algebraic_to_spec(value, environment)?;
-                    if let Some(ClickType::Algebraic(expected)) = click_type
-                        && value.algebraic_type != self.cached_algebraic_kernel_type(expected)?
-                    {
-                        return Err(format!(
-                            "let binding `{name}` has an algebraic value of the wrong type"
-                        ));
-                    }
-                    let mut body_environment = environment.clone();
-                    body_environment
-                        .algebraic_values
-                        .insert(name.clone(), value);
-                    return self.lower_contract_expression_to_spec(body, &body_environment);
+                    return self.algebraic_let_to_spec(
+                        name,
+                        click_type.as_ref(),
+                        value,
+                        environment,
+                        |lowerer, body_environment| {
+                            lowerer.lower_contract_expression_to_spec(body, body_environment)
+                        },
+                    );
                 }
                 if matches!(click_type, Some(ClickType::Integer))
                     || self
@@ -7514,65 +7511,104 @@ impl AnnotationLowerer<'_> {
                             .to_string(),
                     );
                 }
-                let value = typed_let_program_value(
-                    self.lower_contract_expression_to_spec(value, environment)?,
+                let value = self.lower_contract_expression_to_spec(value, environment)?;
+                self.native_let_to_spec(
+                    name,
                     click_type.as_ref(),
-                );
-                if let (Some(ClickType::Program(interface_type)), SpecExpression::Value(fixed)) =
-                    (click_type, &value)
-                    && !program_value_matches_click_type(fixed, *interface_type)
-                {
-                    return Err(format!(
-                        "let binding `{name}` evaluated to `{}` of type `{}`, which does not match the declared type `{}`",
-                        crate::surface::diagnostics::describe_program_value(
-                            fixed,
-                            ParameterBinding::default()
-                        ),
-                        crate::kernel::program_type_spelling(fixed.program_type()),
-                        crate::surface::validation::describe_interface_type(*interface_type)
-                    ));
-                }
-                let mut body_environment = environment.clone();
-                let reference = SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                    name.kernel_name(),
-                ));
-                let reference_type = click_type
-                    .as_ref()
-                    .and_then(ClickType::interface_type)
-                    .or_else(|| {
-                        spec_expression_click_type(&value).and_then(|ty| ty.interface_type())
-                    })
-                    .map(|ty| ty.to_kernel_type());
-                let reference = match reference_type {
-                    Some(ty) if matches!(name, SurfaceBinder::Generated(_)) => {
-                        SpecExpression::Cast(Box::new(reference), ty)
-                    }
-                    _ => reference,
-                };
-                // A slice binding's methods resolve by its slice type.
-                match reference_type {
-                    Some(ProgramType::SlicePointer(element)) => {
-                        body_environment
-                            .slice_bindings
-                            .insert(name.clone(), element);
-                    }
-                    _ => {
-                        body_environment.slice_bindings.remove(&name);
-                    }
-                }
-                body_environment.values.insert(name, reference);
-                Ok(SpecExpression::Let {
-                    name: name.kernel_name(),
-                    value: Box::new(value),
-                    body: Box::new(
-                        self.lower_contract_expression_to_spec(body, &body_environment)?,
-                    ),
-                })
+                    value,
+                    environment,
+                    |lowerer, body_environment| {
+                        lowerer.lower_contract_expression_to_spec(body, body_environment)
+                    },
+                )
             }
             SyntaxTerm::Call { name, arguments } => {
                 self.lower_click_function_call_to_spec(name, arguments, environment)
             }
         }
+    }
+
+    /// `let name = value in body` of a lowered algebraic value: the body,
+    /// lowered by `lower_body`, with `name` bound to the value, once the
+    /// value has the type the `let` declares.
+    pub(super) fn algebraic_let_to_spec(
+        &mut self,
+        name: &SurfaceBinder,
+        click_type: Option<&ClickType>,
+        value: SpecAlgebraicExpression,
+        environment: &SpecElaborationContext,
+        lower_body: impl FnOnce(&mut Self, &SpecElaborationContext) -> Result<SpecExpression, String>,
+    ) -> Result<SpecExpression, String> {
+        if let Some(ClickType::Algebraic(expected)) = click_type
+            && value.algebraic_type != self.cached_algebraic_kernel_type(expected)?
+        {
+            return Err(format!(
+                "let binding `{name}` has an algebraic value of the wrong type"
+            ));
+        }
+        let mut body_environment = environment.clone();
+        body_environment
+            .algebraic_values
+            .insert(name.clone(), value);
+        lower_body(self, &body_environment)
+    }
+
+    /// `let name = value in body` of a lowered C value: a specification
+    /// `let`, once a fixed value has the type the `let` declares, whose body
+    /// `lower_body` lowers with `name` read as the bound value.
+    pub(super) fn native_let_to_spec(
+        &mut self,
+        name: &SurfaceBinder,
+        click_type: Option<&ClickType>,
+        value: SpecExpression,
+        environment: &SpecElaborationContext,
+        lower_body: impl FnOnce(&mut Self, &SpecElaborationContext) -> Result<SpecExpression, String>,
+    ) -> Result<SpecExpression, String> {
+        let value = typed_let_program_value(value, click_type);
+        if let (Some(ClickType::Program(interface_type)), SpecExpression::Value(fixed)) =
+            (click_type, &value)
+            && !program_value_matches_click_type(fixed, *interface_type)
+        {
+            return Err(format!(
+                "let binding `{name}` evaluated to `{}` of type `{}`, which does not match the declared type `{}`",
+                crate::surface::diagnostics::describe_program_value(
+                    fixed,
+                    ParameterBinding::default()
+                ),
+                crate::kernel::program_type_spelling(fixed.program_type()),
+                crate::surface::validation::describe_interface_type(*interface_type)
+            ));
+        }
+        let mut body_environment = environment.clone();
+        let reference =
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(name.kernel_name()));
+        let reference_type = click_type
+            .and_then(ClickType::interface_type)
+            .or_else(|| spec_expression_click_type(&value).and_then(|ty| ty.interface_type()))
+            .map(|ty| ty.to_kernel_type());
+        let reference = match reference_type {
+            Some(ty) if matches!(name, SurfaceBinder::Generated(_)) => {
+                SpecExpression::Cast(Box::new(reference), ty)
+            }
+            _ => reference,
+        };
+        // A slice binding's methods resolve by its slice type.
+        match reference_type {
+            Some(ProgramType::SlicePointer(element)) => {
+                body_environment
+                    .slice_bindings
+                    .insert(name.clone(), element);
+            }
+            _ => {
+                body_environment.slice_bindings.remove(name);
+            }
+        }
+        body_environment.values.insert(name.clone(), reference);
+        Ok(SpecExpression::Let {
+            name: name.kernel_name(),
+            value: Box::new(value),
+            body: Box::new(lower_body(self, &body_environment)?),
+        })
     }
 
     /// The enum or library value type named by a program binding or read.
