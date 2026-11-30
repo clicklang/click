@@ -1,10 +1,10 @@
 //! Exact wide equality premises indexed by shallow operand identity.
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
 use crate::kernel::assumptions::{parameter_alias_bucket, parameter_partition_variable};
-use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
 use crate::kernel::{
-    Address, AddressBase, MachineIntegerType, MachineOperandView, OldConditionTerm, OldMachineTerm,
-    Proposition, Variable,
+    Address, AddressBase, MachineIntegerType, MachineOperandView, OldMachineTerm, Proposition,
+    StoredConditionTerm, Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentComponents, PersistentMap, PersistentSet};
@@ -360,20 +360,17 @@ pub(in crate::kernel) struct WideEqualitySources {
 impl WideEqualitySources {
     pub(in crate::kernel) fn adjust(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         truth: bool,
-        source: Option<&Proposition>,
+        source: &Proposition,
     ) -> Option<[Key; 2]> {
-        let view = comparison_view(condition, truth)?;
+        let view = comparison_field_view(condition.producer_view(), truth)?;
         if view.relation != Relation::Equal || view.format.format().bits() != 64 {
             return None;
         }
         let [left, right] = view
             .operands
             .map(|operand| Key::for_format(MachineIntegerType::UInt64, operand.operand_view()));
-        let source = source
-            .cloned()
-            .unwrap_or_else(|| Proposition::condition_is(condition.clone(), truth));
         for (own, other) in [(&left, &right), (&right, &left)] {
             let mut neighbors = self.endpoints.get(own).cloned().unwrap_or_default();
             let sources = neighbors.get(other).cloned().unwrap_or_default();

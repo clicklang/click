@@ -2,7 +2,7 @@
 //! Admission changes only the written endpoints; queries never enumerate facts.
 use super::*;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
-use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
 use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -120,14 +120,15 @@ fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct CheckedScalarFacts {
-    literals: PersistentMap<ScalarOperandKey, PersistentSet<(OldConditionTerm, bool)>>,
+    literals: PersistentMap<ScalarOperandKey, PersistentSet<(StoredConditionTerm, bool)>>,
     equalities: PersistentMap<OldMachineTerm, PersistentSet<OldConditionTerm>>,
     exclusions: PersistentMap<ScalarOperandKey, ExcludedIntegers>,
 }
 
 impl CheckedScalarFacts {
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) {
-        let Some(view) = comparison_view(condition, value) else {
+    pub(super) fn adjust(&mut self, condition: &StoredConditionTerm, value: bool) {
+        let written = condition.available_written();
+        let Some(view) = comparison_field_view(condition.producer_view(), value) else {
             return;
         };
         if !matches!(
@@ -162,17 +163,16 @@ impl CheckedScalarFacts {
             // SymbolicMemory matching still consumes native written conditions. Keep
             // its unique-source policy separate from semantic scalar queries.
             if let MachineOperandView::Old(endpoint) = endpoint
-                && matches!(
-                    condition,
-                    OldConditionTerm::Compare {
+                && let Some(
+                    native @ OldConditionTerm::Compare {
                         relation: CompareRelation::Equal,
                         ..
-                    }
-                )
+                    },
+                ) = written
                 && value
             {
                 let sources = self.equalities.get(endpoint).cloned().unwrap_or_default();
-                let sources = sources.with_value(condition.clone());
+                let sources = sources.with_value(native.clone());
                 self.equalities = if sources.is_empty() {
                     self.equalities.without_key(endpoint)
                 } else {
@@ -201,7 +201,7 @@ impl CheckedScalarFacts {
     pub(super) fn literal_equality(
         &self,
         term: MachineOperandView<'_>,
-    ) -> Option<&(OldConditionTerm, bool)> {
+    ) -> Option<&(StoredConditionTerm, bool)> {
         let _checking =
             crate::instrumentation::CheckingWorkScope::new("select literal equality", 1);
         crate::instrumentation::record_deterministic_work(1);

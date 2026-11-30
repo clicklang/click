@@ -1189,7 +1189,7 @@ impl RangeBoundEvidence {
             return Some(Self::Intrinsic);
         }
         let view =
-            order_view_at_format(condition.try_old_form()?, true, MachineIntegerType::Int32)?;
+            order_view_at_format(condition.producer_view(), true, MachineIntegerType::Int32)?;
         let [left, right] = view
             .operands
             .each_ref()
@@ -1236,9 +1236,8 @@ impl RangeBoundEvidence {
         if matches!(self, Self::Intrinsic) {
             return condition.producer_view().constant() == Some(true);
         }
-        let Some(goal) = condition
-            .try_old_form()
-            .and_then(|written| order_view_at_format(written, true, MachineIntegerType::Int32))
+        let Some(goal) =
+            order_view_at_format(condition.producer_view(), true, MachineIntegerType::Int32)
         else {
             return false;
         };
@@ -1259,9 +1258,11 @@ impl RangeBoundEvidence {
                 let Proposition::ConditionIs(condition, truth) = &to_successor.premise else {
                     return false;
                 };
-                let Some(edge) = condition.try_old_form().and_then(|written| {
-                    order_view_at_format(written, *truth, MachineIntegerType::Int32)
-                }) else {
+                let Some(edge) = order_view_at_format(
+                    condition.producer_view(),
+                    *truth,
+                    MachineIntegerType::Int32,
+                ) else {
                     return false;
                 };
                 let [lower, upper] = edge
@@ -1271,7 +1272,7 @@ impl RangeBoundEvidence {
                 if !strict
                     || edge.relation != Relation::Less
                     || Key::new(lower) != Key::new(left)
-                    || assumptions.exact_condition_value(condition.old_form()) != Some(*truth)
+                    || assumptions.exact_written_condition_value(condition) != Some(*truth)
                 {
                     return false;
                 }

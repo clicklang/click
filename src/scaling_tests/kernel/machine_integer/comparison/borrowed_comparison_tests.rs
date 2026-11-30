@@ -535,7 +535,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                     ] {
                         let condition =
                             logical_conditional_guard_for_operand_views(format, R::Equal, operands);
-                        assert!(is_bounded_machine_comparison(condition.old_form()));
+                        assert!(is_bounded_machine_comparison(condition.producer_view()));
                         let guard = condition.kernel_operand();
                         let conditional = KernelTerm::machine_if_shared(
                             format,
@@ -549,7 +549,7 @@ fn machine_comparison_and_guard_reads_are_bounded_on_hits_and_misses() {
                             R::Equal,
                             [V::Shared(miss), V::Shared(&other)],
                         );
-                        assert!(!is_bounded_machine_comparison(condition.old_form()));
+                        assert!(!is_bounded_machine_comparison(condition.producer_view()));
                     }
                 }
             });

@@ -42,7 +42,7 @@ impl PureFactContext {
         value: bool,
     ) -> bool {
         let view = condition.producer_view();
-        if view.constant().is_some() || view.is_bool_value_form() {
+        if view.constant().is_some() || view.is_bool_value_form() || view.is_integer_comparison() {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
@@ -186,6 +186,13 @@ impl PureFactContext {
         fact: &StoredConditionTerm,
         target: BooleanOperandView<'_>,
     ) -> bool {
+        if fact.producer_view().is_integer_comparison() || target.is_integer_comparison() {
+            return crate::kernel::machine_integer::comparison::written_integer_comparison(
+                fact.producer_view(),
+            ) == crate::kernel::machine_integer::comparison::written_integer_comparison(
+                target,
+            );
+        }
         fact.logical_syntax_match(target).unwrap_or_else(|| {
             self.condition_matches_after_memory_resolution(fact.old_form(), &target.native())
         })
@@ -497,6 +504,9 @@ mod memory_condition_match_tests {
 impl SelectedFacts<'_> {
     pub(crate) fn decide_selected_field(&self, field: &StoredConditionTerm) -> Option<bool> {
         let view = field.producer_view();
+        if view.is_integer_comparison() {
+            return self.decide_boolean_operand(view);
+        }
         if let Some(literal) = view.constant() {
             return self
                 .exact_written_condition_value(field)
@@ -532,9 +542,17 @@ impl SelectedFacts<'_> {
         }
         if let Some(value) = self
             .decide_small_uint64_index_order(condition)
-            .or_else(|| self.decide_indexed_greater_equal(condition))
-            .or_else(|| self.decide_masked_order(condition))
-            .or_else(|| self.decide_widened_sum_bound(condition))
+            .or_else(|| {
+                self.decide_indexed_greater_equal(crate::kernel::BooleanOperandView::Native(
+                    condition,
+                ))
+            })
+            .or_else(|| {
+                self.decide_masked_order(crate::kernel::BooleanOperandView::Native(condition))
+            })
+            .or_else(|| {
+                self.decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(condition))
+            })
         {
             return Some(value);
         }
@@ -852,6 +870,9 @@ impl SelectedFacts<'_> {
         field: &StoredConditionTerm,
     ) -> Option<bool> {
         let view = field.producer_view();
+        if view.is_integer_comparison() {
+            return self.decide_boolean_operand(view);
+        }
         if let Some(literal) = view.constant() {
             return self
                 .exact_written_condition_value(field)
@@ -875,9 +896,17 @@ impl SelectedFacts<'_> {
         }
         if let Some(value) = self
             .decide_small_uint64_index_order(condition)
-            .or_else(|| self.decide_indexed_greater_equal(condition))
-            .or_else(|| self.decide_masked_order(condition))
-            .or_else(|| self.decide_widened_sum_bound(condition))
+            .or_else(|| {
+                self.decide_indexed_greater_equal(crate::kernel::BooleanOperandView::Native(
+                    condition,
+                ))
+            })
+            .or_else(|| {
+                self.decide_masked_order(crate::kernel::BooleanOperandView::Native(condition))
+            })
+            .or_else(|| {
+                self.decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(condition))
+            })
         {
             return Some(value);
         }
@@ -1045,18 +1074,19 @@ impl SelectedFacts<'_> {
                 .condition_facts
                 .stored_explicit_input()
                 .any(|(condition, value)| {
-                    let Some(written) = condition.written_numeric_comparison() else {
-                        return false;
-                    };
                     *value
-                        && order_view_at_format(written, true, MachineIntegerType::Int32)
-                            .is_some_and(|view| {
-                                view.relation == crate::kernel::machine_integer::Relation::Less
-                                    && self.selected_bitvector_terms_equal(
-                                        view.operands[0].operand_view(),
-                                        base,
-                                    )
-                            })
+                        && order_view_at_format(
+                            condition.producer_view(),
+                            true,
+                            MachineIntegerType::Int32,
+                        )
+                        .is_some_and(|view| {
+                            view.relation == crate::kernel::machine_integer::Relation::Less
+                                && self.selected_bitvector_terms_equal(
+                                    view.operands[0].operand_view(),
+                                    base,
+                                )
+                        })
                 })
     }
 
@@ -1268,7 +1298,7 @@ mod retained_order_tests {
         assert_eq!(facts.len(), 1);
         assert_eq!(
             facts[0],
-            retained_order_fact(bound(&a, &b, true).old_form(), true).unwrap()
+            retained_order_fact(bound(&a, &b, true).producer_view(), true).unwrap()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

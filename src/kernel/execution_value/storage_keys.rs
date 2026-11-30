@@ -193,15 +193,7 @@ impl ConditionStorageKey {
     pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
         let key = match BooleanOperandView::Native(term).call_identity() {
             Some(identity) => AtomicConditionKey::Call(identity),
-            None => {
-                match crate::kernel::machine_integer::comparison::integer_comparison_operands(term)
-                {
-                    Some((operator, operands)) => {
-                        AtomicConditionKey::IntegerComparison(operator, operands.map(Clone::clone))
-                    }
-                    None => AtomicConditionKey::Written(term.clone()),
-                }
-            }
+            None => AtomicConditionKey::Written(term.clone()),
         };
         Self::new(ConditionShape::Atom(key))
     }

@@ -876,15 +876,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return input.driver().apply_step(ProofStep::Known).map(Some);
             }
         }
-        let native_word_goal = input.goal().is_some_and(|p| {
-            let Proposition::ConditionIs(c, _) = p else {
-                return false;
-            };
-            c.try_old_form()
-                .and_then(crate::kernel::machine_integer::comparison::structural_comparison_view)
-                .is_some_and(|v| v.format.format().bits() == 64)
-        });
-        if !native_word_goal {
+        let is_wide_word = |field: &crate::kernel::StoredConditionTerm| {
+            crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                field.producer_view(),
+            )
+            .is_some_and(|view| view.format.format().bits() == 64)
+        };
+        if !matches!(input.goal(), Some(Proposition::ConditionIs(field, _)) if is_wide_word(field))
+        {
             return Ok(None);
         }
         let Some(SyntaxProposition::Comparison {
@@ -941,8 +940,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         for premise in premises {
             let kernel = input.lower_cited_surface_proposition(premise, "address-word relation")?;
-            let word_relation = matches!(&kernel,Proposition::ConditionIs(c,true) if c.try_old_form().and_then(crate::kernel::machine_integer::comparison::structural_comparison_view).is_some_and(|v|v.format.format().bits()==64));
-            if !word_relation {
+            if !matches!(&kernel, Proposition::ConditionIs(field, true) if is_wide_word(field)) {
                 continue;
             }
             if let SyntaxProposition::Comparison {

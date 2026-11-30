@@ -3,9 +3,9 @@
 //! proof context, and the walk refuses when it uses its local allowance.
 
 use crate::kernel::{
-    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    KernelTermNode, MachineBinaryOp, MachineIntegerConstant, MachineIntegerType,
-    MachineOperandView, OldMachineTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTerm, KernelTermNode,
+    MachineBinaryOp, MachineIntegerConstant, MachineIntegerType, MachineOperandView,
+    OldMachineTerm,
 };
 use num_traits::ToPrimitive;
 
@@ -70,16 +70,6 @@ struct Check {
 }
 
 impl Check {
-    fn integer(&mut self, value: &IntegerTerm, depth: usize) -> Option<Range> {
-        match value {
-            IntegerTerm::Constant(value) if value.bits() <= 128 => {
-                Some(Range::exact(value.to_i128()?))
-            }
-            IntegerTerm::Machine(value) => self.word(value.ty(), value.operand_view(), depth),
-            _ => None,
-        }
-    }
-
     fn shared_integer(&mut self, value: &KernelTerm, depth: usize) -> Option<Range> {
         match value.node() {
             KernelTermNode::IntegerLiteral(value) if value.bits() <= 128 => {
@@ -123,15 +113,7 @@ impl Check {
                 self.shared_integer(right, depth)?,
             )
         } else {
-            let (operator, [left, right]) =
-                crate::kernel::machine_integer::comparison::integer_comparison_operands(
-                    guard.native_leaf()?,
-                )?;
-            (
-                operator,
-                self.integer(left, depth)?,
-                self.integer(right, depth)?,
-            )
+            return None;
         };
         use IntegerComparisonOperator as Op;
         let relation = match op {

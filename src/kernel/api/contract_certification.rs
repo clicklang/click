@@ -3139,6 +3139,13 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             {
                 return equal;
             }
+            if left.written_integer_comparison().is_some()
+                || right.written_integer_comparison().is_some()
+            {
+                return left_condition
+                    .producer_view()
+                    .syntax_equal(right_condition.producer_view());
+            }
             let (left, right) = (left_condition.old_form(), right_condition.old_form());
             retained_syntax::conditions_equal(left, right)
                 || condition_with_canonicalized_loads(left)

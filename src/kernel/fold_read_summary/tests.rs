@@ -434,7 +434,7 @@ fn application(
     )
 }
 
-fn fact(condition: OldConditionTerm) -> Proposition {
+fn fact(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
     Proposition::condition_is(condition, true)
 }
 
@@ -857,10 +857,10 @@ fn a_transport_rewrites_only_fold_application_states() {
         bv(HI),
     ));
     let equals = |term: &IntegerTerm, value: i64| {
-        fact(OldConditionTerm::IntegerEqual(
-            term.clone().into(),
-            IntegerTerm::constant_i64(value).into(),
-        ))
+        fact(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(term.clone().into(), IntegerTerm::constant_i64(value).into()),
+        )
     };
     let facts = PureFactContext::new();
     let checked = frame_fold_application_transport(&equals(&old, 0), &equals(&new, 0), &facts)
@@ -877,14 +877,14 @@ fn a_transport_rewrites_only_fold_application_states() {
         Err(FoldFrameRefusal::NothingToFrame)
     );
     // The equality form: `old == old` carries to `old == new`.
-    let reflexive = fact(OldConditionTerm::IntegerEqual(
-        old.clone().into(),
-        old.clone().into(),
-    ));
-    let bridged = fact(OldConditionTerm::IntegerEqual(
-        old.clone().into(),
-        new.clone().into(),
-    ));
+    let reflexive = fact(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(old.clone().into(), old.clone().into()),
+    );
+    let bridged = fact(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .written(old.clone().into(), new.clone().into()),
+    );
     frame_fold_application_transport(&reflexive, &bridged, &facts)
         .expect("the application equality is the checked bridge");
 }

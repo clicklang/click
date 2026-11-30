@@ -24,7 +24,7 @@ fn shared_scalar_sources_keep_identity_and_branch_locality() {
         let operand =
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap();
         let observed = IntegerTerm::Machine(operand.clone());
-        let source = OldConditionTerm::IntegerNotEqual(
+        let source = crate::kernel::IntegerComparisonOperator::NotEqual.written(
             observed.clone().into(),
             IntegerTerm::constant(7.into()).into(),
         );
@@ -48,7 +48,7 @@ fn shared_scalar_sources_keep_identity_and_branch_locality() {
         previous = Some((size, work));
         let parent = index.clone();
         for value in 1..=size {
-            let excluded = OldConditionTerm::IntegerEqual(
+            let excluded = crate::kernel::IntegerComparisonOperator::Equal.written(
                 observed.clone().into(),
                 IntegerTerm::constant(value.into()).into(),
             );
@@ -78,8 +78,8 @@ fn scalar_sources_preserve_truth_and_format() {
         MachineIntegerType::Int32,
         term.clone(),
     ));
-    let ordinary =
-        OldConditionTerm::IntegerNotEqual(observed.into(), IntegerTerm::constant(7.into()).into());
+    let ordinary = crate::kernel::IntegerComparisonOperator::NotEqual
+        .written(observed.into(), IntegerTerm::constant(7.into()).into());
     let mut index = CheckedScalarFacts::default();
     index.adjust(&ordinary, false);
     assert_eq!(
@@ -88,7 +88,7 @@ fn scalar_sources_preserve_truth_and_format() {
     );
     let wide = OldConditionTerm::int64_equal(term, OldMachineTerm::int64_constant(7));
     let mut index = CheckedScalarFacts::default();
-    index.adjust(wide.old_form(), true);
+    index.adjust(&wide, true);
     assert!(index.literals.is_empty());
 }
 

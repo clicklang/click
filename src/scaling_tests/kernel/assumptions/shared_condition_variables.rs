@@ -13,10 +13,8 @@ fn shared_dependency_admission_and_singleton_queries_scale_with_new_nodes() {
                 let condition = bound(root.clone(), index as i64);
                 context = context.assume_condition_field(condition.clone(), true);
                 assert_eq!(
-                    context
-                        .singleton_condition_variable(Variable(995001 + index))
-                        .map(|(c, v)| (c.old_form(), v)),
-                    Some((condition.old_form(), true))
+                    context.singleton_condition_variable(Variable(995001 + index)),
+                    Some((&condition, true))
                 );
                 assert_eq!(
                     context

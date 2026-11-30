@@ -53,9 +53,7 @@
 //! whole offsets in the term classes.
 
 use super::prelude::*;
-use crate::kernel::machine_integer::comparison::{
-    integer_comparison_operands, native_comparison_from_integer_operands,
-};
+use crate::kernel::machine_integer::comparison::native_comparison_from_integer_operands;
 use crate::kernel::{CompareRelation, IntegerComparisonOperator as Op, WrittenPointerEquality};
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -2464,10 +2462,6 @@ impl EqualityGraph {
         {
             self.add_condition(&widened, value);
         }
-        if let Some((op, operands)) = integer_comparison_operands(condition) {
-            self.add_integer_comparison(op, operands, value);
-            return true;
-        }
         // True equations already enter through the typed equality inputs.
         // They need no second truth node or retained support index.
         if value
@@ -2499,7 +2493,7 @@ impl EqualityGraph {
         supported
     }
 
-    fn add_integer_comparison(
+    pub(in crate::kernel) fn add_integer_comparison(
         &mut self,
         op: Op,
         operands: [&crate::kernel::SharedIntegerTerm; 2],
@@ -2569,9 +2563,6 @@ impl EqualityGraph {
         // nodes. A miss must not register an unrelated condition application.
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.knows_pointer_equation(pair, value);
-        }
-        if let Some((op, operands)) = integer_comparison_operands(condition) {
-            return self.knows_integer_comparison(op, operands, value);
         }
         if value {
             match condition {

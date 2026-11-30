@@ -164,7 +164,7 @@ fn shared_machine_prefix_registration_is_linear_and_branch_local() {
                     let comparison = crate::kernel::IntegerComparisonOperator::LessEqual
                         .condition(source.clone(), other.clone());
                     let view = crate::kernel::machine_integer::comparison::native_comparison_view(
-                        comparison.old_form(),
+                        comparison.producer_view(),
                         true,
                     )
                     .unwrap();

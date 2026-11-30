@@ -63,7 +63,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
         let mut facts: HashMap<_, _> = goal
-            .old_form()
+            .producer_view()
             .nonnegative_division_bound_guards()
             .unwrap()
             .into_iter()
@@ -110,7 +110,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
             B::constant(65535),
         );
         let facts: HashMap<_, _> = goal
-            .old_form()
+            .producer_view()
             .nonnegative_division_bound_guards()
             .unwrap()
             .into_iter()
@@ -190,8 +190,8 @@ fn division_guards_retain_shared_prefixes_in_linear_work() {
                     );
                     assert_eq!(
                         query
-                            .try_old_form()
-                            .and_then(C::nonnegative_division_bound_guards)
+                            .producer_view()
+                            .nonnegative_division_bound_guards()
                             .is_some(),
                         expected
                     );
@@ -246,7 +246,7 @@ fn division_guard_casts_reuse_growing_composition_prefixes() {
                 );
                 assert_eq!(
                     query
-                        .old_form()
+                        .producer_view()
                         .nonnegative_division_bound_guards()
                         .unwrap()
                         .len(),

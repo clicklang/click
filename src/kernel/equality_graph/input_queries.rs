@@ -178,14 +178,14 @@ impl EqualityGraph {
     pub(in crate::kernel) fn exact_literal_sources(
         &self,
         term: &OldMachineTerm,
-    ) -> Option<&crate::persistent::PersistentMap<OldConditionTerm, i64>> {
+    ) -> Option<&crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>> {
         self.exact_literal_sources_view(crate::kernel::MachineOperandView::Old(term))
     }
 
     pub(in crate::kernel) fn exact_literal_sources_view(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
-    ) -> Option<&crate::persistent::PersistentMap<OldConditionTerm, i64>> {
+    ) -> Option<&crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>> {
         self.admitted
             .exact_constant_equalities
             .get(&crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::new(term))

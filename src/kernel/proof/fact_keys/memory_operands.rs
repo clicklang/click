@@ -349,10 +349,10 @@ mod tests {
                 OldMachineTerm::Variable(Variable(998204)),
                 OldMachineTerm::constant(0),
             ),
-            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::IntegerEqual(
+            crate::kernel::IntegerComparisonOperator::Equal.written(
                 crate::kernel::IntegerTerm::Variable(Variable(998205)).into(),
                 crate::kernel::IntegerTerm::constant_i64(0).into(),
-            )),
+            ),
         ] {
             let native = OldMachineTerm::If {
                 condition,

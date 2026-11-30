@@ -342,7 +342,12 @@ fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
         MachineOperandView::Old(&n),
     );
     assert_eq!(
-        comparison_view(query.old_form(), true).unwrap().format,
+        crate::kernel::machine_integer::comparison::comparison_field_view(
+            query.producer_view(),
+            true
+        )
+        .unwrap()
+        .format,
         T::Int64
     );
     let native = crate::kernel::StoredConditionTerm::int64_signed_less_equal(

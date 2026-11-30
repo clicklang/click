@@ -4,9 +4,7 @@
 use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::WrittenPointerEquality;
-use crate::kernel::machine_integer::comparison::{
-    integer_comparison_field, integer_comparison_operands,
-};
+use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldConditionTerm as C, OldMachineTerm as T,
@@ -2226,9 +2224,6 @@ impl TermClasses {
                 ],
             );
         }
-        if let Some((op, operands)) = integer_comparison_operands(condition) {
-            return Some(self.integer_comparison_node(op, operands));
-        }
         let (kind, left, right) = match condition {
             C::AlgebraicEqual(a, b) => {
                 let (a, b) = self.algebraic_nodes(a, b)?;
@@ -2292,9 +2287,6 @@ impl TermClasses {
         } = condition
         {
             return Self::machine_comparison_kind(*format, *relation);
-        }
-        if let Some((op, _)) = integer_comparison_operands(condition) {
-            return Some(Self::integer_comparison_kind(op));
         }
         Some(match condition {
             C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,

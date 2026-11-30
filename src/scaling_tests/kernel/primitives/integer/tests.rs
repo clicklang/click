@@ -151,7 +151,7 @@ fn widened_and_read_sums(n: u32) -> (SharedIntegerTerm, SharedIntegerTerm) {
 #[test]
 fn widening_value_reading_is_computed_once_per_node() {
     use std::hash::{Hash, Hasher};
-    let hash = |condition: &OldConditionTerm| {
+    let hash = |condition: &crate::kernel::StoredConditionTerm| {
         let mut state = std::collections::hash_map::DefaultHasher::new();
         condition.hash(&mut state);
         state.finish()
@@ -166,7 +166,8 @@ fn widening_value_reading_is_computed_once_per_node() {
         assert_eq!(reading, read, "n={n}");
         assert_eq!(reading_work, 0, "n={n}: the reading is a lookup");
         let bound = |value: SharedIntegerTerm| {
-            OldConditionTerm::IntegerLessEqual(value, IntegerTerm::constant_i64(7).into())
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .written(value, IntegerTerm::constant_i64(7).into())
         };
         let (written, stated) = (bound(widened.clone()), bound(read.clone()));
         let (same, identity_work) = crate::instrumentation::measure_deterministic_work(|| {

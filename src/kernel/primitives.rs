@@ -1473,12 +1473,6 @@ pub enum OldConditionTerm {
     AddressEqual(Box<Address>, Box<Address>),
     /// Specification pointer equality includes the designated object and bounds.
     PointerEqual(Box<Pointer>, Box<Pointer>),
-    IntegerLessThan(SharedIntegerTerm, SharedIntegerTerm),
-    IntegerLessEqual(SharedIntegerTerm, SharedIntegerTerm),
-    IntegerGreaterThan(SharedIntegerTerm, SharedIntegerTerm),
-    IntegerGreaterEqual(SharedIntegerTerm, SharedIntegerTerm),
-    IntegerEqual(SharedIntegerTerm, SharedIntegerTerm),
-    IntegerNotEqual(SharedIntegerTerm, SharedIntegerTerm),
 }
 
 /// A condition's identity: the condition itself, with a 32-bit equality's
@@ -1755,12 +1749,6 @@ impl OldConditionTerm {
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
-            crate::kernel::integer_comparison_condition!(_, _) => {
-                let (operator, [left, right]) =
-                    crate::kernel::machine_integer::comparison::integer_comparison_operands(self)
-                        .expect("written Integer comparison");
-                I::integer_comparison(operator, left, right)
-            }
         }
     }
 }
@@ -2219,20 +2207,6 @@ macro_rules! binary_machine_term {
     };
 }
 pub(crate) use binary_machine_term;
-
-/// Matches every [`OldConditionTerm`] comparison of two mathematical integers, binding the operands to
-/// `$left` and `$right`.
-macro_rules! integer_comparison_condition {
-    ($left:pat, $right:pat) => {
-        $crate::kernel::OldConditionTerm::IntegerLessThan($left, $right)
-            | $crate::kernel::OldConditionTerm::IntegerLessEqual($left, $right)
-            | $crate::kernel::OldConditionTerm::IntegerGreaterThan($left, $right)
-            | $crate::kernel::OldConditionTerm::IntegerGreaterEqual($left, $right)
-            | $crate::kernel::OldConditionTerm::IntegerEqual($left, $right)
-            | $crate::kernel::OldConditionTerm::IntegerNotEqual($left, $right)
-    };
-}
-pub(crate) use integer_comparison_condition;
 
 /// Matches every two-operand [`IntegerTerm`] operation, binding the operands to `$left` and
 /// `$right`.

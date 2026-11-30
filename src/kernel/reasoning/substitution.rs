@@ -3816,10 +3816,7 @@ fn collect_predicate_bound_variables(
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            collect_integer_bound_variables(left, variables);
-            collect_integer_bound_variables(right, variables);
-        }
+
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
             float_condition
                 .for_each_bitvector_term(|term| collect_bitvector_bound_variables(term, variables));
@@ -5900,6 +5897,15 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
 ) -> Option<KernelTerm> {
     if matches!(
         condition.node(),
+        crate::kernel::KernelTermNode::IntegerCompare { .. }
+    ) {
+        let field = crate::kernel::BooleanOperandView::Shared(condition).stored_field();
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+            .rewrite_stored_integer_comparison(&field)
+            .map(|result| result.kernel_operand());
+    }
+    if matches!(
+        condition.node(),
         crate::kernel::KernelTermNode::BoolLiteral(_)
     ) {
         return Some(condition.clone());
@@ -7270,11 +7276,6 @@ fn substitute_pointer_variable_in_condition(
     from: Variable,
     to: &Address,
 ) -> StoredConditionTerm {
-    if crate::kernel::machine_integer::comparison::integer_comparison_operands(condition).is_some()
-    {
-        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-            .condition(condition);
-    }
     match condition {
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_pointer_variable_in_algebraic_term(

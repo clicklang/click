@@ -2161,7 +2161,11 @@ fn cached_context_graph_tracks_shared_order_addition() {
         ] {
             let source =
                 condition_for_operand_views(format, relation, [V::Shared(&a), V::Shared(&b)]);
-            let view = comparison_view(source.old_form(), true).unwrap();
+            let view = crate::kernel::machine_integer::comparison::comparison_field_view(
+                source.producer_view(),
+                true,
+            )
+            .unwrap();
             let native = OldConditionTerm::machine_compare(
                 format,
                 relation,
@@ -2179,7 +2183,7 @@ fn cached_context_graph_tracks_shared_order_addition() {
                 assert_eq!(parent.graph(Vec::new).decide_shared_order(&view), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
-                child.assume(source.old_form(), truth);
+                child.assume(&source, truth);
                 assert_eq!(
                     child.built().unwrap().decide_stored(&native),
                     Some(truth),
@@ -2228,7 +2232,7 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
             assert_eq!(parent.graph(Vec::new).decide_stored(&query), None);
             let exports = KernelTermExport::machine_export_count();
             let mut child = parent.clone();
-            child.assume(query.old_form(), truth);
+            child.assume(&query, truth);
             assert_eq!(
                 child.built().unwrap().decide_stored(&query),
                 Some(truth),
@@ -2365,9 +2369,11 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
         assert_eq!(facts.decide_stored(&target), None);
         facts.assume_stored_condition(&native_alias, true);
         assert_eq!(facts.decide_stored(&target), Some(true), "{format:?}");
-        let view =
-            crate::kernel::machine_integer::comparison::comparison_view(bound.old_form(), true)
-                .unwrap();
+        let view = crate::kernel::machine_integer::comparison::comparison_field_view(
+            bound.producer_view(),
+            true,
+        )
+        .unwrap();
         assert_eq!(facts.decide_shared_order(&view), Some(true));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
@@ -2414,13 +2420,19 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
                 let parent = ContextDifferenceGraph::default();
                 let decide = |g: &DifferenceGraph| {
                     g.decide_stored(&query).or_else(|| {
-                        g.decide_shared_order(&comparison_view(query.old_form(), true).unwrap())
+                        g.decide_shared_order(
+                            &crate::kernel::machine_integer::comparison::comparison_field_view(
+                                query.producer_view(),
+                                true,
+                            )
+                            .unwrap(),
+                        )
                     })
                 };
                 assert_eq!(decide(parent.graph(Vec::new)), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
-                child.assume(query.old_form(), truth);
+                child.assume(&query, truth);
                 assert_eq!(
                     decide(child.built().unwrap()),
                     Some(truth),

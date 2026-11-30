@@ -1340,8 +1340,8 @@ fn rewrite_atomic_by_word_equality(
     let Proposition::ConditionIs(condition, true) = equality else {
         unreachable!("projected equality");
     };
-    let view = crate::kernel::machine_integer::comparison::structural_comparison_view(
-        condition.old_form(),
+    let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+        condition.producer_view(),
     )
     .expect("projected word comparison");
     let mut rewrite = super::term_rewrite::TermRewrite::for_machine_operands_checked(
@@ -1734,9 +1734,15 @@ fn rewrite_atomic_proposition_by_exact_equality(
         let rewritten = match goal {
             Proposition::Equal(a, b) => Proposition::Equal(rewrite.term(a), rewrite.term(b)),
             Proposition::ConditionIs(c, expected) => {
-                let condition = rewrite
-                    .rewrite_boolean_field(c)
-                    .unwrap_or_else(|| rewrite.condition(c.old_form()));
+                let condition = if c.producer_view().is_integer_comparison() {
+                    rewrite
+                        .rewrite_stored_integer_comparison(c)
+                        .unwrap_or_else(|| c.clone())
+                } else {
+                    rewrite
+                        .rewrite_boolean_field(c)
+                        .unwrap_or_else(|| rewrite.condition(c.old_form()))
+                };
                 Proposition::condition_is(condition, *expected)
             }
             _ => {

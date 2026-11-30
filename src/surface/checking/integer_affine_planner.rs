@@ -1497,19 +1497,20 @@ mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, OldConditionTerm, Variable};
 
-    fn proposition(condition: OldConditionTerm) -> Proposition {
+    fn proposition(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition {
         Proposition::condition_is(condition, true)
     }
 
     fn less_equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        proposition(OldConditionTerm::IntegerLessEqual(
-            left.into(),
-            right.into(),
-        ))
+        proposition(
+            crate::kernel::IntegerComparisonOperator::LessEqual.written(left.into(), right.into()),
+        )
     }
 
     fn equal(left: IntegerTerm, right: IntegerTerm) -> Proposition {
-        proposition(OldConditionTerm::IntegerEqual(left.into(), right.into()))
+        proposition(
+            crate::kernel::IntegerComparisonOperator::Equal.written(left.into(), right.into()),
+        )
     }
 
     fn times(coefficient: i64, term: IntegerTerm) -> IntegerTerm {

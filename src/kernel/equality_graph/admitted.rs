@@ -43,12 +43,12 @@ pub(in crate::kernel) struct InputData {
     /// Exact literal-pinning source premises, in deterministic source order.
     pub(in crate::kernel) exact_constant_equalities: crate::persistent::PersistentMap<
         crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
-        crate::persistent::PersistentMap<OldConditionTerm, i64>,
+        crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, i64>,
     >,
     /// Exact alignment premises, including their numeric address annotations.
     pub(in crate::kernel) pointer_alignment_facts: crate::persistent::PersistentMap<
         (Address, u64),
-        crate::persistent::PersistentSet<OldConditionTerm>,
+        crate::persistent::PersistentSet<crate::kernel::StoredConditionTerm>,
     >,
     /// Exact equalities between two pointers of *different* blocks, indexed
     /// under each side and carrying the fact that states them. An equality
@@ -110,7 +110,7 @@ pub(in crate::kernel) struct InputData {
     >,
     /// Admission-time keys of the admitted scalar evidence inputs.
     pub(in crate::kernel) scalar_evidence_keys: crate::persistent::PersistentMap<
-        OldConditionTerm,
+        crate::kernel::StoredConditionTerm,
         (SharedMachineIntegerTerm, SharedMachineIntegerTerm),
     >,
     /// Direct written scalar-to-literal equalities, independent of native vs
@@ -123,7 +123,7 @@ pub(in crate::kernel) struct InputData {
         SharedMachineIntegerTerm,
         crate::persistent::PersistentMap<
             SharedMachineIntegerTerm,
-            crate::persistent::PersistentMap<OldConditionTerm, Proposition>,
+            crate::persistent::PersistentMap<crate::kernel::StoredConditionTerm, Proposition>,
         >,
     >,
     /// Exact equalities between two applications of one algebraic

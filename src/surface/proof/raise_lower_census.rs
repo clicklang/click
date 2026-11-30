@@ -100,6 +100,11 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
     if view.variable().is_some() {
         return "Variable".into();
     }
+    if let Some((operator, _)) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+    {
+        return format!("Integer{operator:?}");
+    }
     let condition = field.old_form();
     // A machine comparison or overflow test names its format and relation.
     if let Some((op, _, _)) = condition.as_bitvector_comparison() {

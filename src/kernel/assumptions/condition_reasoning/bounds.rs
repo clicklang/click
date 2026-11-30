@@ -17,8 +17,8 @@ pub(in crate::kernel::assumptions) fn retain_order_operand(view: V<'_>) -> Order
     }
 }
 
-pub(in crate::kernel::assumptions) fn retained_order_fact(
-    condition: &OldConditionTerm,
+pub(in crate::kernel::assumptions) fn retained_order_fact<'a>(
+    condition: impl Into<BooleanOperandView<'a>>,
     truth: bool,
 ) -> Option<OrderFact> {
     let view = order_view_at_format(condition, truth, MachineIntegerType::Int32)?;
@@ -119,10 +119,7 @@ impl PureFactContext {
     ) {
         match proposition {
             Proposition::ConditionIs(condition, value) => {
-                if let Some(order_fact) = condition
-                    .written_numeric_comparison()
-                    .and_then(|written| retained_order_fact(written, *value))
-                {
+                if let Some(order_fact) = retained_order_fact(condition.producer_view(), *value) {
                     order_facts.push(order_fact);
                 }
             }
@@ -152,7 +149,7 @@ impl PureFactContext {
             }
             Proposition::ConditionIs(condition, value) => {
                 PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
-                    || self.exact_condition_value(condition.old_form()) == Some(*value)
+                    || self.exact_written_condition_value(condition) == Some(*value)
                     || !self.should_defer_non_exact_condition_reasoning()
                         && self.decide_boolean_operand(condition.producer_view()) == Some(*value)
             }
@@ -841,7 +838,7 @@ impl PureFactContext {
                 let Proposition::ConditionIs(condition, true) = bound else {
                     unreachable!()
                 };
-                self.known_condition_value(condition.old_form()) == Some(true)
+                self.known_stored_condition_value(&condition) == Some(true)
             })
         };
         // Preserve the native add-domain rule's two written operand orders.
@@ -866,12 +863,12 @@ impl PureFactContext {
         lower + offset >= i64::from(i32::MIN) && upper + offset <= i64::from(i32::MAX)
     }
 
-    pub(super) fn decide_signed_constant_offset_order(
+    pub(super) fn decide_signed_constant_offset_order<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::comparison::comparison_view;
-        let view = comparison_view(condition, true)?;
+        use crate::kernel::machine_integer::comparison::comparison_field_view;
+        let view = comparison_field_view(condition.into(), true)?;
         if view.format != MachineIntegerType::Int32 {
             return None;
         }
@@ -932,7 +929,7 @@ impl SelectedFacts<'_> {
                 complete = false;
                 break;
             }
-            if let Some(fact) = retained_order_fact(condition.old_form(), *value) {
+            if let Some(fact) = retained_order_fact(condition.producer_view(), *value) {
                 facts.push(fact);
             }
         }
@@ -943,7 +940,7 @@ impl SelectedFacts<'_> {
                     .condition_facts
                     .scan_stored_for_upkeep()
                     .filter_map(|(condition, value)| {
-                        retained_order_fact(condition.written_numeric_comparison()?, *value)
+                        retained_order_fact(condition.producer_view(), *value)
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(
@@ -1158,7 +1155,7 @@ mod shared_bound_tests {
             };
             let parent = PureFactContext::new();
             assert_eq!(
-                parent.decide_signed_constant_offset_order(query.old_form()),
+                parent.decide_signed_constant_offset_order(query.producer_view()),
                 None
             );
             assert!(!term.has_boxed_operand());
@@ -1174,7 +1171,7 @@ mod shared_bound_tests {
             );
             assert!(!term.has_boxed_operand());
             assert_eq!(
-                parent.decide_signed_constant_offset_order(query.old_form()),
+                parent.decide_signed_constant_offset_order(query.producer_view()),
                 None
             );
             if op == Op::Add {
@@ -1235,7 +1232,7 @@ mod shared_bound_tests {
                 true,
             );
             assert_eq!(
-                overflowing.decide_signed_constant_offset_order(query.old_form()),
+                overflowing.decide_signed_constant_offset_order(query.producer_view()),
                 None
             );
             assert!(!term.has_boxed_operand());

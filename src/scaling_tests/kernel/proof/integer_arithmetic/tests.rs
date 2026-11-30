@@ -288,15 +288,24 @@ fn affine_claims_read_retained_fold_operands_without_export() {
                 KernelTerm::integer_literal(3.into()),
                 KernelTerm::variable(KernelType::Integer, Variable(90_004)),
             ] {
+                use IntegerComparisonOperator as Cmp;
+                let complement = match operator {
+                    Cmp::Equal => Cmp::NotEqual,
+                    Cmp::NotEqual => Cmp::Equal,
+                    Cmp::LessThan => Cmp::GreaterEqual,
+                    Cmp::LessEqual => Cmp::GreaterThan,
+                    Cmp::GreaterThan => Cmp::LessEqual,
+                    Cmp::GreaterEqual => Cmp::LessThan,
+                };
+                let opposite = stored(comparison(complement, operand.clone()));
                 let root = comparison(operator, operand);
-                let native = KernelTermExport::condition(&root).unwrap();
                 for value in [true, false] {
-                    let native = Proposition::condition_is(native.clone(), value);
+                    let equivalent = Proposition::condition_is(opposite.clone(), !value);
                     let retained = Proposition::condition_is(stored(root.clone()), value);
-                    let expected = integer_affine_claim(&native);
-                    let expected_differences = integer_disequality_claims(&native);
+                    let expected = integer_affine_claim(&equivalent);
+                    let expected_differences = integer_disequality_claims(&equivalent);
                     let expected_negated =
-                        integer_disequality_claims(&Proposition::Not(Box::new(native)));
+                        integer_disequality_claims(&Proposition::Not(Box::new(equivalent)));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = integer_affine_claim(&retained);
                     assert_eq!(actual, expected, "{operator:?}, {value}");
@@ -379,9 +388,13 @@ fn shared_additive_fold_claims_stay_retained() {
         );
         samples.push(works[0]);
 
-        let native = KernelTermExport::condition(&comparison).unwrap();
+        // Subtracting the same fold from both sides leaves 3 == 0.
+        let reference = IntegerComparisonOperator::Equal.written(
+            IntegerTerm::constant_i64(3).into(),
+            IntegerTerm::constant_i64(0).into(),
+        );
         for value in [false, true] {
-            let native = Proposition::condition_is(native.clone(), value);
+            let native = Proposition::condition_is(reference.clone(), value);
             let retained = if value { &equal } else { &disequal };
             assert_eq!(
                 integer_affine_claim(&native),
@@ -420,7 +433,7 @@ fn literal_scaled_fold_claims_stay_retained() {
         }
         let zero = operation(
             Op::Multiply,
-            vec![root, KernelTerm::integer_literal(0.into())],
+            vec![root.clone(), KernelTerm::integer_literal(0.into())],
         );
         let comparison =
             KernelTerm::integer_comparison(IntegerComparisonOperator::Equal, [expression, zero])
@@ -450,9 +463,18 @@ fn literal_scaled_fold_claims_stay_retained() {
         );
         samples.push(works[0]);
 
-        let native = KernelTermExport::condition(&comparison).unwrap();
-        let native_equal = Proposition::condition_is(native.clone(), true);
-        let native_disequal = Proposition::condition_is(native, false);
+        // Each doubled-minus-original layer contributes one fold and the
+        // zero-weight term contributes nothing.
+        let reference = StoredConditionTerm::from_root(
+            KernelTerm::integer_comparison(
+                IntegerComparisonOperator::Equal,
+                [root, KernelTerm::integer_literal(0.into())],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let native_equal = Proposition::condition_is(reference.clone(), true);
+        let native_disequal = Proposition::condition_is(reference, false);
         assert_eq!(
             integer_affine_claim(&native_equal),
             integer_affine_claim(&equal)

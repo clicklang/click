@@ -26,7 +26,8 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
                 );
                 assert_eq!(
                     context.decide_exact_word_constant_order(
-                        query(format, CompareRelation::LessThan, V::Shared(&root), 10).old_form(),
+                        query(format, CompareRelation::LessThan, V::Shared(&root), 10)
+                            .producer_view(),
                         format
                     ),
                     None
@@ -39,7 +40,7 @@ fn adjacent_bound_queries_retain_shared_prefixes_in_changing_contexts() {
                             V::Shared(&root),
                             i32::MAX as u32
                         )
-                        .old_form(),
+                        .producer_view(),
                         format
                     ),
                     Some(true)

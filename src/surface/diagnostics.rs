@@ -822,9 +822,7 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
-        crate::kernel::integer_comparison_condition!(_, _) => {
-            unreachable!("handled by the Integer comparison view")
-        }
+
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessThan,
@@ -9106,10 +9104,7 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
         ),
 
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality".to_string(),
-        crate::kernel::integer_comparison_condition!(_, _) => {
-            describe_integer_comparison(crate::kernel::BooleanOperandView::Native(condition))
-                .expect("written Integer comparison")
-        }
+
         OldConditionTerm::Float32(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::Float64(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::AddressOffsetEqual(left, right) => format!(

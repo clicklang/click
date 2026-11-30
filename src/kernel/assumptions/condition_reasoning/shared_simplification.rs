@@ -70,9 +70,9 @@ impl PureFactContext {
                         retain(fold.simplify_machine().unwrap_or_else(|| fold.into_term()))
                     }
                     KernelTermNode::MachineIf { arguments } => {
-                        let condition = crate::kernel::KernelTermExport::condition(&arguments[0])
-                            .expect("conditional guard");
-                        match facts.decide(&condition) {
+                        match facts
+                            .decide_boolean_operand(BooleanOperandView::Shared(&arguments[0]))
+                        {
                             Some(value) => walk(
                                 facts,
                                 V::Shared(&arguments[if value { 1 } else { 2 }]),

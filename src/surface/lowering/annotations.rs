@@ -3959,9 +3959,8 @@ pub(in crate::surface) fn lower_integer_arithmetic_proposition(
             right,
         } => {
             let root = lower_surface_integer_comparison(left, *operator, right, integer_values)?;
-            // Propositions still store native condition descriptors. This is the
-            // explicit output boundary, after both operands have stayed shared.
-            let condition = crate::kernel::KernelTermExport::condition(&root)?;
+            let condition = crate::kernel::StoredConditionTerm::from_root(root)
+                .ok_or("an Integer comparison must produce a Boolean term")?;
             Ok(Proposition::condition_is(condition, true))
         }
         SyntaxProposition::Not(body) => Ok(Proposition::Not(Box::new(

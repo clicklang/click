@@ -425,13 +425,16 @@ fn shared_masked_order_queries_do_not_export_growing_operands() {
                 );
                 let machine = SharedMachineIntegerTerm::from_shared(ty, masked).unwrap();
                 for (bound, expected) in [(128, Some(true)), (0, Some(false)), (42, None)] {
-                    let query = OldConditionTerm::IntegerLessThan(
+                    let query = crate::kernel::IntegerComparisonOperator::LessThan.written(
                         IntegerTerm::Machine(machine.clone()).into(),
                         IntegerTerm::constant(bound.into()).into(),
                     );
-                    assert_eq!(context.decide_masked_order(&query), expected);
+                    assert_eq!(context.decide_masked_order(query.producer_view()), expected);
                     if expected.is_some() {
-                        assert_eq!(context.decide(&query), expected);
+                        assert_eq!(
+                            context.decide_boolean_operand(query.producer_view()),
+                            expected
+                        );
                     }
                     assert!(!machine.has_boxed_operand());
                 }
@@ -493,16 +496,22 @@ fn shared_widened_queries_and_evidence_do_not_export_operands() {
                 (2 * i64::from(u32::MAX) - 1, None),
                 (-1, Some(false)),
             ] {
-                let condition = OldConditionTerm::IntegerLessEqual(
+                let condition = crate::kernel::IntegerComparisonOperator::LessEqual.written(
                     IntegerTerm::Machine(sum.clone()).into(),
                     IntegerTerm::constant(bound.into()).into(),
                 );
-                assert_eq!(context.decide_widened_sum_bound(&condition), expected);
+                assert_eq!(
+                    context.decide_widened_sum_bound(condition.producer_view()),
+                    expected
+                );
                 if expected.is_some() {
-                    assert_eq!(context.decide(&condition), expected);
+                    assert_eq!(
+                        context.decide_boolean_operand(condition.producer_view()),
+                        expected
+                    );
                 }
                 let sources = context
-                    .widened_unsigned_sum_bound_premises(&condition)
+                    .widened_unsigned_sum_bound_premises(condition.producer_view())
                     .unwrap();
                 assert!(sources.is_empty());
                 if expected == Some(true) {
@@ -551,7 +560,7 @@ fn widened_source_selection_is_bounded_in_related_bounds() {
         );
         let (sources, work) = crate::instrumentation::measure_deterministic_work(|| {
             context
-                .widened_unsigned_sum_bound_premises(query.old_form())
+                .widened_unsigned_sum_bound_premises(query.producer_view())
                 .unwrap()
         });
         assert!(sources.len() <= 12);
@@ -561,7 +570,7 @@ fn widened_source_selection_is_bounded_in_related_bounds() {
                 context.assume_proposition(source)
             });
         assert_eq!(
-            selected.decide_widened_sum_bound(query.old_form()),
+            selected.decide_widened_sum_bound(query.producer_view()),
             Some(true)
         );
         samples.push(work);
@@ -593,11 +602,11 @@ fn indexed_lower_bound_decision_retains_shared_operands() {
         let operand =
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap();
         let observed = IntegerTerm::Machine(operand.clone());
-        let lower = OldConditionTerm::IntegerLessEqual(
+        let lower = crate::kernel::IntegerComparisonOperator::LessEqual.written(
             IntegerTerm::constant(3.into()).into(),
             observed.clone().into(),
         );
-        let upper = OldConditionTerm::IntegerLessEqual(
+        let upper = crate::kernel::IntegerComparisonOperator::LessEqual.written(
             observed.clone().into(),
             IntegerTerm::constant(7.into()).into(),
         );
@@ -607,13 +616,19 @@ fn indexed_lower_bound_decision_retains_shared_operands() {
         facts.checked_order_bounds.adjust(&lower, true);
         facts.checked_order_bounds.adjust(&upper, true);
         for (value, expected) in [(2, Some(true)), (5, None), (8, Some(false))] {
-            let query = OldConditionTerm::IntegerGreaterEqual(
+            let query = crate::kernel::IntegerComparisonOperator::GreaterEqual.written(
                 observed.clone().into(),
                 IntegerTerm::constant(value.into()).into(),
             );
-            assert_eq!(facts.decide_indexed_greater_equal(&query), expected);
+            assert_eq!(
+                facts.decide_indexed_greater_equal(query.producer_view()),
+                expected
+            );
             if expected.is_some() {
-                assert_eq!(facts.decide(&query), expected);
+                assert_eq!(
+                    facts.decide_boolean_operand(query.producer_view()),
+                    expected
+                );
             }
             assert!(!operand.has_boxed_operand());
         }

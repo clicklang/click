@@ -716,9 +716,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         *left,
                         *right,
                     ),
-                    crate::kernel::integer_comparison_condition!(_, _) => {
-                        let _ = write!(identity, "icond{condition:?};");
-                    }
+
                     OldConditionTerm::Float32(condition) => {
                         tasks.push(HavocIdentityTask::FloatCondition {
                             condition,

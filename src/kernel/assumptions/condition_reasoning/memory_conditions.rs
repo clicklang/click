@@ -33,6 +33,21 @@ impl PureFactContext {
         })
     }
 
+    pub(in crate::kernel) fn stored_conditions_equal_modulo_proven_states(
+        &self,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
+    ) -> bool {
+        if let (Some(left), Some(right)) = (left.try_old_form(), right.try_old_form()) {
+            return self.conditions_equal_modulo_proven_states(left, right);
+        }
+        boolean_operands_equal_with_load_atoms(
+            left.producer_view(),
+            right.producer_view(),
+            &|a, b| a == b || self.memory_loads_proven_equal(a, b),
+        )
+    }
+
     /// Like [`Self::conditions_equal_modulo_proven_states`], additionally
     /// accepting two loads of one pointer whose states the recorded memory
     /// DAG proves agree at that pointer under these assumptions, crossing
@@ -42,9 +57,16 @@ impl PureFactContext {
     /// it is reserved for target-selected candidates, not broad matching.
     pub(crate) fn conditions_equal_modulo_origin_unchanged(
         &self,
-        left: &OldConditionTerm,
-        right: &OldConditionTerm,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
     ) -> bool {
+        let (Some(left), Some(right)) = (left.try_old_form(), right.try_old_form()) else {
+            return boolean_operands_equal_with_load_atoms(
+                left.producer_view(),
+                right.producer_view(),
+                &|left, right| self.load_atoms_equal_modulo_origin_unchanged(left, right),
+            );
+        };
         if let (OldConditionTerm::PointerEqual(a, b), OldConditionTerm::PointerEqual(c, d)) =
             (left, right)
         {
@@ -146,8 +168,10 @@ impl PureFactContext {
             .is_some_and(|mut facts| {
                 facts.any(|(fact, fact_value)| {
                     fact_value == value
-                        && conditions_equal_ignoring_memories(fact, condition)
-                        && self.conditions_equal_modulo_proven_states(fact, condition)
+                        && fact.try_old_form().is_some_and(|fact| {
+                            conditions_equal_ignoring_memories(fact, condition)
+                                && self.conditions_equal_modulo_proven_states(fact, condition)
+                        })
                 })
             })
     }

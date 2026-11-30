@@ -59,8 +59,8 @@ fn spell_signed_bound(
     let Proposition::ConditionIs(condition, value) = fact else {
         return None;
     };
-    use crate::kernel::machine_integer::comparison::structural_comparison_view;
-    let view = structural_comparison_view(condition.old_form())?;
+    use crate::kernel::machine_integer::comparison::structural_boolean_comparison_view;
+    let view = structural_boolean_comparison_view(condition.producer_view())?;
     let format = match width {
         SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
         SignedDefinedWidth::Int64 => MachineIntegerType::Int64,

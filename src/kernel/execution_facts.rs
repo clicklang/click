@@ -127,11 +127,11 @@ impl FactIndexes {
 }
 
 fn guard_upper_bound(proposition: &Proposition) -> Option<(MachineIntegerType, MachineAtom, u64)> {
-    use super::machine_integer::{Relation, comparison::comparison_view};
+    use super::machine_integer::{Relation, comparison::comparison_field_view};
     let Proposition::ConditionIs(condition, truth) = proposition else {
         return None;
     };
-    let view = comparison_view(condition.written_numeric_comparison()?, *truth)?;
+    let view = comparison_field_view(condition.producer_view(), *truth)?;
     if !matches!(view.format.format().bits(), 32 | 64) {
         return None;
     }

@@ -251,29 +251,30 @@ impl DifferenceGraph {
         field: &crate::kernel::StoredConditionTerm,
         value: bool,
     ) {
-        // Literals have no difference-graph endpoints.
-        if let Some(written) = field.try_old_form() {
+        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
+            field.producer_view(),
+            value,
+        ) {
+            if view.format.format().bits() < 32 {
+                if view.relation == crate::kernel::machine_integer::Relation::Equal
+                    && self.alias_equality_views(
+                        view.format,
+                        view.operands[0].operand_view(),
+                        view.operands[1].operand_view(),
+                    )
+                {
+                    return;
+                }
+                self.assume_comparison_view(&view.widened().expect("narrow comparison"));
+            } else {
+                self.assume_comparison_view(&view);
+            }
+        } else if let Some(written) = field.try_old_form() {
             self.assume_condition(written, value);
         }
     }
 
     pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
-        if let Some(view) = shared_narrow_comparison(condition, value) {
-            // Widening is injective. Share fresh aliases in their original
-            // narrow domain before introducing the widening links, so each
-            // new prefix does not add another pair of equivalent graph nodes.
-            if view.relation == crate::kernel::machine_integer::Relation::Equal
-                && self.alias_equality_views(
-                    view.format,
-                    view.operands[0].operand_view(),
-                    view.operands[1].operand_view(),
-                )
-            {
-                return;
-            }
-            self.assume_comparison_view(&view.widened().expect("narrow comparison"));
-            return;
-        }
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
@@ -1259,32 +1260,41 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
+        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
+            field.producer_view(),
+            true,
+        ) {
+            use crate::kernel::machine_integer::Relation;
+            let view = view.widened().unwrap_or(view);
+            if !matches!(
+                view.format,
+                MachineIntegerType::Int32
+                    | MachineIntegerType::UInt32
+                    | MachineIntegerType::Int64
+                    | MachineIntegerType::UInt64
+            ) {
+                return None;
+            }
+            return match view.relation {
+                Relation::Equal | Relation::NotEqual => self
+                    .decide_equality_views(
+                        view.format,
+                        view.operands[0].operand_view(),
+                        view.operands[1].operand_view(),
+                    )
+                    .map(|equal| equal == (view.relation == Relation::Equal)),
+                _ => self.decide_shared_order(&view),
+            };
+        }
         field
             .producer_view()
             .constant()
             .or_else(|| self.decide(field.try_old_form()?))
     }
 
-    /// What the inserted facts decide about `condition`: its truth value,
-    /// or `None` when difference logic leaves it open or the facts are
-    /// contradictory.
+    /// What the inserted facts decide about a written condition.
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         use OldConditionTerm as C;
-        if let Some(widened) =
-            shared_narrow_comparison(condition, true).and_then(|view| view.widened())
-        {
-            use crate::kernel::machine_integer::Relation;
-            return match widened.relation {
-                Relation::Equal | Relation::NotEqual => self
-                    .decide_equality_views(
-                        widened.format,
-                        widened.operands[0].operand_view(),
-                        widened.operands[1].operand_view(),
-                    )
-                    .map(|value| value == (widened.relation == Relation::Equal)),
-                _ => self.decide_shared_order(&widened),
-            };
-        }
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
@@ -2119,14 +2129,24 @@ impl std::fmt::Debug for ContextDifferenceGraph {
 impl ContextDifferenceGraph {
     /// Follows the context assuming `condition` with `value`; a cleared
     /// graph stays cleared until its rebuild.
-    pub(crate) fn assume(&mut self, condition: &OldConditionTerm, value: bool) {
-        if !expresses(condition) {
-            return;
-        }
+    pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
         if let Some(graph) = self.0.get() {
-            let mut graph = graph.clone();
-            graph.assume_condition(condition, value);
-            self.0 = std::sync::Arc::new(std::sync::OnceLock::from(graph));
+            let eligible = if condition.producer_view().is_integer_comparison() {
+                crate::kernel::machine_integer::comparison::native_comparison_view(
+                    condition.producer_view(),
+                    value,
+                )
+                .is_some_and(|view| {
+                    order_domain(view.format).is_some() || view.format.format().bits() < 32
+                })
+            } else {
+                condition.try_old_form().is_some_and(expresses)
+            };
+            if eligible {
+                let mut graph = graph.clone();
+                graph.assume_stored_condition(condition, value);
+                self.0 = std::sync::Arc::new(std::sync::OnceLock::from(graph));
+            }
         }
     }
 
@@ -2144,12 +2164,12 @@ impl ContextDifferenceGraph {
     /// The graph of the context's `facts`, rebuilt from them when cleared.
     pub(crate) fn graph<'a>(
         &self,
-        facts: impl FnOnce() -> Vec<(&'a OldConditionTerm, bool)>,
+        facts: impl FnOnce() -> Vec<(&'a crate::kernel::StoredConditionTerm, bool)>,
     ) -> &DifferenceGraph {
         self.0.get_or_init(|| {
             let mut graph = DifferenceGraph::new();
             for (condition, value) in facts() {
-                graph.assume_condition(condition, value);
+                graph.assume_stored_condition(condition, value);
             }
             graph
         })
@@ -2169,17 +2189,6 @@ fn equality_domains(format: MachineIntegerType) -> &'static [Domain] {
 
 // Keep the existing native widening boundary for explicitly written inputs.
 // Shared inputs add only the two cast roots, retaining the operand DAGs.
-fn shared_narrow_comparison(
-    condition: &OldConditionTerm,
-    truth: bool,
-) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
-    if matches!(condition, OldConditionTerm::Compare { .. }) {
-        return None;
-    }
-    let view = crate::kernel::machine_integer::comparison::comparison_view(condition, truth)?;
-    (view.format.format().bits() < 32).then_some(view)
-}
-
 /// Whether difference logic reads anything from a fact about `condition`.
 fn expresses(condition: &OldConditionTerm) -> bool {
     use OldConditionTerm as C;

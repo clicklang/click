@@ -183,23 +183,26 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
     let left: SharedIntegerTerm = IntegerTerm::Variable(Variable(998672)).into();
     let right: SharedIntegerTerm = IntegerTerm::constant_i64(3).into();
     let mut cases = Vec::new();
-    for operator in [
+    for (rank, operator) in [
         Op::LessThan,
         Op::LessEqual,
         Op::GreaterThan,
         Op::GreaterEqual,
         Op::Equal,
         Op::NotEqual,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         for (a, b) in [(&left, &right), (&right, &left)] {
             let root = operator.written(a.clone(), b.clone()).kernel_operand();
             let key = root.condition_storage_key();
             assert!(root.cached_condition_output().is_none());
-            let written = operator.written_condition(a.clone(), b.clone());
-            let native_key = storage_keys::ConditionStorageKey::native(&written);
-            assert_eq!(key, native_key);
-            assert_eq!(hash(&key), hash(&native_key));
-            cases.push((key, written));
+            let restored = KernelTermExport::stored_condition(&root).unwrap();
+            let restored_key = restored.kernel_operand().condition_storage_key();
+            assert_eq!(key, restored_key);
+            assert_eq!(hash(&key), hash(&restored_key));
+            cases.push((key, (rank, a.id(), b.id())));
         }
     }
     for (key, written) in &cases {

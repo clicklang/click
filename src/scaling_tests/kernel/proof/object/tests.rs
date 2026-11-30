@@ -643,15 +643,14 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
         let successor = IntegerTerm::add(variable.clone(), IntegerTerm::constant_i64(1));
         for (condition, expected, costs) in [
             (
-                OldConditionTerm::IntegerGreaterThan(
-                    successor.clone().into(),
-                    variable.clone().into(),
-                ),
+                crate::kernel::IntegerComparisonOperator::GreaterThan
+                    .written(successor.clone().into(), variable.clone().into()),
                 true,
                 &mut hits,
             ),
             (
-                OldConditionTerm::IntegerEqual(successor.into(), variable.into()),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .written(successor.into(), variable.into()),
                 false,
                 &mut misses,
             ),

@@ -97,9 +97,15 @@ fn stated_index_keys_each_fact_once_and_only_when_asked() {
     // A new fact's comparison observations are interned when it is first
     // assumed anywhere; warm that so the measurement is the assumption alone.
     let _ = PureFactContext::new().assume_proposition(unasked_fact.clone());
+    crate::kernel::proof::reset_alpha_proposition_key_visits();
     let (_, unasked) = crate::instrumentation::measure_deterministic_work(|| {
         base.clone().assume_proposition(unasked_fact.clone())
     });
+    assert_eq!(
+        crate::kernel::proof::alpha_proposition_key_visits(),
+        0,
+        "assuming a fact eagerly traversed an alpha key"
+    );
     let first = key_work(&left);
     let sibling = key_work(&right);
     let again = key_work(&left);

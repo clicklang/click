@@ -108,18 +108,37 @@ pub(in crate::kernel) enum PropositionKey {
 }
 fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Option<Key> {
     // Give native arithmetic the same observation reading as retained comparisons.
-    let written = condition.written_numeric_comparison()?;
-    let retained = matches!(written,
-        OldConditionTerm::Compare { format, relation: CompareRelation::Equal, .. }
-        if format.format().bits() == 32
-    )
-    .then(|| retained_arithmetic_comparison(written))
-    .flatten();
-    let written = match &retained {
-        Some(field) => field.try_old_form()?,
-        None => written,
-    };
-    let view = comparison_view(written, truth)?;
+    let retained = condition
+        .available_written()
+        .and_then(|written| match written {
+            OldConditionTerm::Compare {
+                format,
+                relation: CompareRelation::Equal,
+                ..
+            } if format.format().bits() == 32 => retained_arithmetic_comparison(written),
+            _ => None,
+        });
+    let field = retained.as_ref().unwrap_or(condition);
+    let source = field.producer_view();
+    if let Some((format, relation, operands)) = source.comparison()
+        && format.format().bits() >= 32
+        && operands.iter().all(|operand| match operand {
+            MachineOperandView::Shared(root) => {
+                root.ty() == &crate::kernel::KernelType::Program(format.program_type())
+                    && root.is_shared_machine_operand()
+            }
+            MachineOperandView::Old(_) => true,
+        })
+    {
+        // These operands are already at the comparison's width. A key only
+        // reads their identities, so it need not intern two observation handles.
+        let (relation, operands) =
+            crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                relation, operands, truth,
+            );
+        return Some(operand_key(format, relation, operands));
+    }
+    let view = crate::kernel::machine_integer::comparison::comparison_field_view(source, truth)?;
     Some(key(&view.widened().unwrap_or(view)))
 }
 
@@ -216,9 +235,23 @@ impl PropositionKey {
 /// Shared/native storage-independent identity of this selected comparison.
 /// The caller chooses its observation and polarity reading.
 pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
-    let equality = matches!(view.relation, Relation::Equal | Relation::NotEqual);
+    operand_key(
+        view.format,
+        view.relation,
+        view.operands
+            .each_ref()
+            .map(|operand| operand.operand_view()),
+    )
+}
+
+fn operand_key(
+    source_format: MachineIntegerType,
+    relation: Relation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Key {
+    let equality = matches!(relation, Relation::Equal | Relation::NotEqual);
     let format = if equality {
-        match view.format {
+        match source_format {
             MachineIntegerType::UInt8 => MachineIntegerType::Int8,
             MachineIntegerType::UInt16 => MachineIntegerType::Int16,
             MachineIntegerType::UInt32 => MachineIntegerType::Int32,
@@ -226,21 +259,20 @@ pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
             other => other,
         }
     } else {
-        view.format
+        source_format
     };
-    let mut operands = view.operands.each_ref().map(|operand| {
-        let operand = operand.operand_view();
+    let mut operands = operands.map(|operand| {
         if let Some(bits) = operand.literal().and_then(|literal| {
             // Native 64-bit equality uses Int64 even for UInt64 literals.
             // Its shared Integer reading spells the same bits as Int64.
             // Give these fixed-size endpoints the same existing index key.
-            if equality && view.format.format().bits() == 64 {
+            if equality && source_format.format().bits() == 64 {
                 literal
                     .as_machine_constant()
                     .filter(|constant| constant.format().bits() == 64)
                     .map(|constant| constant.bits())
             } else {
-                view.format
+                source_format
                     .constant_from_term(&literal)
                     .map(|constant| constant.bits())
             }
@@ -253,7 +285,7 @@ pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
     if equality && operands[1] < operands[0] {
         operands.swap(0, 1);
     }
-    let relation = match view.relation {
+    let relation = match relation {
         Relation::Equal => 0,
         Relation::NotEqual => 1,
         Relation::Less => 2,
@@ -264,22 +296,23 @@ pub(super) fn key(view: &NativeComparisonView<'_>) -> Key {
 
 /// Exact comparison identity for an already selected source. This is not a
 /// search and does not decide a stronger or weaker bound.
-pub(in crate::kernel) fn same_comparison(
-    condition: &OldConditionTerm,
+pub(in crate::kernel) fn same_comparison<'a>(
+    condition: impl Into<BooleanOperandView<'a>>,
     truth: bool,
     source: &Proposition,
 ) -> bool {
     let Proposition::ConditionIs(other, value) = source else {
         return false;
     };
-    let Some(other) = other.try_old_form() else {
-        return false;
-    };
     match (
         crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-            condition, truth,
+            condition.into(),
+            truth,
         ),
-        comparison_view(other, *value),
+        crate::kernel::machine_integer::comparison::comparison_field_view(
+            other.producer_view(),
+            *value,
+        ),
     ) {
         (Some(left), Some(right)) => key(&left) == key(&right),
         _ => false,
@@ -288,7 +321,9 @@ pub(in crate::kernel) fn same_comparison(
 
 /// The intrinsic rules formerly reached through the native comparison
 /// constructors. Read shared roots and exact format ranges, never export.
-pub(in crate::kernel) fn constant_observation_value(condition: &OldConditionTerm) -> Option<bool> {
+pub(in crate::kernel) fn constant_observation_value(
+    condition: BooleanOperandView<'_>,
+) -> Option<bool> {
     let view = native_comparison_view(condition, true)?;
     constant_reading(&view, &key(&view))
 }
@@ -576,12 +611,19 @@ impl ObservationComparisons {
         self.sources.get(&Key::Truth(false))?.iter().next()
     }
 
-    pub(in crate::kernel) fn source(
+    pub(in crate::kernel) fn source<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
         truth: bool,
     ) -> Option<&Proposition> {
-        self.lookup_source(|| Some(key(&comparison_view(condition, truth)?)))
+        self.lookup_source(|| {
+            Some(key(
+                &crate::kernel::machine_integer::comparison::comparison_field_view(
+                    condition.into(),
+                    truth,
+                )?,
+            ))
+        })
     }
 
     pub(super) fn integer_source(
@@ -784,10 +826,14 @@ mod compound_observation_lookup_tests {
                     crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
                 child.adjust_signed_order_bound(native.old_form(), truth, &stored);
                 let exports = KernelTermExport::machine_export_count();
-                let raw = comparison_view(native.old_form(), truth).unwrap();
+                let raw = crate::kernel::machine_integer::comparison::comparison_field_view(
+                    native.producer_view(),
+                    truth,
+                )
+                .unwrap();
                 let observed =
                     crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                        query.old_form(),
+                        query.producer_view(),
                         truth,
                     )
                     .unwrap();
@@ -941,6 +987,16 @@ impl PureFactContext {
     ) -> Option<bool> {
         if let Some(literal) = field.producer_view().constant() {
             return Some(literal);
+        }
+        if field.producer_view().is_integer_comparison() {
+            for truth in [true, false] {
+                if let Some(source) = self.selected_comparison_source(field.producer_view(), truth)
+                {
+                    record_implicit_consulted_premises(self, source);
+                    return Some(truth);
+                }
+            }
+            return self.exact_stored_condition_value(field);
         }
         self.selected_comparison_value(field.try_old_form()?)
     }

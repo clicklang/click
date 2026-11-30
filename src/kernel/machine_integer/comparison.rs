@@ -68,8 +68,7 @@ pub(crate) fn structural_comparison_view(
             ],
         });
     }
-    let (operator, operands) = integer_comparison_operands(condition)?;
-    structural_integer_comparison_view(operator, operands)
+    None
 }
 
 /// The written Integer operands, with their original scopes and direction.
@@ -88,10 +87,7 @@ pub(in crate::kernel) fn written_integer_comparison_roots(
     condition: BooleanOperandView<'_>,
 ) -> Option<(IntegerComparisonOperator, [&KernelTerm; 2])> {
     match condition {
-        BooleanOperandView::Native(native) => {
-            let (operator, operands) = integer_comparison_operands(native)?;
-            Some((operator, operands.map(SharedIntegerTerm::root)))
-        }
+        BooleanOperandView::Native(_) => None,
         BooleanOperandView::Shared(root) => {
             if let Some(native) = root.cached_condition_output() {
                 return written_integer_comparison_roots(BooleanOperandView::Native(native));
@@ -159,21 +155,6 @@ pub(crate) fn structural_integer_comparison_view(
         relation,
         negated,
         operands: view.operands,
-    })
-}
-
-pub(in crate::kernel) fn integer_comparison_operands(
-    condition: &OldConditionTerm,
-) -> Option<(IntegerComparisonOperator, [&SharedIntegerTerm; 2])> {
-    use IntegerComparisonOperator as Op;
-    Some(match condition {
-        OldConditionTerm::IntegerLessThan(left, right) => (Op::LessThan, [left, right]),
-        OldConditionTerm::IntegerLessEqual(left, right) => (Op::LessEqual, [left, right]),
-        OldConditionTerm::IntegerGreaterThan(left, right) => (Op::GreaterThan, [left, right]),
-        OldConditionTerm::IntegerGreaterEqual(left, right) => (Op::GreaterEqual, [left, right]),
-        OldConditionTerm::IntegerEqual(left, right) => (Op::Equal, [left, right]),
-        OldConditionTerm::IntegerNotEqual(left, right) => (Op::NotEqual, [left, right]),
-        _ => return None,
     })
 }
 
@@ -497,25 +478,18 @@ fn retained_compare_words(
 /// Whether logical lowering retained a comparison containing a bounded machine
 /// operation. Conditional evaluation must retain it even when checking can decide
 /// its truth intrinsically (a mask bound or reflexive operands, for example).
-pub(crate) fn is_bounded_machine_comparison(condition: &crate::kernel::OldConditionTerm) -> bool {
-    let crate::kernel::OldConditionTerm::Compare {
-        format,
-        left,
-        right,
-        ..
-    } = condition
-    else {
+pub(crate) fn is_bounded_machine_comparison(condition: BooleanOperandView<'_>) -> bool {
+    let Some((format, _, [left, right])) = condition.comparison() else {
         return false;
     };
     if !matches!(format.format().bits(), 32 | 64) {
         return false;
     }
-    use crate::kernel::MachineOperandView as V;
-    let a = bounded_comparison_operand(*format, V::Old(left), true);
-    let b = bounded_comparison_operand(*format, V::Old(right), true);
+    let a = bounded_comparison_operand(format, left, true);
+    let b = bounded_comparison_operand(format, right, true);
     (a.is_some() || b.is_some())
-        && (a.is_some() || comparison_leaf_operand(V::Old(left)).is_some())
-        && (b.is_some() || comparison_leaf_operand(V::Old(right)).is_some())
+        && (a.is_some() || comparison_leaf_operand(left).is_some())
+        && (b.is_some() || comparison_leaf_operand(right).is_some())
 }
 
 /// Read one literal/variable leaf without exporting an arithmetic root.
@@ -1168,7 +1142,7 @@ pub(crate) fn comparison_view(
         right,
     } = condition
     else {
-        return native_comparison_view(condition, value).map(NativeComparisonView::cancelled_form);
+        return None;
     };
     Some(machine_comparison_view(
         *format,
@@ -1181,12 +1155,54 @@ pub(crate) fn comparison_view(
     ))
 }
 
+/// Normalize a comparison's polarity while retaining its producer's operands.
+pub(crate) fn comparison_field_view(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<NativeComparisonView<'_>> {
+    if condition.is_integer_comparison() {
+        return native_comparison_view(condition, value).map(NativeComparisonView::cancelled_form);
+    }
+    let view = structural_boolean_comparison_view(condition)?;
+    Some(machine_comparison_view(
+        view.format,
+        view.relation,
+        view.operands,
+        value,
+    ))
+}
+
+/// Read either producer at its written machine format, preserving casts in Integer observations.
+pub(crate) fn structural_comparison_field_view(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Option<NativeComparisonView<'_>> {
+    if condition.is_integer_comparison() {
+        structural_native_comparison_view(condition, value)
+    } else {
+        comparison_field_view(condition, value)
+    }
+}
+
 pub(in crate::kernel) fn machine_comparison_view(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
     [left, right]: [ComparisonOperand<'_>; 2],
     value: bool,
 ) -> NativeComparisonView<'_> {
+    let (relation, operands) = directed_machine_comparison(relation, [left, right], value);
+    NativeComparisonView {
+        format,
+        relation,
+        operands,
+    }
+}
+
+pub(in crate::kernel) fn directed_machine_comparison<T>(
+    relation: crate::kernel::CompareRelation,
+    [left, right]: [T; 2],
+    value: bool,
+) -> (Relation, [T; 2]) {
     use crate::kernel::CompareRelation as R;
     let (relation, left, right) = match (relation, value) {
         (R::Equal, true) => (Relation::Equal, left, right),
@@ -1196,19 +1212,15 @@ pub(in crate::kernel) fn machine_comparison_view(
         (R::GreaterThan, true) | (R::LessEqual, false) => (Relation::Less, right, left),
         (R::GreaterEqual, true) | (R::LessThan, false) => (Relation::LessEqual, right, left),
     };
-    NativeComparisonView {
-        format,
-        relation,
-        operands: [left, right],
-    }
+    (relation, [left, right])
 }
 
 pub(crate) fn native_comparison_view(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<NativeComparisonView<'static>> {
-    let (operator, operands) = integer_comparison_operands(condition)?;
-    native_comparison_from_integer_operands(operator, operands, value)
+    let (operator, operands) = written_integer_comparison(condition)?;
+    native_comparison_from_integer_operands(operator, operands.each_ref(), value)
 }
 
 /// Read a shared Integer comparison for the memory-erased fact index.
@@ -1368,11 +1380,11 @@ pub(in crate::kernel) fn stored_machine_spelling(
 }
 
 pub(crate) fn structural_native_comparison_view(
-    condition: &OldConditionTerm,
+    condition: BooleanOperandView<'_>,
     value: bool,
 ) -> Option<NativeComparisonView<'static>> {
-    let (operator, operands) = integer_comparison_operands(condition)?;
-    structural_comparison_from_integer_operands(operator, operands, value)
+    let (operator, operands) = written_integer_comparison(condition)?;
+    structural_comparison_from_integer_operands(operator, operands.each_ref(), value)
 }
 
 pub(crate) fn structural_comparison_from_integer_operands(

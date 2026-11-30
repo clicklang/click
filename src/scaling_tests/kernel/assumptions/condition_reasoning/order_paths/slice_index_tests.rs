@@ -267,7 +267,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
             );
         let (_, used) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
-                context.decide_small_uint64_index_order(goal.old_form()),
+                context.decide_small_uint64_index_order(goal.producer_view()),
                 Some(true)
             );
             assert_eq!(
@@ -276,7 +276,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
                         OldMachineTerm::constant(0),
                         index_word.clone()
                     )
-                    .old_form()
+                    .producer_view()
                 ),
                 Some(true)
             );
@@ -290,14 +290,17 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
         true,
     );
     assert_eq!(
-        unbounded.decide_small_uint64_index_order(goal.old_form()),
+        unbounded.decide_small_uint64_index_order(goal.producer_view()),
         None
     );
     let high = unbounded.assume_condition_field(
         OldConditionTerm::uint64_less_equal(length, OldMachineTerm::uint64_constant(4294967296)),
         true,
     );
-    assert_eq!(high.decide_small_uint64_index_order(goal.old_form()), None);
+    assert_eq!(
+        high.decide_small_uint64_index_order(goal.producer_view()),
+        None
+    );
     let reversed = PureFactContext::new()
         .assume_condition_field(
             OldConditionTerm::uint64_less_equal(index.clone(), OldMachineTerm::uint64_constant(10)),
@@ -318,7 +321,7 @@ fn uint64_slice_index_transport_is_sound_and_ignores_unrelated_bounds() {
             true,
         );
     assert_eq!(
-        reversed.decide_small_uint64_index_order(goal.old_form()),
+        reversed.decide_small_uint64_index_order(goal.producer_view()),
         Some(false)
     );
 }
@@ -370,12 +373,15 @@ fn shared_wide_order_walks_scale_with_selected_chain() {
             let reverse = crate::kernel::IntegerComparisonOperator::LessEqual
                 .condition(observe(last), observe(&terms[0]));
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(context.decide_wide_order_chain(goal.old_form()), Some(true));
                 assert_eq!(
-                    context.decide_wide_order_chain(reverse.old_form()),
+                    context.decide_wide_order_chain(goal.producer_view()),
+                    Some(true)
+                );
+                assert_eq!(
+                    context.decide_wide_order_chain(reverse.producer_view()),
                     Some(false)
                 );
-                assert_eq!(parent.decide_wide_order_chain(goal.old_form()), None);
+                assert_eq!(parent.decide_wide_order_chain(goal.producer_view()), None);
             });
             assert!(terms.iter().all(|term| !term.has_boxed_operand()));
             samples.push((size as usize, unrelated, work));

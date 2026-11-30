@@ -3280,13 +3280,16 @@ impl PureFactContext {
     /// One endpoint bound of a range-membership question, by the exact
     /// routes first and the decision procedure last.
     fn proves_range_bound(&self, field: StoredConditionTerm) -> bool {
-        let Some(condition) = field.try_old_form() else {
-            return field.producer_view().constant() == Some(true);
-        };
-        self.selected_comparison_value(condition) == Some(true)
-            || self.exact_ordering_modulo_canonical_atoms(condition)
-            || self.nonnegative_successor_by_exact_facts(condition)
-            || self.decide(condition) == Some(true)
+        if let Some(known) = self.selected_stored_comparison_value(&field) {
+            return known;
+        }
+        if let Some(condition) = field.try_old_form() {
+            return self.exact_ordering_modulo_canonical_atoms(condition)
+                || self.nonnegative_successor_by_exact_facts(condition)
+                || self.decide(condition) == Some(true);
+        }
+        let view = field.producer_view();
+        view.is_integer_comparison() && self.decide_boolean_operand(view) == Some(true)
     }
 
     pub(in crate::kernel) fn pointer_in_range_with_width(
@@ -3443,10 +3446,10 @@ impl PureFactContext {
                     .order_facts_by_lower
                     .canonical_from(&crate::kernel::eval::canonical_term(form))
                     .any(|fact| {
-                        self.condition_facts.get(fact) == Some(&true)
+                        self.condition_facts.stored_value(fact) == Some(true)
                             && matches!(
-                                fact,
-                                OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::LessThan, left, right: _ }
+                                fact.available_written(),
+                                Some(OldConditionTerm::Compare { format: MachineIntegerType::Int32, relation: CompareRelation::LessThan, left, right: _ })
                                     if crate::kernel::eval::terms_have_same_canonical_form(
                                         left, form,
                                     )
@@ -5174,10 +5177,7 @@ impl PureFactContext {
                     index_comparison(CompareRelation::LessEqual, left, right)
                 };
                 self.selected_stored_comparison_value(&condition) == Some(true)
-                    || condition
-                        .try_old_form()
-                        .and_then(|guard| self.decide_from_variable_chain(guard))
-                        == Some(true)
+                    || self.decide_from_variable_chain(condition.producer_view()) == Some(true)
                     || crate::instrumentation::measure_operation(
                         "kernel",
                         "resource read",

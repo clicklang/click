@@ -2,8 +2,7 @@
 use super::*;
 use crate::kernel::assumptions::equality_graph_term_key;
 use crate::kernel::machine_integer::comparison::{
-    StructuralComparisonView, integer_comparison_operands, structural_comparison_view,
-    structural_integer_comparison_view,
+    StructuralComparisonView, structural_comparison_view,
 };
 use crate::kernel::{BitvectorEqualityDerivationStep, OldConditionTerm, Proposition};
 use crate::kernel::{
@@ -42,18 +41,7 @@ fn scalar_word_equality(condition: &OldConditionTerm) -> Option<StructuralCompar
     {
         return structural_comparison_view(condition);
     }
-    let (operator @ crate::kernel::IntegerComparisonOperator::Equal, operands) =
-        integer_comparison_operands(condition)?
-    else {
-        return None;
-    };
-    structural_integer_comparison_view(operator, operands).filter(|view| {
-        matches!(
-            view.format,
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32
-        ) && view.relation == CompareRelation::Equal
-            && !view.negated
-    })
+    None
 }
 
 fn offset_evidence_pair(
@@ -78,14 +66,25 @@ fn evidence_key(operand: MachineOperandView<'_>) -> SharedMachineIntegerTerm {
 impl EqualityGraph {
     pub(in crate::kernel) fn adjust_scalar_evidence_input(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: &crate::kernel::StoredConditionTerm,
         value: bool,
         source: Option<&Proposition>,
     ) {
         if !value {
             return;
         }
-        let word_pair = if let Some(view) = scalar_word_equality(condition) {
+        let view = crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+            condition.producer_view(),
+        )
+        .filter(|view| {
+            !view.negated
+                && view.relation == CompareRelation::Equal
+                && matches!(
+                    view.format,
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                )
+        });
+        let word_pair = if let Some(view) = view {
             let [a, b] = view
                 .operands
                 .each_ref()
@@ -99,7 +98,10 @@ impl EqualityGraph {
                 }
             }
             Some((evidence_key(a), evidence_key(b)))
-        } else if condition.true_pointer_offset_sides().is_some() {
+        } else if condition
+            .available_written()
+            .is_some_and(|old| old.true_pointer_offset_sides().is_some())
+        {
             // Track pointer coordinates even when the offsets have no scalar projection.
             None
         } else {
@@ -118,7 +120,9 @@ impl EqualityGraph {
                 self.admitted.scalar_dependencies.with_value(variable);
         }
         let (a, b) = {
-            let Some((a, b)) = word_pair.or_else(|| offset_evidence_pair(condition)) else {
+            let Some((a, b)) =
+                word_pair.or_else(|| offset_evidence_pair(condition.available_written()?))
+            else {
                 return;
             };
             self.admitted
@@ -305,8 +309,8 @@ impl EqualityGraph {
                         return None;
                     };
                     let view =
-                        crate::kernel::machine_integer::comparison::structural_comparison_view(
-                            condition.old_form(),
+                        crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
+                            condition.producer_view(),
                         )?;
                     if view.negated
                         || view.relation != CompareRelation::Equal
@@ -379,7 +383,9 @@ impl EqualityGraph {
                     left: Box::new(left.clone()),
                     right: Box::new(right.clone()),
                 };
-                if self.admitted.scalar_evidence_keys.contains_key(&condition) {
+                if self.admitted.scalar_evidence_keys.contains_key(
+                    &crate::kernel::StoredConditionTerm::from_native_input(condition),
+                ) {
                     return Some(value as u32);
                 }
             }
@@ -407,7 +413,7 @@ impl EqualityGraph {
             Box::new(offset.clone()),
             Box::new(AddressOffset::constant(0)),
         );
-        if crate::kernel::reasoning::variable_collection::collect_condition_coordinate_index_variables(&selector, &mut variables) { return true; }
+        if crate::kernel::reasoning::variable_collection::collect_condition_coordinate_index_variables(&crate::kernel::StoredConditionTerm::from_native_input(selector), &mut variables) { return true; }
         variables
             .iter()
             .any(|variable| self.admitted.scalar_dependencies.contains(variable))

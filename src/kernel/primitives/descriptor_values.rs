@@ -1100,7 +1100,7 @@ impl StoredConditionTerm {
     /// comparison rules. Testing another kind leaves its output cache alone.
     pub(crate) fn written_numeric_comparison(&self) -> Option<&OldConditionTerm> {
         let view = self.producer_view();
-        (view.comparison().is_some() || view.is_integer_comparison()).then(|| self.old_form())
+        view.comparison().is_some().then(|| self.old_form())
     }
 
     /// Stable across clones while the premise-selection walk holds the fact.
@@ -1114,6 +1114,9 @@ impl StoredConditionTerm {
         match &self.0 {
             StoredCondition::Input(input) => Some(input),
             StoredCondition::Shared(root) => {
+                if matches!(root.node(), KernelTermNode::IntegerCompare { .. }) {
+                    return root.cached_condition_output();
+                }
                 if matches!(root.node(), KernelTermNode::BoolLiteral(_)) {
                     return None;
                 }

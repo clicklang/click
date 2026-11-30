@@ -9,21 +9,16 @@ use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{MachineCastSpelling, cast_term};
 
-impl C {
+impl crate::kernel::BooleanOperandView<'_> {
     /// In the nonnegative signed-word range, both signed and unsigned
     /// quotient/remainder results stay nonnegative and below the dividend.
     /// The divisor must be strictly positive; no zero/negative case is used.
     pub(crate) fn nonnegative_division_bound_guards(
         &self,
     ) -> Option<Vec<super::StoredConditionTerm>> {
-        use crate::kernel::machine_integer::comparison::{
-            comparison_view, structural_native_comparison_view,
-        };
-        let view = if matches!(self, C::Compare { .. }) {
-            comparison_view(self, true)?
-        } else {
-            structural_native_comparison_view(self, true)?
-        };
+        let view = crate::kernel::machine_integer::comparison::structural_comparison_field_view(
+            *self, true,
+        )?;
         view.nonnegative_division_bound_guards()
     }
 }
@@ -330,9 +325,8 @@ mod tests {
                                     left.clone(),
                                     right.clone(),
                                 );
-                                let expected = native
-                                    .try_old_form()
-                                    .and_then(C::nonnegative_division_bound_guards);
+                                let expected =
+                                    native.producer_view().nonnegative_division_bound_guards();
                                 let [a, b] = [&left, &right].map(|term| {
                                     KernelTermImport::default()
                                         .machine_arithmetic(MachineIntegerType::Int32, term)
@@ -344,9 +338,8 @@ mod tests {
                                     [V::Shared(&a), V::Shared(&b)],
                                 );
                                 let exports = KernelTermExport::machine_export_count();
-                                let actual = shared
-                                    .try_old_form()
-                                    .and_then(C::nonnegative_division_bound_guards);
+                                let actual =
+                                    shared.producer_view().nonnegative_division_bound_guards();
                                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                                 let actual = actual.map(|guards| {
                                     guards
@@ -387,7 +380,10 @@ mod tests {
                 C::signed_less_equal(B::constant(0), result.clone()),
                 C::signed_less_equal(result, B::constant(65535)),
             ] {
-                let guards = goal.old_form().nonnegative_division_bound_guards().unwrap();
+                let guards = goal
+                    .producer_view()
+                    .nonnegative_division_bound_guards()
+                    .unwrap();
                 let facts: HashMap<_, _> =
                     guards.iter().cloned().map(|guard| (guard, true)).collect();
                 assert_eq!(

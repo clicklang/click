@@ -36,9 +36,9 @@ fn wide_guards_retain_growing_shared_prefixes_without_export() {
                     IntegerTerm::Machine(difference_operand.clone()),
                     IntegerTerm::Machine(root_operand.clone()),
                 );
-                let query = query.old_form();
+                let query = query.producer_view();
                 let guard = query.uint64_subtraction_guard().unwrap();
-                let view = comparison_view(guard.old_form(), true).unwrap();
+                let view = comparison_field_view(guard.producer_view(), true).unwrap();
                 assert!(same(view.operands[1].operand_view(), V::Shared(&root)));
                 assert!(
                     !root_operand.has_boxed_operand() && !difference_operand.has_boxed_operand()

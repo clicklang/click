@@ -1397,14 +1397,7 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_algebraic_carriers_seen(right, variables, &mut seen);
         }
-        crate::kernel::integer_comparison_condition!(left, right) => {
-            let mut seen = BTreeSet::new();
-            collect_integer_shared_carriers(left, variables, &mut seen);
-            if variables.exhausted() {
-                return;
-            }
-            collect_integer_shared_carriers(right, variables, &mut seen);
-        }
+
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_carriers(left, variables);
             if variables.exhausted() {
@@ -2645,11 +2638,15 @@ impl<'a> TermRewrite<'a> {
         if let Some(guards) = &mut self.collected_conditions {
             guards.push(condition.clone());
         }
-        if let Some(field) = self.rewrite_boolean_field(condition).or_else(|| {
-            let root = condition.root()?;
-            self.shared_boolean_operand(root)
-                .and_then(StoredConditionTerm::from_root)
-        }) {
+        if let Some(field) = self
+            .rewrite_boolean_field(condition)
+            .or_else(|| {
+                let root = condition.root()?;
+                self.shared_boolean_operand(root)
+                    .and_then(StoredConditionTerm::from_root)
+            })
+            .or_else(|| self.rewrite_stored_integer_comparison(condition))
+        {
             if preserve {
                 field
             } else {
@@ -3126,6 +3123,7 @@ impl<'a> TermRewrite<'a> {
 
     pub(in crate::kernel) fn for_cited_conditions_with_context(
         conditions: &'a HashMap<OldConditionTerm, bool>,
+        logical: &'a HashMap<StoredConditionTerm, bool>,
         selected: &'a PureFactContext,
         ambient: &'a PureFactContext,
     ) -> Self {
@@ -3134,6 +3132,7 @@ impl<'a> TermRewrite<'a> {
             &selected.equality_graph,
             &ambient.equality_graph,
         );
+        rewrite.logical_conditions = Some(logical);
         rewrite.cited_comparison_context = Some(selected);
         rewrite.pointer_context = Some(ambient);
         rewrite
@@ -4503,7 +4502,7 @@ impl<'a> TermRewrite<'a> {
             result
         }
     }
-    fn rewrite_stored_integer_comparison(
+    pub(in crate::kernel) fn rewrite_stored_integer_comparison(
         &mut self,
         condition: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
@@ -4521,7 +4520,40 @@ impl<'a> TermRewrite<'a> {
                 .iter()
                 .all(|root| self.can_rewrite_exact_observation(root))
         {
-            return None;
+            if !self.begin_stored_condition_visit(condition) {
+                return Some(StoredConditionTerm::constant(false));
+            }
+            let view = condition.producer_view();
+            let operands = arguments
+                .each_ref()
+                .map(|root| SharedIntegerTerm::from_root(root.clone()));
+            if let Some(value) = self.exact_guard_value(condition).or_else(|| {
+                let graph = self.cited_conditions?;
+                [true, false]
+                    .into_iter()
+                    .find(|&v| graph.knows_integer_comparison(*operator, operands.each_ref(), v))
+            }) {
+                return Some(StoredConditionTerm::constant(value));
+            }
+            if let Some((from, to)) = self.condition_exact
+                && view.syntax_equal(from)
+            {
+                self.changed = true;
+                return Some(to.stored_field());
+            }
+            let retain_match = self.preserves_algebraic_matches();
+            let [left, right] = operands.each_ref().map(|operand| {
+                self.integer_shared_with_match_retention(operand, None, retain_match)
+                    .into()
+            });
+            let rewritten = operator.written(left, right);
+            return Some(if self.checked_work_exhausted() {
+                StoredConditionTerm::constant(false)
+            } else if self.proves_arithmetic_guards(rewritten.producer_view()) {
+                StoredConditionTerm::constant(true)
+            } else {
+                rewritten
+            });
         }
         if mathematical && !self.source_variables_reserved {
             let mut variables = self.new_carrier_variables();
@@ -6714,21 +6746,6 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return to.stored_field();
         }
-        if let Some((operator, operands)) =
-            crate::kernel::machine_integer::comparison::integer_comparison_operands(v)
-        {
-            let retain_match = self.preserves_algebraic_matches();
-            let [left, right] = operands.map(|operand| {
-                self.integer_with_match_retention(operand, retain_match)
-                    .into()
-            });
-            // The legacy finisher inspects written guard patterns. Give it a
-            // local input so its inspections cannot cache a native argument
-            // on an interned Boolean shared by the retained rewrite path.
-            return self.finish_condition(StoredConditionTerm::from_native_input(
-                operator.written_condition(left, right),
-            ));
-        }
         let result = match v {
             OldConditionTerm::AlgebraicEqual(a, b) => OldConditionTerm::AlgebraicEqual(
                 Box::new(self.algebraic(a)),
@@ -7032,6 +7049,61 @@ impl<'a> TermRewrite<'a> {
         proved
     }
 
+    fn proves_arithmetic_guards(&mut self, result: BooleanOperandView<'_>) -> bool {
+        if let Some(guard) = result
+            .uint64_successor_guard()
+            .or_else(|| result.uint64_subtraction_guard())
+            .or_else(|| result.uint64_remainder_bound_guard())
+        {
+            if let Some(conditions) = &mut self.collected_conditions {
+                conditions.push(guard.clone());
+            }
+            if self.exact_guard_value(&guard) == Some(true) {
+                return true;
+            }
+        }
+        if let Some(guards) = result
+            .uint64_subtraction_upper_bound_guards()
+            .or_else(|| result.uint64_partial_restoration_upper_bound_guards())
+        {
+            if let Some(conditions) = &mut self.collected_conditions {
+                conditions.extend(guards.iter().cloned());
+            }
+            if self.conditions.is_some()
+                && guards.iter().all(|guard| {
+                    guard.producer_view().constant() == Some(true)
+                        || self.exact_guard_value(guard) == Some(true)
+                })
+            {
+                return true;
+            }
+        }
+        use crate::kernel::machine_integer::comparison::{
+            comparison_field_view, structural_native_comparison_view,
+        };
+        let division_view = if result.is_integer_comparison() {
+            structural_native_comparison_view(result, true)
+        } else {
+            comparison_field_view(result, true)
+        };
+        if let Some(guards) =
+            division_view.and_then(|view| view.nonnegative_division_bound_guards())
+        {
+            if let Some(conditions) = &mut self.collected_conditions {
+                conditions.extend(guards.iter().cloned());
+            }
+            if self.conditions.is_some()
+                && guards.iter().all(|guard| {
+                    guard.producer_view().constant() == Some(true)
+                        || self.exact_guard_value(guard) == Some(true)
+                })
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn finish_condition(&mut self, field: StoredConditionTerm) -> StoredConditionTerm {
         let Some(result) = field.try_old_form() else {
             return if self.checked_work_exhausted() {
@@ -7087,46 +7159,8 @@ impl<'a> TermRewrite<'a> {
                 return StoredConditionTerm::constant(true);
             }
         }
-        if let Some(guard) = result
-            .uint64_successor_guard()
-            .or_else(|| result.uint64_subtraction_guard())
-            .or_else(|| result.uint64_remainder_bound_guard())
-        {
-            if let Some(conditions) = &mut self.collected_conditions {
-                conditions.push(guard.clone());
-            }
-            if self.exact_guard_value(&guard) == Some(true) {
-                return StoredConditionTerm::constant(true);
-            }
-        }
-        if let Some(guards) = result
-            .uint64_subtraction_upper_bound_guards()
-            .or_else(|| result.uint64_partial_restoration_upper_bound_guards())
-        {
-            if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
-            }
-            if self.conditions.is_some()
-                && guards.iter().all(|guard| {
-                    guard.producer_view().constant() == Some(true)
-                        || self.exact_guard_value(guard) == Some(true)
-                })
-            {
-                return StoredConditionTerm::constant(true);
-            }
-        }
-        if let Some(guards) = result.nonnegative_division_bound_guards() {
-            if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
-            }
-            if self.conditions.is_some()
-                && guards.iter().all(|guard| {
-                    guard.producer_view().constant() == Some(true)
-                        || self.exact_guard_value(guard) == Some(true)
-                })
-            {
-                return StoredConditionTerm::constant(true);
-            }
+        if self.proves_arithmetic_guards(field.producer_view()) {
+            return StoredConditionTerm::constant(true);
         }
         if self.checked_work_exhausted() {
             StoredConditionTerm::constant(false)

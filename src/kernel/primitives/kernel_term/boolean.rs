@@ -18,6 +18,12 @@ pub(crate) enum BooleanOperandView<'a> {
     Native(&'a OldConditionTerm),
 }
 
+impl<'a> From<&'a OldConditionTerm> for BooleanOperandView<'a> {
+    fn from(condition: &'a OldConditionTerm) -> Self {
+        Self::Native(condition)
+    }
+}
+
 impl std::fmt::Debug for BooleanOperandView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(call) = self.written_call() {
@@ -39,6 +45,15 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
         }
         if let Some(variable) = self.variable() {
             return f.debug_tuple("Variable").field(variable).finish();
+        }
+        if let Some((operator, operands)) =
+            crate::kernel::machine_integer::comparison::written_integer_comparison(*self)
+        {
+            return f
+                .debug_struct("IntegerCompare")
+                .field("operator", &operator)
+                .field("operands", &operands)
+                .finish();
         }
         self.native().fmt(f)
     }
@@ -527,10 +542,7 @@ impl<'a> BooleanOperandView<'a> {
                 KernelTermNode::IntegerCompare { operator, .. } => Some(*operator),
                 _ => None,
             },
-            Self::Native(condition) => {
-                crate::kernel::machine_integer::comparison::integer_comparison_operands(condition)
-                    .map(|(operator, _)| operator)
-            }
+            Self::Native(_) => None,
         }
     }
 
@@ -810,17 +822,7 @@ impl KernelTermImport {
                 relation: *relation,
                 arguments: [self.machine(*format, left), self.machine(*format, right)],
             },
-            crate::kernel::integer_comparison_condition!(_, _) => {
-                let (operator, [left, right]) =
-                    crate::kernel::machine_integer::comparison::integer_comparison_operands(
-                        condition,
-                    )
-                    .expect("Integer comparison operands");
-                Node::IntegerCompare {
-                    operator,
-                    arguments: [self.integer(left), self.integer(right)],
-                }
-            }
+
             Old::Float32(value) => return self.float_condition(KernelFloatType::Float32, value),
             Old::Float64(value) => return self.float_condition(KernelFloatType::Float64, value),
             Old::AlgebraicEqual(left, right) => Node::AlgebraicEqual {
@@ -836,6 +838,9 @@ impl KernelTermExport {
     pub(crate) fn stored_condition(term: &KernelTerm) -> Result<StoredConditionTerm, &'static str> {
         if let KernelTermNode::BoolLiteral(value) = term.node() {
             return Ok(StoredConditionTerm::constant(*value));
+        }
+        if term.requires_stored_boolean() {
+            return Ok(StoredConditionTerm::from_root(term.clone()).expect("Bool root"));
         }
         Self::condition(term).map(StoredConditionTerm::from_native_input)
     }
@@ -881,15 +886,8 @@ impl KernelTermExport {
                 left: Box::new(Self::condition_machine_operand(&arguments[0])?),
                 right: Box::new(Self::condition_machine_operand(&arguments[1])?),
             },
-            Node::IntegerCompare {
-                operator,
-                arguments,
-            } => {
-                let mut export = Self::default();
-                operator.written_condition(
-                    export.integer(&arguments[0])?,
-                    export.integer(&arguments[1])?,
-                )
+            Node::IntegerCompare { .. } => {
+                return Err("Integer comparisons require a stored operand");
             }
             Node::FloatCompare { .. } | Node::FloatClassify { .. } => Self::float_condition(term)?,
             Node::AlgebraicEqual { arguments } => Old::AlgebraicEqual(
@@ -1230,32 +1228,34 @@ mod tests {
     #[test]
     fn integer_comparisons_preserve_all_operators_and_order_after_source_drop() {
         use IntegerComparisonOperator as Op;
-        type Constructor = fn(SharedIntegerTerm, SharedIntegerTerm) -> OldConditionTerm;
-        let constructors: [(Op, Constructor); 6] = [
-            (Op::LessThan, OldConditionTerm::IntegerLessThan),
-            (Op::LessEqual, OldConditionTerm::IntegerLessEqual),
-            (Op::GreaterThan, OldConditionTerm::IntegerGreaterThan),
-            (Op::GreaterEqual, OldConditionTerm::IntegerGreaterEqual),
-            (Op::Equal, OldConditionTerm::IntegerEqual),
-            (Op::NotEqual, OldConditionTerm::IntegerNotEqual),
-        ];
         let mut distinct = std::collections::HashSet::new();
-        for (operator, constructor) in constructors {
+        for operator in [
+            Op::LessThan,
+            Op::LessEqual,
+            Op::GreaterThan,
+            Op::GreaterEqual,
+            Op::Equal,
+            Op::NotEqual,
+        ] {
             let left: SharedIntegerTerm = IntegerTerm::Add(
                 IntegerTerm::Variable(Variable(964_001)).into(),
                 IntegerTerm::constant_i64(1).into(),
             )
             .into();
             let right: SharedIntegerTerm = IntegerTerm::constant_i64(0).into();
-            let reversed = constructor(right.clone(), left.clone());
-            let source = constructor(left, right);
-            let term = KernelTermImport::default().condition(&source);
+            let reversed = operator.written(right.clone(), left.clone());
+            let source = operator.written(left.clone(), right.clone());
+            let term = KernelTerm::integer_comparison(
+                operator,
+                [left.root().clone(), right.root().clone()],
+            )
+            .unwrap();
             let shared = BooleanOperandView::Shared(&term);
-            let written = BooleanOperandView::Native(&source);
+            let written = source.producer_view();
             let exports = KernelTermExport::integer_export_count();
             assert!(shared.syntax_equal(written));
             assert!(written.syntax_equal(shared));
-            assert!(!shared.syntax_equal(BooleanOperandView::Native(&reversed)));
+            assert!(!shared.syntax_equal(reversed.producer_view()));
             assert_eq!(KernelTermExport::integer_export_count(), exports);
             assert_eq!(term.ty(), &KernelType::Bool);
             assert!(
@@ -1276,9 +1276,8 @@ mod tests {
                 KernelTermNode::IntegerLiteral(_)
             ));
             assert!(distinct.insert(term.clone()));
-            let facts = [(source.clone(), false)]
-                .into_iter()
-                .collect::<crate::kernel::ConditionFacts>();
+            let facts =
+                crate::kernel::ConditionFacts::default().with_inserted(source.clone(), false);
             let query = StoredConditionTerm::from_root(term.clone()).unwrap();
             for truth in [false, true] {
                 let claim = crate::kernel::Proposition::condition_is(query.clone(), truth);
@@ -1297,9 +1296,6 @@ mod tests {
             };
             assert_eq!(value.root(), Some(&term));
             assert!(term.cached_condition_output().is_none());
-            let stored = StoredConditionTerm::from(source.clone());
-            assert_eq!(stored.root(), Some(&term));
-            assert_eq!(stored.old_form(), &source);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 source,
                 crate::kernel::StoredConditionTerm::constant(false),
@@ -1312,11 +1308,9 @@ mod tests {
             assert!(!nested_root.has_cached_native_argument());
             assert_eq!(arguments[1], KernelTerm::boolean_literal(false));
             drop(nested);
-            drop(stored);
-            let restored = KernelTermExport::condition(&term).unwrap();
-            // Reconstructed old objects may have new allocation IDs; the
-            // common operator and ordered operands must retain their identity.
-            assert_eq!(KernelTermImport::default().condition(&restored), term);
+            let restored = KernelTermExport::stored_condition(&term).unwrap();
+            assert_eq!(restored.root(), Some(&term));
+            assert!(KernelTermExport::condition(&term).is_err());
         }
     }
 
@@ -1336,37 +1330,35 @@ mod tests {
             KernelTermImport::default().condition(&signed),
             KernelTermImport::default().condition(&unsigned)
         );
-        for condition in [
-            signed,
-            unsigned,
-            OldConditionTerm::IntegerEqual(
-                IntegerTerm::constant_i64(1).into(),
-                IntegerTerm::constant_i64(2).into(),
-            ),
-        ]
-        .into_iter()
-        .map(StoredConditionTerm::from_native_input)
-        .chain([
-            StoredConditionTerm::constant(false),
-            StoredConditionTerm::variable(Variable(961_002)),
-        ])
-        .chain([crate::kernel::StoredConditionTerm::boolean_if_raw(
-            crate::kernel::StoredConditionTerm::constant(false),
-            crate::kernel::StoredConditionTerm::constant(true),
-            crate::kernel::StoredConditionTerm::constant(false),
-        )])
-        .chain([crate::kernel::StoredConditionTerm::boolean_equal_raw(
-            crate::kernel::StoredConditionTerm::constant(true),
-            crate::kernel::StoredConditionTerm::constant(true),
-        )])
-        .chain([StoredConditionTerm::from_written_call(
-            &SharedPureApplication::intern(
-                "predicate".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(961_003)),
-                ))],
-            ),
-        )]) {
+        for condition in [signed, unsigned]
+            .into_iter()
+            .map(StoredConditionTerm::from_native_input)
+            .chain([
+                IntegerComparisonOperator::Equal.written(
+                    IntegerTerm::constant_i64(1).into(),
+                    IntegerTerm::constant_i64(2).into(),
+                ),
+                StoredConditionTerm::constant(false),
+                StoredConditionTerm::variable(Variable(961_002)),
+            ])
+            .chain([crate::kernel::StoredConditionTerm::boolean_if_raw(
+                crate::kernel::StoredConditionTerm::constant(false),
+                crate::kernel::StoredConditionTerm::constant(true),
+                crate::kernel::StoredConditionTerm::constant(false),
+            )])
+            .chain([crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                crate::kernel::StoredConditionTerm::constant(true),
+                crate::kernel::StoredConditionTerm::constant(true),
+            )])
+            .chain([StoredConditionTerm::from_written_call(
+                &SharedPureApplication::intern(
+                    "predicate".into(),
+                    vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                        OldMachineTerm::Variable(Variable(961_003)),
+                    ))],
+                ),
+            )])
+        {
             for destination in [
                 MachineIntegerType::Int8,
                 MachineIntegerType::Int32,

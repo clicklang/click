@@ -35,8 +35,8 @@ use crate::kernel::OldMachineTerm;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        ComparisonOperand, NativeComparisonView, comparison_view, condition_for_operand_views,
-        structural_native_comparison_view,
+        ComparisonOperand, NativeComparisonView, condition_for_operand_views,
+        structural_comparison_field_view,
     },
 };
 use crate::kernel::{MachineCastSpelling as Encoding, MachineOperandView as View};
@@ -69,12 +69,11 @@ fn signed_maximum(bits: u32) -> i64 {
     i64::MAX >> (64 - bits)
 }
 
-fn comparison(condition: &OldConditionTerm) -> Option<NativeComparisonView<'_>> {
-    if matches!(condition, OldConditionTerm::Compare { .. }) {
-        comparison_view(condition, true)
-    } else {
-        structural_native_comparison_view(condition, true)
-    }
+fn comparison<'a>(
+    condition: impl Into<BooleanOperandView<'a>>,
+) -> Option<NativeComparisonView<'a>> {
+    let view = structural_comparison_field_view(condition.into(), true)?;
+    Some(view)
 }
 
 fn retain(format: Ty, operand: View<'_>) -> ComparisonOperand<'static> {
@@ -229,7 +228,10 @@ impl PureFactContext {
     /// A signedness conversion's sign test, or its operand's half-range
     /// test, decided as the other (module docs). `None` when `condition` is
     /// neither, or its equivalent is undecided.
-    pub(super) fn decide_by_sign_bit(&self, condition: &OldConditionTerm) -> Option<bool> {
+    pub(super) fn decide_by_sign_bit<'a>(
+        &self,
+        condition: impl Into<BooleanOperandView<'a>>,
+    ) -> Option<bool> {
         if DECIDING_SIGN_BIT.with(std::cell::Cell::get) {
             return None;
         }
@@ -246,9 +248,9 @@ impl PureFactContext {
     /// At most two: a 64-bit signed value's unsigned reading is its word or
     /// that word wrapped. One constant-size rewrite of the root, and for an
     /// 8- or 16-bit cast two range decisions about its operand.
-    pub(in crate::kernel::assumptions) fn sign_bit_equivalent_conditions(
+    pub(in crate::kernel::assumptions) fn sign_bit_equivalent_conditions<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> Vec<StoredConditionTerm> {
         if DECIDING_SIGN_BIT.with(std::cell::Cell::get) {
             return Vec::new();
@@ -282,9 +284,9 @@ impl PureFactContext {
         assume()
     }
 
-    fn sign_bit_equivalents(
+    fn sign_bit_equivalents<'a>(
         &self,
-        condition: &OldConditionTerm,
+        condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<Vec<StoredConditionTerm>> {
         self.sign_bit_equivalents_for_view(comparison(condition)?)
     }
@@ -428,9 +430,9 @@ impl PureFactContext {
     }
 }
 
-impl OldConditionTerm {
+impl BooleanOperandView<'_> {
     /// Root-only probes used when admitting signedness comparisons.
-    pub(crate) fn names_sign_cast32(&self) -> bool {
+    pub(crate) fn names_sign_cast32(self) -> bool {
         let Some(view) = comparison(self) else {
             return false;
         };
@@ -439,7 +441,7 @@ impl OldConditionTerm {
                 Some((Encoding::Generic, source, destination, _)) if crate::kernel::is_sign_cast32(source, destination)))
     }
 
-    pub(crate) fn names_narrow_signedness_cast(&self) -> bool {
+    pub(crate) fn names_narrow_signedness_cast(self) -> bool {
         let Some(view) = comparison(self) else {
             return false;
         };
@@ -477,7 +479,7 @@ mod tests {
         }
     }
     fn shape(condition: StoredConditionTerm) -> (Ty, Relation, [OldMachineTerm; 2]) {
-        let view = comparison(condition.old_form()).unwrap();
+        let view = comparison(condition.producer_view()).unwrap();
         (
             view.format,
             view.relation,
@@ -515,15 +517,15 @@ mod tests {
         let shared =
             condition_for_operand_views(*format, *relation, roots.each_ref().map(View::Shared));
         assert_eq!(
-            shared.old_form().names_sign_cast32(),
-            native.names_sign_cast32()
+            shared.producer_view().names_sign_cast32(),
+            BooleanOperandView::Native(native).names_sign_cast32()
         );
         assert_eq!(
-            shared.old_form().names_narrow_signedness_cast(),
-            native.names_narrow_signedness_cast()
+            shared.producer_view().names_narrow_signedness_cast(),
+            BooleanOperandView::Native(native).names_narrow_signedness_cast()
         );
         let exports = KernelTermExport::machine_export_count();
-        let actual = context.sign_bit_equivalents(shared.old_form());
+        let actual = context.sign_bit_equivalents(shared.producer_view());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(
             actual
@@ -623,7 +625,10 @@ mod tests {
                 [View::Shared(&cast), View::Old(&zero)],
             );
             let exports = KernelTermExport::machine_export_count();
-            assert_eq!(context.decide_by_sign_bit(query.old_form()), Some(expected));
+            assert_eq!(
+                context.decide_by_sign_bit(query.producer_view()),
+                Some(expected)
+            );
             assert_eq!(
                 context.decide_boolean_operand(query.producer_view()),
                 Some(expected)
@@ -634,7 +639,7 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(
             context
-                .sign_bit_equivalents(unsupported.old_form())
+                .sign_bit_equivalents(unsupported.producer_view())
                 .is_none()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);

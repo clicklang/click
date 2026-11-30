@@ -223,7 +223,7 @@ fn float_arithmetic_reader_summaries_visit_shared_operands_once() {
 fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
     use crate::kernel::{
         BooleanOperandView, IntegerComparisonOperator, IntegerTerm, KernelTermImport,
-        MachineIntegerType, OldMachineTerm, StoredConditionTerm,
+        MachineIntegerType, OldMachineTerm,
     };
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -249,11 +249,9 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
         }
         let root = KernelTerm::integer_comparison(
             IntegerComparisonOperator::Equal,
-            [operand, KernelTerm::integer_literal(0.into())],
+            [operand.clone(), KernelTerm::integer_literal(0.into())],
         )
         .unwrap();
-        let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
-        let native = stored.old_form().clone();
         let exports = KernelTermExport::machine_export_count();
         let repeats = 16;
         for mode in [
@@ -264,13 +262,13 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
             FoldVariableRead::MachineBinders,
         ] {
             let mut expected = BTreeSet::new();
-            let (_, native_work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (_, operand_work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..repeats {
                     expected.clear();
-                    collect_boolean_variables(
-                        BooleanOperandView::Native(&native),
-                        mode,
-                        &mut expected,
+                    expected.extend(
+                        common_variables(&operand, mode, &mut Default::default())
+                            .iter()
+                            .copied(),
                     );
                 }
             });
@@ -283,8 +281,8 @@ fn cached_integer_condition_variable_readers_reuse_the_produced_operands() {
             });
             assert_eq!(actual, expected, "mode={mode:?}, size={size}");
             assert!(
-                shared_work <= native_work + 4 * repeats,
-                "mode={mode:?}, size={size}, native={native_work}, shared={shared_work}"
+                shared_work <= operand_work + 4 * repeats,
+                "mode={mode:?}, size={size}, operand={operand_work}, shared={shared_work}"
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);

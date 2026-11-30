@@ -1003,11 +1003,11 @@ impl SignedConstantEvidence {
         term: crate::kernel::MachineOperandView<'_>,
         source: &Proposition,
     ) -> Option<i64> {
-        use crate::kernel::machine_integer::{Relation, comparison::comparison_view};
+        use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
         let Proposition::ConditionIs(condition, value) = source else {
             return None;
         };
-        let view = comparison_view(condition.old_form(), *value)?;
+        let view = comparison_field_view(condition.producer_view(), *value)?;
         if !matches!(
             view.format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32
@@ -1096,7 +1096,7 @@ impl DirectBitvectorEqualityEvidence {
                                         return None;
                                     };
                                     let view = crate::kernel::assumptions::order_view_at_format(
-                                        condition.old_form(),
+                                        condition.producer_view(),
                                         *truth,
                                         MachineIntegerType::Int32,
                                     )?;

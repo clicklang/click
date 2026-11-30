@@ -23,7 +23,7 @@ fn loaded_fact_of_format(
         right: Box::new(OldMachineTerm::Variable(Variable(910_002))),
     };
     let guard = if shared {
-        OldConditionTerm::IntegerLessThan(
+        crate::kernel::IntegerComparisonOperator::LessThan.written(
             IntegerTerm::from_machine(format, left).unwrap().into(),
             IntegerTerm::from_machine(format, right).unwrap().into(),
         )
@@ -34,6 +34,7 @@ fn loaded_fact_of_format(
             left: Box::new(left),
             right: Box::new(right),
         }
+        .into()
     };
     let read = OldMachineTerm::read_named(
         ProgramPoint::at(memory),

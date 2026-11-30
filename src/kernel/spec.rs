@@ -3003,6 +3003,13 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             if leaf.constant().is_some() {
                 return false;
             }
+            if let Some((_, operands)) =
+                crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
+            {
+                return operands
+                    .iter()
+                    .any(|operand| integer_carrier_in_integer(operand, variable));
+            }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
                 || leaf
@@ -3023,10 +3030,6 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                         .any(|count| integer_carrier_in_bitvector(count, variable))
             }
 
-            crate::kernel::integer_comparison_condition!(left, right) => {
-                integer_carrier_in_integer(left.as_ref(), variable)
-                    || integer_carrier_in_integer(right.as_ref(), variable)
-            }
             crate::kernel::binary_bitvector_condition!(left, right) => {
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
@@ -9948,6 +9951,9 @@ fn spec_if_comparison_retention(
     if view.comparison().is_none() {
         return (false, false);
     }
+    if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(view) {
+        return (true, false);
+    }
     let written = condition.old_form();
     let OldConditionTerm::Compare {
         format,
@@ -9958,9 +9964,6 @@ fn spec_if_comparison_retention(
     else {
         unreachable!("machine comparison");
     };
-    if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(written) {
-        return (true, false);
-    }
     if !matches!(
         format,
         MachineIntegerType::Int32
@@ -11823,6 +11826,25 @@ mod shared_fold_operand_tests {
             assert_eq!(integer_range_fold_index_is_empty(&index.into()), empty);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn fold_accumulator_scope_reads_both_stored_integer_comparison_operands() {
+        let _session = VerificationSession::enter();
+        let left = Variable(998003);
+        let right = Variable(998004);
+        let field = crate::kernel::IntegerComparisonOperator::LessThan.written(
+            IntegerTerm::var(left).into(),
+            IntegerTerm::var(right).into(),
+        );
+        let proposition = Proposition::condition_is(field.clone(), false);
+        assert!(proposition_mentions_integer_variable(&proposition, left));
+        assert!(proposition_mentions_integer_variable(&proposition, right));
+        assert!(!proposition_mentions_integer_variable(
+            &proposition,
+            Variable(998005)
+        ));
+        assert!(field.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

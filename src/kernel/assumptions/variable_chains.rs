@@ -124,7 +124,7 @@ impl ChainGraph {
 }
 
 impl VariableChains {
-    pub(super) fn adjust(&mut self, condition: &OldConditionTerm, value: bool) {
+    pub(super) fn adjust<'a>(&mut self, condition: impl Into<BooleanOperandView<'a>>, value: bool) {
         let Some(view) = retained_order_bounds::order_view(condition, value) else {
             return;
         };
@@ -188,15 +188,18 @@ impl VariableChains {
 }
 
 impl PureFactContext {
-    pub(super) fn decide_from_variable_chain(&self, condition: &OldConditionTerm) -> Option<bool> {
+    pub(super) fn decide_from_variable_chain<'a>(
+        &self,
+        condition: impl Into<BooleanOperandView<'a>>,
+    ) -> Option<bool> {
         if implicit_consulted_premises_capturing() {
             return None;
         }
         use crate::kernel::{
             MachineOperandView as V,
-            machine_integer::{Relation, comparison::comparison_view},
+            machine_integer::{Relation, comparison::comparison_field_view},
         };
-        let view = comparison_view(condition, true)?;
+        let view = comparison_field_view(condition.into(), true)?;
         if view.format != MachineIntegerType::Int32 {
             return None;
         }
@@ -316,10 +319,13 @@ mod tests {
                 OldMachineTerm::Variable(variables[4]),
             );
             assert_eq!(
-                context.decide_from_variable_chain(query.old_form()),
+                context.decide_from_variable_chain(query.producer_view()),
                 Some(true)
             );
-            assert_eq!(broken.decide_from_variable_chain(query.old_form()), None);
+            assert_eq!(
+                broken.decide_from_variable_chain(query.producer_view()),
+                None
+            );
         }
     }
 

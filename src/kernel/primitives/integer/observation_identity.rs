@@ -433,8 +433,28 @@ mod recursive_call_tests {
         };
         let native_guard = guard(&native);
         let shared_guard = guard(&retained);
-        let native_written = KernelTermExport::condition(&native_guard).unwrap();
-        let shared_written = KernelTermExport::condition(&shared_guard).unwrap();
+        let written_call = |guard: &KernelTerm| {
+            let KernelTermNode::IntegerCompare {
+                operator: IntegerComparisonOperator::LessThan,
+                arguments: [_, difference],
+            } = guard.node()
+            else {
+                panic!("expected the written mathematical comparison");
+            };
+            let KernelTermNode::IntegerOperation {
+                operator: KernelIntegerOperator::Subtract,
+                arguments,
+            } = difference.node()
+            else {
+                panic!("expected the written subtraction");
+            };
+            let KernelTermNode::MachineObservation { operand, .. } = arguments[0].node() else {
+                panic!("expected the written call observation");
+            };
+            KernelTermExport::machine(operand).unwrap()
+        };
+        let native_written = written_call(&native_guard);
+        let shared_written = written_call(&shared_guard);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(normalize(&native_guard), normalize(&shared_guard));
         let conditional = |guard| {
@@ -453,14 +473,8 @@ mod recursive_call_tests {
             .unwrap();
         assert_eq!(a, b);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert_eq!(
-            KernelTermExport::condition(&native_guard).unwrap(),
-            native_written
-        );
-        assert_eq!(
-            KernelTermExport::condition(&shared_guard).unwrap(),
-            shared_written
-        );
+        assert_eq!(written_call(&native_guard), native_written);
+        assert_eq!(written_call(&shared_guard), shared_written);
         let different = guard(&call(PureFunctionArgument::Value(ProgramValue::UInt64(
             OldMachineTerm::constant(8),
         ))));

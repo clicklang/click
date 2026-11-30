@@ -5,18 +5,19 @@ use super::*;
 use crate::kernel::MachineOperandView as V;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{NativeComparisonView, comparison_view},
+    comparison::{NativeComparisonView, comparison_field_view},
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
 type BoundKey = (Key, Key, bool, bool);
 
-pub(super) fn order_view(
-    condition: &OldConditionTerm,
+pub(super) fn order_view<'a>(
+    condition: impl Into<BooleanOperandView<'a>>,
     truth: bool,
-) -> Option<NativeComparisonView<'_>> {
-    let view = comparison_view(condition, truth)?;
-    let view = if !matches!(condition, OldConditionTerm::Compare { .. }) {
+) -> Option<NativeComparisonView<'a>> {
+    let condition = condition.into();
+    let view = comparison_field_view(condition, truth)?;
+    let view = if condition.is_integer_comparison() {
         view.widened().unwrap_or(view)
     } else {
         view

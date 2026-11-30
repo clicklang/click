@@ -83,21 +83,30 @@ fn native_domain(value: &Proposition) -> Proposition {
         Proposition::Or(a, b) => {
             Proposition::Or(Box::new(native_domain(a)), Box::new(native_domain(b)))
         }
-        comparison if let Some((op @ (Op::Equal | Op::LessEqual | Op::GreaterEqual), [a, b], truth)) =
-            comparison.written_integer_comparison() =>
+        comparison
+            if let Some((op @ (Op::Equal | Op::LessEqual | Op::GreaterEqual), [a, b], truth)) =
+                comparison.written_integer_comparison() =>
         {
             Proposition::condition_is(op.condition(native_integer(&a), native_integer(&b)), truth)
         }
         Proposition::ConditionIs(c, truth)
             if c.producer_view().comparison().is_some()
-                && let Some(OldConditionTerm::Compare { format, relation, left, right }) = c.try_old_form() =>
+                && let Some(OldConditionTerm::Compare {
+                    format,
+                    relation,
+                    left,
+                    right,
+                }) = c.try_old_form() =>
         {
-            Proposition::condition_is(OldConditionTerm::Compare {
-                format: *format,
-                relation: *relation,
-                left: Box::new(native_term(left)),
-                right: Box::new(native_term(right)),
-            }, *truth)
+            Proposition::condition_is(
+                OldConditionTerm::Compare {
+                    format: *format,
+                    relation: *relation,
+                    left: Box::new(native_term(left)),
+                    right: Box::new(native_term(right)),
+                },
+                *truth,
+            )
         }
         Proposition::ConditionIs(condition, truth)
             if !condition.producer_view().is_integer_comparison()

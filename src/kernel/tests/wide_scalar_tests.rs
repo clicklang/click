@@ -493,9 +493,9 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
     assert_eq!(obligations.len(), 2);
     for kind in [true, false] {
         assert!(obligations.iter().any(|obligation| {
-            match obligation.proposition().old_condition() {
-                Some((OldConditionTerm::IntegerGreaterEqual(_, _), true)) => kind,
-                Some((OldConditionTerm::IntegerLessEqual(_, _), true)) => !kind,
+            match obligation.proposition().written_integer_comparison() {
+                Some((crate::kernel::IntegerComparisonOperator::GreaterEqual, _, true)) => kind,
+                Some((crate::kernel::IntegerComparisonOperator::LessEqual, _, true)) => !kind,
                 _ => false,
             }
         }));
@@ -510,8 +510,7 @@ fn wide_cast_specification_signed_narrowing_keeps_both_range_obligations() {
             let Proposition::ConditionIs(condition, true) = proposition else {
                 unreachable!()
             };
-            assumptions =
-                assumptions.assume_condition((condition.clone()).old_form().clone(), true);
+            assumptions = assumptions.assume_condition_field(condition.clone(), true);
         }
         let mut remaining = Vec::new();
         let result = coerce_program_value_to_type(
