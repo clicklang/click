@@ -82,7 +82,7 @@ impl MutexContext {
         else {
             return Ok(None);
         };
-        let held = crate::kernel::loops::condition_is_decided(assumptions, held.old_form()).ok_or(
+        let held = crate::kernel::loops::stored_condition_is_decided(assumptions, &held).ok_or(
             MutexTransitionError::Refusal(
                 "Requires the loop resource to determine whether the mutex is held",
             ),

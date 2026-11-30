@@ -1490,10 +1490,6 @@ pub enum OldConditionTerm {
         then_condition: Box<OldConditionTerm>,
         else_condition: Box<OldConditionTerm>,
     },
-    /// Logical equality of two `Bool` values, `a == b` (iff). Rule L-Eq: a
-    /// true one merges the two values' classes in the e-graph, where their
-    /// truth is shared; a false one contradicts that merge.
-    BoolEqual(Box<OldConditionTerm>, Box<OldConditionTerm>),
 }
 
 /// A condition's identity: the condition itself, with a 32-bit equality's
@@ -1534,7 +1530,6 @@ enum ConditionIdentity<'a> {
         then_condition: &'a OldConditionTerm,
         else_condition: &'a OldConditionTerm,
     },
-    BoolEqual(&'a OldConditionTerm, &'a OldConditionTerm),
 }
 
 /// Storage keys hash and order every atom by its written condition identity.
@@ -1797,7 +1792,6 @@ impl OldConditionTerm {
                 then_condition,
                 else_condition,
             },
-            Self::BoolEqual(left, right) => I::BoolEqual(left, right),
         }
     }
 }
@@ -13082,8 +13076,8 @@ impl ConditionalMutexGuard {
     pub(crate) fn mutex(&self) -> &Address {
         self.guard.mutex()
     }
-    pub(crate) fn condition(&self) -> &OldConditionTerm {
-        self.held.old_form()
+    pub(crate) fn condition(&self) -> &StoredConditionTerm {
+        &self.held
     }
 }
 

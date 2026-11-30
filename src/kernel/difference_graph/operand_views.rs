@@ -638,11 +638,18 @@ impl<'a> Query<'a> {
     fn structural(&mut self, domain: Domain, term: V<'_>) -> (i128, i128) {
         use MachineBinaryOp as Op;
         use MachineIntegerType as M;
-        if let Some((condition, [left, right])) = term.conditional() {
-            // Guard decisions depend on this graph's facts. The native
-            // decision API does not expose its individual dependencies.
+        if let Some((condition, [left, right])) = term.conditional_view() {
             self.uncacheable();
-            return match self.graph.decide(&condition) {
+            // The difference graph decides atomic predicates. A Boolean connective
+            // leaves both arms possible, just as it did in the written graph query.
+            let decision = condition.constant().or_else(|| {
+                if condition.is_bool_value_form() {
+                    None
+                } else {
+                    self.graph.decide(&condition.native())
+                }
+            });
+            return match decision {
                 Some(true) => self.interval(domain, left),
                 Some(false) => self.interval(domain, right),
                 None => {

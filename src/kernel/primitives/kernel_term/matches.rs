@@ -643,9 +643,9 @@ mod tests {
             .map(|condition| condition.root().expect("shared equality"));
         assert_ne!(roots[0], roots[1]);
         let nested = comparisons.each_ref().map(|comparison| {
-            StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                Box::new(comparison.old_form().clone()),
-                Box::new(OldConditionTerm::Constant(false)),
+            StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                comparison.old_form().clone(),
+                OldConditionTerm::Constant(false),
             ))
         });
         assert_eq!(nested[0], nested[1]);

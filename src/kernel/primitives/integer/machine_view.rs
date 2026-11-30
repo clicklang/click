@@ -671,12 +671,6 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// Explicit native guard boundary for consumers not yet migrated.
-    pub(crate) fn conditional(self) -> Option<(std::borrow::Cow<'a, OldConditionTerm>, [Self; 2])> {
-        self.conditional_view()
-            .map(|(guard, arms)| (guard.native(), arms))
-    }
-
     /// Borrow an already-native operand embedded in a shared root.
     fn retained_native_input(self) -> Option<&'a OldMachineTerm> {
         let Self::Shared(root) = self else {

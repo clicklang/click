@@ -145,12 +145,9 @@ mod tests {
             let root = KernelTermImport::default().algebraic(&raw);
             assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
-            let nested = OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::AlgebraicEqual(
-                    Box::new(raw.clone()),
-                    Box::new(left.clone()),
-                )),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                OldConditionTerm::AlgebraicEqual(Box::new(raw.clone()), Box::new(left.clone())),
+                OldConditionTerm::Constant(false),
             );
             let stored = StoredConditionTerm::from(nested.clone());
             let stored_root = stored
@@ -163,7 +160,14 @@ mod tests {
             };
             assert_eq!(arguments[0], exact_guard);
             assert!(!stored_root.has_cached_native_argument());
-            assert_eq!(KernelTermExport::condition(stored_root).unwrap(), nested);
+            assert_eq!(
+                stored_root.children()[1],
+                KernelTerm::boolean_literal(false)
+            );
+            assert_eq!(
+                KernelTermExport::default().algebraic(conditional).unwrap(),
+                raw
+            );
             let arguments = [
                 KernelTermImport::default().condition(&condition),
                 KernelTermImport::default().algebraic(&left),

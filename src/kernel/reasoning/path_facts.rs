@@ -1581,13 +1581,7 @@ pub(in crate::kernel) fn add_proof_obligation_with_context(
     context: Option<&str>,
 ) -> Option<()> {
     if let Proposition::ConditionIs(condition, value) = proposition {
-        return add_condition_obligation(
-            obligations,
-            assumptions,
-            condition.old_form().clone(),
-            value,
-            context,
-        );
+        return add_condition_obligation(obligations, assumptions, condition, value, context);
     }
 
     // Obligation suppression keeps two routes: the exact fact index, and the
@@ -1624,12 +1618,12 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
     let Proposition::ConditionIs(condition, value) = proposition else {
         return false;
     };
-    if let OldConditionTerm::Compare {
+    if let Some(OldConditionTerm::Compare {
         format: MachineIntegerType::Int64,
         relation: CompareRelation::Equal,
         left,
         right,
-    } = condition.old_form()
+    }) = condition.try_old_form()
         && *value
         && assumptions.uint64_values_known_equal(left, right)
     {
@@ -1657,12 +1651,12 @@ pub(in crate::kernel) fn call_input_fact_is_already_known(
             || assumptions.contains_known(side)
             || matches!(side, Proposition::ConditionIs(condition, value)
                 if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
-                    || !matches!(condition.old_form(),
+                    || !matches!(condition.try_old_form(), Some(
                         OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, .. }
                         | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
                         | OldConditionTerm::PointerEqual(..)
                     | OldConditionTerm::AddressEqual(..)
-                        | OldConditionTerm::AddressOffsetEqual(..))
+                        | OldConditionTerm::AddressOffsetEqual(..)))
                         && bare_condition_is_decided(assumptions, side))
     };
     crate::kernel::primitives::first_unavailable_connective_side(proposition, &available).is_none()
@@ -1814,7 +1808,9 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
     }
     match proposition {
         Proposition::ConditionIs(condition, truth) => {
-            let Some(source) = assumptions.selected_comparison_source(condition.old_form(), *truth)
+            let Some(source) = condition
+                .written_numeric_comparison()
+                .and_then(|native| assumptions.selected_comparison_source(native, *truth))
             else {
                 return false;
             };
@@ -1959,7 +1955,7 @@ pub(in crate::kernel) fn append_required_proof_obligations_under_path_context(
 pub(in crate::kernel) fn add_condition_obligation(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    condition: OldConditionTerm,
+    condition: crate::kernel::StoredConditionTerm,
     value: bool,
     context: Option<&str>,
 ) -> Option<()> {
@@ -1969,11 +1965,11 @@ pub(in crate::kernel) fn add_condition_obligation(
     if assumptions.proves_exact(&Proposition::condition_is(condition.clone(), !value)) {
         return None;
     }
-    if let Some(known) = PureFactContext::decide_intrinsically(&condition) {
+    if let Some(known) = PureFactContext::decide_intrinsic_operand(condition.producer_view()) {
         return (known == value).then_some(());
     }
     if !assumptions.should_defer_non_exact_condition_reasoning()
-        && let Some(known) = assumptions.decide(&condition)
+        && let Some(known) = assumptions.decide_boolean_operand(condition.producer_view())
     {
         return (known == value).then_some(());
     }
@@ -1982,7 +1978,7 @@ pub(in crate::kernel) fn add_condition_obligation(
         .iter()
         .filter_map(|obligation| match obligation.proposition() {
             Proposition::ConditionIs(existing_condition, existing_value)
-                if existing_condition.old_form() == &condition =>
+                if existing_condition == &condition =>
             {
                 Some(*existing_value)
             }
@@ -1993,7 +1989,7 @@ pub(in crate::kernel) fn add_condition_obligation(
         return (existing == value).then_some(());
     }
 
-    let obligation = ProofObligation::condition(condition, value);
+    let obligation = ProofObligation::new(Proposition::condition_is(condition, value));
     obligations.push(match context {
         Some(context) => obligation.with_context(context),
         None => obligation,

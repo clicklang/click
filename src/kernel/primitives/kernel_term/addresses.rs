@@ -768,22 +768,22 @@ mod tests {
                 )),
                 right: Box::new(OldMachineTerm::uint64_constant(1)),
             };
-            let nested = OldConditionTerm::BoolEqual(
-                Box::new(overflow.clone()),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                overflow.clone(),
+                OldConditionTerm::Constant(false),
             );
-            [overflow, nested].map(StoredConditionTerm::from)
+            [StoredConditionTerm::from(overflow), nested]
         });
         assert_eq!(predicates[0], predicates[1]);
         for ([direct, nested], (name, ty)) in predicates.iter().zip(declarations) {
             let direct = KernelTermExport::condition(direct.root().unwrap()).unwrap();
             let root = nested.root().expect("shared equality over overflow");
             assert!(!root.has_cached_native_argument());
-            let OldConditionTerm::BoolEqual(left, _) = KernelTermExport::condition(root).unwrap()
-            else {
-                panic!("expected Boolean equality");
+            let KernelTermNode::BoolEqual { arguments } = root.node() else {
+                panic!("expected Boolean equality")
             };
-            for predicate in [direct, *left] {
+            let left = KernelTermExport::condition(&arguments[0]).unwrap();
+            for predicate in [direct, left] {
                 let OldConditionTerm::Overflows { left, .. } = predicate else {
                     panic!("expected written overflow predicate");
                 };
@@ -941,9 +941,9 @@ mod tests {
                 assert_eq!(facts.stored_value(&stored[1]), Some(truth));
             }
             let nested = stored.each_ref().map(|term| {
-                StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                    Box::new(OldConditionTerm::Constant(false)),
-                    Box::new(term.old_form().clone()),
+                StoredConditionTerm::from(crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                    OldConditionTerm::Constant(false),
+                    term.old_form().clone(),
                 ))
             });
             assert_eq!(nested[0], nested[1]);
@@ -968,10 +968,12 @@ mod tests {
                 };
                 let equality =
                     OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
-                let nested = StoredConditionTerm::from(OldConditionTerm::BoolEqual(
-                    Box::new(equality),
-                    Box::new(OldConditionTerm::Constant(false)),
-                ));
+                let nested = StoredConditionTerm::from(
+                    crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                        equality,
+                        OldConditionTerm::Constant(false),
+                    ),
+                );
                 let root = nested.root().expect("shared nested algebraic conditional");
                 let conditional = &root.children()[0].children()[0];
                 let KernelTermNode::AlgebraicIf { arguments } = conditional.node() else {

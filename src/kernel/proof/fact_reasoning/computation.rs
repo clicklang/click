@@ -659,7 +659,6 @@ fn condition_value(condition: &OldConditionTerm) -> Option<bool> {
         OldConditionTerm::PointerEqual(left, right) if left == right => Some(true),
         OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
         OldConditionTerm::AlgebraicEqual(left, right) => algebraic_equality(left, right),
-        OldConditionTerm::BoolEqual(left, right) if left == right => Some(true),
         // Float comparisons deliberately have no reflexivity rule: NaNs
         // compare unequal even when both operands have the same identity.
         _ => None,

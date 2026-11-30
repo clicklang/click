@@ -667,17 +667,15 @@ fn read_conditional_atom(
     };
     crate::instrumentation::record_deterministic_work(1);
     let condition = match arguments[0].node() {
-        N::Variable(variable) => OldConditionTerm::Variable(*variable),
-        N::BoolEqual {
-            arguments: [left, right],
-        } => {
-            let (N::Variable(left), N::Variable(right)) = (left.node(), right.node()) else {
+        N::Variable(_) | N::BoolEqual { .. } => {
+            if let N::BoolEqual { arguments } = arguments[0].node()
+                && !arguments
+                    .iter()
+                    .all(|child| matches!(child.node(), N::Variable(_)))
+            {
                 return None;
-            };
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Variable(*left)),
-                Box::new(OldConditionTerm::Variable(*right)),
-            )
+            }
+            crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?
         }
         N::BoolCompare {
             format,
@@ -690,17 +688,17 @@ fn read_conditional_atom(
                 left = left.into_word32();
                 right = right.into_word32();
             }
-            OldConditionTerm::Compare {
+            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
                 format: *format,
                 relation: *relation,
                 left: Box::new(left),
                 right: Box::new(right),
-            }
+            })
         }
         _ => return None,
     };
     Some(OldMachineTerm::If {
-        condition: crate::kernel::StoredConditionTerm::from_native_input(condition),
+        condition,
         then_term: Box::new(operand(result_format, &arguments[1])?),
         else_term: Box::new(operand(result_format, &arguments[2])?),
     })

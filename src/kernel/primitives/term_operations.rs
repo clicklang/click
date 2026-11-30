@@ -2647,8 +2647,6 @@ impl OldConditionTerm {
             | Self::IntegerNotEqual(left, right) => (left == right).then_some(false),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            // A `Bool` value is two-valued, so it is equivalent to itself.
-            Self::BoolEqual(left, right) => (left == right).then_some(true),
             _ => None,
         }
     }

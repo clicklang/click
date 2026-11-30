@@ -16,9 +16,7 @@ enum WrittenFactKey<'a> {
 impl<'a> WrittenFactKey<'a> {
     fn native(term: &'a OldConditionTerm) -> Self {
         match term {
-            OldConditionTerm::BoolEqual(..) | OldConditionTerm::BoolIf { .. } => {
-                Self::Connective(BooleanOperandView::Native(term))
-            }
+            OldConditionTerm::BoolIf { .. } => Self::Connective(BooleanOperandView::Native(term)),
             _ => Self::Atomic(term.identity()),
         }
     }

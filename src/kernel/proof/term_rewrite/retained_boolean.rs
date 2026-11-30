@@ -286,10 +286,6 @@ mod tests {
         let mut cases = leaves.to_vec();
         for left in &leaves {
             for right in &leaves {
-                cases.push(OldConditionTerm::BoolEqual(
-                    Box::new(left.clone()),
-                    Box::new(right.clone()),
-                ));
                 for guard in &leaves {
                     cases.push(OldConditionTerm::BoolIf {
                         condition: Box::new(guard.clone()),
@@ -323,6 +319,38 @@ mod tests {
                 BTreeMap::from([(from, TypedProgramValueReplacement::Bitvector(replacement))]);
             let integer = BTreeMap::new();
             let algebraic = BTreeMap::new();
+            for a in [
+                OldConditionTerm::Variable(from),
+                OldConditionTerm::Constant(false),
+            ] {
+                for b in [
+                    OldConditionTerm::Variable(Variable(992101)),
+                    OldConditionTerm::Constant(true),
+                ] {
+                    let root = StoredConditionTerm::boolean_equal_raw(a.clone(), b.clone())
+                        .kernel_operand();
+                    for scoped in [false, true] {
+                        let mut baseline =
+                            TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+                        let mut rewrite =
+                            TermRewrite::for_typed_variables(&program, &integer, &algebraic);
+                        if scoped {
+                            baseline.push_program_substitution_scope(from, Variable(992103));
+                            rewrite.push_program_substitution_scope(from, Variable(992103));
+                        }
+                        let expected = KernelTerm::boolean_equal([&a, &b].map(|atom| {
+                            KernelTermImport::default().condition(&baseline.condition(atom))
+                        }));
+                        assert_eq!(rewrite.shared_boolean_operand(&root), Some(expected));
+                    }
+                    let from = IntegerTerm::Variable(Variable(992110)).into();
+                    let to = IntegerTerm::constant_i64(9).into();
+                    assert_eq!(
+                        TermRewrite::for_integer_exact(&from, &to).shared_boolean_operand(&root),
+                        Some(root.clone())
+                    );
+                }
+            }
             for input in cases() {
                 for scoped in [false, true] {
                     let root = KernelTermImport::for_exact_field_inputs().condition(&input);
@@ -382,21 +410,16 @@ mod tests {
     #[test]
     fn retained_boolean_checked_collection_preserves_work_refusal() {
         let _session = VerificationSession::enter();
-        let mut input = OldConditionTerm::Variable(Variable(992130));
+        let mut input = StoredConditionTerm::from(OldConditionTerm::Variable(Variable(992130)));
         for index in 0..32 {
-            input = OldConditionTerm::BoolEqual(
-                Box::new(input),
-                Box::new(OldConditionTerm::Variable(Variable(992131 + index))),
+            input = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                input,
+                OldConditionTerm::Variable(Variable(992131 + index)),
             );
         }
-        let root = KernelTermImport::for_exact_field_inputs().condition(&input);
+        let root = input.kernel_operand();
         let from = IntegerTerm::Variable(Variable(992170)).into();
         let to = IntegerTerm::constant_i64(9).into();
-        let native_refusal = crate::instrumentation::with_run_work_limit(4, || {
-            let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
-            rewrite.condition(&input);
-            rewrite.refusal()
-        });
         let (result, refusal, visits) = crate::instrumentation::with_run_work_limit(4, || {
             let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
             let result = rewrite.shared_boolean_operand(&root);
@@ -404,7 +427,6 @@ mod tests {
         });
         assert!(result.is_none());
         assert_eq!(refusal, Some(RewriteRefusal::WorkExhausted));
-        assert_eq!(refusal, native_refusal);
         assert_eq!(
             visits, 0,
             "exhausted source collection must stop before rewriting"
@@ -435,12 +457,13 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = OldConditionTerm::Variable(Variable(992120));
         let to = OldConditionTerm::Constant(true);
-        let input = OldConditionTerm::BoolEqual(Box::new(from.clone()), Box::new(from.clone()));
-        let root = KernelTermImport::for_exact_field_inputs().condition(&input);
-        let mut exact = TermRewrite::for_condition_exact(&input, &to);
+        let input =
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(from.clone(), from.clone());
+        let root = input.kernel_operand();
+        let mut exact = TermRewrite::for_condition_exact(&from, &to);
         assert!(exact.shared_boolean_operand(&root).is_none());
         assert!(exact.refusal_status().is_none());
-        let cited = HashMap::from([(input.clone(), true)]);
+        let cited = HashMap::from([(from.clone(), true)]);
         let mut facts = TermRewrite::for_conditions(&cited);
         assert!(facts.shared_boolean_operand(&root).is_none());
         assert!(facts.refusal_status().is_none());

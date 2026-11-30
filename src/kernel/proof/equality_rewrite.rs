@@ -257,12 +257,6 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
                         true,
                     ))
                 }
-                crate::kernel::BooleanOperandView::Native(OldConditionTerm::BoolEqual(a, b)) => {
-                    Some(Proposition::condition_is(
-                        OldConditionTerm::BoolEqual(b.clone(), a.clone()),
-                        true,
-                    ))
-                }
                 _ => None,
             };
         }

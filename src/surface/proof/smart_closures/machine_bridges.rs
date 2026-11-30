@@ -932,12 +932,13 @@ pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
         Proposition::Not(body) => body.as_ref(),
         _ => goal,
     };
-    matches!(&goal, condition_source @ Proposition::ConditionIs(_, _)
-        if matches!(condition_source.old_condition(), Some((OldConditionTerm::BoolEqual(..) | OldConditionTerm::BoolIf { .. } | OldConditionTerm::AlgebraicEqual(..), _))))
-        || matches!(
-            goal,
-            Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
-        )
+    matches!(goal, Proposition::ConditionIs(condition, _) if {
+        let view = condition.producer_view();
+        view.equality().is_some() || view.conditional().is_some() || view.algebraic_equality().is_some()
+    }) || matches!(
+        goal,
+        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+    )
 }
 
 // Branch selection emits local equations and rewrites. Arithmetic after

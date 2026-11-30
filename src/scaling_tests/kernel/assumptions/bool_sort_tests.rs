@@ -59,10 +59,10 @@ fn bool_equality_merges_cost_constant_work_per_link() {
         let (context, assumed) = crate::instrumentation::measure_deterministic_work(|| {
             let mut context = PureFactContext::new();
             for link in 0..size {
-                context = context.assume_condition(
+                context = context.assume_proposition(Proposition::condition_is(
                     bool_equal(binder(510_000 + link), binder(510_000 + link + 1)),
                     true,
-                );
+                ));
                 context = context.assume_proposition(unfolding_equation(
                     "level",
                     511_000 + link,

@@ -1338,6 +1338,20 @@ impl PureFactContext {
         })
     }
 
+    pub(in crate::kernel) fn exact_stored_condition_value(
+        &self,
+        condition: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let value = self.condition_facts.stored_value(condition)?;
+        if implicit_consulted_premises_capturing() {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(condition.clone(), value),
+            );
+        }
+        Some(value)
+    }
+
     /// The exact recorded value of `condition` (or of its mirrored form),
     /// recording the fact as a consulted premise when a collection is
     /// active: an exact lookup is a premise like any other.
@@ -2673,10 +2687,10 @@ impl PureFactContext {
         term: MachineOperandView<'_>,
         visiting: &mut BTreeSet<u64>,
     ) -> SignedConstantResolution {
-        let Some((condition, [left, right])) = term.conditional() else {
+        let Some((condition, [left, right])) = term.conditional_view() else {
             return SignedConstantResolution::Unknown;
         };
-        match self.decide(&condition) {
+        match self.decide_boolean_operand(condition) {
             Some(condition) => {
                 self.constant_class_resolution_view(if condition { left } else { right }, visiting)
             }
@@ -2707,8 +2721,8 @@ impl PureFactContext {
         let reduced = operands.map(|mut operand| {
             // Consume the selected chain once. Re-entering comparison dispatch
             // at every arm would re-key every remaining suffix quadratically.
-            while let Some((guard, arms)) = operand.conditional() {
-                let selected = self.decide(&guard).or_else(|| {
+            while let Some((guard, arms)) = operand.conditional_view() {
+                let selected = self.decide_boolean_operand(guard).or_else(|| {
                     (arms[0].retain(view.format) == arms[1].retain(view.format)).then_some(true)
                 });
                 let Some(value) = selected else { break };

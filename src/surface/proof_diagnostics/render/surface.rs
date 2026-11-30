@@ -2674,7 +2674,7 @@ impl Printer<'_> {
                 ),
             Resource::ConditionalMutexGuard(carrier) => {
                 let condition = self
-                    .condition(carrier.condition(), true, 0)
+                    .condition_operand(carrier.condition().operand_view(), true, 0)
                     .expect("scalar loop condition has source syntax")
                     .text;
                 let mutex =

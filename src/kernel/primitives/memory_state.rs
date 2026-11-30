@@ -760,14 +760,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                                 .map(|v| HavocIdentityTask::Condition(*v)),
                         );
                     }
-                    OldConditionTerm::BoolEqual(left, right) => {
-                        push_havoc_connective(
-                            &mut identity,
-                            &mut tasks,
-                            "beq(",
-                            [left, right].map(|v| HavocIdentityTask::Condition(*v)),
-                        );
-                    }
                 }
             }
         }
@@ -796,17 +788,17 @@ mod call_havoc_local_retention_tests {
             KernelTerm::boolean_equal_raw([call.clone(), KernelTerm::boolean_literal(false)]),
             KernelTerm::boolean_literal(true),
         ]);
-        let native = OldConditionTerm::BoolIf {
-            condition: Box::new(OldConditionTerm::Variable(Variable(91))),
-            then_condition: Box::new(OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Variable(Variable(92))),
-                Box::new(OldConditionTerm::Constant(false)),
-            )),
-            else_condition: Box::new(OldConditionTerm::Constant(true)),
-        };
+        let variable_guard = KernelTerm::boolean_if_raw([
+            KernelTerm::variable(KernelType::Bool, Variable(91)),
+            KernelTerm::boolean_equal_raw([
+                KernelTerm::variable(KernelType::Bool, Variable(92)),
+                KernelTerm::boolean_literal(false),
+            ]),
+            KernelTerm::boolean_literal(true),
+        ]);
         for (field, expected) in [
             (
-                StoredConditionTerm::from_native_input(native),
+                StoredConditionTerm::from_root(variable_guard).unwrap(),
                 "tbcastUInt8(bif(cv91;,beq(cv92;,ccfalse;),cctrue;))",
             ),
             (

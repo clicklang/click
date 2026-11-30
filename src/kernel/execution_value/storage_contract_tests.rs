@@ -147,7 +147,6 @@ fn boolean_connective_keys_keep_native_condition_identity_and_order() {
     let cases = [
         OldConditionTerm::Constant(false),
         a.clone(),
-        OldConditionTerm::BoolEqual(Box::new(a.clone()), Box::new(b.clone())),
         OldConditionTerm::BoolIf {
             condition: Box::new(a.clone()),
             then_condition: Box::new(b.clone()),
@@ -157,11 +156,10 @@ fn boolean_connective_keys_keep_native_condition_identity_and_order() {
     let roots = cases
         .iter()
         .map(|term| KernelTermImport::default().condition(term))
-        .chain([KernelTerm::checked_call(
-            KernelType::Bool,
-            "key_bool".into(),
-            vec![],
-        )])
+        .chain([
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(a, b).kernel_operand(),
+            KernelTerm::checked_call(KernelType::Bool, "key_bool".into(), vec![]),
+        ])
         .collect::<Vec<_>>();
     let native = roots
         .iter()

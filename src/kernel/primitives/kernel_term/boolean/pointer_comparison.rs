@@ -132,14 +132,15 @@ mod tests {
         for pointer in pointers() {
             let source =
                 OldConditionTerm::AddressEqual(Box::new(pointer), Box::new(Address::null()));
-            for source in [
-                source.clone(),
-                OldConditionTerm::BoolEqual(
-                    Box::new(source),
-                    Box::new(OldConditionTerm::Constant(false)),
-                ),
-            ] {
-                let root = KernelTermImport::default().condition(&source);
+            for nested in [false, true] {
+                let wrap = |atom: KernelTerm| {
+                    if nested {
+                        KernelTerm::boolean_equal_raw([atom, KernelTerm::boolean_literal(false)])
+                    } else {
+                        atom
+                    }
+                };
+                let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
                 let bits = OldMachineTerm::constant(3);
                 let expected = crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
                     &source,
@@ -154,8 +155,10 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                    format!("{expected:?}"),
+                    super::super::written_substitution_result(&actual),
+                    super::super::written_substitution_result(&wrap(
+                        KernelTermImport::for_exact_field_inputs().condition(&expected)
+                    )),
                     "{source:?}"
                 );
                 let expected = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
@@ -166,6 +169,28 @@ mod tests {
                 let Proposition::ConditionIs(expected, true) = expected else {
                     panic!("condition")
                 };
+                let expected = if nested {
+                    // Keep the address comparison in a branch, where pointer substitution
+                    // preserves its written predicate even when both addresses coincide.
+                    let branch = OldConditionTerm::BoolIf {
+                        condition: Box::new(OldConditionTerm::Variable(Variable(999012))),
+                        then_condition: Box::new(source.clone()),
+                        else_condition: Box::new(OldConditionTerm::Constant(false)),
+                    };
+                    let mut rewrite =
+                        crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+                            Variable(999001),
+                            &target,
+                        );
+                    let OldConditionTerm::BoolIf { then_condition, .. } =
+                        rewrite.condition(&branch)
+                    else {
+                        panic!("the independent guard remains symbolic")
+                    };
+                    KernelTermImport::for_exact_field_inputs().condition(&then_condition)
+                } else {
+                    expected.kernel_operand()
+                };
                 let actual =
                     crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
                         &root,
@@ -174,8 +199,8 @@ mod tests {
                     )
                     .unwrap();
                 assert_eq!(
-                    format!("{:?}", KernelTermExport::condition(&actual).unwrap()),
-                    format!("{expected:?}"),
+                    super::super::written_substitution_result(&actual),
+                    super::super::written_substitution_result(&wrap(expected)),
                     "{source:?}"
                 );
             }

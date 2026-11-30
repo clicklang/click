@@ -55,7 +55,6 @@ impl<'a> BooleanOperandView<'a> {
                 .fold_bool_connectives(
                     |child| Some(leaf(BooleanOperandView::Native(child))),
                     conditional,
-                    equal,
                 )
                 .expect("infallible Boolean fold"),
             Self::Shared(root) => root
@@ -521,9 +520,6 @@ impl<'a> BooleanOperandView<'a> {
                 }
                 _ => None,
             },
-            Self::Native(OldConditionTerm::BoolEqual(left, right)) => {
-                Some([Self::Native(left), Self::Native(right)])
-            }
             _ => None,
         }
     }
@@ -850,9 +846,6 @@ impl KernelTermImport {
             Old::AlgebraicEqual(left, right) => Node::AlgebraicEqual {
                 arguments: [self.algebraic(left), self.algebraic(right)],
             },
-            Old::BoolEqual(left, right) => Node::BoolEqual {
-                arguments: [self.condition(left), self.condition(right)],
-            },
             Old::BoolIf {
                 condition,
                 then_condition,
@@ -933,10 +926,7 @@ impl KernelTermExport {
                 Box::new(Self::default().algebraic(&arguments[0])?),
                 Box::new(Self::default().algebraic(&arguments[1])?),
             ),
-            Node::BoolEqual { arguments } => Old::BoolEqual(
-                Box::new(Self::condition(&arguments[0])?),
-                Box::new(Self::condition(&arguments[1])?),
-            ),
+            Node::BoolEqual { .. } => return Err("Boolean equalities require a stored operand"),
             Node::BoolIf { arguments } => Old::BoolIf {
                 condition: Box::new(Self::condition(&arguments[0])?),
                 then_condition: Box::new(Self::condition(&arguments[1])?),
@@ -1003,6 +993,21 @@ impl KernelTerm {
 }
 
 #[cfg(test)]
+pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
+    // The written form includes declaration and cast details that Boolean fact
+    // equality may ignore. Shared storage IDs can differ for the same spelling.
+    if let KernelTermNode::BoolEqual { arguments } = root.node() {
+        format!(
+            "BoolEqual({}, {})",
+            written_substitution_result(&arguments[0]),
+            written_substitution_result(&arguments[1])
+        )
+    } else {
+        format!("{:?}", KernelTermExport::condition(root).unwrap())
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1028,12 +1033,6 @@ mod tests {
                     )),
                 });
             }
-        }
-        for source in cases.clone() {
-            cases.push(OldConditionTerm::BoolEqual(
-                Box::new(source.clone()),
-                Box::new(source),
-            ));
         }
         let common: Vec<_> = cases
             .iter()
@@ -1064,6 +1063,21 @@ mod tests {
                 let expected = a == b;
                 let shared_a = BooleanOperandView::Shared(&common[i]);
                 let shared_b = BooleanOperandView::Shared(&common[j]);
+                let eq_a = KernelTerm::boolean_equal_raw([common[i].clone(), common[i].clone()]);
+                let eq_b = KernelTerm::boolean_equal_raw([common[j].clone(), common[j].clone()]);
+                let equal_a = StoredConditionTerm::from_root(eq_a).unwrap();
+                let equal_b = StoredConditionTerm::from_root(eq_b).unwrap();
+                assert_eq!(
+                    equal_a.operand_view().syntax_equal(equal_b.operand_view()),
+                    expected
+                );
+                assert_eq!(
+                    facts
+                        .clone()
+                        .with_inserted(equal_a, true)
+                        .stored_value(&equal_b),
+                    expected.then_some(true)
+                );
                 assert_eq!(
                     shared_a.syntax_equal(shared_b),
                     expected,
@@ -1144,8 +1158,15 @@ mod tests {
             )),
             right: Box::new(OldMachineTerm::uint64_constant(0)),
         };
+        let equality = StoredConditionTerm::boolean_equal_raw(atom.clone(), atom.clone());
+        let rewritten = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+            &equality.kernel_operand(),
+            from,
+            &pointer,
+        )
+        .unwrap();
+        assert_eq!(rewritten, KernelTerm::boolean_literal(true));
         let sources = [
-            OldConditionTerm::BoolEqual(Box::new(atom.clone()), Box::new(atom.clone())),
             OldConditionTerm::BoolIf {
                 condition: Box::new(atom),
                 then_condition: Box::new(OldConditionTerm::Constant(true)),
@@ -1176,64 +1197,57 @@ mod tests {
     fn common_boolean_pointer_substitution_preserves_read_state() {
         let from = Variable(971_010);
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let source = OldConditionTerm::BoolEqual(
-            Box::new(OldConditionTerm::boolean_cell_read(
+        let source = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            OldConditionTerm::boolean_cell_read(
                 crate::kernel::ProgramPoint::at(&memory.clone()),
                 Address::symbolic(from),
-            )),
-            Box::new(OldConditionTerm::Constant(true)),
+            ),
+            OldConditionTerm::Constant(true),
         );
-        let root = KernelTermImport::default().condition(&source);
+        let root = source.kernel_operand();
         let pointer = Address::symbolic(Variable(971_011));
         let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
             &root, from, &pointer,
         )
         .unwrap();
-        let restored = KernelTermExport::condition(&actual).unwrap();
+        let restored = StoredConditionTerm::from_root(actual).unwrap();
         assert_eq!(
             restored,
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::boolean_cell_read(
+            crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                OldConditionTerm::boolean_cell_read(
                     crate::kernel::ProgramPoint::at(&memory),
                     pointer
-                )),
-                Box::new(OldConditionTerm::Constant(true)),
+                ),
+                OldConditionTerm::Constant(true)
             )
         );
     }
 
     #[test]
     fn boolean_views_keep_written_comparison_and_shared_children() {
-        let source = OldConditionTerm::BoolIf {
-            condition: Box::new(OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(964_090))),
-                right: Box::new(OldMachineTerm::constant(1)),
-            }),
-            then_condition: Box::new(OldConditionTerm::Constant(true)),
-            else_condition: Box::new(OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Constant(false)),
-                Box::new(OldConditionTerm::Constant(true)),
-            )),
+        let source = OldConditionTerm::Compare {
+            format: MachineIntegerType::UInt32,
+            relation: CompareRelation::Equal,
+            left: Box::new(OldMachineTerm::Variable(Variable(964_090))),
+            right: Box::new(OldMachineTerm::constant(1)),
         };
-        let common = KernelTermImport::default().condition(&source);
-        for view in [
-            BooleanOperandView::Native(&source),
-            BooleanOperandView::Shared(&common),
-        ] {
-            let [guard, yes, no] = view.conditional().unwrap();
-            let (format, relation, operands) = guard.comparison().unwrap();
+        let common = KernelTerm::boolean_if_raw([
+            KernelTermImport::for_exact_field_inputs().condition(&source),
+            KernelTerm::boolean_literal(true),
+            KernelTerm::boolean_equal_raw([false, true].map(KernelTerm::boolean_literal)),
+        ]);
+        let [guard, yes, no] = BooleanOperandView::Shared(&common).conditional().unwrap();
+        for view in [BooleanOperandView::Native(&source), guard] {
+            let (format, relation, operands) = view.comparison().unwrap();
             assert_eq!(format, MachineIntegerType::UInt32);
             assert_eq!(relation, CompareRelation::Equal);
             assert_eq!(operands[0].variable(), Some(&Variable(964_090)));
-            assert_eq!(yes.constant(), Some(true));
-            let [left, right] = no.equality().unwrap();
-            assert_eq!(left.constant(), Some(false));
-            assert_eq!(right.constant(), Some(true));
             assert_eq!(view.native().as_ref(), &source);
         }
-        let [guard, _, _] = BooleanOperandView::Shared(&common).conditional().unwrap();
+        assert_eq!(yes.constant(), Some(true));
+        let [left, right] = no.equality().unwrap();
+        assert_eq!(left.constant(), Some(false));
+        assert_eq!(right.constant(), Some(true));
         assert!(matches!(
             guard.comparison().unwrap().2[0],
             MachineOperandView::Shared(_)
@@ -1290,20 +1304,18 @@ mod tests {
             let stored = StoredConditionTerm::from(source.clone());
             assert_eq!(stored.root(), Some(&term));
             assert_eq!(stored.old_form(), &source);
-            let nested = OldConditionTerm::BoolEqual(
-                Box::new(source),
-                Box::new(OldConditionTerm::Constant(false)),
+            let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
+                source,
+                OldConditionTerm::Constant(false),
             );
-            let nested_stored = StoredConditionTerm::from(nested.clone());
-            let nested_root = nested_stored.root().expect("shared Boolean equality");
+            let nested_root = nested.root().expect("shared Boolean equality");
             let KernelTermNode::BoolEqual { arguments } = nested_root.node() else {
                 panic!("expected Boolean equality");
             };
             assert_eq!(arguments[0], term);
             assert!(!nested_root.has_cached_native_argument());
-            assert_eq!(KernelTermExport::condition(nested_root).unwrap(), nested);
+            assert_eq!(arguments[1], KernelTerm::boolean_literal(false));
             drop(nested);
-            drop(nested_stored);
             drop(stored);
             let restored = KernelTermExport::condition(&term).unwrap();
             // Reconstructed old objects may have new allocation IDs; the
@@ -1333,10 +1345,6 @@ mod tests {
             unsigned,
             OldConditionTerm::Constant(false),
             OldConditionTerm::Variable(Variable(961_002)),
-            OldConditionTerm::BoolEqual(
-                Box::new(OldConditionTerm::Constant(true)),
-                Box::new(OldConditionTerm::Constant(true)),
-            ),
             OldConditionTerm::BoolIf {
                 condition: Box::new(OldConditionTerm::Constant(false)),
                 then_condition: Box::new(OldConditionTerm::Constant(true)),
@@ -1349,6 +1357,10 @@ mod tests {
         ]
         .into_iter()
         .map(StoredConditionTerm::from_native_input)
+        .chain([crate::kernel::StoredConditionTerm::boolean_equal_raw(
+            OldConditionTerm::Constant(true),
+            OldConditionTerm::Constant(true),
+        )])
         .chain([StoredConditionTerm::from_written_call(
             &SharedPureApplication::intern(
                 "predicate".into(),

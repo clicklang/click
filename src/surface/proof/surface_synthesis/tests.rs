@@ -8749,21 +8749,20 @@ fn closed_bool_literal_comparison_lowering_retains_its_comparison() {
             panic!("requirement")
         };
         let lowered = relower_written_proposition(written, &state).unwrap();
-        let Some((condition @ OldConditionTerm::BoolEqual(..), actual_held)) =
-            lowered.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, actual_held) = &lowered else {
             panic!("{source}: {lowered:?}")
         };
+        assert!(condition.operand_view().equality().is_some());
         assert_eq!(*actual_held, held, "{source}");
         assert_eq!(
             crate::kernel::machine_integer::comparison::closed_condition_value(
-                crate::kernel::BooleanOperandView::Native(condition)
+                condition.operand_view()
             ) == Some(held),
             truth,
             "{source}"
         );
         assert_eq!(
-            PureFactContext::new().decide(condition) == Some(held),
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()) == Some(held),
             truth,
             "{source}"
         );
@@ -9756,19 +9755,21 @@ fn reflexive_boolean_comparisons_round_trip_after_exact_rewrite() {
         let original = fixture.lower(&format!("{left} {operator} {right}"));
         let proof = facts.check_equality_rewrite(&original, &equality).unwrap();
         let expected = proof.proposition();
-        let Some((condition @ OldConditionTerm::BoolEqual(left, right), polarity)) =
-            expected.old_condition()
-        else {
+        let Proposition::ConditionIs(condition, polarity) = expected else {
             panic!("expected a Boolean comparison, got {expected:?}");
         };
-        assert_eq!(left, right);
+        let [left, right] = condition.operand_view().equality().unwrap();
+        assert!(left.syntax_equal(right));
         assert_eq!(*polarity, truth);
-        assert_eq!(PureFactContext::new().decide(condition), Some(true));
+        assert_eq!(
+            PureFactContext::new().decide_boolean_operand(condition.operand_view()),
+            Some(true)
+        );
         let direct = fixture.lower(&format!("flag {operator} flag"));
         assert!(matches!(
-            direct.old_condition(),
-            Some((OldConditionTerm::BoolEqual(left, right), polarity))
-                if left == right && *polarity == truth
+            &direct,
+            Proposition::ConditionIs(condition, polarity)
+                if *polarity == truth && condition.operand_view().equality().is_some_and(|[left, right]| left.syntax_equal(right))
         ));
         let raised =
             synthesize_surface_proposition(expected, ParameterBinding::default(), &fixture.state)

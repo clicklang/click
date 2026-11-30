@@ -136,9 +136,6 @@ fn scalar_boolean_profile(root: &OldConditionTerm) -> bool {
             | OldConditionTerm::IntegerGreaterEqual(..)
             | OldConditionTerm::IntegerEqual(..)
             | OldConditionTerm::IntegerNotEqual(..) => {}
-            OldConditionTerm::BoolEqual(left, right) => {
-                pending.extend([left.as_ref(), right.as_ref()])
-            }
             OldConditionTerm::BoolIf {
                 condition,
                 then_condition,

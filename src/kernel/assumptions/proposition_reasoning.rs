@@ -4781,9 +4781,11 @@ impl PureFactContext {
             return true;
         }
         if let (Some((a, [al, ar])), Some((b, [bl, br]))) =
-            (left.conditional(), right.conditional())
+            (left.conditional_view(), right.conditional_view())
         {
-            return (a == b || self.condition_matches(&a, &b) || self.condition_matches(&b, &a))
+            return (a.syntax_equal(b)
+                || self.stored_condition_matches(&a.stored_field(), b)
+                || self.stored_condition_matches(&b.stored_field(), a))
                 && self.transport_views_inner(al, bl, local)
                 && self.transport_views_inner(ar, br, local);
         }
