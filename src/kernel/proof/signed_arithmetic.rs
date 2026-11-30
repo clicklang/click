@@ -105,7 +105,6 @@ impl SignedArithmeticAtom {
         signed_arithmetic_atom_key(term)
     }
 
-    #[cfg(test)]
     pub(crate) fn from_operand(value: crate::kernel::MachineOperandView<'_>) -> Option<Self> {
         match value {
             crate::kernel::MachineOperandView::Old(value) => Self::from_term(value),
