@@ -45,8 +45,7 @@ fn retaining_pointer_read_results_ignores_unrelated_read_definitions() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new();
         for n in 0..unrelated {
-            memory.symbolic_pointer_load(
-                None,
+            memory.symbolic_pointer_load_here(
                 &Address::symbolic(Variable(1019000 + n)),
                 ProgramType::Int32Pointer,
             );
@@ -55,8 +54,7 @@ fn retaining_pointer_read_results_ignores_unrelated_read_definitions() {
         for size in [16, 64, 256] {
             let values = (0..size)
                 .map(|n| {
-                    memory.symbolic_pointer_load(
-                        None,
+                    memory.symbolic_pointer_load_here(
                         &Address::symbolic(Variable(1020000 + n)),
                         ProgramType::Int32Pointer,
                     )

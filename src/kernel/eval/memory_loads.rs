@@ -6531,7 +6531,7 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         ProgramType::Float32 => Some(memory.symbolic_float32_load(site, pointer)),
         ProgramType::Float64 => Some(memory.symbolic_float64_load(site, pointer)),
         ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
-            Some(memory.symbolic_pointer_load(Some(site), pointer, value_type))
+            Some(memory.symbolic_pointer_load(site, pointer, value_type))
         }
         ProgramType::VoidPointerPointer
         | ProgramType::ParameterPointer(_)
@@ -6553,20 +6553,20 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         | ProgramType::Int64PointerPointer
         | ProgramType::UInt128PointerPointer
         | ProgramType::UInt64PointerPointer => {
-            Some(memory.symbolic_pointer_load(Some(site), pointer, value_type))
+            Some(memory.symbolic_pointer_load(site, pointer, value_type))
         }
         ProgramType::Float32Pointer
         | ProgramType::Float64Pointer
         | ProgramType::Float32PointerPointer
         | ProgramType::Float64PointerPointer => {
-            Some(memory.symbolic_pointer_load(Some(site), pointer, value_type))
+            Some(memory.symbolic_pointer_load(site, pointer, value_type))
         }
         ProgramType::FunctionPointer(_) => {
-            Some(memory.symbolic_pointer_load(Some(site), pointer, value_type))
+            Some(memory.symbolic_pointer_load(site, pointer, value_type))
         }
         // Click's untyped pointer reads a pointer-width cell as any pointer
         // load does; only its type states no pointee.
-        ProgramType::Pointer => Some(memory.symbolic_pointer_load(Some(site), pointer, value_type)),
+        ProgramType::Pointer => Some(memory.symbolic_pointer_load(site, pointer, value_type)),
         ProgramType::Int8Array(_) => None,
         ProgramType::Int32Array(_)
         | ProgramType::UInt8Array(_)
@@ -9807,7 +9807,7 @@ mod tests {
         let source = Address::symbolic(Variable(940_095));
         let destination = Address::symbolic(Variable(940_096));
         let ProgramValue::Pointer(original) =
-            base.symbolic_pointer_load(None, &source, ProgramType::Int32Pointer)
+            base.symbolic_pointer_load_here(&source, ProgramType::Int32Pointer)
         else {
             unreachable!()
         };
@@ -9822,7 +9822,7 @@ mod tests {
             ProgramValue::Int32(OldMachineTerm::Variable(variable)),
         );
         let ProgramValue::Pointer(prefix) =
-            cached.symbolic_pointer_load(None, &destination, ProgramType::Int32Pointer)
+            cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
         else {
             unreachable!()
         };
@@ -10049,8 +10049,8 @@ mod tests {
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
-        let first = base.symbolic_pointer_load(None, &field_a, ProgramType::Int32Pointer);
-        let second = base.symbolic_pointer_load(None, &field_b, ProgramType::Int32Pointer);
+        let first = base.symbolic_pointer_load_here(&field_a, ProgramType::Int32Pointer);
+        let second = base.symbolic_pointer_load_here(&field_b, ProgramType::Int32Pointer);
         let slot_a = Address::new("local:raw-a".into(), AddressOffset::constant(0));
         let slot_b = Address::new("local:raw-b".into(), AddressOffset::constant(0));
         let memory = base
@@ -10861,7 +10861,7 @@ mod tests {
         ] {
             let stored =
                 symbolic_storage_cell_value(&memory, None, &address, program_type, false).unwrap();
-            let logical = memory.symbolic_pointer_load(None, &address, program_type);
+            let logical = memory.symbolic_pointer_load_here(&address, program_type);
             assert!(
                 stored == logical,
                 "storage and logical reads must have identical values and provenance"
@@ -10890,7 +10890,7 @@ mod tests {
         let address = Address::symbolic(Variable(190_001));
         let memory = SymbolicMemory::new();
         let ProgramValue::Pointer(value) =
-            memory.symbolic_pointer_load(None, &address, ProgramType::Int32Pointer)
+            memory.symbolic_pointer_load_here(&address, ProgramType::Int32Pointer)
         else {
             panic!("typed pointer read")
         };

@@ -9091,17 +9091,28 @@ impl SymbolicMemory {
         }
     }
 
+    /// [`Self::symbolic_pointer_load`] read at this memory's own bare point,
+    /// for tests that build a memory with no path.
+    #[cfg(test)]
+    pub(in crate::kernel) fn symbolic_pointer_load_here(
+        &self,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> ProgramValue {
+        self.symbolic_pointer_load(&ProgramPoint::of_memory(self), pointer, value_type)
+    }
+
     /// The pointer read of `pointer` in this memory, recording `site` as the
-    /// read site when the caller has one, as the scalar loads above do.
+    /// read site, as the scalar loads above do.
     pub(in crate::kernel) fn symbolic_pointer_load(
         &self,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         pointer: &Address,
         value_type: ProgramType,
     ) -> ProgramValue {
         let retained_state = crate::kernel::intern_memory(self.clone());
         let value = Address::loaded(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at_optional(&retained_state, site),
+            ProgramPoint::read_at(&retained_state, site),
             pointer.clone(),
             LoadKind::Int32,
         ))
@@ -9110,12 +9121,12 @@ impl SymbolicMemory {
         // cell producer. Keep its defining state and address even when a
         // resource argument evaluator does not retain a C load's fact stream.
         crate::kernel::equality_graph::EqualityGraph::default()
-            .register_pointer_read_definition_at(&value, &retained_state, site, pointer);
+            .register_pointer_read_definition_at(&value, &retained_state, Some(site), pointer);
         ProgramValue::Pointer(Pointer::from_read_at(
             value,
             value_type,
             &retained_state,
-            site,
+            Some(site),
             pointer,
         ))
     }
