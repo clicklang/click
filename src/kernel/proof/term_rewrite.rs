@@ -7495,6 +7495,19 @@ impl<'a> TermRewrite<'a> {
             }
             let view = MachineOperandView::Old(native);
             match shared.node() {
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let OldMachineTerm::PureFunctionApplication {
+                        name: other,
+                        arguments: words,
+                    } = native
+                    else {
+                        return false;
+                    };
+                    if name != other || words.len() != arguments.len() {
+                        return false;
+                    }
+                    pending.extend(words.iter().zip(arguments));
+                }
                 KernelTermNode::ThreadHandle(id) => {
                     if *native != OldMachineTerm::ThreadHandle(*id) {
                         return false;

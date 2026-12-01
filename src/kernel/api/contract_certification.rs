@@ -824,6 +824,10 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
         if !seen.insert(root.id()) {
             continue;
         }
+        if let Some((_, words)) = term.word_call() {
+            pending.extend(words.iter());
+            continue;
+        }
         if let Some((_, _, children)) = term.fold() {
             pending.extend(children);
             continue;

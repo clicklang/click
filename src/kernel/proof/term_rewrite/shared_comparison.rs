@@ -215,6 +215,7 @@ impl TermRewrite<'_> {
                     })
                     .cloned()
                     .collect(),
+                KernelTermNode::MachineWordCall { arguments, .. } => arguments.clone(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.to_vec(),
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![operand.clone()],
@@ -300,6 +301,10 @@ impl TermRewrite<'_> {
                             .ok()?
                             .with_machine_observation_type(format)
                     }
+                }
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    let arguments = arguments.iter().map(get).collect::<Option<_>>()?;
+                    KernelTerm::machine_word_call(format, name.clone(), arguments)
                 }
                 KernelTermNode::Call { name, arguments } => {
                     let mut rewritten = Vec::with_capacity(arguments.len());

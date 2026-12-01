@@ -60,6 +60,31 @@ pub(crate) fn shared_machine_syntax_variables(
                 | KernelTermNode::Call { .. }
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => Default::default(),
+                KernelTermNode::MachineWordCall { arguments, .. } => {
+                    if !finish {
+                        pending.push((term, true));
+                        pending.extend(arguments.iter().map(|child| (child, false)));
+                        continue;
+                    }
+                    let mut result = crate::persistent::PersistentSet::default();
+                    for child in arguments {
+                        let vars = &cache[&child.id()];
+                        if result.is_empty() {
+                            result = vars.clone();
+                            continue;
+                        }
+                        if result.shares_root_with(vars) {
+                            continue;
+                        }
+                        for var in vars.iter() {
+                            if !visit() {
+                                return None;
+                            }
+                            result = result.with_value(*var);
+                        }
+                    }
+                    result
+                }
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => {
                     if !finish {
@@ -176,6 +201,7 @@ fn shared_machine_selected_leaves(
             }
             let children: Vec<_> = match term.node() {
                 KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
+                KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![operand],
@@ -272,6 +298,9 @@ pub(crate) fn shared_machine_read_uses(
                     operand,
                     ..
                 } => vec![(operand, Some(source.format().byte_width()))],
+                KernelTermNode::MachineWordCall { arguments, .. } => {
+                    arguments.iter().map(|child| (child, None)).collect()
+                }
                 KernelTermNode::MachineUnary { operand, .. }
                 | KernelTermNode::MachineCast { operand, .. } => vec![(operand, width)],
                 _ => Vec::new(),
@@ -499,6 +528,29 @@ impl SharedMachineIntegerTerm {
     }
 }
 
+pub(crate) enum MachineCallWords<'a> {
+    Native(&'a [OldMachineTerm]),
+    Shared(&'a [KernelTerm]),
+}
+
+impl<'a> MachineCallWords<'a> {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Native(items) => items.len(),
+            Self::Shared(items) => items.len(),
+        }
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = MachineOperandView<'a>> + DoubleEndedIterator + '_ {
+        (0..self.len()).map(|i| match self {
+            Self::Native(words) => MachineOperandView::Old(&words[i]),
+            Self::Shared(words) => MachineOperandView::Shared(&words[i]),
+        })
+    }
+}
+
 pub(crate) struct MachineMatchView<'a> {
     pub(crate) scrutinee: std::borrow::Cow<'a, AlgebraicTerm>,
     pub(crate) arms: Vec<MachineMatchArmView<'a>>,
@@ -510,6 +562,27 @@ pub(crate) struct MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineOperandView<'a> {
+    pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
+        match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::MachineWordCall { name, arguments } => {
+                    Some((name, MachineCallWords::Shared(arguments)))
+                }
+                KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::WrittenMachine(_)
+                | KernelTermNode::ImportedScalar(_) => root
+                    .retained_machine_input()
+                    .or_else(|| root.written_machine_input())
+                    .and_then(|word| Self::Old(word).word_call()),
+                _ => None,
+            },
+            Self::Old(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
+                Some((name, MachineCallWords::Native(arguments)))
+            }
+            _ => None,
+        }
+    }
+
     /// The exact address supplied by a numeric pointer observation.
     pub(crate) fn integer_address(self) -> Option<&'a SharedAddress> {
         let native = match self {

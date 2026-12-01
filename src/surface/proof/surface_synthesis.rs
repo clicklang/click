@@ -4635,6 +4635,21 @@ fn raise_kernel_term_dispatch(
             state,
             bound_variables,
         )?,
+        Node::MachineWordCall { name, arguments } => {
+            if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(
+                    OldMachineTerm::PureFunctionApplication {
+                        name: name.clone(),
+                        arguments: vec![],
+                    },
+                )))
+            } else {
+                SyntaxTerm::Call {
+                    name: name.clone(),
+                    arguments: arguments.iter().map(recurse).collect::<Option<_>>()?,
+                }
+            }
+        }
         Node::Call { name, arguments } => {
             let call = raise_call(name, arguments, parameter_binding, state, bound_variables)?;
             // The root may read a call's word at the other signedness. Its
