@@ -5420,7 +5420,7 @@ fn integer_item_operand(
     }
 }
 
-fn substitute_bitvector_variable_in_algebraic_term(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term(
     term: &AlgebraicTerm,
     from: Variable,
     to: &OldMachineTerm,
@@ -6798,26 +6798,11 @@ pub(crate) fn substitute_bitvector_variable(
                 to,
             ))
         }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                scrutinee, from, to,
-            )),
-            arms: arms
-                .iter()
-                .map(|arm| AlgebraicBitvectorMatchArm {
-                    binding_names: arm.binding_names.clone(),
-                    variant: arm.variant.clone(),
-                    bindings: arm
-                        .bindings
-                        .iter()
-                        .map(|binding| {
-                            substitute_bitvector_variable_in_algebraic_value(binding, from, to)
-                        })
-                        .collect(),
-                    body: substitute_bitvector_variable(&arm.body, from, to),
-                })
-                .collect(),
-        },
+        OldMachineTerm::AlgebraicMatch { .. } => {
+            crate::kernel::proof::term_rewrite::TermRewrite::substitute_written_machine_match(
+                term, from, to,
+            )
+        }
         OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
             let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
             // A certified exact read fixes its program point. Substitute in
@@ -9449,6 +9434,54 @@ mod integer_match_substitution_scope_tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn machine_match_variable_substitution_shadows_and_freshens_each_arm() {
+        let x = Variable(31);
+        let y = Variable(32);
+        let free = Variable(33);
+        let matched = |variable| OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32),
+            ])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                binding_names: BindingNames::written(&["payload".into()]),
+                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    OldMachineTerm::Variable(variable),
+                ))],
+                body: OldMachineTerm::add(
+                    OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
+                    OldMachineTerm::Variable(free),
+                ),
+            }],
+        };
+        let replace = |term: &OldMachineTerm| {
+            substitute_bitvector_variable(term, x, &OldMachineTerm::Variable(y))
+        };
+        assert_eq!(replace(&matched(x)), matched(x));
+        let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
+            panic!("symbolic match");
+        };
+        let arm = &arms[0];
+        let [AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(fresh)))] =
+            arm.bindings.as_slice()
+        else {
+            panic!("machine declaration");
+        };
+        assert!(![x, y, free].contains(fresh));
+        assert_eq!(
+            arm.body,
+            OldMachineTerm::add(
+                OldMachineTerm::add(
+                    OldMachineTerm::Variable(y),
+                    OldMachineTerm::Variable(*fresh)
+                ),
+                OldMachineTerm::Variable(free)
+            )
+        );
+        assert_eq!(arm.binding_names.get(0), Some("payload"));
     }
 
     #[test]

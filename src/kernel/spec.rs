@@ -37,7 +37,7 @@ mod bindings;
 mod object_address;
 use algebraic_result::{AlgebraicFieldResult, AlgebraicResult};
 mod result;
-use result::{SpecCallArgument, SpecValue, call_arguments, common_call_arguments};
+use result::{SpecCallArgument, SpecValue, call_arguments};
 
 /// One lowering path: a typed result plus its separately scoped facts and debts.
 /// Mapping the representation of a result does not evaluate or discharge either.
@@ -8557,19 +8557,13 @@ fn evaluate_spec_pure_function_application_paths_in(
     let mut results = Vec::new();
     for (arguments, facts, obligations) in paths {
         if !budget.machine_result_production_disabled
-            && let Some(format) = MachineIntegerType::from_program_type(result_type)
+            && MachineIntegerType::from_program_type(result_type).is_some()
         {
-            let value = if let Some(operands) = common_call_arguments(&arguments) {
-                KernelTerm::checked_call(
-                    KernelType::Program(result_type),
-                    name.to_owned(),
-                    operands,
-                )
-            } else {
-                let application =
-                    SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
-                KernelTermImport::default().machine_call(format, &application)
-            };
+            let value = KernelTerm::checked_call(
+                KernelType::Program(result_type),
+                name.to_owned(),
+                SpecCallArgument::call_operands(arguments),
+            );
             results.push(SpecExpressionPath {
                 value: value.into(),
                 facts,
@@ -8606,17 +8600,12 @@ fn evaluate_spec_pure_function_application_paths_in(
                 ))
                 .into()
             } else {
-                let mut importer = KernelTermImport::default();
-                let operands = arguments
-                    .into_iter()
-                    .map(|argument| match argument {
-                        SpecCallArgument::Shared(root) => root,
-                        SpecCallArgument::Native(descriptor) => {
-                            importer.boolean_call_operand(descriptor)
-                        }
-                    })
-                    .collect();
-                KernelTerm::checked_call(KernelType::Bool, name.to_owned(), operands).into()
+                KernelTerm::checked_call(
+                    KernelType::Bool,
+                    name.to_owned(),
+                    SpecCallArgument::call_operands(arguments),
+                )
+                .into()
             };
             results.push(SpecExpressionPath {
                 value,
