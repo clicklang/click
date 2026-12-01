@@ -8344,7 +8344,9 @@ fn narrow_symbolic_comparisons_keep_their_existing_normal_forms() {
 fn pthread_handle_words_use_c_names_and_retained_states() {
     use crate::kernel::{KernelTermImport, ThreadHandleId};
     let _session = crate::kernel::VerificationSession::enter();
-    let native = OldMachineTerm::ThreadHandle(ThreadHandleId(1008820));
+    let native = crate::kernel::KernelTerm::thread_handle(ThreadHandleId(1008820))
+        .retained_machine_leaf()
+        .unwrap();
     let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
     let saved = ExecutionState::new().with_local("h", ProgramValue::UInt64(native));
     let now = saved.clone().with_local(

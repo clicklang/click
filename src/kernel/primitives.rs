@@ -25,6 +25,60 @@ pub use bindings::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct ThreadHandleId(pub(crate) u64);
 
+/// A root-backed machine leaf in a written program value or an unmigrated
+/// parent's operand slot. Written order follows the payload across observation
+/// formats, independently of the interner's allocation order.
+#[derive(Clone)]
+pub struct SharedMachineLeaf(KernelTerm);
+
+impl SharedMachineLeaf {
+    pub(crate) fn root(&self) -> &KernelTerm {
+        &self.0
+    }
+
+    pub(crate) fn written(&self) -> WrittenMachineLeaf {
+        MachineOperandView::Shared(self.root())
+            .written_leaf()
+            .expect("machine leaf")
+    }
+
+    fn thread_id(&self) -> ThreadHandleId {
+        let KernelTermNode::ThreadHandle(id) = self.0.node() else {
+            unreachable!("shared machine leaf constructor")
+        };
+        *id
+    }
+}
+
+impl PartialEq for SharedMachineLeaf {
+    fn eq(&self, other: &Self) -> bool {
+        self.written() == other.written()
+    }
+}
+impl Eq for SharedMachineLeaf {}
+impl PartialOrd for SharedMachineLeaf {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for SharedMachineLeaf {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written().cmp(&other.written())
+    }
+}
+impl Hash for SharedMachineLeaf {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.thread_id().hash(state);
+    }
+}
+impl std::fmt::Debug for SharedMachineLeaf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ThreadHandle")
+            .field(&self.thread_id())
+            .finish()
+    }
+}
+
 pub(crate) const LITTLE_ENDIAN_PREDICATE_NAME: &str = "__click_little_endian";
 
 pub(crate) const SAME_ALLOCATION_PREDICATE_NAME: &str = "__click_same_allocation";
@@ -1214,8 +1268,8 @@ pub enum OldMachineTerm {
         to: MachineIntegerType,
         value: StoredConditionTerm,
     },
-    /// An opaque pthread word; never a symbolic variable or numeric literal.
-    ThreadHandle(ThreadHandleId),
+    /// A typed leaf crossing an interface which still carries old machine syntax.
+    SharedLeaf(SharedMachineLeaf),
     /// The element count, a `UInt64`, of the slice a slice-valued pure
     /// application returns (`design/rust-slice-values.md`, step 2b-iii-b-ii):
     /// `f(x).len()`. The slice's thin part is based on
@@ -1235,7 +1289,7 @@ pub enum OldMachineTerm {
 impl std::fmt::Debug for OldMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ThreadHandle(id) => f.debug_tuple("ThreadHandle").field(id).finish(),
+            Self::SharedLeaf(leaf) => leaf.fmt(f),
             Self::PureApplicationCount(application) => f
                 .debug_tuple("PureApplicationCount")
                 .field(application)

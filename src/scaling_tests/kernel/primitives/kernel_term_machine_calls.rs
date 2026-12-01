@@ -146,19 +146,17 @@ fn pthread_handle_leaf_lookup_is_independent_of_other_handles() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut import = KernelTermImport::default();
         let unrelated = (0..size)
-            .map(|id| {
-                import.machine(
-                    MachineIntegerType::UInt64,
-                    &OldMachineTerm::ThreadHandle(ThreadHandleId(id)),
-                )
-            })
+            .map(|id| KernelTerm::thread_handle(ThreadHandleId(id)))
             .collect::<Vec<_>>();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let native = OldMachineTerm::ThreadHandle(ThreadHandleId(999001));
-            let root = import.machine(MachineIntegerType::UInt64, &native);
+            let root = KernelTerm::thread_handle(ThreadHandleId(999001));
+            let field = root.retained_machine_leaf().unwrap();
             assert!(root.children().is_empty());
-            assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
-            assert_eq!(import.machine(MachineIntegerType::UInt64, &native), root);
+            assert_eq!(
+                MachineOperandView::from(&field).thread_handle(),
+                Some(ThreadHandleId(999001))
+            );
+            assert_eq!(import.machine(MachineIntegerType::UInt64, &field), root);
         });
         assert_eq!(unrelated.len(), size as usize);
         samples.push(work);
@@ -180,7 +178,9 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let handle = ThreadHandleId(998001);
-            let word = OldMachineTerm::ThreadHandle(handle);
+            let word = crate::kernel::KernelTerm::thread_handle(handle)
+                .retained_machine_leaf()
+                .unwrap();
             let variable = |index| OldMachineTerm::Variable(Variable(1009000 + index));
             let equality = |left, right| {
                 Proposition::condition_is(StoredConditionTerm::uint64_equal(left, right), true)
@@ -196,7 +196,9 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
                 facts = facts.assume_proposition(equality(variable(index), source));
                 facts = facts.assume_proposition(equality(
                     variable(size + index),
-                    OldMachineTerm::ThreadHandle(ThreadHandleId(index)),
+                    crate::kernel::KernelTerm::thread_handle(ThreadHandleId(index))
+                        .retained_machine_leaf()
+                        .unwrap(),
                 ));
             }
             let value = ProgramValue::UInt64(variable(size - 1));

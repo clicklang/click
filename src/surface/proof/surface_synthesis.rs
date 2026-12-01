@@ -1139,7 +1139,7 @@ fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) 
             return true;
         }
         match term {
-            OldMachineTerm::ThreadHandle(_) | OldMachineTerm::PureApplicationCount(_) => {}
+            OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
             crate::kernel::binary_machine_term!(left, right) => {
                 pending.push((left, depth + 1));
                 pending.push((right, depth + 1));
@@ -4987,12 +4987,25 @@ fn raise_kernel_term_dispatch(
         }
         Node::MachineUnary { operand, .. } => SyntaxTerm::BitwiseNot(Box::new(recurse(operand)?)),
         Node::IntegerAddress { .. } | Node::ThreadHandle(_) => {
-            let expression = synthesize_surface_bitvector(
-                term.machine_conversion_leaf()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
+            let live = matches!(term.node(), Node::ThreadHandle(_))
+                .then(|| {
+                    synthesize_named_integer_local(
+                        state,
+                        state.locals().names_holding_kernel_integer(term),
+                    )
+                })
+                .flatten();
+            let expression = live.or_else(|| {
+                let retained = term.retained_machine_leaf();
+                synthesize_surface_bitvector(
+                    retained
+                        .as_ref()
+                        .or_else(|| term.machine_conversion_leaf())?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })?;
             if term.ty() == &crate::kernel::KernelType::Program(ProgramType::Int64) {
                 synthesize_observation_operand(expression, ProgramType::Int64)?
             } else {
@@ -6425,7 +6438,7 @@ fn synthesize_surface_bitvector(
         ))
     };
     match term {
-        OldMachineTerm::ThreadHandle(_) => {
+        OldMachineTerm::SharedLeaf(_) => {
             unreachable!("a pthread handle must have a source value name at its introduction")
         }
         // A slice application's count raises as `f(x).len()` with the Surface

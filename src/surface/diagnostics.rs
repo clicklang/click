@@ -8524,7 +8524,7 @@ pub(super) fn describe_bitvector_with_context(
         return name;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => format!("{term:?}"),
+        OldMachineTerm::SharedLeaf(_) => format!("{term:?}"),
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             value,

@@ -5154,7 +5154,7 @@ fn select_scalar_reads_impl(
                     };
                 }
                 match term {
-                    OldMachineTerm::ThreadHandle(_) => term_results.push(term.clone()),
+                    OldMachineTerm::SharedLeaf(_) => term_results.push(term.clone()),
                     bits32_constant!(_)
                     | int64_constant!(_)
                     | uint64_constant!(_)
@@ -5538,7 +5538,7 @@ fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
 
 pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> bool {
     match term {
-        OldMachineTerm::ThreadHandle(_) => false,
+        OldMachineTerm::SharedLeaf(_) => false,
         bits32_constant!(_)
         | OldMachineTerm::Variable(_)
         | int64_constant!(_)

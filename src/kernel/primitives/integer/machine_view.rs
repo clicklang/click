@@ -464,6 +464,15 @@ pub(crate) enum MachineOperandView<'a> {
     Old(&'a OldMachineTerm),
 }
 
+impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
+    fn from(value: &'a OldMachineTerm) -> Self {
+        match value {
+            OldMachineTerm::SharedLeaf(leaf) => Self::Shared(leaf.root()),
+            _ => Self::Old(value),
+        }
+    }
+}
+
 impl SharedMachineIntegerTerm {
     /// The existing machine-cast constructor used for a generated checking
     /// premise. Stored terms use the structural `cast_operand` constructor.
@@ -523,10 +532,7 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
             MachineIntegerOperand::Shared { term, .. }
-                if matches!(
-                    term.node(),
-                    KernelTermNode::Call { .. } | KernelTermNode::ThreadHandle(_)
-                ) =>
+                if matches!(term.node(), KernelTermNode::Call { .. }) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -535,7 +541,7 @@ impl SharedMachineIntegerTerm {
                 .map(MachineOperandView::Old)
                 .unwrap_or(MachineOperandView::Shared(term)),
             MachineIntegerOperand::Legacy(value)
-            | MachineIntegerOperand::ExactLegacy { value, .. } => MachineOperandView::Old(value),
+            | MachineIntegerOperand::ExactLegacy { value, .. } => value.into(),
         }
     }
 }
@@ -589,7 +595,7 @@ impl<'a> MachineOperandView<'a> {
             Self::Old(written) => written,
         };
         Some(match written {
-            OldMachineTerm::ThreadHandle(id) => Leaf::ThreadHandle(*id),
+            OldMachineTerm::SharedLeaf(leaf) => return Self::Shared(leaf.root()).written_leaf(),
             OldMachineTerm::Variable(var) => Leaf::Variable(*var),
             OldMachineTerm::Constant { format, bits } => Leaf::Literal(*format, *bits),
             _ => return None,
@@ -1192,6 +1198,7 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::MachineCast { destination, .. } => {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
+                KernelTermNode::ThreadHandle(_) => Some(CarrierWidth::Bits64),
                 KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
                 KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
@@ -1287,6 +1294,9 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Old(value) => Some(std::borrow::Cow::Borrowed(value)),
             Self::Shared(term) => match term.node() {
+                KernelTermNode::ThreadHandle(_) => {
+                    term.retained_machine_leaf().map(std::borrow::Cow::Owned)
+                }
                 KernelTermNode::Variable(variable) => {
                     Some(std::borrow::Cow::Owned(OldMachineTerm::Variable(*variable)))
                 }
