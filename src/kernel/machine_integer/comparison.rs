@@ -753,6 +753,15 @@ fn condition_for_operand_views_in(
     // with an opaque Integer input also have a cached native reading, but
     // cannot be compared as shared machine observations.
     let operands = operands.map(|operand| match operand {
+        // Rewriting an indexed guard can leave its load inside a written
+        // machine operand. It denotes the same comparison atom as MemoryLoad.
+        V::Shared(root)
+            if let Some(load @ OldMachineTerm::MemoryLoad(..)) = root
+                .retained_machine_input()
+                .or_else(|| root.written_machine_input()) =>
+        {
+            V::Old(load)
+        }
         V::Shared(root)
             if matches!(
                 root.node(),
