@@ -484,31 +484,7 @@ impl AnnotationLowerer<'_> {
                 // As the Syntax lowering binds a `let` claimed as a
                 // proposition: the name holds the lowered value in the body.
                 SurfaceProposition::Let { name, value, body } => {
-                    let mut body_environment = environment.clone();
-                    body_environment.values.remove(name);
-                    body_environment.integer_values.remove(name);
-                    body_environment.algebraic_values.remove(name);
-                    body_environment.array_refs.remove(name);
-                    match value {
-                        crate::surface::SurfaceLetValue::Integer(value) => {
-                            let value = self.lower_surface_integer(value, environment)?;
-                            body_environment.integer_values.insert(name.clone(), value);
-                        }
-                        crate::surface::SurfaceLetValue::Algebraic(value) => {
-                            let value =
-                                self.lower_contract_algebraic_to_spec(value, environment)?;
-                            body_environment
-                                .algebraic_values
-                                .insert(name.clone(), value);
-                        }
-                        crate::surface::SurfaceLetValue::Native { term, click_type } => {
-                            let value = super::typed_let_program_value(
-                                self.lower_surface_native(term, environment)?,
-                                click_type.as_ref(),
-                            );
-                            body_environment.values.insert(name.clone(), value);
-                        }
-                    }
+                    let body_environment = self.let_body_environment(name, value, environment)?;
                     lowered.push(self.lower_surface_proposition(body, &body_environment)?);
                 }
                 // As the Syntax lowering checks definedness: the operand is
@@ -620,6 +596,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
+            | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -992,6 +969,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
+            | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -1095,6 +1073,12 @@ impl AnnotationLowerer<'_> {
                     else_branch: Box::new(else_branch),
                 },
             });
+        }
+        // As the Syntax lowering reaches an algebraic `let`: the value
+        // bound for the body.
+        if let SurfaceTerm::AlgebraicLet { name, value, body } = term {
+            let body_environment = self.let_body_environment(name, value, environment)?;
+            return self.lower_surface_algebraic(body, &body_environment);
         }
         // As the Syntax lowering reads a name among the algebraic bindings.
         if let SurfaceTerm::AlgebraicName { name, .. } = term {
@@ -1216,6 +1200,41 @@ impl AnnotationLowerer<'_> {
                 fields,
             },
         })
+    }
+
+    /// The context of a `let`'s body: `name` holds the lowered value,
+    /// shadowing it in every carrier, as the Syntax lowering binds it.
+    fn let_body_environment(
+        &mut self,
+        name: &SurfaceBinder,
+        value: &crate::surface::SurfaceLetValue,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecElaborationContext, String> {
+        let mut body_environment = environment.clone();
+        body_environment.values.remove(name);
+        body_environment.integer_values.remove(name);
+        body_environment.algebraic_values.remove(name);
+        body_environment.array_refs.remove(name);
+        match value {
+            crate::surface::SurfaceLetValue::Integer(value) => {
+                let value = self.lower_surface_integer(value, environment)?;
+                body_environment.integer_values.insert(name.clone(), value);
+            }
+            crate::surface::SurfaceLetValue::Algebraic(value) => {
+                let value = self.lower_contract_algebraic_to_spec(value, environment)?;
+                body_environment
+                    .algebraic_values
+                    .insert(name.clone(), value);
+            }
+            crate::surface::SurfaceLetValue::Native { term, click_type } => {
+                let value = super::typed_let_program_value(
+                    self.lower_surface_native(term, environment)?,
+                    click_type.as_ref(),
+                );
+                body_environment.values.insert(name.clone(), value);
+            }
+        }
+        Ok(body_environment)
     }
 
     /// Lower an elaborated comparison. Each operand is lowered as its
@@ -1921,6 +1940,57 @@ impl Elaborator<'_> {
         ))
     }
 
+    /// The value an algebraic body's `let` binds, classified as lowering
+    /// classifies it: an Integer, stated or inferred; else an algebraic
+    /// value, stated or inferred; else a native value. With it, the type the
+    /// body sees the name at: an Integer's, an algebraic value's type known
+    /// here, or a native value's stated type. `None` for a native value
+    /// with no native form here.
+    fn algebraic_let_value(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(crate::surface::SurfaceLetValue, Option<ClickType>)> {
+        if click_type == Some(&ClickType::Integer)
+            || (click_type.is_none() && self.contract_expression_is_integer(value, typing))
+        {
+            return Some((
+                crate::surface::SurfaceLetValue::Integer(
+                    self.integer_surface_term(value.clone(), typing),
+                ),
+                Some(ClickType::Integer),
+            ));
+        }
+        if matches!(click_type, Some(ClickType::Algebraic(_)))
+            || contract_expression_is_algebraic(
+                value,
+                self.definitions.functions,
+                typing,
+                &mut Vec::new(),
+            )
+        {
+            let declared = match click_type {
+                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
+                _ => self
+                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
+            };
+            return Some((
+                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                declared,
+            ));
+        }
+        let term = self.native_operand(value, typing)?;
+        Some((
+            crate::surface::SurfaceLetValue::Native {
+                term,
+                click_type: click_type.cloned(),
+            },
+            click_type.cloned(),
+        ))
+    }
+
     /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an
     /// operand that is not a 64-bit integer, states a pointee, and is no
     /// scalar object pointer.
@@ -2233,6 +2303,40 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicName {
                 name: name.clone(),
                 algebraic_type,
+            };
+        }
+        // A `let` lowering does not reduce first binds an Integer, an
+        // algebraic or a native value, as lowering classifies it, for an
+        // algebraic body.
+        if matches!(term, SyntaxTerm::Let { .. }) && matches!(lambdas::reduce_head(&term), Ok(None))
+        {
+            let SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return match self.algebraic_let_value(&value, click_type.as_ref(), typing) {
+                Some((bound, declared)) => SurfaceTerm::AlgebraicLet {
+                    body: Box::new(match declared {
+                        Some(declared) => self.algebraic_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        ),
+                        None => self.algebraic_surface_term(*body, typing),
+                    }),
+                    name,
+                    value: Box::new(bound),
+                },
+                None => SurfaceTerm::Untyped(SyntaxTerm::Let {
+                    name,
+                    click_type,
+                    value,
+                    body,
+                }),
             };
         }
         // An algebraic conditional: its condition a clause, its branches

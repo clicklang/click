@@ -140,6 +140,15 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// `let name = value in body` of an algebraic body: the value an
+    /// Integer, an algebraic value or a native value, as lowering classifies
+    /// it, and the body elaborated with `name` at the value's type where it
+    /// is known.
+    AlgebraicLet {
+        name: super::binders::SurfaceBinder,
+        value: Box<SurfaceLetValue>,
+        body: Box<SurfaceTerm>,
+    },
     /// `if condition { then_branch } else { else_branch }` of algebraic
     /// branches, the condition elaborated as a clause where the term is.
     AlgebraicIf {

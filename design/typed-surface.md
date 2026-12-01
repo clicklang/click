@@ -482,6 +482,10 @@ is known here elaborates to `SurfaceTerm::AlgebraicName`, which lowering
 reads among the algebraic bindings. An algebraic `if c { a } else { b }`
 elaborates to `SurfaceTerm::AlgebraicIf`, its condition a clause and its
 branches algebraic terms, which lowering requires to have one type.
+An algebraic body's `let`, one lowering does not reduce first, elaborates to
+`SurfaceTerm::AlgebraicLet`: its value an Integer, algebraic or native
+`SurfaceLetValue` as lowering classifies it, bound as a proposition's `let`
+binds it (`let_body_environment`), for an algebraic body.
 Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
