@@ -228,7 +228,9 @@ impl Elaborator<'_> {
                     .filter(|declared| matches!(declared, ClickType::Algebraic(_)))?,
             };
             (
-                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                crate::surface::SurfaceLetValue::Algebraic(
+                    self.algebraic_surface_term(value.clone(), typing),
+                ),
                 declared,
             )
         } else {
@@ -547,6 +549,17 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reads a typed read the front end built.
+            SurfaceTerm::Read {
+                pointer,
+                value_type,
+                ..
+            } => Ok(SpecExpression::MemoryLoad {
+                point: environment.current_point.clone(),
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                value_type: *value_type,
+                exact: false,
+            }),
             // As the Syntax lowering reads through a typed load.
             SurfaceTerm::Dereference {
                 pointer,
@@ -601,6 +614,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::IntegerMatch { .. }
+            | SurfaceTerm::IntegerContext { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
@@ -654,7 +668,7 @@ impl AnnotationLowerer<'_> {
                 body,
             } => match &**value {
                 crate::surface::SurfaceLetValue::Algebraic(value) => {
-                    let value = self.lower_contract_algebraic_to_spec(value, environment)?;
+                    let value = self.lower_surface_algebraic(value, environment)?;
                     self.algebraic_let_to_spec(
                         name,
                         click_type.as_ref(),
@@ -900,6 +914,12 @@ impl AnnotationLowerer<'_> {
                     else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
                 })
             }
+            // As the Syntax lowering reaches an Integer context: one unit
+            // of integer work, then its operand.
+            SurfaceTerm::IntegerContext { operand } => {
+                check_integer_lowering_work(1)?;
+                self.lower_surface_integer(operand, environment)
+            }
             // As the Syntax lowering reaches an inlined application: one
             // unit of integer work, then the specialized body.
             SurfaceTerm::Specialized { body } => {
@@ -987,6 +1007,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
+            | SurfaceTerm::Read { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1224,25 +1245,34 @@ impl AnnotationLowerer<'_> {
             return self.lower_contract_algebraic_to_spec(term.untyped_syntax(), environment);
         };
         let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
-        let field_types = algebraic_type
-            .variants
-            .iter()
-            .find(|schema| schema.name == *variant)
-            .map(|schema| schema.fields.clone())
-            .expect("elaborated from the type's variant");
         let fields = fields
             .iter()
-            .zip(&field_types)
-            .map(|(field, field_type)| match field {
+            .map(|field| match field {
                 crate::surface::SurfaceField::Integer(value) => self
                     .lower_surface_integer(value, environment)
                     .map(SpecAlgebraicValue::Integer),
                 crate::surface::SurfaceField::Algebraic(value) => self
                     .lower_surface_algebraic(value, environment)
                     .map(SpecAlgebraicValue::Algebraic),
-                crate::surface::SurfaceField::Program(argument) => {
-                    self.lower_algebraic_program_field(argument, field_type, variant, environment)
-                }
+                // As the Syntax lowering reads a C-valued field at its
+                // type.
+                crate::surface::SurfaceField::Program(field) => match field {
+                    crate::surface::SurfaceProgramField::Value(value) => Ok(
+                        SpecAlgebraicValue::Program(SpecExpression::Value(value.clone())),
+                    ),
+                    crate::surface::SurfaceProgramField::Native { term, conversion } => {
+                        let value = self.lower_surface_native(term, environment)?;
+                        Ok(SpecAlgebraicValue::Program(match conversion {
+                            crate::surface::FieldConversion::None => value,
+                            crate::surface::FieldConversion::Coerce(ty) => {
+                                SpecExpression::PointerCoercion(Box::new(value), *ty)
+                            }
+                            crate::surface::FieldConversion::Widen(ty) => {
+                                SpecExpression::Cast(Box::new(value), *ty)
+                            }
+                        }))
+                    }
+                },
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(SpecAlgebraicExpression {
@@ -1273,7 +1303,7 @@ impl AnnotationLowerer<'_> {
                 body_environment.integer_values.insert(name.clone(), value);
             }
             crate::surface::SurfaceLetValue::Algebraic(value) => {
-                let value = self.lower_contract_algebraic_to_spec(value, environment)?;
+                let value = self.lower_surface_algebraic(value, environment)?;
                 body_environment
                     .algebraic_values
                     .insert(name.clone(), value);
@@ -1419,6 +1449,10 @@ impl Elaborator<'_> {
             )) if typing.is_integer_binding(&name) => SurfaceTerm::Name {
                 name,
                 ty: LeafType::Integer,
+            },
+            // An Integer context's operand is an Integer.
+            SyntaxTerm::IntegerContext(operand) => SurfaceTerm::IntegerContext {
+                operand: Box::new(self.integer_surface_term(*operand, typing)),
             },
             // An Integer `let` binds an Integer for its Integer body.
             SyntaxTerm::Let {
@@ -1674,6 +1708,27 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // A typed read the front end built reads its native pointer
+        // operand at that type.
+        if let SyntaxTerm::MemoryLoad { pointer, .. } = &term
+            && let Some(pointer) = self.native_operand(pointer, typing)
+        {
+            let SyntaxTerm::MemoryLoad {
+                value_type,
+                volatile,
+                pointee_constant,
+                ..
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::Read {
+                pointer: Box::new(pointer),
+                value_type,
+                volatile,
+                pointee_constant,
             };
         }
         // A load the front end typed reads its native pointer operand at
@@ -1999,7 +2054,9 @@ impl Elaborator<'_> {
             &mut Vec::new(),
         ) {
             return Some((
-                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                crate::surface::SurfaceLetValue::Algebraic(
+                    self.algebraic_surface_term(value.clone(), typing),
+                ),
                 click_type
                     .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
                     .cloned(),
@@ -2057,7 +2114,9 @@ impl Elaborator<'_> {
                     .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
             };
             return Some((
-                crate::surface::SurfaceLetValue::Algebraic(value.clone()),
+                crate::surface::SurfaceLetValue::Algebraic(
+                    self.algebraic_surface_term(value.clone(), typing),
+                ),
                 declared,
             ));
         }
@@ -2261,6 +2320,66 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// A constructor's C-valued field at its field type, as lowering reads
+    /// it (`lower_algebraic_program_field`): a literal `0` at a pointer
+    /// type is the typed null pointer; an integer constant at an integer
+    /// type is that type's value; any other native operand is coerced to an
+    /// untyped pointer field's type, widened from another integer type, or
+    /// kept. `None` where lowering refuses the field or the operand has no
+    /// native form here.
+    fn program_field(
+        &self,
+        argument: &SyntaxTerm,
+        field_type: &AlgebraicValueType,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<crate::surface::SurfaceProgramField> {
+        let (AlgebraicValueType::Program(interface_type)
+        | AlgebraicValueType::ObjectPointer(interface_type, _)) = field_type
+        else {
+            unreachable!("a C-valued field has a program type");
+        };
+        let interface_type = *interface_type;
+        let machine = crate::kernel::MachineIntegerType::from_program_type(interface_type);
+        if interface_type.is_pointer()
+            && matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
+        {
+            return Some(crate::surface::SurfaceProgramField::Value(
+                crate::kernel::ProgramValue::typed_pointer(
+                    crate::kernel::Address::null(),
+                    interface_type,
+                ),
+            ));
+        }
+        if matches!(field_type, AlgebraicValueType::Program(_))
+            && let Some(ty) = machine
+            && let Some(text) = super::integer_constant_spelling(argument)
+        {
+            return crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
+                .and_then(|value| ty.constant_value(value))
+                .map(crate::surface::SurfaceProgramField::Value);
+        }
+        let widens = machine.is_some()
+            && self
+                .infer_unconstrained_call_argument_type(argument, typing)
+                .ok()?
+                .and_then(|actual| actual.interface_type())
+                .is_some_and(|actual| actual.to_kernel_type() != interface_type);
+        let term = self.native_operand(argument, typing)?;
+        Some(crate::surface::SurfaceProgramField::Native {
+            term,
+            conversion: if matches!(
+                interface_type,
+                ProgramType::VoidPointer | ProgramType::Pointer
+            ) {
+                crate::surface::FieldConversion::Coerce(interface_type)
+            } else if widens {
+                crate::surface::FieldConversion::Widen(interface_type)
+            } else {
+                crate::surface::FieldConversion::None
+            },
+        })
     }
 
     /// The arms of a typed `match`, each body elaborated by `body` with its
@@ -2595,10 +2714,31 @@ impl Elaborator<'_> {
         else {
             unreachable!("matched above");
         };
+        // A C-valued field lowering refuses, or reads at a conversion not
+        // decided here, leaves the constructor `Untyped`, so lowering
+        // reaches it in order as before.
+        let program_fields = arguments
+            .iter()
+            .zip(&field_types)
+            .map(|(argument, field_type)| match field_type {
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    self.program_field(argument, field_type, typing).map(Some)
+                }
+                _ => Some(None),
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(program_fields) = program_fields else {
+            return SurfaceTerm::Untyped(SyntaxTerm::AlgebraicConstructor {
+                algebraic_type,
+                variant,
+                arguments,
+            });
+        };
         let fields = arguments
             .into_iter()
             .zip(&field_types)
-            .map(|(argument, field_type)| match field_type {
+            .zip(program_fields)
+            .map(|((argument, field_type), program_field)| match field_type {
                 AlgebraicValueType::Integer => crate::surface::SurfaceField::Integer(
                     self.integer_surface_term(argument, typing),
                 ),
@@ -2608,7 +2748,7 @@ impl Elaborator<'_> {
                     )
                 }
                 AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
-                    crate::surface::SurfaceField::Program(argument)
+                    crate::surface::SurfaceField::Program(program_field.expect("elaborated above"))
                 }
             })
             .collect();

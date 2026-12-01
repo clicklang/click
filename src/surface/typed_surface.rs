@@ -174,6 +174,16 @@ pub(crate) enum SurfaceTerm {
         scrutinee: Box<SurfaceTerm>,
         arms: Vec<SurfaceMatchArm>,
     },
+    /// `(value : Integer)`: an Integer operand in Integer context.
+    IntegerContext { operand: Box<SurfaceTerm> },
+    /// A typed read the front end built, of `value_type` through a native
+    /// pointer, in the current memory.
+    Read {
+        pointer: Box<SurfaceTerm>,
+        value_type: super::ProgramType,
+        volatile: bool,
+        pointee_constant: bool,
+    },
     /// `*pointer` the front end resolved as a load of `value_type`: the
     /// pointer a native operand, read in the current state.
     Dereference {
@@ -280,23 +290,47 @@ pub(crate) struct SurfaceMatchArm {
     pub(crate) body: SurfaceTerm,
 }
 
+/// A constructor's C-valued field, at its field's type.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceProgramField {
+    /// A value elaboration fixed: the null pointer constant at a pointer
+    /// field's type, or an integer constant at an integer field's.
+    Value(crate::kernel::ProgramValue),
+    /// A native operand, converted to the field's type as `conversion`
+    /// says.
+    Native {
+        term: SurfaceTerm,
+        conversion: FieldConversion,
+    },
+}
+
+/// How a native operand becomes a value of its field's type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FieldConversion {
+    /// The operand already has the field's type.
+    None,
+    /// A pointer coerced to the field's untyped pointer type.
+    Coerce(super::ProgramType),
+    /// An integer of another type widened to the field's.
+    Widen(super::ProgramType),
+}
+
 /// A constructor's field, by the kind its type's definition gives it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceField {
     Integer(SurfaceTerm),
     /// An algebraic field, or one of a type parameter.
     Algebraic(SurfaceTerm),
-    /// A C-valued field, which lowering reads at its field type as written.
-    Program(SyntaxTerm),
+    /// A C-valued field, read at its field type.
+    Program(SurfaceProgramField),
 }
 
 /// The value a `let` claimed as a proposition binds.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceLetValue {
     Integer(SurfaceTerm),
-    /// An algebraic value, which lowering reads as written: algebraic
-    /// terms have no Surface form yet.
-    Algebraic(SyntaxTerm),
+    /// An algebraic value, elaborated as an algebraic term.
+    Algebraic(SurfaceTerm),
     /// A native value, at the type the `let` declares when it declares one.
     Native {
         term: SurfaceTerm,
@@ -914,7 +948,8 @@ fn let_value_refines<'a>(
     terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
 ) -> bool {
     match (stored, context) {
-        (SurfaceLetValue::Integer(stored), SurfaceLetValue::Integer(context)) => {
+        (SurfaceLetValue::Integer(stored), SurfaceLetValue::Integer(context))
+        | (SurfaceLetValue::Algebraic(stored), SurfaceLetValue::Algebraic(context)) => {
             terms.push((stored, context));
             true
         }
@@ -1014,6 +1049,12 @@ where
             T::Specialized {
                 body: context_operand,
             },
+        )
+        | (
+            T::IntegerContext { operand },
+            T::IntegerContext {
+                operand: context_operand,
+            },
         ) => pair(operand, context_operand),
         (
             T::PointerStep {
@@ -1075,6 +1116,25 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::Read {
+                pointer,
+                value_type,
+                volatile,
+                pointee_constant,
+            },
+            T::Read {
+                pointer: context_pointer,
+                value_type: context_value_type,
+                volatile: context_volatile,
+                pointee_constant: context_pointee_constant,
+            },
+        ) if value_type == context_value_type
+            && volatile == context_volatile
+            && pointee_constant == context_pointee_constant =>
+        {
+            pair(pointer, context_pointer)
+        }
         (
             T::ToInteger { operand, native },
             T::ToInteger {
@@ -1160,6 +1220,13 @@ where
                     | (SurfaceField::Algebraic(field), SurfaceField::Algebraic(context)) => {
                         pair(field, context)
                     }
+                    (
+                        SurfaceField::Program(SurfaceProgramField::Native { term, conversion }),
+                        SurfaceField::Program(SurfaceProgramField::Native {
+                            term: context_term,
+                            conversion: context_conversion,
+                        }),
+                    ) if conversion == context_conversion => pair(term, context_term),
                     (field, context) if field == context => {}
                     _ => return false,
                 }
