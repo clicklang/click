@@ -298,7 +298,7 @@ pub(crate) fn comparison_readings(
 }
 
 /// Whether `ty` has an overflow test for `+`, `-` and `*`
-/// ([`overflow_condition`]): every format has one, the `Overflows` node.
+/// at its written width. All machine integer formats have an overflow test.
 pub(crate) fn has_overflow_test(_ty: MachineIntegerType) -> bool {
     true
 }
@@ -316,6 +316,7 @@ pub(crate) fn files_definedness(ty: MachineIntegerType) -> bool {
 /// The overflow test of `left op right` at `ty`, as the unsimplified node
 /// a definedness fact files. `None` where `ty` has no overflow test
 /// ([`has_overflow_test`]).
+#[cfg(test)]
 pub(crate) fn overflow_condition(
     ty: MachineIntegerType,
     operation: Operation,

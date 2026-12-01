@@ -370,20 +370,18 @@ impl PureFactContext {
                 .map(MachineOperandView::Old)
                 .unwrap_or(operands[index])
         });
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        {
-            // Legacy producers and atomic roots keep their existing
-            // read-over-write and simplification rules.
-            let condition = crate::kernel::machine_integer::representation::overflow_condition(
+        if matches!(
+            operands,
+            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
+        ) {
+            // Atomic and written inputs retain the full decision pipeline,
+            // including read-over-write and simplification when the graph is inconclusive.
+            let condition = StoredConditionTerm::written_overflow(
                 query.format,
-                query.operation,
-                Box::new(left.clone()),
-                Box::new(right.clone()),
-            )?;
-            return self.decide_unrecorded(&condition);
+                query.operation_kind(),
+                operands,
+            );
+            return self.decide_unrecorded(condition.producer_view());
         }
         if let Some(value) = self
             .difference_graph
@@ -2766,6 +2764,35 @@ mod shared_overflow_query_tests {
         assert_eq!(answer, Some(false));
         assert!(bounds.iter().all(|bound| sources.contains(bound)));
         assert_eq!(parent.exact_signed_add_overflow(&a, &b), None);
+    }
+
+    #[test]
+    fn a_built_graph_decides_shared_subtraction_without_exporting_its_operands() {
+        use crate::kernel::{KernelTerm, KernelTermExport};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let product = OldMachineTerm::multiply(
+            OldMachineTerm::Variable(Variable(983721)),
+            OldMachineTerm::Variable(Variable(983722)),
+        );
+        let operand = KernelTermImport::default()
+            .machine_arithmetic(format, &product)
+            .unwrap();
+        let condition = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Subtract,
+            [operand.clone(), operand],
+        ))
+        .unwrap();
+        let context = PureFactContext::new();
+        context.condition_difference_graph();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            context.decide_boolean_operand(condition.producer_view()),
+            Some(false)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(condition.available_written().is_none());
     }
 
     #[test]
