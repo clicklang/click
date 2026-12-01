@@ -1916,7 +1916,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
                 for (name, value) in execution.core.state.locals().object_values() {
                     if !name.named().is_some_and(|name| name.starts_with("__rust_"))
                         && crate::surface::diagnostics::has_surface_iterator_binding(name)
-                        && let Some(variable) = diagnostic_value_variable(&value.native())
+                        && let Some(variable) = diagnostic_result_variable(value)
                     {
                         let spelling = execution
                             .presentation

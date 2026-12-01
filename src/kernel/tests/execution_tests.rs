@@ -1371,7 +1371,7 @@ fn loop_semantics_explicitly_select_verification_or_verified_rules() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -1609,9 +1609,9 @@ fn perpetual_loop_verifies_safety_without_minting_a_concrete_exit() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(int32(0)),
+                right: SpecExpression::value(int32(0)),
             },
             Some("perpetual loop entry".to_string()),
             Some("perpetual loop preservation".to_string()),
@@ -1697,7 +1697,7 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -1754,7 +1754,7 @@ fn loop_exit_with_unproven_preservation_does_not_produce_rule() {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -2261,7 +2261,7 @@ fn prerequisite_loop_rule_fixture() -> (ProgramStatement, VerifiedLoopRule) {
         Vec::new(),
         vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::LessEqual,
                 right: SpecExpression::ProgramExpression(
                     crate::kernel::program_expression::variable("i"),
@@ -2412,7 +2412,7 @@ fn loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root() {
 fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
     let state = ExecutionState::new().with_local("i", int32(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
+        left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
@@ -2455,7 +2455,7 @@ fn loop_entry_goals_preserve_guarded_judgments() {
     let state =
         ExecutionState::new().with_local("i", int32(OldMachineTerm::Variable(Variable(600))));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
+        left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     };
@@ -3067,7 +3067,7 @@ fn a_universal_witness_is_no_other_producer_s_identity() {
 fn loop_entry_lowering_limit_is_spelled_in_words() {
     let state = ExecutionState::new().with_local("i", int32(0));
     let proposition = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(0)),
+        left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ResourceField {
             projection: ResourceFieldProjection {

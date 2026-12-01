@@ -176,10 +176,10 @@ fn integer_existential_scopes_definedness_with_its_witness() {
 
 #[test]
 fn from_machine_keeps_signed_and_unsigned_values_distinct() {
-    let signed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Value(
+    let signed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
         ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)),
     )));
-    let unsigned = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Value(
+    let unsigned = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
         ProgramValue::UInt32(OldMachineTerm::constant(u32::MAX)),
     )));
     let evaluate = |expression| {
@@ -233,7 +233,7 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
         Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true)
     );
 
-    let expression = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::Value(
+    let expression = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
         ProgramValue::Int32(OldMachineTerm::constant(7)),
     )));
     let paths = evaluate_spec_integer_expression_paths_in(
@@ -574,7 +574,7 @@ fn defined_memory_load_retains_typed_validity_after_dropping_registry_metadata()
     );
     let proposition = SpecProposition::Defined(SpecExpression::MemoryLoad {
         point: SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new())),
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
             ProgramType::Int32Pointer,
         )))),
@@ -613,7 +613,7 @@ fn defined_memory_load_retains_typed_validity_for_an_already_known_cell() {
             pointer.clone(),
             ProgramValue::Int32(OldMachineTerm::constant(7)),
         ))),
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
             ProgramType::Int32Pointer,
         )))),
@@ -786,7 +786,7 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
     );
     let body = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::MemoryLoad {
         point: SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new())),
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             missing_pointer.clone(),
             ProgramType::Int32Pointer,
         )))),
@@ -795,10 +795,10 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
     }));
     let expression = SpecIntegerExpression::RangeFold {
         index: SpecIntegerRangeFoldIndex::Int32 {
-            start: Box::new(SpecExpression::Value(ProgramValue::Int32(
+            start: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(4),
             ))),
-            end: Box::new(SpecExpression::Value(ProgramValue::Int32(
+            end: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(4),
             ))),
         },
@@ -837,14 +837,14 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
 fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
     let item = Variable(71_103);
     let pointer = SpecExpression::PointerOffset {
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             Address::new(
                 AddressBase::Symbolic(Variable(71_104)),
                 AddressOffset::constant(0),
             ),
             ProgramType::Int32Pointer,
         )))),
-        elements: Box::new(SpecExpression::Value(ProgramValue::Int32(
+        elements: Box::new(SpecExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(item),
         ))),
         byte_width: 4,
@@ -857,10 +857,10 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
     }));
     let expression = SpecIntegerExpression::RangeFold {
         index: SpecIntegerRangeFoldIndex::Int32 {
-            start: Box::new(SpecExpression::Value(ProgramValue::Int32(
+            start: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(0),
             ))),
-            end: Box::new(SpecExpression::Value(ProgramValue::Int32(
+            end: Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(4),
             ))),
         },

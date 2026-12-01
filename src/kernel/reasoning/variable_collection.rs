@@ -1347,7 +1347,7 @@ fn collect_spec_bitvector_variables(root: SpecNode<'_>, variables: &mut BTreeSet
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                collect_program_value_bitvector_variables(value, variables);
+                collect_expression_value_bitvector_variables(value.value(), variables);
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bitvector_variables(expression, variables);
@@ -1723,7 +1723,15 @@ fn collect_spec_bound_identities(
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                collect_program_value_bound_identities(value, variables, integer_seen);
+                if let Some((format, word)) = value.value().written_machine() {
+                    collect_machine_integer_variables(&word.retain(format), variables);
+                } else {
+                    collect_program_value_bound_identities(
+                        value.old_form(),
+                        variables,
+                        integer_seen,
+                    );
+                }
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bound_identities(expression, variables, integer_seen);
@@ -7636,7 +7644,7 @@ mod integer_expression_tests {
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
             Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(variable))),
+                SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(variable))),
             ))),
         )));
         let mut variables = BTreeSet::new();

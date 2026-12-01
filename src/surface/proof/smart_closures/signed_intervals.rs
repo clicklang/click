@@ -864,7 +864,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_countdown_using");
         use super::super::wide_arithmetic::have;
-        use crate::kernel::{IntegerTerm, SharedMachineIntegerTerm};
+        use crate::kernel::IntegerTerm;
 
         const MAX_PREMISES: usize = 16;
         if premises.len() < 2 || premises.len() > MAX_PREMISES {
@@ -873,7 +873,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some((zero, current)) = input.goal().and_then(signed_nonstrict_parts) else {
             return Ok(None);
         };
-        if zero.constant32() != Some(0) {
+        if zero.0.written_input_view().word32_constant() != Some(0) {
             return Ok(None);
         }
         let Some((_, ComparisonOperator::LessEqual, written_current)) =
@@ -881,7 +881,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let current = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, current.clone());
+        let current = current.0.retain(MachineIntegerType::Int32);
 
         let mut selected = Vec::with_capacity(premises.len());
         for source in premises {

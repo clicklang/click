@@ -1258,7 +1258,7 @@ fn two_authority_control_import_checks_each_custody_and_scope() {
             pointer: Box::new(SpecExpression::ProgramExpression(
                 crate::kernel::program_expression::variable("p"),
             )),
-            elements: Box::new(SpecExpression::Value(int32(0))),
+            elements: Box::new(SpecExpression::value(int32(0))),
             byte_width: 4,
         }),
         value_type: ProgramType::Int32,
@@ -1496,7 +1496,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
             pointer: Box::new(SpecExpression::ProgramExpression(
                 crate::kernel::program_expression::variable("p"),
             )),
-            elements: Box::new(SpecExpression::Value(int32(0))),
+            elements: Box::new(SpecExpression::value(int32(0))),
             byte_width: 4,
         }),
         value_type: ProgramType::Int32,
@@ -1591,7 +1591,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     );
     let count_expression = SpecExpression::CountedResourceCount {
         name: "reference".into(),
-        arguments: vec![Some(SpecExpression::Value(ProgramValue::pointer(
+        arguments: vec![Some(SpecExpression::value(ProgramValue::pointer(
             pointer.clone(),
         )))],
     };
@@ -2439,7 +2439,7 @@ fn opaque_numeric_count_observation_uses_exact_magnitude_and_overflow_guard() {
     };
     let count = SpecExpression::CountedResourceCount {
         name: "reference".into(),
-        arguments: vec![Some(SpecExpression::Value(pointer.clone()))],
+        arguments: vec![Some(SpecExpression::value(pointer.clone()))],
     };
     let evaluate = |events: CreationEvents| {
         let mut state =
@@ -2518,7 +2518,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
     );
     let count_of = |pointer: Pointer| SpecExpression::CountedResourceCount {
         name: "reference".into(),
-        arguments: vec![Some(SpecExpression::Value(ProgramValue::Pointer(pointer)))],
+        arguments: vec![Some(SpecExpression::value(ProgramValue::Pointer(pointer)))],
     };
     let anchor_count = count_of(anchor.clone());
     let alias_count = count_of(Pointer::new(alias.clone(), anchor.program_type()));

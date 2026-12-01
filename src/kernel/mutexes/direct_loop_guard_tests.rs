@@ -27,7 +27,7 @@ fn spec() -> ResourceSpec {
             "flag",
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(1)),
+        right: SpecExpression::value(int32(1)),
     })
 }
 fn entry() -> ExecutionState {

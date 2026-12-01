@@ -157,7 +157,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.parameter_binding(),
                             &pre_state,
                             state,
-                            &value.native(),
+                            FixedStateResult::Retained(value),
                             &retained_query,
                             condition,
                             context.spec_definitions,
@@ -168,7 +168,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.parameter_binding(),
                             &pre_state,
                             state,
-                            &value.native(),
+                            FixedStateResult::Retained(value),
                             facts,
                             condition,
                             context.spec_definitions,
@@ -184,17 +184,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &match_cases,
                 &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
-                        let native_value = value.native();
                         let fixed = Proof::for_fixed_state(
                             context.claim_label,
                             written.map_or(context.tactic_index, |source| source.tactic_index),
                             FixedStateFacts::Slice(&[]),
                             OpenBranch::frontier,
                             context.parameter_binding(),
-                            FixedStateFrame::new(
+                            FixedStateFrame::from_result(
                                 &pre_state,
                                 state,
-                                Some(&native_value),
+                                Some(FixedStateResult::Retained(value)),
                                 &path_evidence.recorded_states,
                             ),
                             frontier_premise_anchor(&execution),

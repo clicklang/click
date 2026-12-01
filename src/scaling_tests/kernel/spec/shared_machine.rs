@@ -7,13 +7,13 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(980000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut expression = SpecExpression::Value(ProgramValue::UInt64(
+            let mut expression = SpecExpression::value(ProgramValue::UInt64(
                 OldMachineTerm::Variable(Variable(981000)),
             ));
             for _ in 0..size {
                 expression = SpecExpression::Add(
                     Box::new(expression),
-                    Box::new(SpecExpression::Value(ProgramValue::UInt64(
+                    Box::new(SpecExpression::value(ProgramValue::UInt64(
                         OldMachineTerm::uint64_constant(1),
                     ))),
                 );
@@ -77,8 +77,8 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
                 };
             }
             let expression = SpecExpression::Add(
-                Box::new(SpecExpression::Value(ProgramValue::Int64(operand))),
-                Box::new(SpecExpression::Value(ProgramValue::Int64(
+                Box::new(SpecExpression::value(ProgramValue::Int64(operand))),
+                Box::new(SpecExpression::value(ProgramValue::Int64(
                     OldMachineTerm::int64_constant(1),
                 ))),
             );
@@ -107,7 +107,7 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let leaf =
-                || SpecExpression::Value(wrap(format, OldMachineTerm::Variable(Variable(986000))));
+                || SpecExpression::value(wrap(format, OldMachineTerm::Variable(Variable(986000))));
             let mut expression = leaf();
             for _ in 0..size {
                 expression = SpecExpression::Add(Box::new(expression), Box::new(leaf()));
@@ -135,13 +135,13 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
 #[test]
 fn a_deferred_operand_rejects_one_preparation_without_importing_prefixes() {
     for size in [16, 64, 256] {
-        let mut expression = SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::Variable(
+        let mut expression = SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::Variable(
             Variable(983000),
         )));
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
-                Box::new(SpecExpression::Value(ProgramValue::UInt64(
+                Box::new(SpecExpression::value(ProgramValue::UInt64(
                     OldMachineTerm::uint64_constant(1),
                 ))),
             );
@@ -168,13 +168,13 @@ fn partial_division_production_retains_prefixes_and_debts() {
         let mut costs = Vec::new();
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
-            let mut expression = SpecExpression::Value(ProgramValue::Int64(
+            let mut expression = SpecExpression::value(ProgramValue::Int64(
                 OldMachineTerm::Variable(Variable(991910)),
             ));
             for _ in 0..size {
                 expression = SpecExpression::Divide(
                     Box::new(expression),
-                    Box::new(SpecExpression::Value(ProgramValue::Int64(
+                    Box::new(SpecExpression::value(ProgramValue::Int64(
                         OldMachineTerm::Variable(Variable(991911)),
                     ))),
                 );
@@ -202,13 +202,13 @@ fn signed_shift_production_retains_prefixes_and_debts() {
     let mut costs = Vec::new();
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut expression = SpecExpression::Value(ProgramValue::Int64(OldMachineTerm::Variable(
+        let mut expression = SpecExpression::value(ProgramValue::Int64(OldMachineTerm::Variable(
             Variable(991920),
         )));
         for _ in 0..size {
             expression = SpecExpression::ShiftLeft(
                 Box::new(expression),
-                Box::new(SpecExpression::Value(ProgramValue::Int64(
+                Box::new(SpecExpression::value(ProgramValue::Int64(
                     OldMachineTerm::Variable(Variable(991921)),
                 ))),
             );
@@ -242,7 +242,7 @@ fn deferred_results_and_integer_observations_retain_growing_prefixes() {
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
-                Box::new(SpecExpression::Value(ProgramValue::UInt64(
+                Box::new(SpecExpression::value(ProgramValue::UInt64(
                     OldMachineTerm::uint64_constant(1),
                 ))),
             );
@@ -373,7 +373,7 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
             expression = SpecExpression::Cast(
                 Box::new(SpecExpression::Add(
                     Box::new(expression),
-                    Box::new(SpecExpression::Value(ProgramValue::UInt64(
+                    Box::new(SpecExpression::value(ProgramValue::UInt64(
                         OldMachineTerm::uint64_constant(1),
                     ))),
                 )),
@@ -434,7 +434,7 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
             let value = |n| {
                 let word =
                     crate::kernel::machine_integer::range::constant_word(format, &n).unwrap();
-                SpecExpression::Value(match format {
+                SpecExpression::value(match format {
                     MachineIntegerType::Int32 => ProgramValue::Int32(word),
                     MachineIntegerType::UInt32 => ProgramValue::UInt32(word),
                     MachineIntegerType::Int64 => ProgramValue::Int64(word),

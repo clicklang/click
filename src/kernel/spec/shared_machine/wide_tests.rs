@@ -310,7 +310,7 @@ fn wide_producer_keeps_unsupported_operators_and_untyped_words_out() {
 fn nested_wide_evaluation_retains_results_and_inherited_debts() {
     let _session = VerificationSession::enter();
     let leaf = |id| {
-        Box::new(SpecExpression::Value(ProgramValue::Int128(
+        Box::new(SpecExpression::value(ProgramValue::Int128(
             OldMachineTerm::Variable(Variable(id)),
         )))
     };

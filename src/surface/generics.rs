@@ -778,11 +778,26 @@ pub(super) fn explicit_cast_click_type(expression: &SyntaxTerm) -> Option<ClickT
     })
 }
 
+pub(super) fn click_type_from_retained_value(value: &crate::kernel::ExecutionValue) -> ClickType {
+    fixed_program_click_type(value.program_type(), value.pointer())
+}
+
 pub(super) fn click_type_from_program_value(value: &ProgramValue) -> ClickType {
-    let interface_type = interface_type_from_program_type(value.program_type());
-    if let ProgramValue::Pointer(pointer) = value
-        && let Some(class) = pointer.object_class()
-    {
+    fixed_program_click_type(
+        value.program_type(),
+        match value {
+            ProgramValue::Pointer(pointer) => Some(pointer),
+            _ => None,
+        },
+    )
+}
+
+fn fixed_program_click_type(
+    ty: ProgramType,
+    pointer: Option<&crate::kernel::Pointer>,
+) -> ClickType {
+    let interface_type = interface_type_from_program_type(ty);
+    if let Some(class) = pointer.and_then(|pointer| pointer.object_class()) {
         return ClickType::from_object_pointer_class(interface_type, &class);
     }
     ClickType::Program(interface_type)

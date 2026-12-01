@@ -2176,7 +2176,7 @@ fn program_function_contract_entry_facts(
                 let crate::kernel::ResourceFieldValue::Program(value) = argument else {
                     return None;
                 };
-                Some(Some(SpecExpression::Value(value.clone())))
+                Some(Some(SpecExpression::value(value.clone())))
             })
             .collect::<Option<Vec<_>>>()
         else {
@@ -3706,7 +3706,7 @@ mod prepared_entry_cases_tests {
         SpecProposition::Comparison {
             left: SpecExpression::ProgramExpression(expression),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(crate::kernel::int32(1u32)),
+            right: SpecExpression::value(crate::kernel::int32(1u32)),
         }
     }
 
@@ -3781,7 +3781,7 @@ mod prepared_entry_cases_tests {
                         crate::kernel::program_expression::variable("flag"),
                     ),
                     operator: ComparisonOperator::NotEqual,
-                    right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 }),
                 false,
                 vec![ResourceSpec::token(

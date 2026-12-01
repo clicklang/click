@@ -577,7 +577,7 @@ fn post_parameter_aliases(
 fn post_program_expression(expression: &SpecExpression) -> Option<ProgramExpression> {
     Some(match expression {
         SpecExpression::ProgramExpression(expression) => expression.clone(),
-        SpecExpression::Value(value) => ProgramExpression::Value(value.clone()),
+        SpecExpression::Value(value) => ProgramExpression::Value(value.old_form().clone()),
         SpecExpression::Subobject { pointer, width } => ProgramExpression::Subobject {
             pointer: Box::new(post_program_expression(pointer)?),
             width: *width,
