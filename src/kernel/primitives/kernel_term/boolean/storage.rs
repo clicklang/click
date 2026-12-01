@@ -23,7 +23,7 @@ fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMac
 impl StoredConditionTerm {
     /// Borrow the written operands for worklists over native machine terms.
     /// A cold shared predicate retains only its operand pair.
-    pub(in crate::kernel) fn written_machine_predicate_operands(
+    pub(crate) fn written_machine_predicate_operands(
         &self,
     ) -> Option<(BitvectorComparisonOp, [&OldMachineTerm; 2])> {
         if let Some(root) = self.root()
