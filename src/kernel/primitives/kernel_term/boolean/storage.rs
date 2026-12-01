@@ -168,6 +168,9 @@ impl KernelTerm {
                 KernelTermNode::Variable(_)
                     | KernelTermNode::BoolLiteral(_)
                     | KernelTermNode::BoolOverflow { .. }
+                    | KernelTermNode::FloatCompare { .. }
+                    | KernelTermNode::FloatClassify { .. }
+                    | KernelTermNode::AlgebraicEqual { .. }
             )
         {
             return StoredConditionTerm::from_root(self.clone());
