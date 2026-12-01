@@ -3936,6 +3936,27 @@ impl PureFactContext {
     ) -> bool {
         // Widening a narrow comparison can fold it to the queried literal.
         let view = fact.producer_view();
+        match (view.overflow(), target.overflow()) {
+            (Some((format, operation, left)), Some((other_format, other_operation, right))) => {
+                if (format, operation) != (other_format, other_operation) {
+                    return false;
+                }
+                if view.syntax_equal(target) {
+                    return true;
+                }
+                if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
+                    return false;
+                }
+                let left = left.map(MachineOperandView::written_predicate_operand);
+                let right = right.map(MachineOperandView::written_predicate_operand);
+                return self.signed_add_overflow_operands_match(
+                    left.each_ref().map(|operand| operand.as_ref()),
+                    right.each_ref().map(|operand| operand.as_ref()),
+                );
+            }
+            (None, None) => {}
+            _ => return false,
+        }
         let literal_and_other = view
             .constant()
             .map(|v| (v, target))
@@ -4055,12 +4076,10 @@ impl PureFactContext {
                 (
                     Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
                     Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
-                ) => {
-                    self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-                }
+                ) => self.signed_add_overflow_operands_match(
+                    [fact_left, fact_right],
+                    [target_left, target_right],
+                ),
                 (
                     Op::Compare(format, fact_relation),
                     Op::Compare(target_format, target_relation),
@@ -4133,6 +4152,17 @@ impl PureFactContext {
             }
             _ => false,
         }
+    }
+
+    fn signed_add_overflow_operands_match(
+        &self,
+        [left_a, left_b]: [&OldMachineTerm; 2],
+        [right_a, right_b]: [&OldMachineTerm; 2],
+    ) -> bool {
+        self.bitvector_terms_equal_for_transport(left_a, right_a)
+            && self.bitvector_terms_equal_for_transport(left_b, right_b)
+            || self.bitvector_terms_equal_for_transport(left_a, right_b)
+                && self.bitvector_terms_equal_for_transport(left_b, right_a)
     }
 
     fn comparison_sides_equal_for_transport(
