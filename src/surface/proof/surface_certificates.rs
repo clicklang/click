@@ -4782,7 +4782,7 @@ mod shared_goal_spelling_tests {
             assert!(!machine.has_boxed_operand());
         }
         let bound = OldMachineTerm::constant(10);
-        let goal = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        let goal = StoredConditionTerm::written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::GreaterThan,
             [
