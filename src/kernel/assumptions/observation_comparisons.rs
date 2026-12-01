@@ -844,7 +844,7 @@ mod compound_observation_lookup_tests {
                 let source_root = KernelTermImport::default().condition(native.old_form());
                 let stored =
                     crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
-                child.adjust_signed_order_bound(native.old_form(), truth, &stored);
+                child.adjust_signed_order_bound(&stored, truth);
                 let exports = KernelTermExport::machine_export_count();
                 let raw = crate::kernel::machine_integer::comparison::comparison_field_view(
                     native.producer_view(),
