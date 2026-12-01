@@ -5384,11 +5384,11 @@ impl PureFactContext {
         value: bool,
         source: &Proposition,
     ) {
-        self.observation_comparisons
-            .adjust_native_equality(condition, value, source);
         let Proposition::ConditionIs(stored, _) = source else {
             unreachable!("condition index source is a condition fact");
         };
+        self.observation_comparisons
+            .adjust_native_equality(stored, value, source);
         self.index_condition_observations(stored, value);
         if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {

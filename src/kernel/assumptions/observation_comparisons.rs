@@ -1,10 +1,13 @@
 //! Atomic observation aliases retain their original source, not a second fact.
-//! Keys inspect the selected operands only; shared arithmetic is never exported.
+//! Keys inspect the selected operands without exporting the enclosing condition.
 use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{NativeComparisonView, native_comparison_view, retained_operand_comparison},
+    comparison::{
+        ComparisonOperand, NativeComparisonView, machine_comparison_view, native_comparison_view,
+        retained_operand_comparison,
+    },
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -424,16 +427,25 @@ pub(in crate::kernel) struct ObservationComparisons {
 impl ObservationComparisons {
     pub(super) fn adjust_native_equality(
         &mut self,
-        condition: BooleanOperandView<'_>,
+        condition: &StoredConditionTerm,
         truth: bool,
         source: &Proposition,
     ) {
-        if !matches!(condition.comparison(), Some((_, CompareRelation::Equal, _))) {
+        if !matches!(
+            condition.producer_view().comparison(),
+            Some((_, CompareRelation::Equal, _))
+        ) {
             return;
         }
-        let view =
-            crate::kernel::machine_integer::comparison::comparison_field_view(condition, truth)
-                .expect("written equality");
+        let Some((format, relation, operands)) = condition.written_comparison_operands() else {
+            return;
+        };
+        let view = machine_comparison_view(
+            format,
+            relation,
+            operands.map(ComparisonOperand::Written),
+            truth,
+        );
         let key = key(&view);
         let sources = self
             .selected_native_equalities
