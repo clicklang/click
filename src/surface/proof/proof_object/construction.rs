@@ -44,7 +44,7 @@ impl<'a> Proof<'a> {
         parameter_binding: ParameterBinding<'a>,
         entry: &'a ExecutionState,
         post: &'a ExecutionState,
-        result: Option<&'a ProgramValue>,
+        result: Option<&'a crate::kernel::StoredExecutionValue>,
         retained_states: &'a RecordedStates,
         surfaces: &'a SurfacePropositionMap,
         spec_definitions: SpecDefinitions<'a>,
@@ -68,7 +68,12 @@ impl<'a> Proof<'a> {
                 )
             },
             parameter_binding,
-            FixedStateFrame::new(entry, post, result, retained_states),
+            FixedStateFrame::from_result(
+                entry,
+                post,
+                result.map(crate::surface::FixedStateResult::Retained),
+                retained_states,
+            ),
             None,
             surfaces,
             spec_definitions,

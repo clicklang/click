@@ -1860,7 +1860,7 @@ fn verify_contract_refinement_theorem(
                     "`{claim_label}`: symbolic callback `{binding}` has no theorem value"
                 ))
             })?;
-            contract_refinement_context(
+            crate::kernel::contract_refinement_context_with_values(
                 function_environment,
                 name,
                 &target_values,
@@ -1961,11 +1961,10 @@ fn verify_contract_refinement_theorem(
             _ => surfaces.record_lowering(surface, kernel)?,
         }
     }
-    // FixedStateFrame still has an explicit native result presentation boundary.
     let result = obligations
         .post()
         .locals()
-        .get_native(crate::kernel::CONTRACT_RESULT);
+        .get(crate::kernel::CONTRACT_RESULT);
     let root = Proof::for_contract_refinement_goal(
         claim_label,
         proof_goal,
@@ -1973,7 +1972,7 @@ fn verify_contract_refinement_theorem(
         ParameterBinding::new(&parameters, &arguments),
         obligations.entry(),
         obligations.post(),
-        result.as_deref(),
+        result,
         &retained_states,
         &surfaces,
         spec_definitions,
@@ -2070,7 +2069,7 @@ fn verify_contract_refinement_theorem(
 /// The values a lowered contract fact fixes its contract's value parameters
 /// to, after its function pointer. `None` for any other proposition, or a
 /// value that is not a C value.
-fn contract_fact_values(fact: &Proposition) -> Option<Vec<ProgramValue>> {
+fn contract_fact_values(fact: &Proposition) -> Option<Vec<crate::kernel::StoredProgramValue>> {
     let Proposition::Predicate { arguments, .. } = fact else {
         return None;
     };
@@ -2078,7 +2077,7 @@ fn contract_fact_values(fact: &Proposition) -> Option<Vec<ProgramValue>> {
         .get(2..)?
         .iter()
         .map(|argument| match argument {
-            Term::ProgramValue(value) => Some(value.old_form().clone()),
+            Term::ProgramValue(value) => Some(value.clone()),
             _ => None,
         })
         .collect()
