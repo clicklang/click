@@ -480,273 +480,271 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
     step();
     step();
     step();
-    if at(region(4).entry, count) <= at(region(4).entry, 0) {
-        step();
-        step();
-        let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
-        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
-        have result == 0 by {
-            close();
-        }
-        have forall (k: int32) { result == 0 and 0 <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+    branch {
+        true => {
+            step();
+            let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
+            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
+            have result == 0 by {
+                close();
+            }
+            have forall (k: int32) { result == 0 and 0 <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    close();
-                }
-            }
-        }
-        close();
-        have result == 0 or result == 1 by {
-            close();
-        }
-        close();
-        have to_integer(st.live) == (to_integer(old(st.live)) + to_integer(result)) by {
-            close();
-        }
-        close();
-        have arena->capacity == old(arena->capacity) by {
-            close();
-        }
-        close();
-        have arena->capacity <= 536870911 by {
-            close();
-        }
-        close();
-        have st.capacity == arena->capacity by {
-            close();
-        }
-        close();
-        have result == 0 implies outcome.model == ArenaAllocOutcome::Failure() by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies outcome.model == ArenaAllocOutcome::Success(region->start, region->end) by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->arena == arena by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies to_integer(region->end) == (to_integer(region->start) + to_integer(count)) by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->end <= arena->capacity by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies 0 <= region->start by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->start < region->end by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies arena->occupied[k] == 1 } by {
-            intro() {
-                intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have 0 <= k;
+                        have k < arena->capacity;
                         close();
                     }
+                }
+            }
+            close();
+            have result == 0 or result == 1 by {
+                close();
+            }
+            close();
+            have to_integer(st.live) == (to_integer(old(st.live)) + to_integer(result)) by {
+                close();
+            }
+            close();
+            have arena->capacity == old(arena->capacity) by {
+                close();
+            }
+            close();
+            have arena->capacity <= 536870911 by {
+                close();
+            }
+            close();
+            have st.capacity == arena->capacity by {
+                close();
+            }
+            close();
+            have result == 0 implies outcome.model == ArenaAllocOutcome::Failure() by {
+                intro() {
                     close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and 0 <= k and k < region->start implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+            close();
+            have result == 1 implies outcome.model == ArenaAllocOutcome::Success(region->start, region->end) by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->arena == arena by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies to_integer(region->end) == (to_integer(region->start) + to_integer(count)) by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->end <= arena->capacity by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies 0 <= region->start by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->start < region->end by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies arena->occupied[k] == 1 } by {
+                intro() {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->end <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+            close();
+            have forall (k: int32) { result == 1 and 0 <= k and k < region->start implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies old(arena->occupied[k]) == 0 } by {
-            intro() {
+            close();
+            have forall (k: int32) { result == 1 and region->end <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
+            close();
+            have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies old(arena->occupied[k]) == 0 } by {
+                intro() {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
+                        close();
+                    }
+                }
+            }
+            close();
+            close();
+            close();
         }
-        close();
-        close();
-        close();
-    } else {
-        step();
-        step();
+        false => {}
     }
-    if at(region(7).entry, count) > at(region(7).entry, arena->capacity) {
-        step();
-        step();
-        let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
-        let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
-        have result == 0 by {
-            close();
-        }
-        have forall (k: int32) { result == 0 and 0 <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+    branch {
+        true => {
+            step();
+            let st = fold(arena_state(arena), { live: n, capacity: arena->capacity });
+            let outcome = fold(arena_alloc_result(region), { model: ArenaAllocOutcome::Failure() });
+            have result == 0 by {
+                close();
+            }
+            have forall (k: int32) { result == 0 and 0 <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have 0 <= k;
-                    have k < arena->capacity;
-                    close();
-                }
-            }
-        }
-        close();
-        have result == 0 or result == 1 by {
-            close();
-        }
-        close();
-        have to_integer(st.live) == (to_integer(old(st.live)) + to_integer(result)) by {
-            close();
-        }
-        close();
-        have arena->capacity == old(arena->capacity) by {
-            close();
-        }
-        close();
-        have arena->capacity <= 536870911 by {
-            close();
-        }
-        close();
-        have st.capacity == arena->capacity by {
-            close();
-        }
-        close();
-        have result == 0 implies outcome.model == ArenaAllocOutcome::Failure() by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies outcome.model == ArenaAllocOutcome::Success(region->start, region->end) by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->arena == arena by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies to_integer(region->end) == (to_integer(region->start) + to_integer(count)) by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->end <= arena->capacity by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies 0 <= region->start by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have result == 1 implies region->start < region->end by {
-            intro() {
-                close();
-            }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies arena->occupied[k] == 1 } by {
-            intro() {
-                intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have 0 <= k;
+                        have k < arena->capacity;
                         close();
                     }
+                }
+            }
+            close();
+            have result == 0 or result == 1 by {
+                close();
+            }
+            close();
+            have to_integer(st.live) == (to_integer(old(st.live)) + to_integer(result)) by {
+                close();
+            }
+            close();
+            have arena->capacity == old(arena->capacity) by {
+                close();
+            }
+            close();
+            have arena->capacity <= 536870911 by {
+                close();
+            }
+            close();
+            have st.capacity == arena->capacity by {
+                close();
+            }
+            close();
+            have result == 0 implies outcome.model == ArenaAllocOutcome::Failure() by {
+                intro() {
                     close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and 0 <= k and k < region->start implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+            close();
+            have result == 1 implies outcome.model == ArenaAllocOutcome::Success(region->start, region->end) by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->arena == arena by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies to_integer(region->end) == (to_integer(region->start) + to_integer(count)) by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->end <= arena->capacity by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies 0 <= region->start by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have result == 1 implies region->start < region->end by {
+                intro() {
+                    close();
+                }
+            }
+            close();
+            have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies arena->occupied[k] == 1 } by {
+                intro() {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->end <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
-            intro() {
+            close();
+            have forall (k: int32) { result == 1 and 0 <= k and k < region->start implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
-        }
-        close();
-        have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies old(arena->occupied[k]) == 0 } by {
-            intro() {
+            close();
+            have forall (k: int32) { result == 1 and region->end <= k and k < arena->capacity implies arena->occupied[k] == old(arena->occupied[k]) } by {
                 intro() {
-                    have result == 1;
-                    have not result == 1 by {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
                         close();
                     }
-                    close();
                 }
             }
+            close();
+            have forall (k: int32) { result == 1 and region->start <= k and k < region->end implies old(arena->occupied[k]) == 0 } by {
+                intro() {
+                    intro() {
+                        have result == 1;
+                        have not result == 1 by {
+                            close();
+                        }
+                        close();
+                    }
+                }
+            }
+            close();
+            close();
+            close();
         }
-        close();
-        close();
-        close();
-    } else {
-        step();
-        step();
+        false => {}
     }
     have 0 < count by {
         close();
@@ -844,11 +842,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 have (to_integer(run_length) + 1) <= to_integer(count) by {
                     close() using { to_integer(run_length) < to_integer(count); };
                 }
-                if at(region(13).entry, arena->occupied[i]) == at(region(13).entry, 0) {
-                    step();
-                    step();
-                } else {
-                }
+                step();
+                step();
                 step();
                 have forall (k: int32) { lo <= k and k < i implies arena->occupied[k] == 0 } by {
                     intro() {
@@ -1025,11 +1020,8 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     close();
                 }
             } else {
-                if at(region(13).entry, arena->occupied[i]) == at(region(13).entry, 0) {
-                } else {
-                    step();
-                    step();
-                }
+                step();
+                step();
                 step();
                 have forall (k: int32) { i <= k and k < i implies arena->occupied[k] == 0 } by {
                     intro() {

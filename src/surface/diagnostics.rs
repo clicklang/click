@@ -235,6 +235,13 @@ fn reference_carriers(
 pub(in crate::surface) struct ParameterPlaceScope(());
 
 impl ParameterPlaceScope {
+    /// Retain typed load spelling for a generated C branch guard. Its replay
+    /// matches the guard against the C condition before field names are printed.
+    pub(in crate::surface) fn without_places() -> Self {
+        REFERENCE_CARRIERS.with(|scopes| scopes.borrow_mut().push(PlaceScope::default()));
+        Self(())
+    }
+
     pub(in crate::surface) fn enter(block: &crate::surface::FunctionBlock) -> Self {
         let parameters = block.signature().parameters();
         // The name a parameter or local has in a kernel term: a reference
