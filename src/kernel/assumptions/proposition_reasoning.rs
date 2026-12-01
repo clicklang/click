@@ -4029,38 +4029,65 @@ impl PureFactContext {
             }
         }
 
+        use crate::kernel::primitives::BitvectorComparisonOp as Op;
+        if let (
+            Some((fact_op, fact_left, fact_right)),
+            Some((target_op, target_left, target_right)),
+        ) = (
+            fact.as_bitvector_comparison(),
+            target.as_bitvector_comparison(),
+        ) {
+            use CompareRelation::{Equal, GreaterEqual, GreaterThan, LessEqual, LessThan};
+            return match (fact_op, target_op) {
+                (
+                    Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
+                    Op::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, Equal),
+                ) => {
+                    fact_right == target_right
+                        && self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                        || fact_right == target_left
+                            && self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                        || fact_left == target_right
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                        || fact_left == target_left
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                }
+                (
+                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
+                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
+                ) => {
+                    self.bitvector_terms_equal_for_transport(fact_left, target_left)
+                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
+                        || self.bitvector_terms_equal_for_transport(fact_left, target_right)
+                            && self.bitvector_terms_equal_for_transport(fact_right, target_left)
+                }
+                (
+                    Op::Compare(format, fact_relation),
+                    Op::Compare(target_format, target_relation),
+                ) if format == target_format && format.format().bits() == 32 => {
+                    let (left, right) = if fact_relation == target_relation {
+                        (target_left, target_right)
+                    } else if matches!(
+                        (fact_relation, target_relation),
+                        (LessThan, GreaterThan)
+                            | (GreaterThan, LessThan)
+                            | (LessEqual, GreaterEqual)
+                            | (GreaterEqual, LessEqual)
+                    ) {
+                        (target_right, target_left)
+                    } else {
+                        return false;
+                    };
+                    self.comparison_sides_equal_for_transport(fact_left, fact_right, left, right)
+                }
+                _ => false,
+            };
+        }
         match (fact, target) {
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => {
-                let fact_left = fact_left.as_ref();
-                let fact_right = fact_right.as_ref();
-                let target_left = target_left.as_ref();
-                let target_right = target_right.as_ref();
-                fact_right == target_right
-                    && self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                    || fact_right == target_left
-                        && self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                    || fact_left == target_right
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-                    || fact_left == target_left
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-            }
             // A pointer-value fact carries operand by operand, each pair one
             // value as the state-modulo matchers read it: the same
             // provenance, at a proven-equal address or as one complete read
@@ -4107,196 +4134,6 @@ impl PureFactContext {
                         && self.address_offsets_state_equivalent(fact_right, target_right)
                     || self.address_offsets_state_equivalent(fact_left, target_right)
                         && self.address_offsets_state_equivalent(fact_right, target_left)
-            }
-            (
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => {
-                self.bitvector_terms_equal_for_transport(fact_left, target_left)
-                    && self.bitvector_terms_equal_for_transport(fact_right, target_right)
-                    || self.bitvector_terms_equal_for_transport(fact_left, target_right)
-                        && self.bitvector_terms_equal_for_transport(fact_right, target_left)
-            }
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => self.comparison_sides_equal_for_transport(
-                fact_left,
-                fact_right,
-                target_left,
-                target_right,
-            ),
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: target_left,
-                    right: target_right,
-                },
-            ) => self.comparison_sides_equal_for_transport(
-                fact_left,
-                fact_right,
-                target_right,
-                target_left,
-            ),
-            // A `uint32` order carries as a signed one does: in the same
-            // relation side by side, or mirrored with its sides swapped.
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        fact_relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
-                    left: fact_left,
-                    right: fact_right,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::UInt32,
-                    relation:
-                        target_relation @ (crate::kernel::CompareRelation::LessThan
-                        | crate::kernel::CompareRelation::LessEqual
-                        | crate::kernel::CompareRelation::GreaterThan
-                        | crate::kernel::CompareRelation::GreaterEqual),
-                    left: target_left,
-                    right: target_right,
-                },
-            ) if *fact_relation != CompareRelation::Equal => {
-                let mirrored = match fact_relation {
-                    CompareRelation::LessThan => CompareRelation::GreaterThan,
-                    CompareRelation::LessEqual => CompareRelation::GreaterEqual,
-                    CompareRelation::GreaterThan => CompareRelation::LessThan,
-                    CompareRelation::GreaterEqual => CompareRelation::LessEqual,
-                    CompareRelation::Equal => return false,
-                };
-                if fact_relation == target_relation {
-                    self.comparison_sides_equal_for_transport(
-                        fact_left,
-                        fact_right,
-                        target_left,
-                        target_right,
-                    )
-                } else if *target_relation == mirrored {
-                    self.comparison_sides_equal_for_transport(
-                        fact_left,
-                        fact_right,
-                        target_right,
-                        target_left,
-                    )
-                } else {
-                    false
-                }
             }
             _ => false,
         }
