@@ -397,6 +397,15 @@ A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
 and its reduction elaborated there; one whose reduction fails stays
 `Untyped`, so lowering refuses it as before.
+`separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
+`SurfaceProposition::Separate`, `Contains` and `ResourceViewable` over
+`SurfaceResource` subjects: `at(p, r)` elaborated in that point's scope, a
+star, `emp`, an instance, a footprint, a parameter or a captured resource as
+written, a declared resource over native arguments, and a saved range over
+native terms at its pointer's declared element width. A segment, or a saved
+range whose width lowering learns only from its lowered base, leaves the
+proposition `Untyped`. Lowering reads each subject as the Syntax lowering
+does, through the helpers both share.
 A floating-point classification of a native operand elaborates to
 `SurfaceProposition::FloatClassification`, and `is_a<class>(p)` of a native
 pointer to `SurfaceProposition::IsA`; lowering builds the classification and

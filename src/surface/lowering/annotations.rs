@@ -8755,15 +8755,10 @@ impl AnnotationLowerer<'_> {
         resource: &ResourceSubject,
         environment: &SpecElaborationContext,
     ) -> Result<SpecResource, String> {
-        // Naming a saved instance only needs the existing snapshot/identity
-        // lookup; do not construct a value environment for unrelated locals.
         if let ResourceSubject::Instance { name, identity, .. } = resource
-            && let Some(state) = self.retained_states.and_then(|states| states.get(selector))
+            && let Some(instance) = self.recorded_resource_instance(selector, *identity, name)?
         {
-            let instance = state
-                .resource_instance_at_path(*identity, &[])
-                .ok_or_else(|| format!("resource instance `{name}` is not owned at this state"))?;
-            return Ok(SpecResource::Value(Resource::Instance(instance.clone())));
+            return Ok(instance);
         }
         if let Some(snapshot) = self.point_environment(selector, environment)? {
             return self.lower_resource_subject_to_spec(resource, &snapshot);
@@ -8796,38 +8791,9 @@ impl AnnotationLowerer<'_> {
                 Box::new(self.lower_resource_subject_to_spec(right, environment)?),
             )),
             ResourceSubject::Instance { identity, name, at } => {
-                // `at(point, name)` reads the named state; inside an
-                // enclosing state a bare name reads that state.
-                let named = match at {
-                    Some(selector) => Some(
-                        self.retained_states
-                            .and_then(|retained_states| retained_states.get(selector))
-                            .ok_or_else(|| {
-                                format!("`at(..., {name})` names a state that is not recorded here")
-                            })?,
-                    ),
-                    None => None,
-                };
-                if let Some(state) = named.or(environment.reference_state.as_ref()) {
-                    let instance =
-                        state
-                            .resource_instance_at_path(*identity, &[])
-                            .ok_or_else(|| {
-                                format!("resource instance `{name}` is not owned at this state")
-                            })?;
-                    Ok(SpecResource::Value(Resource::Instance(instance.clone())))
-                } else {
-                    Ok(SpecResource::Instance {
-                        identity: *identity,
-                        at_entry: environment.at_function_entry,
-                    })
-                }
+                self.lower_resource_instance(name, *identity, at.as_ref(), environment)
             }
-            ResourceSubject::Footprint(region) => Ok(SpecResource::Value(
-                self.retained_states
-                    .ok_or("region footprint requires execution states")?
-                    .footprint(region)?,
-            )),
+            ResourceSubject::Footprint(region) => self.lower_resource_footprint(region),
             ResourceSubject::Parameter { index, .. } => Ok(SpecResource::Value(
                 crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
             )),
@@ -8855,24 +8821,11 @@ impl AnnotationLowerer<'_> {
                     })
                     .ok_or("saved memory base must be a pointer with a known element width")?;
                 let start = self.lower_contract_expression_to_spec(start, environment)?;
-                Ok(match end {
-                    Some(end) => SpecResource::Memory {
-                        base,
-                        start,
-                        end: self.lower_contract_expression_to_spec(end, environment)?,
-                        element_width,
-                    },
-                    None => SpecResource::Memory {
-                        base: SpecExpression::PointerOffset {
-                            pointer: Box::new(base),
-                            elements: Box::new(start),
-                            byte_width: element_width,
-                        },
-                        start: SpecExpression::Value(int32(0)),
-                        end: SpecExpression::Value(int32(1)),
-                        element_width,
-                    },
-                })
+                let end = match end {
+                    Some(end) => Some(self.lower_contract_expression_to_spec(end, environment)?),
+                    None => None,
+                };
+                Ok(saved_memory_resource(base, start, end, element_width))
             }
             ResourceSubject::Memory(segment) => {
                 let environment = self.spec_segment_environment(segment, environment)?;
@@ -8893,18 +8846,76 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .map(|argument| self.lower_contract_expression_to_spec(argument, environment))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(match kind {
-                    ResourceKind::Composite => SpecResource::Composite {
-                        name: name.clone(),
-                        arguments,
-                    },
-                    ResourceKind::Token => SpecResource::Token {
-                        name: name.clone(),
-                        arguments,
-                    },
-                })
+                Ok(declared_resource(*kind, name, arguments))
             }
         }
+    }
+
+    /// The resource instance `identity` as the recorded state `selector`
+    /// holds it, when that state is recorded: naming a saved instance needs
+    /// only the snapshot's identity lookup, not a value environment for
+    /// unrelated locals.
+    pub(super) fn recorded_resource_instance(
+        &self,
+        selector: &ProgramPointSelector,
+        identity: crate::kernel::InstanceId,
+        name: &str,
+    ) -> Result<Option<SpecResource>, String> {
+        let Some(state) = self.retained_states.and_then(|states| states.get(selector)) else {
+            return Ok(None);
+        };
+        let instance = state
+            .resource_instance_at_path(identity, &[])
+            .ok_or_else(|| format!("resource instance `{name}` is not owned at this state"))?;
+        Ok(Some(SpecResource::Value(Resource::Instance(
+            instance.clone(),
+        ))))
+    }
+
+    /// The held resource instance `identity`: `at(point, name)` reads the
+    /// named state; inside an enclosing state a bare name reads that
+    /// state; otherwise it is the instance at this point or the entry.
+    pub(super) fn lower_resource_instance(
+        &self,
+        name: &str,
+        identity: crate::kernel::InstanceId,
+        at: Option<&ProgramPointSelector>,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecResource, String> {
+        let named = match at {
+            Some(selector) => Some(
+                self.retained_states
+                    .and_then(|retained_states| retained_states.get(selector))
+                    .ok_or_else(|| {
+                        format!("`at(..., {name})` names a state that is not recorded here")
+                    })?,
+            ),
+            None => None,
+        };
+        if let Some(state) = named.or(environment.reference_state.as_ref()) {
+            let instance = state
+                .resource_instance_at_path(identity, &[])
+                .ok_or_else(|| format!("resource instance `{name}` is not owned at this state"))?;
+            Ok(SpecResource::Value(Resource::Instance(instance.clone())))
+        } else {
+            Ok(SpecResource::Instance {
+                identity,
+                at_entry: environment.at_function_entry,
+            })
+        }
+    }
+
+    /// The footprint of the code region `region`, from the recorded
+    /// execution states.
+    pub(super) fn lower_resource_footprint(
+        &self,
+        region: &CodeRegionRef,
+    ) -> Result<SpecResource, String> {
+        Ok(SpecResource::Value(
+            self.retained_states
+                .ok_or("region footprint requires execution states")?
+                .footprint(region)?,
+        ))
     }
 
     fn point_environment(
@@ -11341,6 +11352,53 @@ fn native_parameter_argument(
         _ => value,
     };
     crate::kernel::SpecPureFunctionArgument::Value(value)
+}
+
+/// The memory resource from `start` to `end` of `base`, `element_width`
+/// bytes an element, or the one cell at `start` without computing
+/// `start + 1`.
+fn saved_memory_resource(
+    base: SpecExpression,
+    start: SpecExpression,
+    end: Option<SpecExpression>,
+    element_width: u32,
+) -> SpecResource {
+    match end {
+        Some(end) => SpecResource::Memory {
+            base,
+            start,
+            end,
+            element_width,
+        },
+        None => SpecResource::Memory {
+            base: SpecExpression::PointerOffset {
+                pointer: Box::new(base),
+                elements: Box::new(start),
+                byte_width: element_width,
+            },
+            start: SpecExpression::Value(int32(0)),
+            end: SpecExpression::Value(int32(1)),
+            element_width,
+        },
+    }
+}
+
+/// The declared resource `name` of `kind` applied to `arguments`.
+fn declared_resource(
+    kind: ResourceKind,
+    name: &str,
+    arguments: Vec<SpecExpression>,
+) -> SpecResource {
+    match kind {
+        ResourceKind::Composite => SpecResource::Composite {
+            name: name.to_string(),
+            arguments,
+        },
+        ResourceKind::Token => SpecResource::Token {
+            name: name.to_string(),
+            arguments,
+        },
+    }
 }
 
 fn object_pointer_argument(

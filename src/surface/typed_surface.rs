@@ -345,6 +345,48 @@ pub(crate) enum SurfaceLetValue {
     },
 }
 
+/// A resource subject, as lowering reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceResource {
+    /// `at(selector, resource)`: the resource read at the state `selector`
+    /// names, elaborated in that point's scope.
+    At {
+        selector: super::ProgramPointSelector,
+        resource: Box<SurfaceResource>,
+    },
+    Star(Box<SurfaceResource>, Box<SurfaceResource>),
+    Emp,
+    /// A held resource instance, read at the state lowering is in, or at
+    /// the recorded state `at` names.
+    Instance {
+        name: String,
+        identity: crate::kernel::InstanceId,
+        at: Option<super::ProgramPointSelector>,
+    },
+    Footprint(super::CodeRegionRef),
+    Parameter {
+        name: String,
+        index: usize,
+    },
+    Captured {
+        value: crate::kernel::Resource,
+    },
+    /// A pointer range of native terms, `element_width` bytes an element,
+    /// from `start` to `end`, or the one cell at `start`.
+    SavedMemory {
+        base: SurfaceTerm,
+        start: SurfaceTerm,
+        end: Option<SurfaceTerm>,
+        element_width: u32,
+    },
+    /// A declared resource applied to native arguments.
+    Declared {
+        kind: super::ResourceKind,
+        name: String,
+        arguments: Vec<SurfaceTerm>,
+    },
+}
+
 /// An argument of a Click function application, by its parameter's type.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceArgument {
@@ -456,6 +498,20 @@ pub(crate) enum SurfaceProposition<'s> {
     IsA {
         class: crate::kernel::effective_type::CAccessClass,
         pointer: SurfaceTerm,
+    },
+    /// `separate(left, right)` of two resources.
+    Separate {
+        left: SurfaceResource,
+        right: SurfaceResource,
+    },
+    /// `contains(parent, child)` of two resources.
+    Contains {
+        parent: SurfaceResource,
+        child: SurfaceResource,
+    },
+    /// `viewable(resource)` at the current point.
+    ResourceViewable {
+        resource: SurfaceResource,
     },
     /// A range form over `item`, which ranges over `item_type`, the type
     /// elaboration gives the range from its endpoints, with the body
@@ -616,6 +672,15 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::IsA { class, pointer }) => {
                     built.push(SurfaceProposition::IsA { class, pointer });
+                }
+                Frame::Visit(SurfaceProposition::Separate { left, right }) => {
+                    built.push(SurfaceProposition::Separate { left, right });
+                }
+                Frame::Visit(SurfaceProposition::Contains { parent, child }) => {
+                    built.push(SurfaceProposition::Contains { parent, child });
+                }
+                Frame::Visit(SurfaceProposition::ResourceViewable { resource }) => {
+                    built.push(SurfaceProposition::ResourceViewable { resource });
                 }
                 Frame::BuildNot => {
                     let body = built.pop().expect("owned negation body");
@@ -798,6 +863,39 @@ impl<'s> SurfaceProposition<'s> {
                         pointer: context_pointer,
                     },
                 ) if class == context_class => terms.push((pointer, context_pointer)),
+                (
+                    SurfaceProposition::Separate { left, right },
+                    SurfaceProposition::Separate {
+                        left: context_left,
+                        right: context_right,
+                    },
+                )
+                | (
+                    SurfaceProposition::Contains {
+                        parent: left,
+                        child: right,
+                    },
+                    SurfaceProposition::Contains {
+                        parent: context_left,
+                        child: context_right,
+                    },
+                ) => {
+                    if !resource_refines(left, context_left, &mut terms)
+                        || !resource_refines(right, context_right, &mut terms)
+                    {
+                        return false;
+                    }
+                }
+                (
+                    SurfaceProposition::ResourceViewable { resource },
+                    SurfaceProposition::ResourceViewable {
+                        resource: context_resource,
+                    },
+                ) => {
+                    if !resource_refines(resource, context_resource, &mut terms) {
+                        return false;
+                    }
+                }
                 (
                     SurfaceProposition::Let { name, value, body },
                     SurfaceProposition::Let {
@@ -1001,6 +1099,76 @@ pub(crate) fn print_comparison(
 #[cfg(test)]
 mod scaling_tests {
     include!("../scaling_tests/surface/typed_surface.rs");
+}
+
+/// Whether a stored resource refines the lowering context's: the same form
+/// with the same non-term parts, its terms queued on `terms`.
+fn resource_refines<'a>(
+    stored: &'a SurfaceResource,
+    context: &'a SurfaceResource,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    let mut pending = vec![(stored, context)];
+    while let Some((stored, context)) = pending.pop() {
+        match (stored, context) {
+            (
+                SurfaceResource::At { selector, resource },
+                SurfaceResource::At {
+                    selector: context_selector,
+                    resource: context_resource,
+                },
+            ) if selector == context_selector => pending.push((resource, context_resource)),
+            (SurfaceResource::Star(left, right), SurfaceResource::Star(c_left, c_right)) => {
+                pending.push((left, c_left));
+                pending.push((right, c_right));
+            }
+            (
+                SurfaceResource::SavedMemory {
+                    base,
+                    start,
+                    end,
+                    element_width,
+                },
+                SurfaceResource::SavedMemory {
+                    base: context_base,
+                    start: context_start,
+                    end: context_end,
+                    element_width: context_element_width,
+                },
+            ) if element_width == context_element_width
+                && end.is_some() == context_end.is_some() =>
+            {
+                terms.push((base, context_base));
+                terms.push((start, context_start));
+                if let (Some(end), Some(context_end)) = (end, context_end) {
+                    terms.push((end, context_end));
+                }
+            }
+            (
+                SurfaceResource::Declared {
+                    kind,
+                    name,
+                    arguments,
+                },
+                SurfaceResource::Declared {
+                    kind: context_kind,
+                    name: context_name,
+                    arguments: context_arguments,
+                },
+            ) if kind == context_kind
+                && name == context_name
+                && arguments.len() == context_arguments.len() =>
+            {
+                terms.extend(arguments.iter().zip(context_arguments));
+            }
+            (stored, context) => {
+                if stored != context {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Whether a let's stored value refines the lowering context's: the same

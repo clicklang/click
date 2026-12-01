@@ -94,7 +94,7 @@ pub use surface_propositions::SurfacePropositionMap;
 pub(crate) use typed_surface::{
     ArithmeticKind, ArithmeticOperator, ComparisonKind, FieldConversion, LeafType, SurfaceArgument,
     SurfaceArray, SurfaceField, SurfaceLetValue, SurfaceMatchArm, SurfaceProgramField,
-    SurfaceProposition, SurfaceTerm, elaborate_connectives, print_comparison,
+    SurfaceProposition, SurfaceResource, SurfaceTerm, elaborate_connectives, print_comparison,
 };
 mod printing;
 mod proof;
