@@ -14581,14 +14581,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .or_else(|| {
                 let (first, second) = derivation.int32_nonnegative_add_within_max_premises()?;
                 let recorded = recorded_premise_pairs([first, second], premise_pairs, false)?;
-                let mut tactics =
-                    plan_explicit_nonnegative_add_within_max_is_defined(goal, &recorded)?;
-                // Outside an execution the theorem's conclusion is the exact
-                // goal and closes it; its trailing `known` is dropped.
-                if !matches!(search_input.context.as_ref(), ProofContext::Execution(_)) {
-                    tactics.pop();
-                }
-                Some(tactics)
+                // Applying the theorem publishes its conclusion. Keep the
+                // checked closer that uses that fact to discharge the goal.
+                plan_explicit_nonnegative_add_within_max_is_defined(goal, &recorded)
             })
             .or_else(|| {
                 let (first, second) =
