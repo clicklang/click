@@ -151,7 +151,7 @@ fn integer_binder_contexts_share_unrelated_machine_bindings() {
                 .map(|index| {
                     (
                         format!("unrelated{index}"),
-                        SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                             Variable(index),
                         ))),
                     )
@@ -262,10 +262,10 @@ fn nested_state_propositions_lower_with_small_frames_and_linear_visits() {
                         }
                         SpecProposition::Comparison { left, right, .. } => {
                             assert!(
-                                matches!(left, SpecExpression::Value(value) if value == &int32(7))
+                                matches!(left, SpecExpression::Value(value) if value.old_form() == &int32(7))
                             );
                             assert!(
-                                matches!(right, SpecExpression::Value(value) if value == &int32(7))
+                                matches!(right, SpecExpression::Value(value) if value.old_form() == &int32(7))
                             );
                             leaves += 1;
                         }
@@ -489,18 +489,41 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
 
 #[test]
 fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+        MachineIntegerType,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = |id| {
+        KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [id, id + 1].map(|id| {
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id))
+            }),
+        )
+    };
+    let [result, current, entry, unrelated] = [996821, 996823, 996825, 996827].map(word);
+    let captured =
+        |root: &KernelTerm| RetainedProgramValue::from(ExecutionValue::Shared(root.clone()));
+    let stored_result = ExecutionValue::Shared(result.clone()).into();
     let state = ExecutionState::new();
     let retained_states = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
-    let result = int32(11);
+    let exports = KernelTermExport::machine_export_count();
     let (mut lowerer, context) = fixed_state_elaboration(
         BTreeMap::new(),
         BTreeMap::new(),
         &state,
-        ProgramValueBindings::from([("result".into(), int32(3))]),
-        ProgramValueBindings::from([("result".into(), int32(7))]),
-        Some(FixedStateResult::Native(&result)),
+        [("result".into(), captured(&entry))].into_iter().collect(),
+        [
+            ("result".into(), captured(&current)),
+            ("unrelated".into(), captured(&unrelated)),
+        ]
+        .into_iter()
+        .collect(),
+        Some(FixedStateResult::Retained(&stored_result)),
         &retained_states,
         SpecDefinitions::new(&predicates, &functions),
         BTreeSet::new(),
@@ -509,29 +532,29 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
     let old_context = context
         .old_state(&lowerer.entry_values, Some(&state.program_point()))
         .unwrap();
-    for (context, lexical) in [(&context, 7), (&old_context, 3)] {
-        for expression in [
-            SyntaxTerm::Binding("result".into()),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::CONTRACT_RESULT,
-            )),
+    for (context, lexical) in [(&context, &current), (&old_context, &entry)] {
+        for (expression, expected) in [
+            (SyntaxTerm::Binding("result".into()), &result),
+            (
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::CONTRACT_RESULT,
+                )),
+                &result,
+            ),
+            (SyntaxTerm::ProgramBinding("result".into()), lexical),
         ] {
-            assert_eq!(
-                lowerer
-                    .lower_contract_expression_to_spec(&expression, context)
-                    .unwrap(),
-                SpecExpression::Value(result.clone())
-            );
+            let SpecExpression::Value(value) = lowerer
+                .lower_contract_expression_to_spec(&expression, context)
+                .unwrap()
+            else {
+                panic!("fixed program value");
+            };
+            assert_eq!(value.root(), Some(expected));
         }
-        assert_eq!(
-            lowerer
-                .lower_contract_expression_to_spec(
-                    &SyntaxTerm::ProgramBinding("result".into()),
-                    context
-                )
-                .unwrap(),
-            SpecExpression::Value(int32(lexical))
-        );
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    for root in [result, current, entry, unrelated] {
+        assert!(!root.has_cached_native_argument());
     }
 }
 

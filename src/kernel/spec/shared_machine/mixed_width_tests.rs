@@ -171,7 +171,7 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         (MachineIntegerType::Int32, MachineIntegerType::UInt64),
     ] {
         let leaf = |format, id| {
-            Box::new(SpecExpression::Value(native(
+            Box::new(SpecExpression::value(native(
                 format,
                 OldMachineTerm::Variable(Variable(id)),
             )))

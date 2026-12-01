@@ -900,7 +900,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
     let value = OldMachineTerm::uint64_constant(0x1234_5678_9abc_def0);
     let load = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+        pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             alias.clone(),
             ProgramType::UInt64Pointer,
         )))),
@@ -910,7 +910,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
     let spec = SpecProposition::Comparison {
         left: load.clone(),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(ProgramValue::UInt64(value.clone())),
+        right: SpecExpression::value(ProgramValue::UInt64(value.clone())),
     };
     let mut previous = None;
     for count in [16_u32, 64, 256, 1024] {
@@ -1030,9 +1030,9 @@ fn interface_read_premises_are_indexed_and_check_the_exact_range() {
 #[test]
 fn interface_lowering_retention_shares_unrelated_history() {
     let spec = SpecProposition::Comparison {
-        left: SpecExpression::Value(int32(1)),
+        left: SpecExpression::value(int32(1)),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(1)),
+        right: SpecExpression::value(int32(1)),
     };
     let samples = [16, 32, 64, 128].map(|size| {
         let mut facts = PureFactStore::default();

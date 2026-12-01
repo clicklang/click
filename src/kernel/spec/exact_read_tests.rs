@@ -8,7 +8,7 @@ fn read(point: &str, value_type: ProgramType, exact: bool) -> SpecExpression {
     let cell = Address::new(point.into(), AddressOffset::constant(0));
     SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             cell,
             value_type.pointer_to().expect("a pointer to the cell"),
         ))),

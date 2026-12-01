@@ -23,7 +23,7 @@ fn application(id: u64) -> SharedPureApplication {
 fn call(result_type: ProgramType, id: u64) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::Value(
+        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
             ProgramValue::Int32(int32(id)),
         ))],
         result_type,

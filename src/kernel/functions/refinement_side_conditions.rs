@@ -920,7 +920,12 @@ pub(super) fn spec_expression_constant(expression: &SpecExpression) -> Option<u3
     let SpecExpression::Value(value) = expression else {
         return None;
     };
-    match value.numeric_value() {
+    if let Some((format, word)) = value.value().written_machine() {
+        return (format.format().bits() <= 64)
+            .then(|| word.word32_constant())
+            .flatten();
+    }
+    match value.old_form().numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Int8(term) => term.as_const(),
         ProgramValue::Int16(term)

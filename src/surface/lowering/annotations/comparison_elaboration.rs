@@ -702,7 +702,7 @@ impl AnnotationLowerer<'_> {
                 let value: u64 = text
                     .parse()
                     .expect("a native literal elaborates only from a u64 value");
-                Ok(SpecExpression::Value(match ty {
+                Ok(SpecExpression::value(match ty {
                     ProgramType::Int32 => {
                         ProgramValue::Int32(OldMachineTerm::constant(value as u32))
                     }
@@ -865,7 +865,7 @@ impl AnnotationLowerer<'_> {
                 let elements = self.lower_surface_native(elements, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::Value(int32(0))),
+                        Box::new(SpecExpression::value(int32(0))),
                         Box::new(elements),
                     )
                 } else {
@@ -910,7 +910,7 @@ impl AnnotationLowerer<'_> {
                     && let Ok(value) = text.parse::<u64>()
                     && value <= (i32::MAX as u64) + 1
                 {
-                    return Ok(SpecExpression::Value(ProgramValue::Int32(
+                    return Ok(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                     )));
                 }
@@ -1410,7 +1410,7 @@ impl AnnotationLowerer<'_> {
                 // type.
                 crate::surface::SurfaceField::Program(field) => match field {
                     crate::surface::SurfaceProgramField::Value(value) => Ok(
-                        SpecAlgebraicValue::Program(SpecExpression::Value(value.clone())),
+                        SpecAlgebraicValue::Program(SpecExpression::value(value.clone())),
                     ),
                     crate::surface::SurfaceProgramField::Native { term, conversion } => {
                         let value = self.lower_surface_native(term, environment)?;

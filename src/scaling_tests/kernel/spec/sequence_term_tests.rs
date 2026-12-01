@@ -50,7 +50,7 @@ fn pure_sequence_lowering_and_checking_scale_with_selected_elements() {
         for size in [8, 32, 128] {
             let _session = VerificationSession::enter();
             let elements =
-                SpecSequenceExpression::Literal(vec![SpecExpression::Value(member.clone()); size]);
+                SpecSequenceExpression::Literal(vec![SpecExpression::value(member.clone()); size]);
             let proposition = SpecProposition::SequenceComparison {
                 left: SpecSequenceExpression::Concat(
                     Box::new(SpecSequenceExpression::Literal(vec![])),
@@ -102,9 +102,9 @@ fn pure_membership_visits_only_the_selected_sequence() {
         for size in [8, 32, 128] {
             let _session = VerificationSession::enter();
             let sequence =
-                SpecSequenceExpression::Literal(vec![SpecExpression::Value(member.clone()); size]);
+                SpecSequenceExpression::Literal(vec![SpecExpression::value(member.clone()); size]);
             let proposition = SpecProposition::SequenceMembership {
-                element: SpecExpression::Value(nonmember.clone()),
+                element: SpecExpression::value(nonmember.clone()),
                 sequence,
             };
             let (proposition, work) = crate::instrumentation::measure_deterministic_work(|| {

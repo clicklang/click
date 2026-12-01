@@ -19641,8 +19641,11 @@ fn matched_argument_classes(
         }
     }
     let is_null = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => crate::kernel::spec::program_value_bitvector_term(value)
-            .is_some_and(|term| term.as_const() == Some(0)),
+        SpecExpression::Value(value) => match value.value().written_machine() {
+            Some((_, word)) => word.word32_constant() == Some(0),
+            None => crate::kernel::spec::program_value_bitvector_term(value.old_form())
+                .is_some_and(|term| term.as_const() == Some(0)),
+        },
         _ => false,
     };
     definition
@@ -20187,7 +20190,7 @@ fn resolve_retained_aggregate_fields(
                     name,
                     SpecExpression::PointerOffset {
                         pointer: Box::new(pointer),
-                        elements: Box::new(SpecExpression::Value(int32(bytes))),
+                        elements: Box::new(SpecExpression::value(int32(bytes))),
                         byte_width: 1,
                     },
                 ))
