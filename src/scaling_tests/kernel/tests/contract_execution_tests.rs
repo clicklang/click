@@ -140,7 +140,7 @@ fn reassociated_signed_add_domain_requires_each_guard_and_scales() {
         let mut facts = PureFactContext::new();
         for index in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(961_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -209,7 +209,7 @@ fn shared_reassociated_add_domains_keep_operands_and_required_guards() {
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(973_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),

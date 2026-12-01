@@ -178,7 +178,21 @@ impl<K: Ord, V> PersistentMap<K, V> {
     }
 
     /// The comparator orders the query relative to a stored key, using K's ordering.
-    pub(crate) fn get_by(&self, mut compare: impl FnMut(&K) -> Ordering) -> Option<&V> {
+    pub(crate) fn get_by(&self, compare: impl FnMut(&K) -> Ordering) -> Option<&V> {
+        self.get_key_value_by(compare).map(|(_, value)| value)
+    }
+
+    pub(crate) fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: Borrow<Q>,
+    {
+        self.get_key_value_by(|stored| key.cmp(stored.borrow()))
+    }
+
+    pub(crate) fn get_key_value_by(
+        &self,
+        mut compare: impl FnMut(&K) -> Ordering,
+    ) -> Option<(&K, &V)> {
         // The visited nodes are counted here and recorded once: the counter is
         // a thread-local the test build cannot inline, and a lookup is the
         // most frequent operation.
@@ -191,28 +205,12 @@ impl<K: Ord, V> PersistentMap<K, V> {
             visited += 1;
             match compare(current.key.as_ref()) {
                 Ordering::Less => node = current.left.as_ref(),
-                Ordering::Equal => break Some(current.value.as_ref()),
+                Ordering::Equal => break Some((current.key.as_ref(), current.value.as_ref())),
                 Ordering::Greater => node = current.right.as_ref(),
             }
         };
         record_persistent_work(visited);
         found
-    }
-
-    pub(crate) fn get_key_value<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
-    where
-        K: Borrow<Q>,
-    {
-        let mut node = self.root.as_ref();
-        while let Some(current) = node {
-            record_persistent_work(1);
-            match key.cmp(current.key.as_ref().borrow()) {
-                Ordering::Less => node = current.left.as_ref(),
-                Ordering::Equal => return Some((current.key.as_ref(), current.value.as_ref())),
-                Ordering::Greater => node = current.right.as_ref(),
-            }
-        }
-        None
     }
 
     pub(crate) fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool

@@ -351,6 +351,15 @@ the same way: once, before it is lowered, from the function's declarations
 alone. Those are the parameters and global declarations its own
 `ParameterBinding` carries (`ParameterBinding::globals`), with no state.
 
+The debug checks that compare a clause's elaboration from declarations with
+its elaboration in the lowering context require the first to refine the
+second (`SurfaceProposition::refines`): where both type a construct they
+agree, and the declarations may type what the lowering context, knowing
+less, leaves `Untyped`, such as a generic call whose type arguments follow
+from argument types only the declarations give. For such a construct the
+check does not show that the typed lowering is the Syntax lowering's; the
+test suites do.
+
 Every other clause lowered from Syntax, proof clauses, loop invariants and
 statement annotations among them, is elaborated whole before any of it is
 lowered: `click_proposition_to_spec_proposition` elaborates the clause with
@@ -415,9 +424,8 @@ A native operand's application of a Click function returning a C value,
 one declared and not generic, taking no callback, not returning a proposition, not a slice
 or `str` operation, and applied to one argument per parameter, elaborates
 to `SurfaceTerm::NativeApply`, its arguments typed as an Integer
-application's are. A generic one stays `Untyped`: its type arguments can
-follow from its arguments in the scope lowering types them in and not in
-the declared scope. Lowering
+application's are, at the definition instantiated for its arguments.
+Lowering
 builds the application (`native_function_application`) as the Syntax
 lowering does.
 A native operand's `let`, one lowering does not reduce first, elaborates to
@@ -445,17 +453,32 @@ from typing: a base that is a C value with no fields stays `Untyped`, so
 lowering refuses it as before. A read through a region's parameter or
 result, at another state (`old`, `at`, `exact`), or through `result` stays
 `Untyped` too.
+An algebraic comparison's operands are algebraic Surface terms
+(`algebraic_surface_term`). A constructor application whose type and
+variant lowering resolves elaborates to `SurfaceTerm::AlgebraicConstructor`,
+each field at the kind the type's definition gives it
+(`SurfaceField`): an Integer field an Integer operand, an algebraic field an
+algebraic term, and a C-valued field kept as written, which lowering reads
+at its field type (`lower_algebraic_program_field`, shared with the Syntax
+lowering). A call of a function returning an algebraic value, not one
+lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
+definition instantiated for its arguments, its arguments typed as an
+Integer application's are. A program value of an enum type, which lowering
+reads as the algebraic value it holds before reading any other form,
+elaborates to `SurfaceTerm::EnumValue`, the value a native operand; the
+decision lowering made from typing is elaboration's. Every other algebraic
+term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
-non-generic `Prop` function is its specialized body, a written proposition
+`Prop` function is its specialized body, a written proposition
 is that proposition elaborated as a clause, a `let` of a `Prop` value is its
 body with the value substituted, a `let` of an Integer, native or algebraic
 value is `SurfaceProposition::Let`, binding it for a body elaborated with
 the name at its type (an algebraic value kept as written, which lowering
 reads as before), `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
-point's scope, and a `bool` value `v` is the comparison `v == true`. A call
-of a generic `Prop` function stays `Untyped`. The debug check reads only a written `at(p, P)` as a binder form
+point's scope, and a `bool` value `v` is the comparison `v == true`. The
+debug check reads only a written `at(p, P)` as a binder form
 (`with_binder_forms_as_written`): an `at` a value reads is elaborated by
 `elaborate_proposition` too.
 

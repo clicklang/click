@@ -17,17 +17,17 @@ fn native_order_sources_do_not_add_native_query_work() {
         };
         for id in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(operand_at(id), bound.clone()),
+                StoredConditionTerm::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
             index.adjust(
-                &OldConditionTerm::signed_less_than(operand_at(id), bound.clone()),
+                &StoredConditionTerm::signed_less_than(operand_at(id), bound.clone()),
                 true,
             );
         }
         let operand = operand_at(0);
-        let native = OldConditionTerm::signed_less_than(operand.clone(), bound.clone());
-        let equality = OldConditionTerm::equal(operand.clone(), bound.clone());
+        let native = StoredConditionTerm::signed_less_than(operand.clone(), bound.clone());
+        let equality = StoredConditionTerm::int32_equal(operand.clone(), bound.clone());
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             // Native premises already have their own lookup. This bucket
@@ -139,8 +139,12 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
         let bound =
             crate::kernel::machine_integer::range::constant_word(format, &7.into()).unwrap();
         for relation in [CompareRelation::Equal, CompareRelation::LessThan] {
-            let written =
-                OldConditionTerm::machine_compare(format, relation, native.clone(), bound.clone());
+            let written = StoredConditionTerm::machine_compare(
+                format,
+                relation,
+                native.clone(),
+                bound.clone(),
+            );
             let shared = observed_call_condition(format, relation, &root, &bound);
             for (source, query) in [(&written, &shared), (&shared, &written)] {
                 for truth in [false, true] {
@@ -184,11 +188,11 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
         let mut context = PureFactContext::new();
         for n in 1..=size {
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(native.clone(), OldMachineTerm::constant(n)),
+                StoredConditionTerm::signed_less_than(native.clone(), OldMachineTerm::constant(n)),
                 true,
             );
             context = context.assume_condition_field(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(Variable(995840 + n as u64)),
                     OldMachineTerm::constant(n),
                 ),
@@ -236,7 +240,8 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
             right: OldMachineTerm::constant(1).into(),
         };
         let leaf = |bound| {
-            let native = OldConditionTerm::equal(sum.clone(), OldMachineTerm::constant(bound));
+            let native =
+                StoredConditionTerm::int32_equal(sum.clone(), OldMachineTerm::constant(bound));
             Proposition::condition_is(
                 if shared {
                     retained_arithmetic_comparison(native.old_form()).unwrap()
@@ -292,10 +297,12 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
                 }
             })
         };
-        let source =
-            Proposition::condition_is(OldConditionTerm::equal(sum(996_000), sum(996_001)), true);
+        let source = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(sum(996_000), sum(996_001)),
+            true,
+        );
         let reduced = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(996_000)),
                 OldMachineTerm::Variable(Variable(996_001)),
             ),

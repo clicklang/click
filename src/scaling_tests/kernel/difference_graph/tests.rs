@@ -47,7 +47,7 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
     let (i, n) = (variable(0), variable(1));
     let unbounded_divisor = variable(2);
     let unsigned_lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        OldConditionTerm::unsigned_less_than(a.clone(), b.clone())
+        StoredConditionTerm::unsigned_less_than(a.clone(), b.clone())
     };
     let mut samples = Vec::new();
     for size in [64, 128, 512] {
@@ -68,21 +68,21 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         // Every extra value also supplies a strict unsigned predecessor of
         // this divisor. Equality uses its maintained bound, not those edges.
         let (answer, nonzero) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint32_equal(
+            graph.decide_stored(&StoredConditionTerm::uint32_equal(
                 unbounded_divisor.clone(),
                 constant(0),
             ))
         });
         assert_eq!(answer, Some(false));
         let (answer, widened) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(i.clone()),
                 OldMachineTerm::uint64_constant(1000),
             ))
         });
         assert_eq!(answer, Some(true));
         let (answer, masked) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint64_less_than(
+            graph.decide_stored(&StoredConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
                     format: crate::kernel::MachineIntegerType::UInt32,
                     op: crate::kernel::MachineBinaryOp::BitwiseAnd,
@@ -148,7 +148,7 @@ fn many_names_for_one_value_stay_one_node() {
             let alias = variable(1 + index);
             let ((), work) = graph_work(|| {
                 graph.assume_stored_condition(
-                    &OldConditionTerm::equal(root.clone(), alias.clone()),
+                    &StoredConditionTerm::int32_equal(root.clone(), alias.clone()),
                     true,
                 );
             });
@@ -412,7 +412,7 @@ fn retained_rounding_bounds_follow_the_dividend_chain_linearly() {
             );
         }
         let facts = graph(&[(
-            OldConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor),
+            StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor),
             true,
         )]);
         let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -439,7 +439,7 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     let mut costs = Vec::new();
     for size in [16, 32, 64] {
-        let guard = OldConditionTerm::uint64_less_than(
+        let guard = StoredConditionTerm::uint64_less_than(
             variable(1_019_001),
             OldMachineTerm::uint64_constant(10),
         );
@@ -453,7 +453,10 @@ fn retained_conditional_sum_bounds_preserve_native_intervals() {
             sum = OldMachineTerm::uint64_add(sum, choice.clone());
         }
         let bound = |limit| {
-            OldConditionTerm::uint64_less_equal(sum.clone(), OldMachineTerm::uint64_constant(limit))
+            StoredConditionTerm::uint64_less_equal(
+                sum.clone(),
+                OldMachineTerm::uint64_constant(limit),
+            )
         };
         let native = bound(size);
         let retained = retained_arithmetic_comparison(native.old_form()).unwrap();

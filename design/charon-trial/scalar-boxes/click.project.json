@@ -1,0 +1,26 @@
+{
+  "units": {
+    "scalar_boxes": {
+      "language": "rust",
+      "sources": {
+        "scalar.rs": {}
+      },
+      "crate": {
+        "name": "scalar_boxes",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "scalar_boxes::boxed",
+          "scalar_boxes::written",
+          "scalar_boxes::make",
+          "scalar_boxes::unbox",
+          "scalar_boxes::through",
+          "scalar_boxes::maybe"
+        ],
+        "files": [
+          "scalar.rs"
+        ]
+      }
+    }
+  }
+}

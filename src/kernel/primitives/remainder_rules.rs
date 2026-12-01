@@ -1,7 +1,7 @@
 //! Local Euclidean remainder identities for machine integers. Every signed
 //! identity carries nonnegative, non-wrapping guards; uint64 divisors are
 //! checked at their full width.
-use super::{OldConditionTerm as C, OldMachineTerm as B};
+use super::{OldMachineTerm as B, StoredConditionTerm};
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::binary_node;
@@ -190,7 +190,7 @@ impl B {
                     unreachable!("matched above")
                 };
                 Some((
-                    vec![C::uint64_less_equal(
+                    vec![StoredConditionTerm::uint64_less_equal(
                         d.as_ref().clone(),
                         original.as_ref().clone(),
                     )],
@@ -203,7 +203,10 @@ impl B {
                 left: n,
                 right: d,
             } => Some((
-                vec![C::uint64_less_than(n.as_ref().clone(), d.as_ref().clone())],
+                vec![StoredConditionTerm::uint64_less_than(
+                    n.as_ref().clone(),
+                    d.as_ref().clone(),
+                )],
                 n.as_ref().clone(),
             )),
             binary_term!(Int32, Remainder, _, d) if d.as_const() == Some(1) => {
@@ -242,7 +245,7 @@ impl B {
                     && other_d.uint64_as_const() == Some(k as u64)
                 {
                     return Some((
-                        vec![C::uint64_less_equal(
+                        vec![StoredConditionTerm::uint64_less_equal(
                             original.as_ref().clone(),
                             B::uint64_constant(i32::MAX as u64),
                         )],
@@ -253,7 +256,7 @@ impl B {
                     && step == d
                 {
                     return Some((
-                        vec![C::signed_less_equal(
+                        vec![StoredConditionTerm::signed_less_equal(
                             d.as_ref().clone(),
                             original.as_ref().clone(),
                         )],
@@ -262,8 +265,11 @@ impl B {
                 }
                 Some((
                     vec![
-                        C::signed_less_equal(B::constant(0), n.as_ref().clone()),
-                        C::signed_less_than(n.as_ref().clone(), d.as_ref().clone()),
+                        StoredConditionTerm::signed_less_equal(B::constant(0), n.as_ref().clone()),
+                        StoredConditionTerm::signed_less_than(
+                            n.as_ref().clone(),
+                            d.as_ref().clone(),
+                        ),
                     ],
                     n.as_ref().clone(),
                 ))
@@ -319,7 +325,7 @@ mod tests {
                                 CompareRelation::LessThan,
                                 CompareRelation::Equal,
                             ] {
-                                let native = C::machine_compare(
+                                let native = crate::kernel::StoredConditionTerm::machine_compare(
                                     MachineIntegerType::Int32,
                                     relation,
                                     left.clone(),
@@ -377,8 +383,8 @@ mod tests {
             binary_node!(UInt32, Remainder, Box::new(n.clone()), Box::new(d.clone())),
         ] {
             for goal in [
-                C::signed_less_equal(B::constant(0), result.clone()),
-                C::signed_less_equal(result, B::constant(65535)),
+                StoredConditionTerm::signed_less_equal(B::constant(0), result.clone()),
+                StoredConditionTerm::signed_less_equal(result, B::constant(65535)),
             ] {
                 let guards = goal
                     .producer_view()
@@ -421,7 +427,7 @@ mod tests {
         let n = B::Variable(Variable(100));
         let d = B::constant(4);
         let input = B::remainder(B::subtract(n.clone(), d.clone()), d.clone());
-        let guard = C::signed_less_equal(d.clone(), n.clone());
+        let guard = StoredConditionTerm::signed_less_equal(d.clone(), n.clone());
         assert_eq!(
             TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
             input
@@ -446,7 +452,8 @@ mod tests {
             B::uint64_remainder(n.clone(), wide_d),
         ));
         let input = B::remainder(complete, B::constant(4));
-        let guard = C::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
+        let guard =
+            StoredConditionTerm::uint64_less_equal(n.clone(), B::uint64_constant(i32::MAX as u64));
         assert_eq!(
             TermRewrite::for_decided_guards(&HashMap::new(), &HashMap::new()).bits(&input),
             input
@@ -473,8 +480,8 @@ mod tests {
     fn remainder_small_dividend_needs_both_signed_bounds() {
         let n = B::Variable(Variable(100));
         let input = B::remainder(n.clone(), B::constant(4));
-        let lower = C::signed_less_equal(B::constant(0), n.clone());
-        let upper = C::signed_less_than(n.clone(), B::constant(4));
+        let lower = StoredConditionTerm::signed_less_equal(B::constant(0), n.clone());
+        let upper = StoredConditionTerm::signed_less_than(n.clone(), B::constant(4));
         for facts in [
             HashMap::new(),
             HashMap::from([(lower.clone(), true)]),

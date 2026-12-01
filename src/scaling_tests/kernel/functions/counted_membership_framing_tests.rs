@@ -9,6 +9,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
     let pointer = Address::new("counter".into(), AddressOffset::constant(0));
     let assumptions = PureFactContext::new();
     let memory = SymbolicMemory::new().with_block("counter", 4);
+    let at = ProgramPoint::starting_at(&memory);
     let ordinary = |name: String, next: Option<String>| {
         CompositeResourceDefinition::new(
             name,
@@ -63,13 +64,9 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
             .collect::<Vec<_>>();
         definitions.push(population());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let expanded = expand_composites_for_frame(
-                &root("wrapper-0000"),
-                &definitions,
-                &memory,
-                &assumptions,
-            )
-            .unwrap();
+            let expanded =
+                expand_composites_for_frame(&root("wrapper-0000"), &definitions, &at, &assumptions)
+                    .unwrap();
             assert!(owned_memory_ranges_of(&expanded).is_empty());
             assert_eq!(expanded.facts().len(), 1);
         });
@@ -87,7 +84,7 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
         definitions.push(population());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let expanded =
-                expand_composites_for_frame(&root("z-count"), &definitions, &memory, &assumptions)
+                expand_composites_for_frame(&root("z-count"), &definitions, &at, &assumptions)
                     .unwrap();
             assert!(owned_memory_ranges_of(&expanded).is_empty());
         });

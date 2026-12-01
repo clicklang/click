@@ -756,7 +756,7 @@ mod handle_tests {
         assert_eq!(KernelTermExport::machine(&shared).unwrap(), native);
         assert_eq!(native.as_machine_constant(), None);
         for number in [0, 42, 43] {
-            let equality = OldConditionTerm::uint64_equal(
+            let equality = crate::kernel::StoredConditionTerm::uint64_equal(
                 native.clone(),
                 OldMachineTerm::uint64_constant(number),
             );
@@ -792,7 +792,10 @@ mod handle_tests {
         let value = ProgramValue::UInt64(alias.clone());
         let equality = |handle| {
             Proposition::condition_is(
-                OldConditionTerm::uint64_equal(alias.clone(), OldMachineTerm::ThreadHandle(handle)),
+                crate::kernel::StoredConditionTerm::uint64_equal(
+                    alias.clone(),
+                    OldMachineTerm::ThreadHandle(handle),
+                ),
                 true,
             )
         };

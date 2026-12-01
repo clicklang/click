@@ -10687,7 +10687,7 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
     if let Some((start, end)) = range.wide_bounds() {
         return start == end
             || assumptions.decide_boolean_operand(
-                OldConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
+                StoredConditionTerm::uint64_equal(start.clone(), end.clone()).producer_view(),
             ) == Some(true);
     }
     assumptions.int32_values_known_equal(range.start(), range.end())
@@ -10991,9 +10991,9 @@ mod zero_quantity_graph_tests {
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let source = required(sum(load(&before, a.clone())));
         let later = required(sum(load(&after, b.clone())));
-        let address_premise = OldConditionTerm::equal(a, b.clone());
+        let address_premise = StoredConditionTerm::int32_equal(a, b.clone());
         let zero_premise =
-            OldConditionTerm::equal(sum(load(&before, b)), OldMachineTerm::constant(0));
+            StoredConditionTerm::int32_equal(sum(load(&before, b)), OldMachineTerm::constant(0));
         let parent = PureFactContext::new();
         let address_only = parent
             .clone()
@@ -12133,7 +12133,7 @@ pub(in crate::kernel) fn wide_respelling_no_wrap_condition(
     count: &OldMachineTerm,
     factor: u64,
 ) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::uint64_less_equal(
+    StoredConditionTerm::uint64_less_equal(
         count.clone(),
         OldMachineTerm::uint64_constant(u64::MAX / factor),
     )
@@ -12187,8 +12187,8 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     }
     let width = range.element_width();
     let nonempty = match range.wide_bounds() {
-        Some((start, end)) => OldConditionTerm::uint64_less_than(start.clone(), end.clone()),
-        None => OldConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
+        Some((start, end)) => StoredConditionTerm::uint64_less_than(start.clone(), end.clone()),
+        None => StoredConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
     };
     // Re-spell only checked nonnegative endpoints. This does not
     // truncate a native index or a native range into 32 bits.
@@ -12549,7 +12549,7 @@ pub(in crate::kernel) fn memory_range_covers_interior_element(
         .map(|index| index as i32)
         && index >= 0
         && let Some(next) = index.checked_add(1)
-        && assumptions.exact_written_condition_value(&OldConditionTerm::signed_less_equal(
+        && assumptions.exact_written_condition_value(&StoredConditionTerm::signed_less_equal(
             OldMachineTerm::constant(next as u32),
             available.end().clone(),
         )) == Some(true)
@@ -12970,7 +12970,7 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
     };
     let below = |lower: &OldMachineTerm, upper: &OldMachineTerm| {
         assumptions.decide_boolean_operand(
-            OldConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
+            StoredConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
         ) == Some(true)
     };
     below(&left_start, &left_end)
@@ -14652,7 +14652,7 @@ fn bitvector_terms_proven_equal(
 ) -> bool {
     left == right
         || assumptions.decide_boolean_operand(
-            OldConditionTerm::equal(left.clone(), right.clone()).producer_view(),
+            StoredConditionTerm::int32_equal(left.clone(), right.clone()).producer_view(),
         ) == Some(true)
 }
 
@@ -14772,8 +14772,10 @@ mod support_removal_tests {
         let base = Address::symbolic(Variable(90_012));
         let left = MemoryRange::new(base.clone(), OldMachineTerm::constant(0), endpoint(a));
         let right = MemoryRange::new(base.clone(), endpoint(b), OldMachineTerm::constant(16));
-        let premise =
-            OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::Variable(b));
+        let premise = StoredConditionTerm::int32_equal(
+            OldMachineTerm::Variable(a),
+            OldMachineTerm::Variable(b),
+        );
         let parent = PureFactContext::new();
         let branch = parent.clone().assume_condition_field(premise.clone(), true);
         let _scope = branch.enter_id_scope();
@@ -15005,11 +15007,11 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         MemoryRange::new_with_element_width(pointer, 0u32.into(), bytes, 1)
     };
     let lower = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::signed_less_equal(0u32.into(), i.clone()),
+        StoredConditionTerm::signed_less_equal(0u32.into(), i.clone()),
         true,
     );
     let inside = lower.clone().assume_condition_field(
-        OldConditionTerm::signed_less_than(i.clone(), n.clone()),
+        StoredConditionTerm::signed_less_than(i.clone(), n.clone()),
         true,
     );
     let at_i = base.offset_by_elements(i.clone(), 16);
@@ -15029,7 +15031,7 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &inside
     ));
     let inclusive = lower.assume_condition_field(
-        OldConditionTerm::signed_less_equal(i.clone(), n.clone()),
+        StoredConditionTerm::signed_less_equal(i.clone(), n.clone()),
         true,
     );
     assert!(!memory_range_covers(
@@ -15038,14 +15040,14 @@ fn symbolic_struct_coverage_uses_exact_element_indices() {
         &inclusive
     ));
     let upper_only = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::signed_less_than(i, n.clone()), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_than(i, n.clone()), true);
     assert!(!memory_range_covers(
         &owned,
         &required(at_i.offset_by_bytes(8), 8u32.into()),
         &upper_only
     ));
     let first = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::signed_less_equal(1u32.into(), n), true);
+        .assume_condition_field(StoredConditionTerm::signed_less_equal(1u32.into(), n), true);
     assert!(memory_range_covers(
         &owned,
         &required(base.offset_by_bytes(8), 8u32.into()),
@@ -15271,14 +15273,14 @@ mod shared_wide_bound_tests {
         );
         let empty = PureFactContext::new();
         let complete = empty.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 length.clone(),
                 OldMachineTerm::uint64_constant(i32::MAX as u64 - 1),
             ),
             true,
         );
         let truncated = empty.clone().assume_condition_field(
-            OldConditionTerm::unsigned_less_equal(
+            StoredConditionTerm::unsigned_less_equal(
                 low,
                 OldMachineTerm::constant(i32::MAX as u32 - 1),
             ),

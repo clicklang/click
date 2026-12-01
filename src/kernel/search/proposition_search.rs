@@ -2476,7 +2476,7 @@ fn native_view_prefix_premises(
         return None;
     }
     let coverage = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(
+        StoredConditionTerm::uint64_less_equal(
             bytes.old_form().clone(),
             source_bytes.old_form().clone(),
         ),

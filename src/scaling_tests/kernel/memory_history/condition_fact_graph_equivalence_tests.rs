@@ -14,8 +14,10 @@ fn condition_fact_graph_queries_scale_without_fact_index() {
         let source = less_than(sum(var(0)), var(9000));
         let mut context = PureFactContext::new();
         for index in 0..size {
-            context = context
-                .assume_condition_field(OldConditionTerm::equal(var(index), var(index + 1)), true);
+            context = context.assume_condition_field(
+                StoredConditionTerm::int32_equal(var(index), var(index + 1)),
+                true,
+            );
         }
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
@@ -49,7 +51,7 @@ fn failed_check_cell_capture_is_bounded_and_ignores_unrelated_facts() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(var(990_000 + index), OldMachineTerm::constant(7)),
+                StoredConditionTerm::int32_equal(var(990_000 + index), OldMachineTerm::constant(7)),
                 true,
             );
         }

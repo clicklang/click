@@ -158,7 +158,8 @@ impl Contradictions {
             }
             return;
         }
-        let written = condition.old_form();
+        let written = condition.written_for_condition_match();
+        let written = written.as_ref();
         // Sorted comparison operands are local index keys. Importing that
         // synthesized spelling could populate another producer's output cache.
         self.adjust_polarity(
@@ -634,9 +635,9 @@ mod tests {
                             .iter_stored()
                             .enumerate()
                             .filter(|(index, _)| *index != dropped)
-                            .map(|(_, (condition, value))| (condition.old_form().clone(), *value))
+                            .map(|(_, (condition, value))| (condition.clone(), *value))
                             .collect::<Vec<_>>();
-                        latest.restricted_to_facts(&kept, &[])
+                        latest.restricted_to_stored_facts(&kept, &[])
                     }
                     _ => latest,
                 };

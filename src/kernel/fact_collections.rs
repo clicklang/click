@@ -133,6 +133,13 @@ impl<K: Ord, V> FactMap<K, V> {
         self.0.get_by(compare)
     }
 
+    pub(crate) fn get_key_value_by(
+        &self,
+        compare: impl FnMut(&K) -> std::cmp::Ordering,
+    ) -> Option<(&K, &V)> {
+        self.0.get_key_value_by(compare)
+    }
+
     pub(crate) fn get_key_value(&self, key: &K) -> Option<(&K, &V)> {
         self.0.get_key_value(key)
     }

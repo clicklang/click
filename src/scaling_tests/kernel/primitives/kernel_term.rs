@@ -579,7 +579,7 @@ fn conditional_observation_retyping_matches_native_import_without_expanding_dags
     let signed = MachineIntegerType::Int32;
     let a = OldMachineTerm::Variable(Variable(995910));
     let b = OldMachineTerm::Variable(Variable(995911));
-    let guard = OldConditionTerm::unsigned_less_equal(a.clone(), b.clone());
+    let guard = StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone());
     let native = OldMachineTerm::If {
         condition: guard.clone(),
         then_term: Box::new(a.clone()),
@@ -997,7 +997,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
             assert!(work <= 48, "size={size} unrelated={unrelated} work={work}");
             let (reference, work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTerm::shared_array_reference(
-                    crate::kernel::ProgramPoint::at(&memory),
+                    Some(crate::kernel::ProgramPoint::at(&memory)),
                     root.clone(),
                     ProgramType::Int32,
                 )

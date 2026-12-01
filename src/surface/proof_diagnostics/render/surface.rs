@@ -3001,6 +3001,11 @@ impl Printer<'_> {
                     {
                         return None;
                     }
+                    // An array read at no state is named as at the current one.
+                    let Some(memory) = memory else {
+                        let naming = self.labels.current_naming()?.clone();
+                        return Some(atom(self.exact_pointer_value(pointer, &naming)?));
+                    };
                     let (point, naming) = self.labels.source_memory_context(memory.memory())?;
                     let (point, naming) = (point.to_owned(), naming.clone());
                     let name = self.exact_pointer_value(pointer, &naming)?;
@@ -3010,9 +3015,12 @@ impl Printer<'_> {
                         format!("at({point}, {name})")
                     }));
                 }
-                self.place_read_in(memory.memory(), |printer| {
-                    printer.pointer(pointer.address(), depth + 1)
-                })
+                match memory {
+                    Some(memory) => self.place_read_in(memory.memory(), |printer| {
+                        printer.pointer(pointer.address(), depth + 1)
+                    }),
+                    None => self.pointer(pointer.address(), depth + 1),
+                }
             }
             PureFunctionArgument::ArrayRef { .. } => self.placeholder(|_| "<array>".into()),
         }

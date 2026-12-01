@@ -110,9 +110,9 @@ pub(in crate::kernel) fn order_condition(
     strict: bool,
 ) -> crate::kernel::StoredConditionTerm {
     if strict {
-        OldConditionTerm::signed_less_than(lower, upper)
+        StoredConditionTerm::signed_less_than(lower, upper)
     } else {
-        OldConditionTerm::signed_less_equal(lower, upper)
+        StoredConditionTerm::signed_less_equal(lower, upper)
     }
 }
 
@@ -950,11 +950,11 @@ pub(in crate::kernel) fn count_fold_split_parts_match(
         // [lo, hi] makes one side empty and the other over-count, so without
         // these bound checks the rule proves false equalities (e.g.
         // lo=0, mid=5, hi=2 gives 2 == 3).
-        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
+        && assumptions.decide_boolean_operand(StoredConditionTerm::signed_less_equal(
             first.start.clone(),
             first.end.clone(),
         ).producer_view()) == Some(true)
-        && assumptions.decide_boolean_operand(OldConditionTerm::signed_less_equal(
+        && assumptions.decide_boolean_operand(StoredConditionTerm::signed_less_equal(
             second.start.clone(),
             second.end.clone(),
         ).producer_view()) == Some(true)
@@ -1805,7 +1805,7 @@ mod retained_fold_endpoint_tests {
                 left: Box::new(OldMachineTerm::Variable(variable)),
                 right: Box::new(OldMachineTerm::Variable(variable)),
             };
-            let source = OldConditionTerm::machine_compare(
+            let source = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
                 native(Variable(999102)),

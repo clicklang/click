@@ -10,12 +10,18 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
     let n = B::Variable(Variable(120));
     let d = B::Variable(Variable(121));
     let input = B::uint64_remainder(n.clone(), d.clone());
-    let guard = C::uint64_less_than(n.clone(), d.clone());
+    let guard = StoredConditionTerm::uint64_less_than(n.clone(), d.clone());
     for facts in [
         HashMap::new(),
         HashMap::from([(guard.clone(), false)]),
-        HashMap::from([(C::uint64_less_equal(n.clone(), d.clone()), true)]),
-        HashMap::from([(C::signed_less_than(n.clone(), d.clone()), true)]),
+        HashMap::from([(
+            StoredConditionTerm::uint64_less_equal(n.clone(), d.clone()),
+            true,
+        )]),
+        HashMap::from([(
+            StoredConditionTerm::signed_less_than(n.clone(), d.clone()),
+            true,
+        )]),
     ] {
         assert_eq!(
             TermRewrite::for_decided_guards(&HashMap::new(), &facts).bits(&input),
@@ -27,7 +33,10 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(2000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(2000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }
@@ -56,7 +65,7 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
 fn division_bound_lookup_ignores_unrelated_conditions() {
     let n = B::Variable(Variable(100));
     let d = B::Variable(Variable(101));
-    let goal = C::signed_less_equal(
+    let goal = StoredConditionTerm::signed_less_equal(
         binary_node!(UInt32, Divide, Box::new(n), Box::new(d)),
         B::constant(65535),
     );
@@ -71,12 +80,15 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             .collect();
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(1000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(1000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).rewrite_written_field(&goal)
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
@@ -100,7 +112,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
                 Box::new(B::Variable(Variable(1000 + i)))
             );
         }
-        let goal = C::signed_less_equal(
+        let goal = StoredConditionTerm::signed_less_equal(
             binary_node!(
                 UInt32,
                 Divide,
@@ -117,7 +129,7 @@ fn division_bound_work_scales_with_its_selected_expression() {
             .map(|guard| (guard, true))
             .collect();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_decided_guards(&HashMap::new(), &facts).condition(goal.old_form())
+            TermRewrite::for_decided_guards(&HashMap::new(), &facts).rewrite_written_field(&goal)
         });
         assert_eq!(result.operand_view().constant(), Some(true));
         measured.push(work);
@@ -132,13 +144,16 @@ fn division_bound_work_scales_with_its_selected_expression() {
 fn remainder_guard_lookup_ignores_unrelated_conditions() {
     let n = B::Variable(Variable(100));
     let input = B::remainder(B::subtract(n.clone(), B::constant(4)), B::constant(4));
-    let guard = C::signed_less_equal(B::constant(4), n.clone());
+    let guard = StoredConditionTerm::signed_less_equal(B::constant(4), n.clone());
     let mut measured = Vec::new();
     for count in [0, 32, 128, 512] {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(1000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(1000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }

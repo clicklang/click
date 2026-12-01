@@ -672,7 +672,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
             )
         };
     let bound = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(
+        StoredConditionTerm::uint64_less_equal(
             bits.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64),
         ),
@@ -706,7 +706,7 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
     );
     assert!(remaining.is_empty());
     let weaker = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(
+        StoredConditionTerm::uint64_less_equal(
             bits.clone(),
             OldMachineTerm::uint64_constant((i64::MAX as u64) + 1),
         ),

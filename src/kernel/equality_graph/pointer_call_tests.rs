@@ -68,7 +68,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         .clone()
         .store(p.clone(), ProgramValue::Int32(word(32)));
     let array = |memory: &SymbolicMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
-        point: crate::kernel::ProgramPoint::of_memory(memory),
+        point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
         pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32Pointer)),
         element_type,
     };
@@ -157,7 +157,8 @@ fn pointer_call_evidence_stays_scoped() {
         call("get", vec![argument(51)]),
     );
     let p = Address::symbolic(Variable(52));
-    let premise = Proposition::condition_is(OldConditionTerm::equal(word(50), word(51)), true);
+    let premise =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(word(50), word(51)), true);
     let held = equal(&p, &a);
     let goal = equal(&p, &b);
     let base = PureFactContext::new().assume_proposition(held.clone());

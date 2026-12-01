@@ -13,7 +13,7 @@ fn with_unrelated_slices(body: Proposition, size: u64, base: u64) -> Proposition
             Box::new(proposition),
             Box::new(Proposition::And(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         count_of(t),
                         OldMachineTerm::uint64_constant(index),
                     ),

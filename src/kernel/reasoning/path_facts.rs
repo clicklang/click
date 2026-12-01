@@ -2742,7 +2742,7 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn prepared_path_effect_fragment_keeps_fresh_rebuild_ordering() {
-        let condition = OldConditionTerm::equal(
+        let condition = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(912_347)),
             OldMachineTerm::constant(3),
         );
@@ -2791,7 +2791,7 @@ mod mandatory_integer_obligation_tests {
 
     #[test]
     fn prepared_path_delta_rejects_a_conflicting_pure_successor() {
-        let condition = OldConditionTerm::equal(
+        let condition = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(912_345)),
             OldMachineTerm::constant(3),
         );
@@ -2877,7 +2877,7 @@ mod native_observation_guard_tests {
                 CompareRelation::LessThan,
                 CompareRelation::GreaterEqual,
             ] {
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     format,
                     relation,
                     expression.clone(),
@@ -2932,7 +2932,7 @@ mod native_observation_guard_tests {
                         1
                     );
                     let missing = Proposition::condition_is(
-                        OldConditionTerm::equal(variable(850_013), variable(850_014)),
+                        StoredConditionTerm::int32_equal(variable(850_013), variable(850_014)),
                         true,
                     );
                     assert_eq!(
@@ -2960,13 +2960,13 @@ mod native_observation_guard_tests {
         let value = OldMachineTerm::Variable(Variable(912_801));
         let native = match ty {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
-                OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(0))
+                StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(0))
             }
             MachineIntegerType::Int64 => {
-                OldConditionTerm::int64_equal(value.clone(), OldMachineTerm::int64_constant(0))
+                StoredConditionTerm::int64_equal(value.clone(), OldMachineTerm::int64_constant(0))
             }
             MachineIntegerType::UInt64 => {
-                OldConditionTerm::uint64_equal(value.clone(), OldMachineTerm::uint64_constant(0))
+                StoredConditionTerm::uint64_equal(value.clone(), OldMachineTerm::uint64_constant(0))
             }
             _ => unreachable!(),
         };
@@ -3056,7 +3056,7 @@ mod native_observation_guard_tests {
             let goal =
                 crate::kernel::IntegerComparisonOperator::Equal.condition(a.clone(), b.clone());
             let opposite = crate::kernel::IntegerComparisonOperator::NotEqual.condition(a, b);
-            let source = OldConditionTerm::machine_compare(
+            let source = StoredConditionTerm::machine_compare(
                 ty,
                 CompareRelation::Equal,
                 OldMachineTerm::logical_machine_binary(
@@ -3272,11 +3272,14 @@ mod shared_reconstruction_tests {
         for v in [x, y] {
             bounded = bounded
                 .assume_condition_field(
-                    OldConditionTerm::signed_greater_equal(v.clone(), OldMachineTerm::constant(0)),
+                    StoredConditionTerm::signed_greater_equal(
+                        v.clone(),
+                        OldMachineTerm::constant(0),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
+                    StoredConditionTerm::signed_less_equal(v, OldMachineTerm::constant(100)),
                     true,
                 );
         }
@@ -3344,7 +3347,7 @@ mod certified_merge_tests {
 
     #[test]
     fn certified_merge_keeps_already_known_facts_and_the_original_prefix() {
-        let condition = OldConditionTerm::equal(
+        let condition = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(1024000)),
             OldMachineTerm::constant(7),
         );

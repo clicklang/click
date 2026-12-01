@@ -495,7 +495,7 @@ mod tests {
         // contains a range bound that refers to the same structural version.
         record(&memory, &pointer, LoadKind::Int32, &origin, 4);
         (
-            Proposition::condition_is(OldConditionTerm::equal(read, 0u32.into()), true),
+            Proposition::condition_is(StoredConditionTerm::int32_equal(read, 0u32.into()), true),
             bound,
         )
     }
@@ -628,7 +628,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let value = canonicalized_symbolic_load_value_with_identity(
                 &memory,
-                None,
+                ReadContext::at(&ProgramPoint::of_memory(&memory)),
                 &pointer,
                 ty,
                 &mut facts,

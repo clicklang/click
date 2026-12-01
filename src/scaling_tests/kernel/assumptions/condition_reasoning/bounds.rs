@@ -13,7 +13,7 @@ fn shared_bound_consumers_preserve_dag_operands() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(995000 + i)),
                         OldMachineTerm::constant(7),
                     ),
@@ -76,7 +76,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::Variable(Variable(997000 + i)),
                         OldMachineTerm::constant(7),
                     ),
@@ -116,7 +116,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                             true,
                         )
                         .assume_condition_field(
-                            OldConditionTerm::signed_less_equal(alias, right.clone()),
+                            StoredConditionTerm::signed_less_equal(alias, right.clone()),
                             true,
                         );
                     // This is the full dispatcher, through an equality alias
@@ -169,7 +169,7 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
             let mut facts = PureFactContext::new();
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_than(
+                    StoredConditionTerm::signed_less_than(
                         OldMachineTerm::Variable(Variable(998000 + i * 2)),
                         OldMachineTerm::Variable(Variable(998001 + i * 2)),
                     ),
@@ -240,11 +240,14 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
         let index = OldMachineTerm::Variable(var);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(0u32.into(), index.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(size)),
+                StoredConditionTerm::signed_less_than(
+                    index.clone(),
+                    OldMachineTerm::constant(size),
+                ),
                 true,
             )),
         );
@@ -271,8 +274,11 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             assert!(
                 !context.proposition_proves_condition(
                     &source,
-                    OldConditionTerm::signed_less_than(OldMachineTerm::Variable(var), 7u32.into())
-                        .producer_view(),
+                    StoredConditionTerm::signed_less_than(
+                        OldMachineTerm::Variable(var),
+                        7u32.into()
+                    )
+                    .producer_view(),
                     true,
                 )
             );

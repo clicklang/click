@@ -295,19 +295,19 @@ fn split_formation_fixture() -> (
     let i = OldMachineTerm::Variable(Variable(930_603));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(0u32.into(), from.clone()),
+            StoredConditionTerm::signed_less_than(0u32.into(), from.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(from.clone(), i.clone()),
+            StoredConditionTerm::signed_less_equal(from.clone(), i.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_than(i.clone(), to.clone()),
+            StoredConditionTerm::signed_less_than(i.clone(), to.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
+            StoredConditionTerm::signed_less_equal(to.clone(), 8u32.into()),
             true,
         );
     let position = p.address().offset_by_elements(i, 4);
@@ -370,9 +370,9 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
         let equal = |a, b| {
             Proposition::condition_is(
                 if wide {
-                    OldConditionTerm::int64_equal(a, b)
+                    StoredConditionTerm::int64_equal(a, b)
                 } else {
-                    OldConditionTerm::equal(a, b)
+                    StoredConditionTerm::int32_equal(a, b)
                 },
                 true,
             )
@@ -432,7 +432,7 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let load =
         crate::kernel::eval::load_variable_for_exact_cell(&memory, &address, LoadKind::Int32, 4);
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(OldMachineTerm::Variable(load), 0u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(load), 0u32.into()),
         true,
     );
     let result = pointer_offset_by_elements_paths(

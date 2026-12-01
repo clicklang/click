@@ -89,6 +89,7 @@ fn prepared_pure_application_ignores_unrelated_facts() {
             array_refs: arrays,
             requires: requires.clone(),
             surface_requirements: forms,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
             "argument guard scaling",

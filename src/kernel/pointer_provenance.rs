@@ -352,7 +352,10 @@ mod tests {
         let offset = OldMachineTerm::Variable(Variable(830_003));
         let facts = [
             equality(&a, &b),
-            Proposition::condition_is(OldConditionTerm::equal(offset.clone(), 0u32.into()), true),
+            Proposition::condition_is(
+                StoredConditionTerm::int32_equal(offset.clone(), 0u32.into()),
+                true,
+            ),
         ];
         let context = facts.iter().fold(PureFactContext::new(), |c, f| {
             c.assume_proposition(f.clone())

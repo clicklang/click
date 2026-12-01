@@ -33,9 +33,9 @@ pub(crate) fn prove_separation_elements(
     Theorem::new(Proposition::Implies(
         Box::new(Proposition::condition_is(
             if wide {
-                OldConditionTerm::int64_equal(i.clone(), j.clone())
+                StoredConditionTerm::int64_equal(i.clone(), j.clone())
             } else {
-                OldConditionTerm::equal(i.clone(), j.clone())
+                StoredConditionTerm::int32_equal(i.clone(), j.clone())
             },
             false,
         )),
@@ -77,9 +77,9 @@ pub(crate) fn prove_separation_distinct_elements(
     Theorem::new(Proposition::Implies(
         Box::new(Proposition::condition_is(
             if wide {
-                OldConditionTerm::int64_equal(i.clone(), j.clone())
+                StoredConditionTerm::int64_equal(i.clone(), j.clone())
             } else {
-                OldConditionTerm::equal(i.clone(), j.clone())
+                StoredConditionTerm::int32_equal(i.clone(), j.clone())
             },
             false,
         )),
@@ -158,7 +158,7 @@ pub(crate) fn prove_separation_subrange(
             .fold(conclusion, |body, (left, right)| {
                 Proposition::Implies(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessEqual,
                             left,
@@ -217,7 +217,7 @@ pub(crate) fn prove_separation_adjacent_ranges(
             .fold(conclusion, |body, (left, right)| {
                 Proposition::Implies(
                     Box::new(Proposition::condition_is(
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessEqual,
                             left,
@@ -283,7 +283,7 @@ pub(crate) fn prove_separation_rebase(
             .expect("rebase admits machine integer bounds")
             .into(),
     );
-    let ordered = OldConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
+    let ordered = StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, lo, hi);
     Theorem::new(
         [nonnegative, ordered]
             .into_iter()
@@ -342,7 +342,7 @@ pub(crate) fn prove_separation_contains_element(
         .fold(conclusion, |body, (relation, left, right)| {
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::machine_compare(format, relation, left, right),
+                    StoredConditionTerm::machine_compare(format, relation, left, right),
                     true,
                 )),
                 Box::new(body),

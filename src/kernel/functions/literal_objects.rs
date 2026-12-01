@@ -38,11 +38,11 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
     let bytes = OldMachineTerm::Variable(Variable(92_001));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(0u32.into(), bytes.clone()),
+            StoredConditionTerm::signed_less_equal(0u32.into(), bytes.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(bytes.clone(), 3u32.into()),
+            StoredConditionTerm::signed_less_equal(bytes.clone(), 3u32.into()),
             true,
         );
     assert!(facts.proves_memory_loadable(&memory, &Default::default(), &pointer, &bytes));
@@ -67,7 +67,7 @@ fn a_literal_span_is_checked_in_the_selected_memory() {
 
     let wide = OldMachineTerm::Variable(Variable(92_003));
     let facts = facts.assume_condition_field(
-        OldConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
+        StoredConditionTerm::uint64_less_equal(wide.clone(), OldMachineTerm::uint64_constant(3)),
         true,
     );
     assert!(facts.proves_native_memory_loadable(&memory, &Default::default(), &pointer, &wide));

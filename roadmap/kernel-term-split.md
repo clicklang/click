@@ -592,6 +592,74 @@ when the total improves. For a scaling failure, measure the traversal before
 changing it. Record the commit, recovered cases, new failures and remaining
 failures for each batch.
 
+Step 6 has removed the old overflow constructors. The premise index and
+comparison readers use stored operands, and checking signed overflow now
+folds literal operands through the shared operator. Signed definedness proofs,
+source-range capability checks and diagnostics also read stored predicates.
+Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
+[PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
+
+Step 6 also moved the byte, short, and 128-bit comparison constructors onto
+the shared term store. Signed 32-bit order now has one constructor for all
+four directions on `StoredConditionTerm`. It evaluates closed word
+expressions and keeps symbolic premises in their original representation.
+[PR 4806](https://github.com/clicklang/click/pull/4806) · [PR 4810](https://github.com/clicklang/click/pull/4810)
+
+All ten 32-bit machine comparison constructors now enter through
+`StoredConditionTerm`. Four signed orders, four unsigned orders and the two
+written equality formats share the same word normalization and closed-expression
+evaluation. Symbolic comparisons still used the old predicate at this milestone.
+[PR 4813](https://github.com/clicklang/click/pull/4813)
+
+Symbolic signed 32-bit orders now use `KernelTermNode::BoolCompare`.
+Checking, fact lookup, path evidence and replay retain the original written
+premise and its signed relation. Closed arithmetic still evaluates at its
+written width. The old `Compare` and `Overflows` variants remain in step 6.
+[PR 4815](https://github.com/clicklang/click/pull/4815)
+
+All ten machine integer formats now use `StoredConditionTerm::machine_compare`.
+The four unsigned 64-bit orders and both 64-bit equality spellings enter there
+or through their width-specific stored constructors. Unsigned 64-bit checks
+share the mask and endpoint rules. The general constructor on
+`OldConditionTerm` and all its callers have been retired.
+[PR 4816](https://github.com/clicklang/click/pull/4816)
+
+All four symbolic unsigned 32-bit orders now use `KernelTermNode::BoolCompare`.
+The endpoint rules read the stored order after simplifying bitwise operations.
+Local verification passed all 8,706 unit and API tests, 5,155 Markdown cases,
+and 59 example projects. Both written 32-bit equality formats and the 64-bit
+symbolic comparisons still used native predicates at this milestone.
+[PR 4820](https://github.com/clicklang/click/pull/4820)
+
+Quantified instantiation and fact transport now match machine predicates by
+operator and operands. Both readers preserve the signedness of orders,
+reversal of mirrored orders in transport, and the two operand pairings of
+word equality. Their explicit matches on the old comparison and overflow
+variants have been removed.
+[PR 4821](https://github.com/clicklang/click/pull/4821)
+
+Both spellings of symbolic 32-bit equality now use a shared comparison root.
+Fold substitution keeps indexed read guards in machine form. A compared read
+preserves its producing declaration and its load handle across memory arenas.
+Unit, Rust import, Markdown and example checks passed on the merged change.
+[PR 4823](https://github.com/clicklang/click/pull/4823)
+
+Symbolic 64-bit equalities and orders now use shared comparison roots. Machine
+and logical alignment checks build the same masked-address predicate. Unit,
+Markdown, Rust import and example checks passed on the merged change.
+[PR 4828](https://github.com/clicklang/click/pull/4828)
+
+Logical machine comparisons and bounded machine conditional guards now store
+their retained comparisons directly as shared Boolean roots. The guard tests
+cover arithmetic depths through 1,024 and require zero machine exports.
+[PR 4830](https://github.com/clicklang/click/pull/4830)
+
+Surface raising and fact-stability checks recognize signed 32-bit fold
+equalities from borrowed operands. Both accept a fold on either side of
+the equality, including one inside an immediate addition.
+[PR 4831](https://github.com/clicklang/click/pull/4831)
+
+
 | Step | Change | Exit condition |
 | --- | --- | --- |
 | 1 | Move the primary condition map's explicit-premise iterator to stored handles. | Delete the old iterator and migrate all six callers. Context inclusion reuses the original premise, and selected Integer equality reads its operands directly. Merged in [PR 4690](https://github.com/clicklang/click/pull/4690). |

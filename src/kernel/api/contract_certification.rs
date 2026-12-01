@@ -1674,7 +1674,7 @@ fn program_function_contract_entry_facts(
                 assumptions,
                 ContractEntryFactOrigin::Span,
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_less_equal(
+                    StoredConditionTerm::uint64_less_equal(
                         length.clone(),
                         OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
                     ),
@@ -2036,7 +2036,7 @@ fn program_function_contract_entry_facts(
             &entry_resources,
             required,
             function.composite_resource_definitions(),
-            entry_state.memory(),
+            &entry_state.program_point(),
             &assumptions,
         )
         .or_else(|| {
@@ -2824,13 +2824,13 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
         })
     };
     let definitionally_covers =
-        |available: &ResourceContext, required: &ResourceContext, memory: &SymbolicMemory| {
+        |available: &ResourceContext, required: &ResourceContext, at: &ProgramPoint| {
             required.facts().iter().all(|fact| {
                 expose_composite_resource_fact(
                     available,
                     fact,
                     composite_resource_definitions,
-                    memory,
+                    at,
                     assumptions,
                 )
                 .is_some()
@@ -2858,10 +2858,10 @@ pub(in crate::kernel) fn resource_contexts_definitionally_equal_with_definitions
                     left,
                     right,
                     composite_resource_definitions,
-                    left_memory,
+                    left_point,
                     assumptions,
-                ) || (definitionally_covers(left, right, left_memory)
-                    && definitionally_covers(right, left, left_memory))
+                ) || (definitionally_covers(left, right, left_point)
+                    && definitionally_covers(right, left, left_point))
             },
         )
     {
@@ -3349,13 +3349,13 @@ pub(crate) fn condition_holds_by_memory_resolution(
                 || assumptions
                     .has_anchored_bitvector_equality_fact_for_memory_resolution(left, right)
                 || assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &OldConditionTerm::signed_less_equal(
+                    &StoredConditionTerm::signed_less_equal(
                         left.as_ref().clone(),
                         right.as_ref().clone(),
                     ),
                     true,
                 ) && assumptions.proves_stored_order_condition_for_memory_resolution(
-                    &OldConditionTerm::signed_less_equal(
+                    &StoredConditionTerm::signed_less_equal(
                         right.as_ref().clone(),
                         left.as_ref().clone(),
                     ),
@@ -3594,7 +3594,7 @@ mod shared_contract_operand_tests {
         };
         let left = offset(a.clone());
         let right = offset(b.clone());
-        let equation = OldConditionTerm::equal(
+        let equation = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(1017152)),
             OldMachineTerm::Variable(Variable(1017153)),
         );
@@ -3628,8 +3628,9 @@ mod shared_contract_operand_tests {
             4,
         );
         let empty = PureFactContext::new();
-        let lower = OldConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
-        let upper = OldConditionTerm::signed_less_equal(
+        let lower =
+            StoredConditionTerm::signed_greater_equal(x.clone(), OldMachineTerm::constant(0));
+        let upper = StoredConditionTerm::signed_less_equal(
             x.clone(),
             OldMachineTerm::constant(i32::MAX as u32 / 4),
         );
@@ -3713,7 +3714,8 @@ mod prepared_entry_cases_tests {
             .expect("flag = 0, y = 1 satisfies the precondition");
         let entry = open_entry(flag.clone(), OldMachineTerm::Variable(Variable(101)))
             .expect("a symbolic conditional is a single entry requirement");
-        let flag_is_zero = OldConditionTerm::equal(flag.clone(), OldMachineTerm::constant(0));
+        let flag_is_zero =
+            StoredConditionTerm::int32_equal(flag.clone(), OldMachineTerm::constant(0));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero.clone(), false)));
         assert!(!entry.states(&Proposition::condition_is(flag_is_zero, true)));
         assert!(entry.facts().iter().any(|fact| {

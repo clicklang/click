@@ -1640,8 +1640,9 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             pointer,
             element_type,
         } => PureFunctionArgument::ArrayRef {
-            point: point
-                .with_renamed_memory(crate::kernel::intern_memory(s.memory(point.memory()))),
+            point: point.as_ref().map(|point| {
+                point.with_renamed_memory(crate::kernel::intern_memory(s.memory(point.memory())))
+            }),
             pointer: s.program_value(pointer),
             element_type: *element_type,
         },
@@ -3464,7 +3465,9 @@ fn collect_call_argument_bound_variables(
         PureFunctionArgument::Algebraic(term) => collect_algebraic_bound_variables(term, variables),
         PureFunctionArgument::Integer(_) => {}
         PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-            collect_memory_bound_variables(point.memory(), variables);
+            if let Some(point) = point {
+                collect_memory_bound_variables(point.memory(), variables);
+            }
             collect_program_value_bound_variables(pointer, variables);
         }
     }
@@ -3639,7 +3642,9 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
                     }
                     PureFunctionArgument::Integer(_) => {}
                     PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        collect_memory_bound_variables(point.memory(), variables);
+                        if let Some(point) = point {
+                            collect_memory_bound_variables(point.memory(), variables);
+                        }
                         collect_program_value_bound_variables(pointer, variables);
                     }
                 }
@@ -3742,7 +3747,9 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
                     }
                     PureFunctionArgument::Integer(_) => {}
                     PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        collect_memory_bound_variables(point.memory(), variables);
+                        if let Some(point) = point {
+                            collect_memory_bound_variables(point.memory(), variables);
+                        }
                         collect_program_value_bound_variables(pointer, variables);
                     }
                 }
@@ -5608,7 +5615,7 @@ mod machine_integer_substitution_tests {
         };
         let equation = |pointer| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     read(pointer),
@@ -8177,7 +8184,9 @@ fn substitute_pointer_variable_in_spec_function_argument(
             pointer,
             element_type,
         } => SpecPureFunctionArgument::ArrayRef {
-            point: substitute_pointer_variable_in_spec_point(memory, from, to),
+            point: memory
+                .as_ref()
+                .map(|memory| substitute_pointer_variable_in_spec_point(memory, from, to)),
             pointer: substitute_pointer_variable_in_spec_expression(pointer, from, to),
             element_type: *element_type,
         },

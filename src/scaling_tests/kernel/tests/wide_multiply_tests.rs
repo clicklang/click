@@ -58,9 +58,9 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
     ] {
         let variable = OldMachineTerm::Variable(Variable(153_000));
         let condition = if ty == MachineIntegerType::Int64 {
-            OldConditionTerm::int64_equal(variable.clone(), input)
+            StoredConditionTerm::int64_equal(variable.clone(), input)
         } else {
-            OldConditionTerm::uint64_equal(variable.clone(), input)
+            StoredConditionTerm::uint64_equal(variable.clone(), input)
         };
         let mut samples = Vec::new();
         for size in [16, 64, 256, 1024] {

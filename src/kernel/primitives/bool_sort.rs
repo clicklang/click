@@ -24,6 +24,7 @@
 
 use super::{OldConditionTerm, Proposition, PureFunctionArgument};
 use crate::kernel::SharedPureApplication;
+use crate::kernel::StoredConditionTerm;
 
 impl SharedPureApplication {
     pub(in crate::kernel) fn map_arguments(
@@ -49,8 +50,13 @@ impl super::StoredConditionTerm {
     pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {
         let byte = super::MachineIntegerType::UInt8;
         let zero = super::OldMachineTerm::bool_literal_word(byte, false);
-        OldConditionTerm::narrow_compare(byte, super::CompareRelation::Equal, word.clone(), zero)
-            .negated()
+        crate::kernel::StoredConditionTerm::machine_compare(
+            byte,
+            super::CompareRelation::Equal,
+            word.clone(),
+            zero,
+        )
+        .negated()
     }
 
     pub(crate) fn truth_of_bool_word(word: &super::OldMachineTerm) -> Self {
@@ -208,7 +214,7 @@ impl super::StoredConditionTerm {
             | ProgramValue::UInt8(word)
             | ProgramValue::UInt16(word)) => {
                 let format = MachineIntegerType::from_program_type(narrow.program_type())?;
-                OldConditionTerm::narrow_compare(
+                crate::kernel::StoredConditionTerm::machine_compare(
                     format,
                     crate::kernel::CompareRelation::Equal,
                     word.clone(),
@@ -219,13 +225,13 @@ impl super::StoredConditionTerm {
                 )
             }
             ProgramValue::Int32(word) | ProgramValue::UInt32(word) => {
-                OldConditionTerm::equal(word.clone(), OldMachineTerm::constant(0))
+                StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0))
             }
             ProgramValue::Int64(word) => {
-                OldConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
+                StoredConditionTerm::int64_equal(word.clone(), OldMachineTerm::int64_constant(0))
             }
             ProgramValue::UInt64(word) => {
-                OldConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
+                StoredConditionTerm::uint64_equal(word.clone(), OldMachineTerm::uint64_constant(0))
             }
             value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
                 let source = MachineIntegerType::from_program_type(value.program_type())?;

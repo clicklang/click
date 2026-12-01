@@ -100,7 +100,7 @@ fn exact_index_constant_substitution_requires_its_selected_fact_and_fitting_prod
         )
     };
     let address = pointer(4);
-    let native_source = OldConditionTerm::equal(
+    let native_source = StoredConditionTerm::int32_equal(
         value.structural_value().clone(),
         OldMachineTerm::constant(7),
     );

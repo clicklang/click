@@ -99,7 +99,7 @@ fn division_operands(term: View<'_>) -> Option<(Ty, Op, [View<'_>; 2])> {
 
 fn cast_operand(source: Ty, destination: Ty, value: View<'_>) -> ComparisonOperand<'static> {
     match value {
-        View::Old(value) => ComparisonOperand::Constant(OldMachineTerm::sign_cast32(
+        View::Old(value) => ComparisonOperand::Owned(OldMachineTerm::sign_cast32(
             source,
             destination,
             value.clone(),
@@ -113,7 +113,7 @@ fn cast_operand(source: Ty, destination: Ty, value: View<'_>) -> ComparisonOpera
 fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonOperand<'static> {
     use crate::kernel::{KernelTerm, KernelTermImport};
     if let [View::Old(left), View::Old(right)] = operands {
-        return ComparisonOperand::Constant(division_at(format, op, left.clone(), right.clone()));
+        return ComparisonOperand::Owned(division_at(format, op, left.clone(), right.clone()));
     }
     let literal = |operand: View<'_>| {
         operand
@@ -121,11 +121,11 @@ fn division_at_views(format: Ty, op: Op, operands: [View<'_>; 2]) -> ComparisonO
             .map(|term| OldMachineTerm::operand32(format, term))
     };
     if let [Some(left), Some(right)] = operands.map(literal) {
-        return ComparisonOperand::Constant(division_at(format, op, left, right));
+        return ComparisonOperand::Owned(division_at(format, op, left, right));
     }
     if op == Op::Divide && literal(operands[1]).is_some_and(|term| term.constant32() == Some(1)) {
         return match literal(operands[0]) {
-            Some(term) => ComparisonOperand::Constant(term),
+            Some(term) => ComparisonOperand::Owned(term),
             None => ComparisonOperand::Observation(operands[0].retain(format)),
         };
     }
@@ -229,7 +229,7 @@ impl PureFactContext {
             return None;
         }
         let retain = |operand| match operand {
-            View::Old(term) => ComparisonOperand::Constant(term.clone()),
+            View::Old(term) => ComparisonOperand::Owned(term.clone()),
             View::Shared(_) => ComparisonOperand::Observation(operand.retain(view.format)),
         };
         let results = [
@@ -303,11 +303,11 @@ mod tests {
     }
 
     fn signed_nonnegative(value: OldMachineTerm) -> StoredConditionTerm {
-        OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
+        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), value)
     }
 
     fn signed_positive(value: OldMachineTerm) -> StoredConditionTerm {
-        OldConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
+        StoredConditionTerm::signed_less_than(OldMachineTerm::constant(0), value)
     }
 
     #[test]
@@ -359,7 +359,7 @@ mod tests {
                         CompareRelation::GreaterThan,
                         CompareRelation::GreaterEqual,
                     ] {
-                        let native = OldConditionTerm::machine_compare(
+                        let native = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),
@@ -542,14 +542,14 @@ mod tests {
             .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
+                StoredConditionTerm::uint32_equal(d.clone(), OldMachineTerm::uint32_constant(0))
                     .producer_view()
             ),
             Some(false)
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::unsigned_less_equal(
+                StoredConditionTerm::unsigned_less_equal(
                     d,
                     OldMachineTerm::uint32_constant(i32::MAX as u32)
                 )
@@ -582,7 +582,7 @@ mod tests {
                     sigma(source, n.clone()),
                     sigma(source, d.clone()),
                 );
-                let equality = OldConditionTerm::machine_compare(
+                let equality = StoredConditionTerm::machine_compare(
                     other(source),
                     crate::kernel::CompareRelation::Equal,
                     cast,
@@ -604,7 +604,7 @@ mod tests {
         let (n, d) = (var(189_020), var(189_021));
         let context = PureFactContext::new()
             .assume_condition_field(signed_positive(sigma(Ty::UInt32, d.clone())), true);
-        let equality = OldConditionTerm::equal(
+        let equality = StoredConditionTerm::int32_equal(
             sigma(
                 Ty::UInt32,
                 OldMachineTerm::unsigned_divide(n.clone(), d.clone()),

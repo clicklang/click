@@ -298,7 +298,10 @@ fn integer_residue_consequence_needs_its_source() {
         I::constant_i64(0),
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::equal(OldMachineTerm::subtract(x, y), OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::subtract(x, y),
+            OldMachineTerm::constant(0),
+        ),
         true,
     );
     let context = PureFactContext::new().assume_proposition(source.clone());
@@ -414,7 +417,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     .expect("retained index");
     let observed = SharedMachineIntegerTerm::intern(M::UInt64, index);
     let bound = |index| {
-        OldConditionTerm::narrow_compare(
+        crate::kernel::StoredConditionTerm::machine_compare(
             M::UInt8,
             crate::kernel::CompareRelation::LessEqual,
             OldMachineTerm::Constant {

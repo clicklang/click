@@ -3176,11 +3176,10 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Some([left, right]) =
-        crate::kernel::machine_integer::comparison::native_int32_fold_equality(condition.old_form())
+        crate::kernel::machine_integer::comparison::int32_fold_equality(condition.producer_view())
     {
-        let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
-            crate::kernel::IntegerTerm::from_machine(MachineIntegerType::Int32, term.clone())
-                .map(Into::into)
+        let observe = |term: crate::kernel::MachineOperandView<'_>| -> Option<crate::kernel::SharedIntegerTerm> {
+            term.observe(MachineIntegerType::Int32).map(Into::into)
         };
         return integer_observation_comparison(
             &observe(left)?,
@@ -4882,7 +4881,13 @@ fn raise_kernel_term_dispatch(
             let raise = |selected: &ExecutionState| {
                 raise_call_argument(pointer, parameter_binding, selected, bound_variables)
             };
-            synthesize_at_read_origin(point, state, raise)?
+            match point {
+                Some(point) => synthesize_at_read_origin(point, state, raise)?,
+                // An array read at no state is an argument of a function
+                // that reads no memory, which lowers its plain pointer
+                // argument to no state.
+                None => raise(state)?,
+            }
         }
 
         Node::PointerRead { value, .. }

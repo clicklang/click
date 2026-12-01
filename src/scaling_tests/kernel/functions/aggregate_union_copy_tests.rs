@@ -104,7 +104,13 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
             )
             .unwrap();
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
-            copy_aggregate_fields_checked(memory, &source, &destination, &layout).unwrap()
+            copy_aggregate_fields_checked(
+                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &source,
+                &destination,
+                &layout,
+            )
+            .unwrap()
         });
         let last = destination.offset_by_bytes((count - 1) * 4);
         assert_eq!(
@@ -139,7 +145,13 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         );
         samples.push(work);
         let (unknown, work) = crate::instrumentation::measure_deterministic_work(|| {
-            copy_aggregate_fields_checked(forgotten, &source, &destination, &layout).unwrap()
+            copy_aggregate_fields_checked(
+                &crate::kernel::ProgramPoint::starting_at(&forgotten),
+                &source,
+                &destination,
+                &layout,
+            )
+            .unwrap()
         });
         assert!(unknown.known_value(&last).is_some());
         assert!(unknown.has_initialized_bytes_at(&destination, count * 4));
@@ -148,7 +160,13 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
             .with_block(source.base.clone(), count * 4)
             .with_block(destination.base.clone(), count * 4);
         assert_eq!(
-            copy_aggregate_fields_checked(uninitialized, &source, &destination, &layout).err(),
+            copy_aggregate_fields_checked(
+                &crate::kernel::ProgramPoint::starting_at(&uninitialized),
+                &source,
+                &destination,
+                &layout
+            )
+            .err(),
             Some(UndefinedBehavior::UninitializedRead)
         );
     }

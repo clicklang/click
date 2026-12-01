@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::proof::PureFactStore;
 use crate::kernel::proof::fact_reasoning::normalize_using_conditions;
 
@@ -50,12 +51,12 @@ fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
     let count = word(879001);
     let bound = |value, limit| {
         Proposition::condition_is(
-            OldConditionTerm::unsigned_less_than(value, OldMachineTerm::constant(limit)),
+            StoredConditionTerm::unsigned_less_than(value, OldMachineTerm::constant(limit)),
             true,
         )
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             OldMachineTerm::uint32_shift_left(OldMachineTerm::constant(1), count.clone()),
@@ -415,7 +416,7 @@ fn rounded_integer_float_bound_checks_only_the_cited_integer_endpoint() {
     );
     let bound = |word, upper| {
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(word, OldMachineTerm::constant(upper)),
+            StoredConditionTerm::signed_less_equal(word, OldMachineTerm::constant(upper)),
             true,
         )
     };

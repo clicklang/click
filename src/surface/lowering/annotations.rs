@@ -863,6 +863,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
             parameter_pointer_structs: Default::default(),
+            click_parameter_types: Default::default(),
             result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,
@@ -938,6 +939,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
@@ -1034,6 +1036,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
@@ -1421,6 +1424,8 @@ struct LoopAnnotationShape {
     parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     /// The struct the result points to, for a struct-pointer result.
     result_pointer_struct: Option<String>,
+    /// The declared types of a theorem's native parameters, by name.
+    click_parameter_types: Arc<BTreeMap<String, ClickType>>,
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     records: Vec<LoopLoweringRecord>,
@@ -1575,6 +1580,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         aggregate_parameters: shape.aggregate_parameters.clone(),
         program_parameter_types: shape.program_parameter_types.clone(),
         parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
+        click_parameter_types: shape.click_parameter_types.clone(),
         result_pointer_struct: shape.result_pointer_struct.clone(),
         pointer_element_types: shape.pointer_element_types.clone(),
         parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
@@ -2100,6 +2106,7 @@ fn annotate_function(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -2205,6 +2212,7 @@ fn annotate_function(
             aggregate_parameters: lowerer.aggregate_parameters,
             program_parameter_types: lowerer.program_parameter_types,
             parameter_pointer_structs: lowerer.parameter_pointer_structs,
+            click_parameter_types: lowerer.click_parameter_types,
             result_pointer_struct: lowerer.result_pointer_struct,
             pointer_element_types: lowerer.pointer_element_types,
             parameter_pointer_element_widths: lowerer.parameter_pointer_element_widths,
@@ -2448,6 +2456,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -2519,7 +2528,16 @@ fn fixed_state_elaboration<'a>(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
-        result_pointer_struct: None,
+        click_parameter_types: Default::default(),
+        result_pointer_struct: result.and_then(|result| match result {
+            // The result's struct, as its pointer value carries it, where
+            // the fixed state gives the value and its type.
+            ProgramValue::Pointer(pointer) => match crate::surface::PointerElement::of(pointer) {
+                crate::surface::PointerElement::Struct(name) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }),
         local_type_state: None,
         global_declarations: None,
         type_inference_failure: None,
@@ -2580,6 +2598,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
     pointer_element_widths: BTreeMap<String, u32>,
+    declarations: FixedStateDeclarations,
     elaborated: Option<&ElaboratedProofClause<'_>>,
 ) -> Result<SpecProposition, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
@@ -2594,6 +2613,10 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         opaque_click_functions,
         pointer_element_widths,
     );
+    // What the clause's names are declared as: the structs C parameters
+    // point to, and the types of a theorem's native parameters.
+    lowerer.parameter_pointer_structs = declarations.parameter_pointer_structs.into();
+    lowerer.click_parameter_types = declarations.click_parameter_types.into();
     // A declared object has a type before it has a value. In particular,
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
@@ -3034,6 +3057,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: Some(global_declarations),
@@ -3131,6 +3155,7 @@ pub(in crate::surface) fn function_contract_summary(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -3823,6 +3848,8 @@ struct AnnotationLowerer<'a> {
     parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     /// The struct the result points to, for a struct-pointer result.
     result_pointer_struct: Option<String>,
+    /// The declared types of a theorem's native parameters, by name.
+    click_parameter_types: Arc<BTreeMap<String, ClickType>>,
     /// Declared pointee types of parameters and encountered automatic locals.
     /// Local names are the frontend's distinct kernel bindings.
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
@@ -7793,83 +7820,20 @@ impl AnnotationLowerer<'_> {
                     .iter()
                     .zip(&schema.fields)
                     .map(|(argument, field_type)| match field_type {
-                        // A pointer-typed payload takes the C null pointer
-                        // constant, exactly as a resource argument and a pure
-                        // call's argument do: `RbTree::Node(node, 0, ...)` is
-                        // how a model says this node is the root. Without the
-                        // field's declared type the literal lowers as an
-                        // `int32` zero and the constructor denotes no value.
-                        AlgebraicValueType::Program(interface_type)
-                        | AlgebraicValueType::ObjectPointer(interface_type, _)
-                            if interface_type.is_pointer()
-                                && matches!(
-                                    argument,
-                                    SyntaxTerm::IntegerLiteral(text) if text == "0"
-                                ) =>
-                        {
-                            Ok(SpecAlgebraicValue::Program(SpecExpression::Value(
-                                crate::kernel::ProgramValue::typed_pointer(
-                                    crate::kernel::Address::null(),
-                                    *interface_type,
-                                ),
-                            )))
-                        }
-                        // An integer literal is a value of its field's type,
-                        // as a C initializer's is. Without the type it lowers
-                        // at the narrowest width that holds it, so `2` in an
-                        // `int64` field is an `int32` and the constructor
-                        // compares with no `Seq<int64>` value. A constant of
-                        // literals, `3 - 1`, is the literal it denotes. A
-                        // literal the type cannot hold is refused, never
-                        // wrapped.
-                        AlgebraicValueType::Program(interface_type)
-                            if crate::kernel::MachineIntegerType::from_program_type(*interface_type).is_some()
-                                && integer_constant_spelling(argument).is_some() =>
-                        {
-                            let text = integer_constant_spelling(argument)
-                                .expect("the guard matched an integer constant");
-                            let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                                .expect("the guard matched an integer type");
-                            crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
-                                .and_then(|value| ty.constant_value(value))
-                                .map(|value| SpecAlgebraicValue::Program(SpecExpression::Value(value)))
-                                .ok_or_else(|| {
-                                    format!(
-                                        "the literal `{text}` is not a value of field type `{}` of `{variant}`",
-                                        crate::surface::printing::machine_integer_type_name(ty)
-                                    )
-                                })
-                        }
-                        AlgebraicValueType::Program(interface_type)
-                        | AlgebraicValueType::ObjectPointer(interface_type, _) => {
-                            // Validation admits only an argument whose type
-                            // converts to the field's exactly, so an integer
-                            // argument of another type is widened, as a pure
-                            // call's argument is. One of the field's own type
-                            // is left as it is, so a constructor rebuilt from
-                            // its fields is the value it was built from.
-                            let widens = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                                .is_some()
-                                && self
-                                    .infer_unconstrained_call_argument_type(argument, environment)?
-                                    .and_then(|actual| actual.interface_type())
-                                    .is_some_and(|actual| actual.to_kernel_type() != *interface_type);
-                            let value =
-                                self.lower_contract_expression_to_spec(argument, environment)?;
-                            Ok(SpecAlgebraicValue::Program(if matches!(*interface_type, ProgramType::VoidPointer | ProgramType::Pointer) {
-                                SpecExpression::PointerCoercion(Box::new(value), *interface_type)
-                            } else if widens {
-                                SpecExpression::Cast(Box::new(value), *interface_type)
-                            } else {
-                                value
-                            }))
-                        }
                         AlgebraicValueType::Integer => self
                             .lower_contract_integer_to_spec(argument, environment)
                             .map(SpecAlgebraicValue::Integer),
                         AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
                             self.lower_contract_algebraic_to_spec(argument, environment)
                                 .map(SpecAlgebraicValue::Algebraic)
+                        }
+                        AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                            self.lower_algebraic_program_field(
+                                argument,
+                                field_type,
+                                variant,
+                                environment,
+                            )
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -8061,7 +8025,103 @@ impl AnnotationLowerer<'_> {
         Ok(value)
     }
 
-    fn cached_algebraic_kernel_type(
+    /// A constructor's C-valued field `argument` at its field type: the null
+    /// pointer constant at a pointer field, an integer constant at its
+    /// field's type, and any other value widened to an integer field's type
+    /// or coerced to a pointer field's.
+    pub(super) fn lower_algebraic_program_field(
+        &mut self,
+        argument: &SyntaxTerm,
+        field_type: &AlgebraicValueType,
+        variant: &str,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicValue, String> {
+        match field_type {
+            // A pointer-typed payload takes the C null pointer
+            // constant, exactly as a resource argument and a pure
+            // call's argument do: `RbTree::Node(node, 0, ...)` is
+            // how a model says this node is the root. Without the
+            // field's declared type the literal lowers as an
+            // `int32` zero and the constructor denotes no value.
+            AlgebraicValueType::Program(interface_type)
+            | AlgebraicValueType::ObjectPointer(interface_type, _)
+                if interface_type.is_pointer()
+                    && matches!(
+                        argument,
+                        SyntaxTerm::IntegerLiteral(text) if text == "0"
+                    ) =>
+            {
+                Ok(SpecAlgebraicValue::Program(SpecExpression::Value(
+                    crate::kernel::ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        *interface_type,
+                    ),
+                )))
+            }
+            // An integer literal is a value of its field's type,
+            // as a C initializer's is. Without the type it lowers
+            // at the narrowest width that holds it, so `2` in an
+            // `int64` field is an `int32` and the constructor
+            // compares with no `Seq<int64>` value. A constant of
+            // literals, `3 - 1`, is the literal it denotes. A
+            // literal the type cannot hold is refused, never
+            // wrapped.
+            AlgebraicValueType::Program(interface_type)
+                if crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .is_some()
+                    && integer_constant_spelling(argument).is_some() =>
+            {
+                let text = integer_constant_spelling(argument)
+                    .expect("the guard matched an integer constant");
+                let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .expect("the guard matched an integer type");
+                crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
+                    .and_then(|value| ty.constant_value(value))
+                    .map(|value| SpecAlgebraicValue::Program(SpecExpression::Value(value)))
+                    .ok_or_else(|| {
+                        format!(
+                            "the literal `{text}` is not a value of field type `{}` of `{variant}`",
+                            crate::surface::printing::machine_integer_type_name(ty)
+                        )
+                    })
+            }
+            AlgebraicValueType::Program(interface_type)
+            | AlgebraicValueType::ObjectPointer(interface_type, _) => {
+                // Validation admits only an argument whose type
+                // converts to the field's exactly, so an integer
+                // argument of another type is widened, as a pure
+                // call's argument is. One of the field's own type
+                // is left as it is, so a constructor rebuilt from
+                // its fields is the value it was built from.
+                let widens = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
+                    .is_some()
+                    && self
+                        .infer_unconstrained_call_argument_type(argument, environment)?
+                        .and_then(|actual| actual.interface_type())
+                        .is_some_and(|actual| actual.to_kernel_type() != *interface_type);
+                let value = self.lower_contract_expression_to_spec(argument, environment)?;
+                Ok(SpecAlgebraicValue::Program(
+                    if matches!(
+                        *interface_type,
+                        ProgramType::VoidPointer | ProgramType::Pointer
+                    ) {
+                        SpecExpression::PointerCoercion(Box::new(value), *interface_type)
+                    } else if widens {
+                        SpecExpression::Cast(Box::new(value), *interface_type)
+                    } else {
+                        value
+                    },
+                ))
+            }
+            AlgebraicValueType::Integer
+            | AlgebraicValueType::Algebraic { .. }
+            | AlgebraicValueType::Parameter(_) => {
+                unreachable!("a C-valued field has a program type")
+            }
+        }
+    }
+
+    pub(super) fn cached_algebraic_kernel_type(
         &mut self,
         application: &AlgebraicTypeApplication,
     ) -> Result<AlgebraicType, String> {
@@ -8294,15 +8354,10 @@ impl AnnotationLowerer<'_> {
                         Ok(match click_array_element_type(*interface_type) {
                             Some(element_type) => {
                                 crate::kernel::SpecPureFunctionArgument::ArrayRef {
-                                    point: if memory_independent {
-                                        crate::kernel::SpecPoint::At(
-                                            crate::kernel::ProgramPoint::of_memory(
-                                                &crate::kernel::value_independent_click_memory(),
-                                            ),
-                                        )
-                                    } else {
-                                        environment.current_point.clone()
-                                    },
+                                    // A function that reads no memory reads its
+                                    // arrays at no state.
+                                    point: (!memory_independent)
+                                        .then(|| environment.current_point.clone()),
                                     pointer,
                                     element_type,
                                 }
@@ -8336,20 +8391,12 @@ impl AnnotationLowerer<'_> {
                         Ok(crate::kernel::SpecPureFunctionArgument::ArrayRef {
                             // A function that reads no memory is a function of
                             // its argument values, so its pointer arguments are
-                            // anchored to one canonical state instead of the
-                            // ambient one. Without this the same proposition is a
-                            // different term on either side of a C write, and a
-                            // `fold` cannot discharge a body fact that applies a
-                            // pure predicate to a pointer (gap 42).
-                            point: if memory_independent {
-                                crate::kernel::SpecPoint::At(
-                                    crate::kernel::ProgramPoint::of_memory(
-                                        &crate::kernel::value_independent_click_memory(),
-                                    ),
-                                )
-                            } else {
-                                array_ref.point
-                            },
+                            // read at no state instead of the ambient one.
+                            // Without this the same proposition is a different
+                            // term on either side of a C write, and a `fold`
+                            // cannot discharge a body fact that applies a pure
+                            // predicate to a pointer (gap 42).
+                            point: (!memory_independent).then_some(array_ref.point),
                             pointer: array_ref.pointer,
                             element_type: array_ref.element_type,
                         })
@@ -10855,7 +10902,7 @@ fn click_type_to_algebraic_value_type(
     }
 }
 
-fn algebraic_kernel_type(
+pub(super) fn algebraic_kernel_type(
     environment: &ClickFunctionEnvironment,
     application: &AlgebraicTypeApplication,
 ) -> Result<AlgebraicType, String> {
@@ -11052,7 +11099,9 @@ mod integer_source_quantifier_tests {
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),
             arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                point: SpecPoint::At(crate::kernel::ProgramPoint::of_memory(&memory)),
+                point: Some(SpecPoint::At(crate::kernel::ProgramPoint::of_memory(
+                    &memory,
+                ))),
                 pointer: SpecExpression::Value(ProgramValue::pointer(Address::null())),
                 element_type: ProgramType::Int32,
             }],
@@ -11132,6 +11181,7 @@ mod integer_source_quantifier_tests {
                     ),
                     BTreeSet::new(),
                     BTreeMap::new(),
+                    Default::default(),
                     None,
                 )
                 .unwrap();
@@ -11196,6 +11246,7 @@ mod integer_source_quantifier_tests {
                 ),
                 BTreeSet::new(),
                 BTreeMap::new(),
+                Default::default(),
                 None,
             )
             .unwrap();
@@ -11323,10 +11374,19 @@ pub(super) fn cast_to_spec(
     }
 }
 
+/// What a fixed-state clause's names are declared as, beyond the values the
+/// fixed state binds them to: the struct each C parameter it names points
+/// to, and the declared type of each native parameter of a theorem.
+#[derive(Default)]
+pub(in crate::surface) struct FixedStateDeclarations {
+    pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
+    pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
+}
+
 /// The struct each struct-pointer parameter points to, by name: what the
 /// declarations give a contract's struct-pointer parameter, which no source
 /// binding resolves, so it is typed as an object of that struct.
-pub(super) fn parameter_pointer_structs<'p>(
+pub(in crate::surface) fn parameter_pointer_structs<'p>(
     parameters: impl IntoIterator<Item = &'p crate::languages::interface::ImportedParameter>,
 ) -> BTreeMap<String, String> {
     parameters

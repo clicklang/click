@@ -45,7 +45,8 @@ pub(super) enum ArgumentKey {
     SharedMachine(SharedMachineIntegerTerm),
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicStorageKey),
-    Array(ProgramPoint, ProgramStorageKey, ProgramType),
+    /// An array argument; its read state is none for an array read at no state.
+    Array(Option<ProgramPoint>, ProgramStorageKey, ProgramType),
 }
 impl ArgumentKey {
     pub(super) fn native(value: &PureFunctionArgument) -> Self {

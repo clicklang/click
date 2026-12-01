@@ -44,7 +44,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         let mut facts = PureFactStore::from_ordered(std::slice::from_ref(&source));
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(992_100 + index)),
                     OldMachineTerm::constant(7),
                 ),

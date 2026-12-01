@@ -5,8 +5,7 @@ use super::*;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        NativeComparisonView, comparison_view, native_comparison_view,
-        retained_arithmetic_comparison,
+        NativeComparisonView, comparison_view, native_comparison_view, retained_operand_comparison,
     },
 };
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -108,16 +107,17 @@ pub(in crate::kernel) enum PropositionKey {
 }
 fn condition_comparison_key(condition: &StoredConditionTerm, truth: bool) -> Option<Key> {
     // Give native arithmetic the same observation reading as retained comparisons.
-    let retained = condition
-        .available_written()
-        .and_then(|written| match written {
-            OldConditionTerm::Compare {
-                format,
-                relation: CompareRelation::Equal,
-                ..
-            } if format.format().bits() == 32 => retained_arithmetic_comparison(written),
-            _ => None,
-        });
+    let retained =
+        condition
+            .producer_view()
+            .comparison()
+            .and_then(|(format, relation, operands)| {
+                if format.format().bits() == 32 && relation == CompareRelation::Equal {
+                    retained_operand_comparison(format, relation, operands)
+                } else {
+                    None
+                }
+            });
     let field = retained.as_ref().unwrap_or(condition);
     let source = field.producer_view();
     if let Some((format, relation, operands)) = source.comparison()
@@ -509,7 +509,7 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Constant(OldMachineTerm::constant(value as u32))
+                            ComparisonOperand::Owned(OldMachineTerm::constant(value as u32))
                         })
                     }
                     _ => None,
@@ -671,7 +671,7 @@ mod compound_observation_lookup_tests {
             };
             let fact = |shared, second, truth| {
                 let leaf = |bound, truth| {
-                    let native = OldConditionTerm::machine_compare(
+                    let native = StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
                         sum.clone(),
@@ -805,7 +805,7 @@ mod compound_observation_lookup_tests {
                     &num_bigint::BigInt::from(5),
                 )
                 .unwrap();
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
                     operand.clone(),
@@ -912,7 +912,7 @@ mod compound_observation_lookup_tests {
         assert!(!retained.has_boxed_operand());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
-        let native = OldConditionTerm::equal(
+        let native = StoredConditionTerm::int32_equal(
             OldMachineTerm::logical_machine_binary(
                 ty,
                 MachineBinaryOp::Multiply,
@@ -948,8 +948,10 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         if let (MachineOperandView::Old(a), MachineOperandView::Old(b)) = (left, right) {
-            return self
-                .exact_written_condition_value(&OldConditionTerm::equal(a.clone(), b.clone()));
+            return self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
+                a.clone(),
+                b.clone(),
+            ));
         }
         let mut operands = [left, right].map(|operand| {
             if let Some(value) = operand.word32_constant() {
@@ -985,18 +987,24 @@ impl PureFactContext {
         &self,
         field: &StoredConditionTerm,
     ) -> Option<bool> {
-        if let Some(literal) = field.producer_view().constant() {
+        let view = field.producer_view();
+        if let Some(literal) = view.constant() {
             return Some(literal);
         }
-        if field.producer_view().is_integer_comparison() {
+        if view.is_integer_comparison() {
             for truth in [true, false] {
-                if let Some(source) = self.selected_comparison_source(field.producer_view(), truth)
-                {
+                if let Some(source) = self.selected_comparison_source(view, truth) {
                     record_implicit_consulted_premises(self, source);
                     return Some(truth);
                 }
             }
             return self.exact_stored_condition_value(field);
+        }
+        if matches!(view, BooleanOperandView::Shared(_))
+            && view.comparison().is_some()
+            && let Some(value) = self.exact_stored_condition_value(field)
+        {
+            return Some(value);
         }
         self.selected_comparison_value(field.try_old_form()?)
     }
@@ -1041,6 +1049,14 @@ impl PureFactContext {
             use crate::kernel::machine_integer::comparison::{
                 machine_comparison_view, structural_boolean_comparison_view,
             };
+            if self.observation_comparisons.sources.is_empty()
+                && self
+                    .observation_comparisons
+                    .selected_native_equalities
+                    .is_empty()
+            {
+                return None;
+            }
             let comparison = structural_boolean_comparison_view(condition)?;
             let view = machine_comparison_view(
                 comparison.format,

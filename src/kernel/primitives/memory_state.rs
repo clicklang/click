@@ -3796,23 +3796,6 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
-/// The one state a pure-function pointer argument is anchored to when the
-/// callee provably reads no memory.
-///
-/// Such a function is a function of its argument values, so the ambient
-/// state in the argument term is dead weight — and live weight would be
-/// worse than dead: it makes the same proposition a different term on either
-/// side of any C write, which is what stopped a `fold` from discharging a
-/// body fact applying a pure predicate to a pointer. The state is empty, so
-/// nothing can be read through it by construction, and it is cached per thread
-/// so repeated uses share one storage root.
-pub fn value_independent_click_memory() -> SymbolicMemory {
-    thread_local! {
-        static CANONICAL: SymbolicMemory = SymbolicMemory::new();
-    }
-    CANONICAL.with(Clone::clone)
-}
-
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -7037,7 +7020,7 @@ impl SymbolicMemory {
     ) -> Self {
         let value = crate::kernel::eval::symbolic_storage_cell_value(
             &self,
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
             true,
@@ -12627,11 +12610,14 @@ mod initialization_record_tests {
         let bounded = |high: u32| {
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        index.clone(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         index.clone(),
                         OldMachineTerm::constant(high),
                     ),
@@ -12646,11 +12632,17 @@ mod initialization_record_tests {
     fn index_between(index: &OldMachineTerm, low: u32, high: u32) -> PureFactContext {
         PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(OldMachineTerm::constant(low), index.clone()),
+                StoredConditionTerm::signed_less_equal(
+                    OldMachineTerm::constant(low),
+                    index.clone(),
+                ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(index.clone(), OldMachineTerm::constant(high)),
+                StoredConditionTerm::signed_less_equal(
+                    index.clone(),
+                    OldMachineTerm::constant(high),
+                ),
                 true,
             )
     }

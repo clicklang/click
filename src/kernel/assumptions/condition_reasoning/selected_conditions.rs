@@ -9,6 +9,7 @@ use crate::kernel::{bits32_constant, constant_u32};
 /// Every other condition is matched by its exact fact identity. The index
 /// and the matcher share this classification so an exact-only refusal cannot
 /// silently omit a family that the matcher knows how to relate.
+#[derive(Clone, Copy)]
 enum MemoryMatchOperands<'a> {
     Words(
         MachineIntegerType,
@@ -46,6 +47,20 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
+        if let Some((
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            relation,
+            operands,
+        )) = view.comparison()
+        {
+            let [left, right] = operands.map(|operand| match operand {
+                V::Old(word) => Some(std::borrow::Cow::Borrowed(word)),
+                V::Shared(root) => root.written_machine_atom().map(std::borrow::Cow::Owned),
+            });
+            if let (Some(left), Some(right)) = (left, right) {
+                return self.indexed_word_match(format, relation, &left, &right, value);
+            }
+        }
         self.has_matching_condition_fact_for_memory_resolution(condition.old_form(), value)
     }
 
@@ -73,9 +88,36 @@ impl PureFactContext {
         condition: &OldConditionTerm,
         value: bool,
     ) -> Option<bool> {
-        // One comparison of two scalar atoms is fixed explicit input. Its
-        // checked cost stays distinct from the search that may invoke it.
-        // Compound terms and offsets need their own input-size measure.
+        let operands = memory_match_operands(condition);
+        if let MemoryMatchOperands::Words(format, relation, left, right) = operands {
+            return Some(self.indexed_word_match(format, relation, left, right, value));
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let exact = self.condition_facts.get(condition) == Some(&value);
+        if exact || matches!(operands, MemoryMatchOperands::Exact) {
+            return Some(exact);
+        }
+        let MemoryMatchOperands::Offsets(left, right) = operands else {
+            unreachable!()
+        };
+        let symmetric =
+            OldConditionTerm::AddressOffsetEqual(Box::new(right.clone()), Box::new(left.clone()));
+        crate::instrumentation::record_deterministic_work(1);
+        if self.condition_facts.get(&symmetric) == Some(&value) {
+            return Some(true);
+        }
+        let key = crate::kernel::assumptions::condition_match_key(condition)?;
+        Some(self.singleton_memory_match(&key, operands, value))
+    }
+
+    fn indexed_word_match(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        value: bool,
+    ) -> bool {
         let scalar_atom = |term: &OldMachineTerm| match term {
             bits32_constant!(_) => true,
             OldMachineTerm::Variable(variable) => {
@@ -83,82 +125,68 @@ impl PureFactContext {
             }
             _ => false,
         };
-        let _checking = matches!(memory_match_operands(condition),
-            MemoryMatchOperands::Words(_, _, left, right) if scalar_atom(left) && scalar_atom(right))
-            .then(|| crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1));
-        // An exact hit needs no operand reasoning, even for loads and sums.
-        // For exact-only kinds a miss is conclusive too: no other condition
-        // can match under `condition_matches_after_memory_resolution`.
-        crate::instrumentation::record_deterministic_work(1);
-        let exact = self.condition_facts.get(condition) == Some(&value);
-        if exact || matches!(memory_match_operands(condition), MemoryMatchOperands::Exact) {
-            return Some(exact);
-        }
-        // The matcher also accepts a fixed number of syntactic symmetries.
-        // Probe those exact keys before resolving operands or scanning facts.
-        let lookup = |candidate: OldConditionTerm| {
+        let atomic = scalar_atom(left) && scalar_atom(right);
+        let _checking = atomic.then(|| {
+            crate::instrumentation::CheckingWorkScope::new("match atomic memory condition", 1)
+        });
+        let lookup = |relation, left, right| {
             crate::instrumentation::record_deterministic_work(1);
-            self.condition_facts.get(&candidate) == Some(&value)
+            self.condition_facts
+                .written_comparison_fact(format, relation, left, right)
+                .is_some_and(|(_, truth)| truth == value)
         };
-        let symmetric = match memory_match_operands(condition) {
-            MemoryMatchOperands::Words(format, relation, left, right) => {
-                use CompareRelation::*;
-                let reversed = match relation {
-                    Equal => Equal,
-                    LessThan => GreaterThan,
-                    LessEqual => GreaterEqual,
-                    GreaterThan => LessThan,
-                    GreaterEqual => LessEqual,
-                };
-                // Condition identity already ignores signedness for 32-bit
-                // equality; order comparisons retain their exact carrier.
-                OldConditionTerm::Compare {
-                    format,
-                    relation: reversed,
-                    left: Box::new(right.clone()),
-                    right: Box::new(left.clone()),
-                }
-            }
-            MemoryMatchOperands::Offsets(left, right) => OldConditionTerm::AddressOffsetEqual(
-                Box::new(right.clone()),
-                Box::new(left.clone()),
-            ),
-            MemoryMatchOperands::Exact => unreachable!("exact-only kinds returned above"),
-        };
-        if lookup(symmetric.clone()) {
-            return Some(true);
+        if lookup(relation, left, right) {
+            return true;
         }
-        // Predicate truth is maintained with the equality classes. Asking
-        // that index does not enumerate the operands' alternative spellings.
-        let atom_order = matches!(memory_match_operands(condition),
-            MemoryMatchOperands::Words(_, relation, left, right)
-                if relation != CompareRelation::Equal && scalar_atom(left) && scalar_atom(right));
-        if atom_order
-            && (self.equality_graph.knows_condition(condition, value)
-                || self.equality_graph.knows_condition(&symmetric, value))
+        use CompareRelation::*;
+        let reversed = match relation {
+            Equal => Equal,
+            LessThan => GreaterThan,
+            LessEqual => GreaterEqual,
+            GreaterThan => LessThan,
+            GreaterEqual => LessEqual,
+        };
+        if lookup(reversed, right, left) {
+            return true;
+        }
+        if atomic
+            && relation != Equal
+            && (self
+                .equality_graph
+                .knows_machine_order(format, relation, left, right, value)
+                || self
+                    .equality_graph
+                    .knows_machine_order(format, reversed, right, left, value))
         {
-            return Some(true);
+            return true;
         }
-        let key = crate::kernel::assumptions::condition_match_key(condition)?;
-        crate::instrumentation::record_deterministic_work(1);
-        // A shape bucket is not an explicit premise list. Only its unique
-        // source can be checked implicitly; an ambiguous bucket needs a
-        // selected premise. Keep the memory matcher's state checks.
-        Some(
-            self.condition_facts_by_sides
-                .get(&key)
-                .is_some_and(|facts| {
-                    facts.len() == 1
-                        && facts.iter().any(|(fact, fact_value)| {
-                            crate::instrumentation::record_deterministic_work(1);
-                            *fact_value == value
-                                && self.condition_matches_after_memory_resolution(
-                                    fact.0.old_form(),
-                                    condition,
-                                )
-                        })
-                }),
+        let key =
+            crate::kernel::assumptions::word_comparison_match_key(format, relation, left, right);
+        self.singleton_memory_match(
+            &key,
+            MemoryMatchOperands::Words(format, relation, left, right),
+            value,
         )
+    }
+
+    fn singleton_memory_match(
+        &self,
+        key: &crate::kernel::primitives::ConditionMatchKey,
+        target: MemoryMatchOperands<'_>,
+        value: bool,
+    ) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        // Only a unique spelling in the shape bucket supplies an implicit
+        // candidate. Check the candidate against the selected memory states.
+        self.condition_facts_by_sides.get(key).is_some_and(|facts| {
+            facts.len() == 1
+                && facts.iter().any(|(fact, truth)| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    *truth == value
+                        && self
+                            .memory_operands_match(memory_match_operands(fact.0.old_form()), target)
+                })
+        })
     }
 
     pub(in crate::kernel) fn has_anchored_bitvector_equality_fact_for_memory_resolution(
@@ -166,7 +194,7 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        let target = OldConditionTerm::equal(left.clone(), right.clone());
+        let target = StoredConditionTerm::int32_equal(left.clone(), right.clone());
         if self.exact_written_condition_value(&target) == Some(true) {
             return true;
         }
@@ -206,8 +234,16 @@ impl PureFactContext {
         if fact == target {
             return true;
         }
+        self.memory_operands_match(memory_match_operands(fact), memory_match_operands(target))
+    }
+
+    fn memory_operands_match(
+        &self,
+        fact: MemoryMatchOperands<'_>,
+        target: MemoryMatchOperands<'_>,
+    ) -> bool {
         use MemoryMatchOperands::{Exact, Offsets, Words};
-        match (memory_match_operands(fact), memory_match_operands(target)) {
+        match (fact, target) {
             (
                 Words(_, CompareRelation::Equal, fl, fr),
                 Words(_, CompareRelation::Equal, tl, tr),
@@ -334,11 +370,13 @@ mod memory_condition_match_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let var = |id| OldMachineTerm::Variable(Variable(id));
         let sum = OldMachineTerm::add(var(996_000), var(996_001));
-        let base = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(var(996_001), 0u32.into()), true);
-        let goal = OldConditionTerm::unsigned_less_than(var(996_000), var(996_002));
+        let base = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(var(996_001), 0u32.into()),
+            true,
+        );
+        let goal = StoredConditionTerm::unsigned_less_than(var(996_000), var(996_002));
         for value in [false, true] {
-            let source = OldConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
+            let source = StoredConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
             let held = base.clone().assume_condition_field(source.clone(), value);
             assert_eq!(
                 held.indexed_matching_condition_fact_for_memory_resolution(goal.old_form(), value),
@@ -355,7 +393,7 @@ mod memory_condition_match_tests {
             assert!(named.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             assert!(!base.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
             let signed = base.clone().assume_condition_field(
-                OldConditionTerm::signed_less_than(sum.clone(), var(996_002)),
+                StoredConditionTerm::signed_less_than(sum.clone(), var(996_002)),
                 value,
             );
             assert!(!signed.has_matching_stored_condition_fact_for_memory_resolution(&goal, value));
@@ -384,8 +422,8 @@ mod memory_condition_match_tests {
             let left = OldMachineTerm::add(term, 1u32.into());
             let right = OldMachineTerm::Variable(Variable(999_001));
             match kind {
-                0 => OldConditionTerm::signed_less_than(left, right),
-                1 => OldConditionTerm::unsigned_less_than(left, right),
+                0 => StoredConditionTerm::signed_less_than(left, right),
+                1 => StoredConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
                     AddressOffset::scale_int32(right, 4),
@@ -428,8 +466,8 @@ mod memory_condition_match_tests {
             let left = OldMachineTerm::add(var(id), 1u32.into());
             let right = var(999_012);
             match kind {
-                0 => OldConditionTerm::signed_less_than(left, right),
-                1 => OldConditionTerm::unsigned_less_than(left, right),
+                0 => StoredConditionTerm::signed_less_than(left, right),
+                1 => StoredConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
                     AddressOffset::scale_int32(right, 4),
@@ -442,7 +480,7 @@ mod memory_condition_match_tests {
             for value in [false, true] {
                 let facts = PureFactContext::new()
                     .assume_condition_field(
-                        OldConditionTerm::equal(var(999_010), var(999_011)),
+                        StoredConditionTerm::int32_equal(var(999_010), var(999_011)),
                         true,
                     )
                     .assume_condition_field(source.clone(), value);
@@ -671,7 +709,7 @@ impl SelectedFacts<'_> {
                 left,
                 right,
             } if left.as_ref().add_const_base(1).is_some_and(|base| {
-                self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+                self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                     base,
                     right.as_ref().clone(),
                 )) == Some(true)
@@ -684,7 +722,7 @@ impl SelectedFacts<'_> {
                 relation: CompareRelation::LessThan,
                 left,
                 right,
-            } if self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+            } if self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                 left.as_ref().clone(),
                 binary_node!(
                     Int32,
@@ -712,7 +750,7 @@ impl SelectedFacts<'_> {
                 right,
             } if right.as_ref() == &OldMachineTerm::constant(0)
                 && left.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
+                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
                         base,
                         OldMachineTerm::constant(0),
                     )) == Some(true)
@@ -727,7 +765,7 @@ impl SelectedFacts<'_> {
                 right,
             } if left.as_ref() == &OldMachineTerm::constant(0)
                 && right.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
+                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
                         base,
                         OldMachineTerm::constant(0),
                     )) == Some(true)
@@ -742,10 +780,12 @@ impl SelectedFacts<'_> {
                 right,
             } if left.as_ref().subtract_one_base().is_some_and(|base| {
                 &base == right.as_ref()
-                    && self.exact_written_condition_value(&OldConditionTerm::signed_greater_than(
-                        base,
-                        OldMachineTerm::constant(0),
-                    )) == Some(true)
+                    && self.exact_written_condition_value(
+                        &StoredConditionTerm::signed_greater_than(
+                            base,
+                            OldMachineTerm::constant(0),
+                        ),
+                    ) == Some(true)
             }) =>
             {
                 Some(true)
@@ -837,8 +877,10 @@ impl SelectedFacts<'_> {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        self.exact_written_condition_value(&OldConditionTerm::equal(left.clone(), right.clone()))
-            == Some(false)
+        self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
+            left.clone(),
+            right.clone(),
+        )) == Some(false)
             || self
                 .condition_facts
                 .stored_explicit_input()
@@ -919,7 +961,7 @@ impl SelectedFacts<'_> {
             left,
             right,
         } = condition
-            && self.exact_written_condition_value(&OldConditionTerm::signed_less_than(
+            && self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
                 left.as_ref().clone(),
                 binary_node!(
                     Int32,
@@ -1169,7 +1211,7 @@ mod checking_attribution_tests {
                         };
                         instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
                         let context = PureFactContext::new();
-                        let query = OldConditionTerm::signed_less_than(
+                        let query = StoredConditionTerm::signed_less_than(
                             OldMachineTerm::Variable(Variable(945_000)),
                             OldMachineTerm::Variable(Variable(945_001)),
                         );
@@ -1280,7 +1322,7 @@ mod retained_order_tests {
     fn derived_shared_bounds_require_the_selected_guard() {
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b] = [root(993511), root(993512)];
-        let guard = OldConditionTerm::equal(
+        let guard = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(993513)),
             OldMachineTerm::constant(7),
         );
@@ -1312,14 +1354,14 @@ mod retained_order_tests {
         let body = KernelTerm::machine_binary_shared(ty, MachineBinaryOp::Add, [a.clone(), binder]);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     OldMachineTerm::Variable(k),
                 ),
                 true,
             )),
             Box::new(Proposition::condition_is(
-                OldConditionTerm::signed_less_than(
+                StoredConditionTerm::signed_less_than(
                     OldMachineTerm::Variable(k),
                     OldMachineTerm::constant(2),
                 ),

@@ -233,11 +233,11 @@ fn symbolic_boundary_uses_direct_bounds_and_does_not_invent_an_overlap() {
         empty
             .clone()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(lo.into(), x.clone()),
+                StoredConditionTerm::signed_less_equal(lo.into(), x.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), hi.into()),
+                StoredConditionTerm::signed_less_equal(x.clone(), hi.into()),
                 true,
             )
     };

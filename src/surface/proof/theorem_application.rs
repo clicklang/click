@@ -214,12 +214,15 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         spec_definitions,
     )
     .map_err(|message| theorem_application_error(claim_label, path_index, tactic_index, message))?;
+    // The theorem's native parameters, at the types it declares them.
+    let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
     let lower = |proposition: &SyntaxProposition| {
         let proposition = substitute_click_proposition(proposition, &resource_bindings)?;
         lower_fixed_state_proposition_through_kernel_with(
             &proposition,
             lowering_assumptions,
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs)
+                .with_click_parameter_types(&theorem_parameter_types),
             FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
             spec_definitions,
             FixedStateLoweringOptions {
@@ -374,6 +377,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     }
 
     let mut conclusions = Vec::new();
+    // The theorem's native parameters, at the types it declares them.
+    let theorem_parameter_types = super::pure_theorems::theorem_native_parameter_types(&theorem);
     for ensure in theorem.ensures() {
         let Ensure::Proposition(conclusion) = ensure.ensure() else {
             return Err(theorem_application_error(
@@ -397,7 +402,8 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         let conclusion = lower_fixed_state_proposition_retaining_requirements(
             &conclusion,
             lowering_assumptions,
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs)
+                .with_click_parameter_types(&theorem_parameter_types),
             FixedStateFrame::new(&pre_state, &post_state, None, context.recorded_states),
             spec_definitions,
             FixedStateLoweringOptions {

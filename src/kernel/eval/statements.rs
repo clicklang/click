@@ -303,11 +303,11 @@ fn indexed_store_bounds(
     }
     Some([
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
             true,
         ),
         Proposition::condition_is(
-            OldConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
             true,
         ),
     ])
@@ -1466,7 +1466,9 @@ fn execute_program_aggregate_step_paths(
     );
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // The temporary's allocation, the copy into it, and its freezing are
-    // the steps of this one region, installed together.
+    // the steps of this one region, installed together. The copy reads at
+    // the point the region begins.
+    let site = state.program_point();
     let mut allocated = state.clone();
     allocated.stage_memory(allocated.memory.clone().with_classed_block(
         pointer.base.clone(),
@@ -1488,6 +1490,7 @@ fn execute_program_aggregate_step_paths(
     let result = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
+        &site,
         &ProgramExpression::Value(result.clone()),
         expression,
         layout,
@@ -1544,8 +1547,11 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// `site` is the point the copy reads at: the point the atomic region it
+/// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
     state: &ExecutionState,
+    site: &ProgramPoint,
     target: &ProgramExpression,
     source: &ProgramExpression,
     layout: &AggregateLayout,
@@ -1687,6 +1693,7 @@ fn execute_program_aggregate_copy_paths(
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
+                site,
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
@@ -2265,11 +2272,11 @@ impl RequestedAllocationSize {
     fn at_least(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => uint64_size_at_least(&self.term, u64::from(bytes)),
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_equal(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_equal(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
@@ -2282,13 +2289,13 @@ impl RequestedAllocationSize {
             (AllocationSizeKind::UInt64, _) => {
                 let (count, bound) =
                     crate::kernel::reasoning::uint64_size_in_elements(&self.term, u64::from(bytes));
-                OldConditionTerm::uint64_less_than(count.clone(), bound)
+                StoredConditionTerm::uint64_less_than(count.clone(), bound)
             }
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_than(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
-            (AllocationSizeKind::Int32, false) => OldConditionTerm::signed_less_than(
+            (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
@@ -2302,7 +2309,7 @@ impl RequestedAllocationSize {
 /// the facts about `n` decide where the wrapping product would not.
 fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> StoredConditionTerm {
     let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size, bytes);
-    OldConditionTerm::uint64_less_equal(bound, count.clone())
+    StoredConditionTerm::uint64_less_equal(bound, count.clone())
 }
 
 /// The constant zeroed prefix of a reallocated block: the smaller of the old
@@ -2329,7 +2336,7 @@ fn realloc_zeroed_prefix(
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
             let shrinks = match old_prefix.kind() {
-                AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(
+                AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(
                     OldMachineTerm::constant(new),
                     old_prefix.bytes().clone(),
                 ),
@@ -2538,9 +2545,9 @@ fn allocation_size_is_positive(
     assumptions: &PureFactContext,
 ) -> bool {
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     } else {
-        OldConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
@@ -2556,9 +2563,12 @@ fn allocation_size_fits_element_width(
 ) -> bool {
     let maximum = i32::MAX as u32 / element_width;
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::unsigned_less_equal(
+            size.term.clone(),
+            OldMachineTerm::constant(maximum),
+        )
     } else {
-        OldConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     };
     assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
@@ -2584,13 +2594,13 @@ fn uint64_allocation_size_is_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))
@@ -2616,13 +2626,13 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))
@@ -4930,6 +4940,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let mut paths = execute_program_aggregate_copy_paths(
                 state,
+                &state.program_point(),
                 target,
                 source,
                 layout,
@@ -5226,7 +5237,10 @@ fn execute_execution_statement_leaf_paths(
             let value = OldMachineTerm::Variable(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(constant)),
+                    StoredConditionTerm::int32_equal(
+                        value.clone(),
+                        OldMachineTerm::constant(constant),
+                    ),
                     true,
                 ))
             };
@@ -5937,9 +5951,9 @@ fn execute_program_switch_dispatch_paths(
     // A case label holds its 32-bit pattern after conversion to the promoted
     // selector type, including -1 becoming UINT_MAX for an unsigned selector.
     let condition = if selector_type == MachineIntegerType::UInt32 {
-        OldConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
+        StoredConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
     } else {
-        OldConditionTerm::equal(selector.clone(), OldMachineTerm::constant(value))
+        StoredConditionTerm::int32_equal(selector.clone(), OldMachineTerm::constant(value))
     };
     let mut paths = Vec::new();
     for condition_path in

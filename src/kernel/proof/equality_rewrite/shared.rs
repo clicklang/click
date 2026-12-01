@@ -1042,8 +1042,10 @@ mod tests {
                         .condition(fold, IntegerTerm::constant_i64(0)),
                     true,
                 );
-                let equality =
-                    Proposition::condition_is(OldConditionTerm::equal(x.clone(), to.clone()), true);
+                let equality = Proposition::condition_is(
+                    StoredConditionTerm::int32_equal(x.clone(), to.clone()),
+                    true,
+                );
                 let exports = KernelTermExport::machine_export_count();
                 let result =
                     super::super::rewrite_with_admitted_equality_as_written(&goal, &equality)
@@ -1108,7 +1110,7 @@ mod tests {
             true,
         );
         let equality =
-            Proposition::condition_is(OldConditionTerm::equal(source, replacement), true);
+            Proposition::condition_is(StoredConditionTerm::int32_equal(source, replacement), true);
         assert_eq!(
             super::super::rewrite_with_admitted_equality_as_written(&goal, &equality).unwrap(),
             Proposition::condition_is(

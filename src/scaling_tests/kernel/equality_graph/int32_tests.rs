@@ -44,12 +44,12 @@ fn fact_transport_graph_queries_scale_without_building_the_legacy_index() {
             context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
         }
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let source = OldConditionTerm::signed_less_than(sum(var(0)), var(size + 2));
+        let source = StoredConditionTerm::signed_less_than(sum(var(0)), var(size + 2));
         let _scope = context.enter_id_scope();
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let target = OldConditionTerm::signed_less_than(sum(var(index)), var(size + 2));
+                let target = StoredConditionTerm::signed_less_than(sum(var(index)), var(size + 2));
                 assert!(context.stored_condition_matches(&source, target.producer_view()));
             }
         });
@@ -498,18 +498,18 @@ fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
         let mut context = PureFactContext::new()
             .assume_condition_field(eq(&var(980_000), &var(980_001)), true)
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(var(980_001), var(980_002)),
+                StoredConditionTerm::signed_less_than(var(980_001), var(980_002)),
                 true,
             );
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(var(i), var(i + 10_000)),
+                StoredConditionTerm::uint64_equal(var(i), var(i + 10_000)),
                 true,
             );
         }
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.has_matching_stored_condition_fact_for_memory_resolution(
-                &OldConditionTerm::signed_less_than(var(980_000), var(980_002)),
+                &StoredConditionTerm::signed_less_than(var(980_000), var(980_002)),
                 true,
             )
         });

@@ -72,7 +72,7 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
         let mut graph = EqualityGraph::default();
         for value in 0..size {
             graph.add_condition(
-                OldConditionTerm::equal(scalar(1), OldMachineTerm::constant(value as u32))
+                StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(value as u32))
                     .old_form(),
                 false,
             );
@@ -90,7 +90,7 @@ fn learning_a_literal_does_not_revisit_unrelated_boolean_parents() {
             !sibling.are_offsets_equal(&offset(10).clone(), &AddressOffset::constant(8192).clone())
         );
         assert!(graph.knows_condition(
-            OldConditionTerm::equal(scalar(1), OldMachineTerm::constant(0)).old_form(),
+            StoredConditionTerm::int32_equal(scalar(1), OldMachineTerm::constant(0)).old_form(),
             false
         ));
         samples.push((size, work));

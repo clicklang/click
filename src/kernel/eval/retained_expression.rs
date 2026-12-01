@@ -1295,8 +1295,8 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::Variable(Variable(998272));
         let tag = OldMachineTerm::Variable(Variable(998273));
-        let lower = OldConditionTerm::signed_less_equal(0u32.into(), tag.clone());
-        let upper = OldConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
+        let lower = StoredConditionTerm::signed_less_equal(0u32.into(), tag.clone());
+        let upper = StoredConditionTerm::signed_less_equal(tag.clone(), 1u32.into());
         let empty = PureFactContext::new();
         let nonnegative = empty.clone().assume_condition_field(lower, true);
         let bounded = nonnegative
@@ -1313,7 +1313,7 @@ mod tests {
             OldMachineTerm::uint64_constant(1),
         ));
         let clear = empty.clone().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(1)),
                 OldMachineTerm::uint64_constant(0),
             ),
@@ -1479,8 +1479,10 @@ mod tests {
     fn retained_rust_shift_discharges_only_established_count_domains() {
         let _session = crate::kernel::VerificationSession::enter();
         let count = OldMachineTerm::Variable(Variable(998302));
-        let bound =
-            OldConditionTerm::unsigned_less_than(count.clone(), OldMachineTerm::uint32_constant(8));
+        let bound = StoredConditionTerm::unsigned_less_than(
+            count.clone(),
+            OldMachineTerm::uint32_constant(8),
+        );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::Value(ProgramValue::Int8(
                 OldMachineTerm::Variable(Variable(998303)),

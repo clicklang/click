@@ -1616,44 +1616,58 @@ fn retained_comparison_equivalent(
     // This bridge is only for different representations. Existing same-form
     // matching must not import every unsuccessful native comparison into the
     // shared arena during proof search.
-    if left.comparison().is_some() == right.comparison().is_some() {
-        return false;
-    }
-    let (Some(left), Some(right)) = (
-        structural_boolean_comparison_view(left),
-        structural_boolean_comparison_view(right),
-    ) else {
+    let (machine, machine_value, integer, integer_value) =
+        match (left.comparison(), right.comparison()) {
+            (Some(machine), None) => (machine, left_value, right, right_value),
+            (None, Some(machine)) => (machine, right_value, left, left_value),
+            _ => return false,
+        };
+    let (machine_format, relation, operands) = machine;
+    let Some(integer) = structural_boolean_comparison_view(integer) else {
         return false;
     };
-    // Automatic matching retains its existing order-only bridge. Equality
-    // aliases are consumed by explicit listed-premise checking below, not by
-    // speculative rewrite/transport candidate generation.
-    if left.relation == CompareRelation::Equal && !include_equality {
+    // Automatic matching retains its existing order-only bridge. Explicit
+    // listed-premise checking can also match equality.
+    if relation == CompareRelation::Equal && !include_equality {
         return false;
     }
-    if left.relation != right.relation
-        || (left_value ^ left.negated) != (right_value ^ right.negated)
-    {
+    if relation != integer.relation || machine_value != (integer_value ^ integer.negated) {
         return false;
     }
-    // Equality compares words, including their negated spellings; signedness
-    // only distinguishes order claims. The source and requested operands must
-    // still have exactly the same syntax at the same width.
-    let format = if left.relation == CompareRelation::Equal
-        && left.format.format().bits() == right.format.format().bits()
+    let format = if relation == CompareRelation::Equal
+        && machine_format.format().bits() == integer.format.format().bits()
     {
-        match left.format.format().bits() {
+        match machine_format.format().bits() {
             32 => MachineIntegerType::Int32,
             64 => MachineIntegerType::Int64,
             _ => return false,
         }
-    } else if left.format == right.format {
-        left.format
+    } else if machine_format == integer.format {
+        machine_format
     } else {
         return false;
     };
-    left.operands.iter().zip(&right.operands).all(|(a, b)| {
-        let (a, b) = (a.operand_view(), b.operand_view());
+    operands.into_iter().zip(&integer.operands).all(|(a, b)| {
+        let retained;
+        let a = match a {
+            MachineOperandView::Shared(root)
+                if root.ty()
+                    == &crate::kernel::KernelType::Program(machine_format.program_type())
+                    && root.is_shared_machine_operand()
+                    && (a.variable().is_some() || a.literal().is_some()) =>
+            {
+                a
+            }
+            MachineOperandView::Shared(_) => {
+                let Some(observation) = a.try_retain(machine_format) else {
+                    return false;
+                };
+                retained = observation;
+                retained.operand_view()
+            }
+            MachineOperandView::Old(_) => a,
+        };
+        let b = b.operand_view();
         // A variable is its name, and cannot have the syntax of a compound
         // operand. Avoid re-interning fixed-size leaves at every failed
         // selected-premise comparison in smart search.
@@ -2466,9 +2480,9 @@ mod tests {
             let right = terms[to].clone();
             Proposition::condition_is(
                 if strict {
-                    OldConditionTerm::signed_less_than(left, right)
+                    StoredConditionTerm::signed_less_than(left, right)
                 } else {
-                    OldConditionTerm::signed_less_equal(left, right)
+                    StoredConditionTerm::signed_less_equal(left, right)
                 },
                 true,
             )
@@ -2498,7 +2512,7 @@ mod tests {
         let observed = |word| IntegerTerm::Machine(SharedMachineIntegerTerm::intern(format, word));
         let retained = crate::kernel::IntegerComparisonOperator::LessThan
             .condition(observed(x.clone()), observed(y.clone()));
-        let native = OldConditionTerm::signed_less_than(x, y);
+        let native = StoredConditionTerm::signed_less_than(x, y);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..32 {
                 assert!(retained_comparison_equivalent(
@@ -2533,7 +2547,7 @@ mod tests {
             OldMachineTerm::Variable(Variable(1005290)),
             OldMachineTerm::constant(2),
         );
-        let native = OldConditionTerm::equal(remainder, OldMachineTerm::constant(0));
+        let native = StoredConditionTerm::int32_equal(remainder, OldMachineTerm::constant(0));
         let shared = retained_arithmetic_comparison(native.old_form()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
@@ -2583,7 +2597,7 @@ mod tests {
                 CompareRelation::LessEqual,
             ] {
                 let written = Proposition::condition_is(
-                    OldConditionTerm::machine_compare(
+                    StoredConditionTerm::machine_compare(
                         format,
                         relation,
                         native.clone(),
@@ -2743,7 +2757,7 @@ mod tests {
     fn quantified_structural_matching_preserves_scope_and_rejects_logic() {
         let eq = |a, b| {
             Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(a)),
                     OldMachineTerm::Variable(Variable(b)),
                 ),
@@ -2839,7 +2853,7 @@ mod tests {
                 Variable(1),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(load, OldMachineTerm::Variable(Variable(1))),
+                    StoredConditionTerm::int32_equal(load, OldMachineTerm::Variable(Variable(1))),
                     true,
                 ),
             )
@@ -2892,7 +2906,7 @@ mod tests {
                 binder,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(load),
                         OldMachineTerm::constant(7),
                     ),
@@ -3181,7 +3195,7 @@ mod tests {
                 Variable(binder),
                 Sort::Algebraic(ty.clone()),
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "observe".into(),
                             arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
@@ -3285,7 +3299,7 @@ mod tests {
                 index,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(fold, OldMachineTerm::constant(0)),
+                    StoredConditionTerm::int32_equal(fold, OldMachineTerm::constant(0)),
                     true,
                 ),
             )
@@ -4515,12 +4529,12 @@ mod uint64_loop_tests {
         let a = OldMachineTerm::Variable(Variable(981001));
         let b = OldMachineTerm::Variable(Variable(981002));
         let goal =
-            Proposition::condition_is(OldConditionTerm::int64_equal(a.clone(), b.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::int64_equal(a.clone(), b.clone()), true);
         let le = Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(a.clone(), b.clone()),
+            StoredConditionTerm::uint64_less_equal(a.clone(), b.clone()),
             true,
         );
-        let not_lt = Proposition::condition_is(OldConditionTerm::uint64_less_than(a, b), false);
+        let not_lt = Proposition::condition_is(StoredConditionTerm::uint64_less_than(a, b), false);
         let premises = [le, not_lt];
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         normalize_using_conditions(&goal, &premises, &facts).unwrap();
@@ -4540,14 +4554,14 @@ mod uint64_loop_tests {
             left: Box::new(length.clone()),
             right: Box::new(removed.clone()),
         };
-        let condition = OldConditionTerm::uint64_less_equal(difference, upper.clone());
+        let condition = StoredConditionTerm::uint64_less_equal(difference, upper.clone());
         let goal = Proposition::condition_is(condition.clone(), true);
         let premises = [
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(removed, length.clone()),
+                StoredConditionTerm::uint64_less_equal(removed, length.clone()),
                 true,
             ),
-            Proposition::condition_is(OldConditionTerm::uint64_less_equal(length, upper), true),
+            Proposition::condition_is(StoredConditionTerm::uint64_less_equal(length, upper), true),
         ];
         let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
         normalize_using_conditions(&goal, &premises, &facts).unwrap();
@@ -4581,7 +4595,7 @@ mod uint64_loop_tests {
         );
         assert_eq!(
             context.decide_boolean_operand(
-                OldConditionTerm::uint64_less_equal(wrapped, OldMachineTerm::uint64_constant(1),)
+                StoredConditionTerm::uint64_less_equal(wrapped, OldMachineTerm::uint64_constant(1),)
                     .producer_view()
             ),
             Some(false)
@@ -4597,15 +4611,15 @@ mod uint64_loop_tests {
         let difference = OldMachineTerm::uint64_subtract(whole.clone(), removed.clone());
         let premises = [
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(removed.clone(), whole.clone()),
+                StoredConditionTerm::uint64_less_equal(removed.clone(), whole.clone()),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(restored.clone(), removed),
+                StoredConditionTerm::uint64_less_equal(restored.clone(), removed),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(whole, upper.clone()),
+                StoredConditionTerm::uint64_less_equal(whole, upper.clone()),
                 true,
             ),
         ];
@@ -4614,7 +4628,7 @@ mod uint64_loop_tests {
             OldMachineTerm::uint64_add(difference.clone(), restored.clone()),
             OldMachineTerm::uint64_add(restored, difference),
         ] {
-            let condition = OldConditionTerm::uint64_less_equal(sum, upper.clone());
+            let condition = StoredConditionTerm::uint64_less_equal(sum, upper.clone());
             let goal = Proposition::condition_is(condition.clone(), true);
             normalize_using_conditions(&goal, &premises, &facts).unwrap();
             for omitted in 0..premises.len() {
@@ -4731,12 +4745,12 @@ mod annotated_address_condition_tests {
                 annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
             )
         };
-        OldConditionTerm::uint64_equal(address(981_020), address(981_021))
+        StoredConditionTerm::uint64_equal(address(981_020), address(981_021))
     }
 
     fn choice(condition: crate::kernel::StoredConditionTerm, value: bool) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::If {
                     condition,
                     then_term: Box::new(OldMachineTerm::constant(1)),
@@ -4859,7 +4873,7 @@ mod annotated_address_condition_tests {
                     true,
                 )),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         OldMachineTerm::object_pointer_address(
                             pointer,
                             annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
@@ -4975,7 +4989,7 @@ mod index_sum_offset_tests {
         // Cited premises only: the same fact, held but not cited, decides nothing.
         assert!(normalize_using_conditions(&address_goal(0, 4), &[], &facts).is_err());
         let native = Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 index(3),
                 OldMachineTerm::uint64_add(index(1), index(2)),
             ),

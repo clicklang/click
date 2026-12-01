@@ -158,7 +158,7 @@ fn cast_variable_guards_keep_native_spelling_without_exporting_arithmetic() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(
                 actual,
-                OldConditionTerm::machine_compare(
+                crate::kernel::StoredConditionTerm::machine_compare(
                     destination,
                     relation,
                     zero.clone(),

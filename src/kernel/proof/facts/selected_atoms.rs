@@ -217,10 +217,11 @@ mod tests {
                 hidden,
             )],
         );
-        let comparison = KernelTermImport::default().stored_condition(&OldConditionTerm::equal(
-            OldMachineTerm::Variable(visible),
-            OldMachineTerm::constant(0),
-        ));
+        let comparison =
+            KernelTermImport::default().stored_condition(&StoredConditionTerm::int32_equal(
+                OldMachineTerm::Variable(visible),
+                OldMachineTerm::constant(0),
+            ));
         let root = KernelTerm::boolean_equal_raw([call.clone(), comparison]);
         let fact =
             Proposition::ConditionIs(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
@@ -294,7 +295,7 @@ mod tests {
                 bindings: vec![],
                 binding_names: Default::default(),
                 body: OldMachineTerm::If {
-                    condition: OldConditionTerm::equal(
+                    condition: StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(1005397)),
                         OldMachineTerm::Variable(Variable(1005398)),
                     ),

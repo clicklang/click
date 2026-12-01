@@ -202,7 +202,6 @@ mod term_shape;
 mod term_width;
 pub(super) use derivations::*;
 pub(crate) use memory_state::resource_context_has_symbolic_range_read;
-pub use memory_state::value_independent_click_memory;
 pub(super) use resource_algebra::*;
 pub(crate) use term_operations::{
     PointerEqualityKind, first_unavailable_connective_side, listed_premise_holds,
@@ -4791,7 +4790,7 @@ pub enum SpecPureFunctionArgument {
     Integer(SpecIntegerExpression),
     Algebraic(SpecAlgebraicExpression),
     ArrayRef {
-        point: SpecPoint,
+        point: Option<SpecPoint>,
         pointer: SpecExpression,
         element_type: ProgramType,
     },
@@ -5237,7 +5236,7 @@ pub enum PureFunctionArgument {
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicTerm),
     ArrayRef {
-        point: ProgramPoint,
+        point: Option<ProgramPoint>,
         pointer: ProgramValue,
         element_type: ProgramType,
     },
@@ -9864,8 +9863,8 @@ impl AllocationSize {
         right: OldMachineTerm,
     ) -> crate::kernel::StoredConditionTerm {
         match self.kind {
-            AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(left, right),
-            AllocationSizeKind::UInt64 => OldConditionTerm::uint64_less_equal(left, right),
+            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
+            AllocationSizeKind::UInt64 => StoredConditionTerm::uint64_less_equal(left, right),
         }
     }
 

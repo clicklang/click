@@ -335,7 +335,7 @@ fn substituted_conditional_guards_match_evaluation_with_linear_work() {
         let mut expected = zero.clone();
         for index in 0..size {
             let bound = OldMachineTerm::constant(index);
-            let guard = OldConditionTerm::machine_compare(
+            let guard = crate::kernel::StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
                 source.clone(),

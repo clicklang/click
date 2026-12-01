@@ -41,6 +41,30 @@ use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
 
+/// Read an Integer observation or a stored narrow machine predicate before
+/// widening its operands for the graph. Native predicates keep their existing
+/// admission rules.
+fn stored_graph_comparison(
+    field: &crate::kernel::StoredConditionTerm,
+    value: bool,
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    use crate::kernel::machine_integer::comparison::{
+        comparison_field_view, native_comparison_view,
+    };
+    let producer = field.producer_view();
+    if let crate::kernel::BooleanOperandView::Shared(_) = producer
+        && producer.comparison().is_some_and(|(format, relation, _)| {
+            format.format().bits() < 32
+                || format == MachineIntegerType::Int32
+                || (format == MachineIntegerType::UInt32
+                    && relation != crate::kernel::CompareRelation::Equal)
+        })
+    {
+        return comparison_field_view(producer, value);
+    }
+    native_comparison_view(producer, value)
+}
+
 fn order_domain(format: MachineIntegerType) -> Option<Domain> {
     Some(match format {
         MachineIntegerType::Int32 => Domain::Int32,
@@ -251,10 +275,11 @@ impl DifferenceGraph {
         field: &crate::kernel::StoredConditionTerm,
         value: bool,
     ) {
-        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-            field.producer_view(),
-            value,
-        ) {
+        if let Some(overflow) = GraphOverflow::read(field.producer_view()) {
+            self.assume_overflow(overflow, value);
+            return;
+        }
+        if let Some(view) = stored_graph_comparison(field, value) {
             if view.format.format().bits() < 32 {
                 if view.relation == crate::kernel::machine_integer::Relation::Equal
                     && self.alias_equality_views(
@@ -300,15 +325,10 @@ impl DifferenceGraph {
             self.assume_stored_condition(&equality, value);
             return;
         }
-        if let Some((operation, domain, a, b, commutative)) = overflow_parts(condition) {
-            if !value {
-                let a = self.modular_affine(domain, a);
-                let b = self.modular_affine(domain, b);
-                charge();
-                self.no_overflow =
-                    self.no_overflow
-                        .with_value(overflow_key(operation, a, b, commutative));
-            }
+        if let Some(overflow) =
+            GraphOverflow::read(crate::kernel::BooleanOperandView::Native(condition))
+        {
+            self.assume_overflow(overflow, value);
             return;
         }
         if let Some(view) =
@@ -1058,22 +1078,29 @@ impl DifferenceGraph {
         (Some(self.node_view(domain, term)), 0)
     }
 
+    fn assume_overflow(&mut self, overflow: GraphOverflow<'_>, value: bool) {
+        if !value {
+            let operands = overflow
+                .operands
+                .map(|term| self.modular_affine(overflow.domain, term));
+            charge();
+            self.no_overflow = self.no_overflow.with_value(overflow.key(operands));
+        }
+    }
+
     /// `term`'s bitvector value as a node plus a constant modulo the
     /// domain's width: `1 + l` and `1 + v` share a key when `l` and `v`
     /// share a node, whether or not the sum wraps. Only the absence of
     /// overflow is keyed this way, which depends on the operands' bitvector
     /// values alone.
-    fn modular_affine(&mut self, domain: Domain, term: &OldMachineTerm) -> Affine {
-        match modular_parts(domain, term) {
-            Some((base, k)) => {
-                let (node, offset) = self.modular_affine(domain, base);
-                (node, wrap(domain, offset + k))
-            }
-            None => {
-                let (node, offset) = self.affine(domain, term);
-                (node, wrap(domain, offset))
-            }
+    fn modular_affine(&mut self, domain: Domain, mut term: V<'_>) -> Affine {
+        let mut offset = 0;
+        while let Some((base, part)) = operand_views::modular_parts_view(domain, term) {
+            offset = wrap(domain, offset + part);
+            term = base;
         }
+        let (node, base_offset) = self.affine_view(domain, term);
+        (node, wrap(domain, base_offset + offset))
     }
 
     /// `modular_affine` without adding to the graph.
@@ -1260,10 +1287,10 @@ impl DifferenceGraph {
         &self,
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
-        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-            field.producer_view(),
-            true,
-        ) {
+        if let Some(overflow) = GraphOverflow::read(field.producer_view()) {
+            return self.decide_graph_overflow(overflow);
+        }
+        if let Some(view) = stored_graph_comparison(field, true) {
             use crate::kernel::machine_integer::Relation;
             let view = view.widened().unwrap_or(view);
             if !matches!(
@@ -1298,10 +1325,7 @@ impl DifferenceGraph {
         if let Some(widened) =
             crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
-            return widened
-                .producer_view()
-                .constant()
-                .or_else(|| self.decide(widened.try_old_form()?));
+            return self.decide_stored(&widened);
         }
         if let C::AddressOffsetEqual(a, b) = condition
             && let Some(answer) = offset_mismatch(a, b)
@@ -1354,155 +1378,13 @@ impl DifferenceGraph {
         if let Some(equality) = offset_equality(condition) {
             return self.decide_stored(&equality);
         }
+        if let Some(overflow) =
+            GraphOverflow::read(crate::kernel::BooleanOperandView::Native(condition))
+        {
+            return self.decide_graph_overflow(overflow);
+        }
         if self.contradictory {
-            // No model satisfies the facts, so the path is dead and every
-            // answer holds. Only the absence of overflow is given, the one
-            // overflow answer this graph ever gives (see `decide_overflow`).
-            return matches!(
-                condition,
-                C::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Subtract,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Multiply,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Divide,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Add,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Subtract,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Multiply,
-                    ..
-                } | C::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Divide,
-                    ..
-                }
-            )
-            .then_some(false);
-        }
-        let overflow = match condition {
-            C::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: a,
-                right: b,
-            } => Some((Domain::Int32, a, b, Operation::Add)),
-            C::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left: a,
-                right: b,
-            } => Some((Domain::Int32, a, b, Operation::Subtract)),
-            C::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left: a,
-                right: b,
-            } => Some((Domain::Int32, a, b, Operation::Multiply)),
-            C::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Add,
-                left: a,
-                right: b,
-            } => Some((Domain::Int64, a, b, Operation::Add)),
-            C::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Subtract,
-                left: a,
-                right: b,
-            } => Some((Domain::Int64, a, b, Operation::Subtract)),
-            C::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Multiply,
-                left: a,
-                right: b,
-            } => Some((Domain::Int64, a, b, Operation::Multiply)),
-            _ => None,
-        };
-        if let Some((operation, domain, a, b, commutative)) = overflow_parts(condition)
-            && let (Some(a), Some(b)) = (
-                self.modular_resolve(domain, a),
-                self.modular_resolve(domain, b),
-            )
-            && self
-                .no_overflow
-                .contains(&overflow_key(operation, a, b, commutative))
-        {
-            return Some(false);
-        }
-        if let Some((domain, a, b, operation)) = overflow {
-            return self.decide_overflow(domain, a, b, operation);
-        }
-        if let C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            left: a,
-            right: count,
-        } = condition
-        {
-            // As the general decision reads it: a shift by a constant count
-            // does not overflow a value in `[0, INT_MAX >> count]`.
-            let count = constant(Domain::Int32, count)?;
-            if !(0..32).contains(&count) {
-                return None;
-            }
-            let (low, high) = self.term_interval(Domain::Int32, a);
-            return (low >= 0 && high <= i128::from(i32::MAX >> count)).then_some(false);
-        }
-        if let C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            left: a,
-            right: b,
-        }
-        | C::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Divide,
-            left: a,
-            right: b,
-        } = condition
-        {
-            // `a / b` overflows when `a` is the domain's least value and `b`
-            // is `-1`. The `int64` condition also holds for a zero divisor
-            // (`StoredConditionTerm::int64_signed_divide_overflows`); the `int32`
-            // one leaves zero to a separate check. As above, only the
-            // absence is answered.
-            let int64 = matches!(
-                condition,
-                C::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Divide,
-                    ..
-                }
-            );
-            let domain = if int64 { Domain::Int64 } else { Domain::Int32 };
-            let (a_low, _) = self.term_interval(domain, a);
-            let (b_low, b_high) = self.term_interval(domain, b);
-            let excludes = |value: i128| {
-                matches!(
-                    self.resolve(domain, b),
-                    Some((Some(node), offset)) if self.excludes(node, value - offset)
-                )
-            };
-            let no_pair = a_low > domain.range().0 || b_low > -1 || b_high < -1 || excludes(-1);
-            let nonzero = b_low > 0 || b_high < 0 || excludes(0);
-            return (no_pair && (!int64 || nonzero)).then_some(false);
+            return None;
         }
         // Retained machine observations use Integer comparison syntax, but
         // have the same maintained order graph as native machine conditions.
@@ -2071,39 +1953,6 @@ impl DifferenceGraph {
         }
         (low, high)
     }
-
-    /// Whether `a op b` leaves `domain`, from the operands' intervals and,
-    /// for a subtraction of two nodes, the difference between them. An
-    /// operand the graph cannot resolve ranges over its domain.
-    fn decide_overflow(
-        &self,
-        domain: Domain,
-        a: &OldMachineTerm,
-        b: &OldMachineTerm,
-        operation: Operation,
-    ) -> Option<bool> {
-        let (a_low, a_high) = self.term_interval(domain, a);
-        let (b_low, b_high) = self.term_interval(domain, b);
-        let (low, high) = match operation {
-            Operation::Add => (a_low + b_low, a_high + b_high),
-            Operation::Subtract => self.difference_interval(domain, a, b),
-            Operation::Multiply => {
-                let products = [
-                    a_low * b_low,
-                    a_low * b_high,
-                    a_high * b_low,
-                    a_high * b_high,
-                ];
-                (*products.iter().min()?, *products.iter().max()?)
-            }
-        };
-        let (min, max) = domain.range();
-        // Only the absence of overflow is answered. Proof terms that are
-        // not C (a generated proof's intermediate sums) are lowered
-        // through the C evaluator and read an undecided overflow as a value;
-        // see `docs/internals/verification-efficiency.md`.
-        (low >= min && high <= max).then_some(false)
-    }
 }
 
 /// A fact context's graph: extended as the context assumes condition
@@ -2131,16 +1980,13 @@ impl ContextDifferenceGraph {
     /// graph stays cleared until its rebuild.
     pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
         if let Some(graph) = self.0.get() {
-            let eligible = if condition.producer_view().is_integer_comparison() {
-                crate::kernel::machine_integer::comparison::native_comparison_view(
-                    condition.producer_view(),
-                    value,
-                )
-                .is_some_and(|view| {
-                    order_domain(view.format).is_some() || view.format.format().bits() < 32
-                })
+            let eligible = if GraphOverflow::read(condition.producer_view()).is_some() {
+                true
+            } else if let Some(view) = stored_graph_comparison(condition, value) {
+                order_domain(view.format).is_some() || view.format.format().bits() < 32
             } else {
-                condition.try_old_form().is_some_and(expresses)
+                !condition.producer_view().is_integer_comparison()
+                    && condition.try_old_form().is_some_and(expresses)
             };
             if eligible {
                 let mut graph = graph.clone();
@@ -2214,7 +2060,6 @@ fn expresses(condition: &OldConditionTerm) -> bool {
         condition,
         C::Compare { format, .. } if format.format().bits() < 32
     ) || matches!(condition, C::AddressEqual(..) | C::PointerEqual(..))
-        || overflow_parts(condition).is_some()
         || offset_equality(condition).is_some()
         || matches!(
             condition,
@@ -2228,90 +2073,50 @@ fn expresses(condition: &OldConditionTerm) -> bool {
         )
 }
 
+/// Signed overflow operations tracked by the difference graph.
 #[derive(Clone, Copy)]
-enum Operation {
-    Add,
-    Subtract,
-    Multiply,
+struct GraphOverflow<'a> {
+    domain: Domain,
+    operation: OverflowOperation,
+    operands: [V<'a>; 2],
 }
 
-/// The parts of an overflow condition: its operation, the operands'
-/// domain, the operands, and whether the operation is commutative.
-fn overflow_parts(
-    condition: &OldConditionTerm,
-) -> Option<(u8, Domain, &OldMachineTerm, &OldMachineTerm, bool)> {
-    use OldConditionTerm as C;
-    Some(match condition {
-        C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: a,
-            right: b,
-        } => (0, Domain::Int32, a, b, true),
-        C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: a,
-            right: b,
-        } => (1, Domain::Int32, a, b, false),
-        C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Multiply,
-            left: a,
-            right: b,
-        } => (2, Domain::Int32, a, b, true),
-        C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            left: a,
-            right: b,
-        } => (3, Domain::Int32, a, b, false),
-        C::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            left: a,
-            right: b,
-        } => (4, Domain::Int32, a, b, false),
-        C::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left: a,
-            right: b,
-        } => (5, Domain::Int64, a, b, true),
-        C::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Subtract,
-            left: a,
-            right: b,
-        } => (6, Domain::Int64, a, b, false),
-        C::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Multiply,
-            left: a,
-            right: b,
-        } => (7, Domain::Int64, a, b, true),
-        C::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Divide,
-            left: a,
-            right: b,
-        } => (8, Domain::Int64, a, b, false),
-        _ => return None,
-    })
-}
+impl<'a> GraphOverflow<'a> {
+    fn read(condition: crate::kernel::BooleanOperandView<'a>) -> Option<Self> {
+        let (format, operation, operands) = condition.overflow()?;
+        Self::new(format, operation, operands)
+    }
 
-/// A recorded overflow condition: its operation and its operands' values
-/// in the graph, a commutative operation's in one order, so another name
-/// for an operand, or the operands swapped, finds it.
-type OverflowKey = (u8, Affine, Affine);
+    fn new(
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'a>; 2],
+    ) -> Option<Self> {
+        let domain = match format {
+            MachineIntegerType::Int32 => Domain::Int32,
+            MachineIntegerType::Int64 if operation != OverflowOperation::ShiftLeft => Domain::Int64,
+            _ => return None,
+        };
+        Some(Self {
+            domain,
+            operation,
+            operands,
+        })
+    }
 
-fn overflow_key(operation: u8, a: Affine, b: Affine, commutative: bool) -> OverflowKey {
-    if commutative && b < a {
-        (operation, b, a)
-    } else {
-        (operation, a, b)
+    fn key(self, [mut a, mut b]: [Affine; 2]) -> OverflowKey {
+        if matches!(
+            self.operation,
+            OverflowOperation::Add | OverflowOperation::Multiply
+        ) && b < a
+        {
+            std::mem::swap(&mut a, &mut b);
+        }
+        (self.domain, self.operation, a, b)
     }
 }
+
+type OverflowKey = (Domain, OverflowOperation, Affine, Affine);
 
 /// Whether a value in `(low, high)` plus `offset` stays in `domain` (and,
 /// for a conversion that keeps only non-negative values, is non-negative).

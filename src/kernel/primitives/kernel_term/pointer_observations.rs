@@ -14,7 +14,7 @@ enum PointerObservationIdentity {
     Pointer(PointerStorageKey),
     Array {
         pointer: PointerStorageKey,
-        point: ProgramPoint,
+        point: Option<ProgramPoint>,
     },
 }
 
@@ -123,8 +123,9 @@ mod tests {
         let b = crate::kernel::ProgramPoint::of_memory(
             &SymbolicMemory::new().with_block("local:opaque-array", 4),
         );
-        let array =
-            |point| KernelTerm::shared_array_reference(point, first.clone(), ProgramType::Int32);
+        let array = |point| {
+            KernelTerm::shared_array_reference(Some(point), first.clone(), ProgramType::Int32)
+        };
         let first_array = array(a);
         let second_array = array(b);
         assert_ne!(

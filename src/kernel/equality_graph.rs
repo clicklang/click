@@ -2554,6 +2554,29 @@ impl EqualityGraph {
         known
     }
 
+    pub(in crate::kernel) fn knows_machine_order(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        value: bool,
+    ) -> bool {
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.terms.may_know_machine_order(format, relation, value) {
+            return false;
+        }
+        self.register_machine_operands(&mut state, left, right);
+        let known = state.terms.knows_machine_comparison(
+            format,
+            relation,
+            [left, right].map(crate::kernel::MachineOperandView::Old),
+            value,
+        );
+        state.close(Vec::new());
+        known
+    }
+
     pub(in crate::kernel) fn knows_condition(
         &self,
         condition: &OldConditionTerm,
@@ -4335,8 +4358,10 @@ mod tests {
         ));
         // Separation alone is not an implicit request to reconstruct a frame.
         // An explicit preservation proof supplies the read equality itself.
-        let supplied = separated
-            .assume_condition_field(OldConditionTerm::equal(load(&left), load(&right)), true);
+        let supplied = separated.assume_condition_field(
+            StoredConditionTerm::int32_equal(load(&left), load(&right)),
+            true,
+        );
         assert!(crate::kernel::reasoning::memory_resolution::bitvector_terms_proven_equal_for_memory_resolution(
             &load(&left), &load(&right), &supplied,
         ));

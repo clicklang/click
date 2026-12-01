@@ -29,8 +29,18 @@ impl OldConditionTerm {
             _ => unreachable!("unsupported signed division format"),
         };
         [
-            Self::machine_compare(format, CompareRelation::Equal, left.clone(), minimum),
-            Self::machine_compare(format, CompareRelation::Equal, right.clone(), minus_one),
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                left.clone(),
+                minimum,
+            ),
+            StoredConditionTerm::machine_compare(
+                format,
+                CompareRelation::Equal,
+                right.clone(),
+                minus_one,
+            ),
         ]
     }
 }
@@ -92,7 +102,7 @@ impl Proposition {
         };
         Self::And(
             Box::new(Self::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::Equal,
                     right.clone(),
@@ -320,7 +330,7 @@ impl OldConditionTerm {
             }),
             masked,
         );
-        Self::machine_compare(format, CompareRelation::LessEqual, left, bound)
+        StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, left, bound)
     }
 }
 

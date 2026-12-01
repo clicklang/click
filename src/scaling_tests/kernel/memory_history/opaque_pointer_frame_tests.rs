@@ -105,7 +105,7 @@ fn complete_read_domains_use_numeric_storage_classes_without_scanning_other_clas
         let _session = crate::kernel::VerificationSession::enter();
         let mut facts = PureFactContext::new();
         let equal = |a: Address, b: Address| {
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(a),
                 OldMachineTerm::integer_address(b),
             )
@@ -390,7 +390,7 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
                 crate::kernel::uint8(7),
             );
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(9_891_000 + index)),
                     OldMachineTerm::constant(3),
                 ),

@@ -49,7 +49,7 @@ impl EqualityGraph {
         // Indexed condition applications already propagate operand unions and
         // retain exact source payloads. No independent alias graph is needed.
         for (a, b) in [(&anchors[0], &anchors[1]), (&anchors[1], &anchors[0])] {
-            let condition = OldConditionTerm::uint64_equal(
+            let condition = StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(a.clone()),
                 OldMachineTerm::integer_address(b.clone()),
             );
@@ -88,7 +88,7 @@ impl EqualityGraph {
             } => (a.address_pointer()?, b.address_pointer()?),
             _ => return None,
         };
-        let numeric = OldConditionTerm::uint64_equal(
+        let numeric = StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(a.clone()),
             OldMachineTerm::integer_address(b.clone()),
         );

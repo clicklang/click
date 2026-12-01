@@ -181,7 +181,7 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         let (zero, one) = (constant(0)?, constant(1)?);
         let compare = |relation, constant: &OldMachineTerm| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(*to, relation, cast.clone(), constant.clone()),
+                StoredConditionTerm::machine_compare(*to, relation, cast.clone(), constant.clone()),
                 true,
             )
         };
@@ -215,12 +215,12 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
         Proposition::condition_is(
             if wide {
                 if to.format().is_signed() {
-                    OldConditionTerm::int64_equal(cast.clone(), constant.clone())
+                    StoredConditionTerm::int64_equal(cast.clone(), constant.clone())
                 } else {
-                    OldConditionTerm::uint64_equal(cast.clone(), constant.clone())
+                    StoredConditionTerm::uint64_equal(cast.clone(), constant.clone())
                 }
             } else {
-                OldConditionTerm::equal(cast.clone(), constant.clone())
+                StoredConditionTerm::int32_equal(cast.clone(), constant.clone())
             },
             true,
         )
@@ -231,10 +231,13 @@ pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<
     }
     Some(vec![
         Proposition::condition_is(
-            OldConditionTerm::signed_greater_equal(cast.clone(), zero),
+            StoredConditionTerm::signed_greater_equal(cast.clone(), zero),
             true,
         ),
-        Proposition::condition_is(OldConditionTerm::signed_less_equal(cast.clone(), one), true),
+        Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(cast.clone(), one),
+            true,
+        ),
         disjunction,
     ])
 }
@@ -870,7 +873,7 @@ mod loop_exit_sharing_tests {
     #[test]
     fn retained_exit_context_records_opposite_truth_without_changing_parent() {
         use crate::kernel::proof::PureFactStore;
-        let condition = OldConditionTerm::equal(
+        let condition = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(9_901_100)),
             OldMachineTerm::constant(0),
         );
@@ -5008,7 +5011,7 @@ pub fn program_max_state(a: ProgramValue, b: ProgramValue) -> ExecutionState {
 
 #[cfg(test)]
 pub fn program_max_lt_condition(a: OldMachineTerm, b: OldMachineTerm) -> StoredConditionTerm {
-    OldConditionTerm::signed_less_than(a, b)
+    StoredConditionTerm::signed_less_than(a, b)
 }
 
 #[cfg(test)]
@@ -6993,11 +6996,11 @@ pub fn prove_program_max_not_lt_returns_left(a: Variable, b: Variable) -> Option
 /// second and is not strictly less than it.
 pub fn prove_int32_le_antisymmetric(left: OldMachineTerm, right: OldMachineTerm) -> Theorem {
     let le_premise = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(left.clone(), right.clone()),
+        StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
         true,
     );
     let reverse_le_premise = Proposition::condition_is(
-        OldConditionTerm::signed_less_equal(right.clone(), left.clone()),
+        StoredConditionTerm::signed_less_equal(right.clone(), left.clone()),
         true,
     );
     let conclusion = Proposition::condition_is(
@@ -7066,11 +7069,11 @@ pub fn prove_population_member_count_zero(
     )?;
     Some(implication(
         [Proposition::condition_is(
-            OldConditionTerm::equal(total, OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(total, OldMachineTerm::constant(0)),
             true,
         )],
         Proposition::condition_is(
-            OldConditionTerm::equal(member, OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(member, OldMachineTerm::constant(0)),
             true,
         ),
     ))
@@ -8575,7 +8578,7 @@ fn prove_uint32_integer_division_bridge(
     let dividend = observe(left.clone());
     let divisor = observe(right.clone());
     let native_nonzero = Proposition::condition_is(
-        OldConditionTerm::equal(right.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(0)),
         false,
     );
     let integer_nonzero = Proposition::condition_is(
@@ -8642,19 +8645,19 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
                 )
                 .into(),
             ),
-            OldConditionTerm::unsigned_less_equal(low.clone(), OldMachineTerm::constant(65535)),
-            OldConditionTerm::unsigned_less_equal(high.clone(), OldMachineTerm::constant(65535)),
+            StoredConditionTerm::unsigned_less_equal(low.clone(), OldMachineTerm::constant(65535)),
+            StoredConditionTerm::unsigned_less_equal(high.clone(), OldMachineTerm::constant(65535)),
         ),
         MachineIntegerType::UInt64 => (
             OldMachineTerm::uint64_bitwise_or(
                 low.clone(),
                 OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
             ),
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 low.clone(),
                 OldMachineTerm::uint64_constant(65535),
             ),
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 high.clone(),
                 OldMachineTerm::uint64_constant(65535),
             ),
@@ -8757,15 +8760,15 @@ fn prove_uint32_unpack_uint16_word(
     implication(
         [
             Proposition::condition_is(
-                OldConditionTerm::unsigned_less_equal(low, OldMachineTerm::constant(65535)),
+                StoredConditionTerm::unsigned_less_equal(low, OldMachineTerm::constant(65535)),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::unsigned_less_equal(high, OldMachineTerm::constant(65535)),
+                StoredConditionTerm::unsigned_less_equal(high, OldMachineTerm::constant(65535)),
                 true,
             ),
         ],
-        Proposition::condition_is(OldConditionTerm::uint32_equal(extracted, exact), true),
+        Proposition::condition_is(StoredConditionTerm::uint32_equal(extracted, exact), true),
     )
 }
 
@@ -8791,15 +8794,18 @@ fn prove_uint64_unpack_uint16_word(
     implication(
         [
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
+                StoredConditionTerm::uint64_less_equal(low, OldMachineTerm::uint64_constant(65535)),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(high, OldMachineTerm::uint64_constant(65535)),
+                StoredConditionTerm::uint64_less_equal(
+                    high,
+                    OldMachineTerm::uint64_constant(65535),
+                ),
                 true,
             ),
         ],
-        Proposition::condition_is(OldConditionTerm::uint64_equal(extracted, exact), true),
+        Proposition::condition_is(StoredConditionTerm::uint64_equal(extracted, exact), true),
     )
 }
 
@@ -8837,7 +8843,7 @@ pub fn prove_uint64_integer_bridge(
     let a = observe(left.clone());
     let b = observe(right.clone());
     let native_nonzero = Proposition::condition_is(
-        OldConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_equal(right.clone(), OldMachineTerm::uint64_constant(0)),
         false,
     );
     let integer_nonzero = Proposition::condition_is(
@@ -8944,9 +8950,9 @@ pub fn prove_uint32_le_lt_transitive(
     last: OldMachineTerm,
 ) -> Theorem {
     uint32_transitivity(
-        OldConditionTerm::unsigned_less_equal(first.clone(), middle.clone()),
-        OldConditionTerm::unsigned_less_than(middle, last.clone()),
-        OldConditionTerm::unsigned_less_than(first, last),
+        StoredConditionTerm::unsigned_less_equal(first.clone(), middle.clone()),
+        StoredConditionTerm::unsigned_less_than(middle, last.clone()),
+        StoredConditionTerm::unsigned_less_than(first, last),
     )
 }
 
@@ -8957,8 +8963,8 @@ pub fn prove_uint32_lt_implies_reversed_gt(
     greater: OldMachineTerm,
 ) -> Theorem {
     uint32_implication(
-        OldConditionTerm::unsigned_less_than(lower.clone(), greater.clone()),
-        OldConditionTerm::unsigned_greater_than(greater, lower),
+        StoredConditionTerm::unsigned_less_than(lower.clone(), greater.clone()),
+        StoredConditionTerm::unsigned_greater_than(greater, lower),
     )
 }
 
@@ -8969,8 +8975,8 @@ pub fn prove_uint32_ge_implies_reversed_le(
     lower: OldMachineTerm,
 ) -> Theorem {
     uint32_implication(
-        OldConditionTerm::unsigned_greater_equal(greater.clone(), lower.clone()),
-        OldConditionTerm::unsigned_less_equal(lower, greater),
+        StoredConditionTerm::unsigned_greater_equal(greater.clone(), lower.clone()),
+        StoredConditionTerm::unsigned_less_equal(lower, greater),
     )
 }
 

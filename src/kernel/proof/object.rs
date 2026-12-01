@@ -3021,6 +3021,7 @@ impl<P: Clone, O: Clone, E: Clone> ProofBranches<ProofBranch<ProofObligation<P, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::proof::PropositionObligation;
     use crate::kernel::{OldMachineTerm, Sort, Term, Variable};
 
@@ -3451,7 +3452,7 @@ mod tests {
     fn a_freshened_universal_witness_never_takes_a_program_identity() {
         let bound = Variable(2_000_000);
         let body = Proposition::condition_is(
-            crate::kernel::OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(bound),
             ),
@@ -3483,7 +3484,7 @@ mod tests {
         // A second introduction beside the first must not name it again.
         let second = facts
             .with_fact(Proposition::condition_is(
-                crate::kernel::OldConditionTerm::signed_less_equal(
+                StoredConditionTerm::signed_less_equal(
                     OldMachineTerm::constant(0),
                     OldMachineTerm::Variable(witness),
                 ),

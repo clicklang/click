@@ -7,7 +7,7 @@ fn strict_upper_bound_queries_do_not_scan_condition_side_buckets() {
         let mut facts = PureFactContext::new();
         for index in 1..=size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(var(index), var(0)),
+                StoredConditionTerm::signed_less_than(var(index), var(0)),
                 true,
             );
         }
@@ -34,9 +34,9 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
             let var = |id| OldMachineTerm::Variable(Variable(950_000 + id));
             let order = |a, b| {
                 if unsigned {
-                    OldConditionTerm::unsigned_less_equal(a, b)
+                    StoredConditionTerm::unsigned_less_equal(a, b)
                 } else {
-                    OldConditionTerm::signed_less_equal(a, b)
+                    StoredConditionTerm::signed_less_equal(a, b)
                 }
             };
             let mut facts = PureFactContext::new();
@@ -70,15 +70,15 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
 fn direct_order_extrema_preserve_truth_formats_and_branch_isolation() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = OldMachineTerm::Variable(Variable(951_000));
-    let upper = OldConditionTerm::signed_greater_equal(x.clone(), 100u32.into());
-    let lower = OldConditionTerm::signed_less_than(x.clone(), 10u32.into());
+    let upper = StoredConditionTerm::signed_greater_equal(x.clone(), 100u32.into());
+    let lower = StoredConditionTerm::signed_less_than(x.clone(), 10u32.into());
     let parent = PureFactContext::new()
         .assume_condition_field(upper.clone(), false)
         .assume_condition_field(lower, false);
     assert_eq!(parent.indexed_constant_interval(&x), Some((10, 99)));
     assert!(parent.has_exact_strict_upper_bound(&x));
     assert_eq!(parent.indexed_unsigned32_constant_interval(&x), None);
-    let tighter = OldConditionTerm::signed_less_equal(x.clone(), 80u32.into());
+    let tighter = StoredConditionTerm::signed_less_equal(x.clone(), 80u32.into());
     let child = parent.clone().assume_condition_field(tighter.clone(), true);
     assert_eq!(child.indexed_constant_interval(&x), Some((10, 80)));
     assert_eq!(parent.indexed_constant_interval(&x), Some((10, 99)));
@@ -93,7 +93,7 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
         let mut facts = PureFactContext::new();
         for bound in 1..=size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_than(x.clone(), (bound + 100).into()),
+                StoredConditionTerm::signed_less_than(x.clone(), (bound + 100).into()),
                 true,
             );
         }
@@ -108,7 +108,7 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
                 }
                 let mut index = facts.checked_order_bounds.clone();
                 index.adjust(
-                    &OldConditionTerm::signed_less_than(x.clone(), 50u32.into()),
+                    &StoredConditionTerm::signed_less_than(x.clone(), 50u32.into()),
                     true,
                 );
                 assert_eq!(index.interval(&x, false), Some((i64::from(i32::MIN), 49)));
@@ -133,7 +133,7 @@ fn equality_queries_do_not_scan_shared_endpoint_buckets() {
             let mut facts = PureFactContext::new();
             for index in 1..=size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(var(0), var(index)),
+                    StoredConditionTerm::signed_less_equal(var(0), var(index)),
                     true,
                 );
             }
@@ -169,12 +169,12 @@ fn interval_queries_do_not_walk_symbolic_order_components() {
             let _session = crate::kernel::VerificationSession::enter();
             let var = |id| OldMachineTerm::Variable(Variable(971_000 + id));
             let mut facts = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), var(0)),
+                StoredConditionTerm::signed_less_equal(0u32.into(), var(0)),
                 true,
             );
             for index in 1..=size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::signed_less_equal(
+                    StoredConditionTerm::signed_less_equal(
                         var(if branching { 0 } else { index - 1 }),
                         var(index),
                     ),
@@ -207,9 +207,13 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
         let var = |id| OldMachineTerm::Variable(Variable(972_000 + id));
         let mut facts = PureFactContext::new();
         for index in 1..=size {
-            facts = facts.assume_condition_field(OldConditionTerm::equal(var(0), var(index)), true);
+            facts = facts
+                .assume_condition_field(StoredConditionTerm::int32_equal(var(0), var(index)), true);
         }
-        facts = facts.assume_condition_field(OldConditionTerm::equal(var(size), 7u32.into()), true);
+        facts = facts.assume_condition_field(
+            StoredConditionTerm::int32_equal(var(size), 7u32.into()),
+            true,
+        );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 assert_eq!(facts.signed_constant_known_equal(&var(0)), Some(7));
@@ -244,19 +248,21 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
         let x = OldMachineTerm::Variable(Variable(973_000));
         let mut halves = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), x.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), x.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(x.clone(), size.into()),
+                StoredConditionTerm::signed_less_equal(x.clone(), size.into()),
                 true,
             );
         // Insert the two halves in opposite orders, joining the runs at the end.
         for value in (0..size / 2).chain((size / 2 + 1..size).rev()) {
-            halves = halves
-                .assume_condition_field(OldConditionTerm::equal(x.clone(), value.into()), false);
+            halves = halves.assume_condition_field(
+                StoredConditionTerm::int32_equal(x.clone(), value.into()),
+                false,
+            );
         }
-        let joining = OldConditionTerm::equal(x.clone(), (size / 2).into());
+        let joining = StoredConditionTerm::int32_equal(x.clone(), (size / 2).into());
         let facts = halves.clone().assume_condition_field(joining, false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
@@ -283,8 +289,8 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
 fn excluded_runs_keep_widths_separate() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = OldMachineTerm::Variable(Variable(974_000));
-    let forward = OldConditionTerm::equal(x.clone(), 0u32.into());
-    let reverse = OldConditionTerm::equal(0u32.into(), x.clone());
+    let forward = StoredConditionTerm::int32_equal(x.clone(), 0u32.into());
+    let reverse = StoredConditionTerm::int32_equal(0u32.into(), x.clone());
     let mut index = checked_scalar_facts::CheckedScalarFacts::default();
     index.adjust(&forward, false);
     index.adjust(&reverse, false);
@@ -315,7 +321,7 @@ fn constant_equality_evidence_does_not_enumerate_symbolic_bounds() {
         let mut facts = PureFactContext::new();
         for index in 1..=size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::signed_less_equal(var(0), var(index)),
+                StoredConditionTerm::signed_less_equal(var(0), var(index)),
                 true,
             );
         }
@@ -328,11 +334,11 @@ fn constant_equality_evidence_does_not_enumerate_symbolic_bounds() {
         });
         let facts = facts
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(7u32.into(), var(0)),
+                StoredConditionTerm::signed_less_equal(7u32.into(), var(0)),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(var(0), 7u32.into()),
+                StoredConditionTerm::signed_less_equal(var(0), 7u32.into()),
                 true,
             );
         let (_, hit_work) = crate::instrumentation::measure_deterministic_work(|| {

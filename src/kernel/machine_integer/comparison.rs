@@ -39,11 +39,22 @@ pub(crate) fn structural_machine_comparison_view(
     condition: BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView<'_>> {
     let (format, relation, operands) = condition.comparison()?;
-    let [left, right] = operands.map(|operand| match operand {
-        crate::kernel::MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
-        operand => operand
+    let [left, right] = operands.map(|operand| {
+        match operand {
+            crate::kernel::MachineOperandView::Old(value) => {
+                return Some(ComparisonOperand::Written(value));
+            }
+            crate::kernel::MachineOperandView::Shared(root)
+                if format.format().bits() == 32
+                    && let Some(atom) = root.written_machine_atom() =>
+            {
+                return Some(ComparisonOperand::Owned(atom));
+            }
+            _ => {}
+        }
+        operand
             .try_retain(format)
-            .map(ComparisonOperand::Observation),
+            .map(ComparisonOperand::Observation)
     });
     Some(StructuralComparisonView {
         format,
@@ -253,26 +264,20 @@ pub(crate) fn retains_int32_match(
         })
 }
 
-/// Select a native equality over a retained int32 fold or its immediate sum.
+/// Select a machine equality over a retained int32 fold or its immediate sum.
 /// Surface raises these operands as explicit Integer observations because
 /// direct machine comparison syntax retains a different comparison node.
-pub(crate) fn native_int32_fold_equality(
-    condition: &OldConditionTerm,
-) -> Option<[&OldMachineTerm; 2]> {
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: crate::kernel::CompareRelation::Equal,
-        left,
-        right,
-    } = condition
+pub(crate) fn int32_fold_equality(
+    condition: BooleanOperandView<'_>,
+) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
+    let (MachineIntegerType::Int32, crate::kernel::CompareRelation::Equal, operands) =
+        condition.comparison()?
     else {
         return None;
     };
-    let operands = [left.as_ref(), right.as_ref()];
     let is_fold = |operand: crate::kernel::MachineOperandView<'_>| operand.fold().is_some();
     operands
         .into_iter()
-        .map(crate::kernel::MachineOperandView::Old)
         .any(|operand| {
             is_fold(operand)
                 || operand.binary().is_some_and(|(format, operator, terms)| {
@@ -311,9 +316,7 @@ pub(in crate::kernel) fn stored_logical_comparison(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     in_conditional: bool,
 ) -> crate::kernel::StoredConditionTerm {
-    use crate::kernel::{
-        CompareRelation, KernelTermImport, MachineOperandView, StoredConditionTerm,
-    };
+    use crate::kernel::{CompareRelation, MachineOperandView};
     if format.format().bits() == 64
         && relation == CompareRelation::Equal
         && let [
@@ -329,13 +332,7 @@ pub(in crate::kernel) fn stored_logical_comparison(
         );
     }
     if let Some(words) = retained_comparison_operands(format, operands, in_conditional) {
-        let (format, words) = retained_compare_words(format, relation, words);
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let arguments = words.each_ref().map(|word| import.machine(format, word));
-        return StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
-            format, relation, arguments,
-        ))
-        .expect("logical machine comparison");
+        return retained_compare(format, relation, words);
     }
     let condition = condition_for_operand_views_in(format, relation, operands, true);
     if condition.root().is_some() {
@@ -372,9 +369,7 @@ fn logical_comparison(
     in_conditional: bool,
 ) -> StoredConditionTerm {
     retained_comparison_operands(format, operands, in_conditional)
-        .map(|[left, right]| {
-            StoredConditionTerm::from_native_input(retained_compare(format, relation, left, right))
-        })
+        .map(|words| retained_compare(format, relation, words))
         .unwrap_or_else(|| condition_for_operand_views_in(format, relation, operands, true))
 }
 
@@ -417,27 +412,12 @@ pub(in crate::kernel) fn retained_comparison_operands(
     Some([left, right])
 }
 
-/// The native comparison of two retained operands, without deciding it.
+/// Store a written logical comparison without deciding it.
 fn retained_compare(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldConditionTerm {
-    let (format, [left, right]) = retained_compare_words(format, relation, [left, right]);
-    OldConditionTerm::Compare {
-        format,
-        relation,
-        left: Box::new(left),
-        right: Box::new(right),
-    }
-}
-
-fn retained_compare_words(
-    format: MachineIntegerType,
-    relation: crate::kernel::CompareRelation,
     words: [OldMachineTerm; 2],
-) -> (MachineIntegerType, [OldMachineTerm; 2]) {
+) -> StoredConditionTerm {
     // Native 32-bit comparisons read sign-free words; their format carries
     // the signedness. Keep the same operand representation as exact rewriting.
     let words = if format.format().bits() == 32 {
@@ -447,14 +427,27 @@ fn retained_compare_words(
     };
     // Wide equality compares words, and its established native filing
     // format is Int64 even when the literal operands are unsigned
-    // (`OldConditionTerm::int64_equal`). Narrower equality keeps its format.
+    // (`StoredConditionTerm::int64_equal`). Narrower equality keeps its format.
     let format =
         if relation == crate::kernel::CompareRelation::Equal && format.format().bits() == 64 {
             MachineIntegerType::Int64
         } else {
             format
         };
-    (format, words)
+    stored_compare_words(format, relation, &words)
+}
+
+fn stored_compare_words(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    words: &[OldMachineTerm; 2],
+) -> StoredConditionTerm {
+    let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
+    let arguments = words.each_ref().map(|word| import.machine(format, word));
+    StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+        format, relation, arguments,
+    ))
+    .expect("logical machine comparison")
 }
 
 /// Whether logical lowering retained a comparison containing a bounded machine
@@ -668,12 +661,7 @@ fn read_conditional_atom(
                 left = left.into_word32();
                 right = right.into_word32();
             }
-            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: *format,
-                relation: *relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            })
+            stored_compare_words(*format, *relation, &[left, right])
         }
         _ => return None,
     };
@@ -742,6 +730,15 @@ fn condition_for_operand_views_in(
     // with an opaque Integer input also have a cached native reading, but
     // cannot be compared as shared machine observations.
     let operands = operands.map(|operand| match operand {
+        // Rewriting an indexed guard can leave its load inside a written
+        // machine operand. It denotes the same comparison atom as MemoryLoad.
+        V::Shared(root)
+            if let Some(load @ OldMachineTerm::MemoryLoad(..)) = root
+                .retained_machine_input()
+                .or_else(|| root.written_machine_input()) =>
+        {
+            V::Old(load)
+        }
         V::Shared(root)
             if matches!(
                 root.node(),
@@ -797,7 +794,7 @@ fn condition_for_operand_views_in(
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     if let [V::Old(left), V::Old(right)] = operands {
         let condition =
-            OldConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
+            StoredConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
         // Only identical or literal operands: a comparison the operands'
         // type range decides, such as `0u64 <= k`, keeps its established
         // decision.
@@ -808,12 +805,7 @@ fn condition_for_operand_views_in(
                 || (format.constant_from_term(left).is_some()
                     && format.constant_from_term(right).is_some()))
         {
-            return StoredConditionTerm::from_native_input(retained_compare(
-                format,
-                relation,
-                left.clone(),
-                right.clone(),
-            ));
+            return retained_compare(format, relation, [left.clone(), right.clone()]);
         }
         return condition;
     }
@@ -860,15 +852,15 @@ fn condition_for_operand_views_in(
 pub(crate) fn retained_arithmetic_comparison(
     condition: &OldConditionTerm,
 ) -> Option<StoredConditionTerm> {
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
+    let (format, relation, operands) = BooleanOperandView::Native(condition).comparison()?;
+    retained_operand_comparison(format, relation, operands)
+}
+
+pub(crate) fn retained_operand_comparison(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+) -> Option<StoredConditionTerm> {
     if !matches!(
         format,
         MachineIntegerType::Int32
@@ -879,7 +871,6 @@ pub(crate) fn retained_arithmetic_comparison(
         return None;
     }
     use crate::kernel::{KernelTerm, MachineBinaryOp as O, MachineOperandView as V};
-    let operands = [V::Old(left), V::Old(right)];
     let roots = operands.map(|operand| {
         operand
             .binary()
@@ -895,14 +886,14 @@ pub(crate) fn retained_arithmetic_comparison(
                         | O::ShiftRight
                 )
             })
-            .map(|_| KernelTerm::retained_machine_operand(*format, operand))
+            .map(|_| KernelTerm::retained_machine_operand(format, operand))
     });
     if roots.iter().all(Option::is_none) {
         return None;
     }
     Some(condition_for_operand_views(
-        *format,
-        *relation,
+        format,
+        relation,
         std::array::from_fn(|i| roots[i].as_ref().map(V::Shared).unwrap_or(operands[i])),
     ))
 }
@@ -919,7 +910,7 @@ pub(crate) struct NativeComparisonView<'a> {
 #[derive(Clone)]
 pub(crate) enum ComparisonOperand<'a> {
     Observation(SharedMachineIntegerTerm),
-    Constant(OldMachineTerm),
+    Owned(OldMachineTerm),
     Written(&'a OldMachineTerm),
 }
 
@@ -927,7 +918,7 @@ impl ComparisonOperand<'_> {
     pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         match self {
             Self::Observation(machine) => machine.operand_view(),
-            Self::Constant(value) => crate::kernel::MachineOperandView::Old(value),
+            Self::Owned(value) => crate::kernel::MachineOperandView::Old(value),
             Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
         }
     }
@@ -935,7 +926,7 @@ impl ComparisonOperand<'_> {
     pub(crate) fn boxed_value(&self) -> &OldMachineTerm {
         match self {
             Self::Observation(machine) => machine.value(),
-            Self::Constant(value) => value,
+            Self::Owned(value) => value,
             Self::Written(value) => value,
         }
     }
@@ -972,7 +963,7 @@ impl NativeComparisonView<'_> {
         };
         let owned = |view: V<'_>| match view {
             V::Shared(_) => ComparisonOperand::Observation(view.retain(self.format)),
-            V::Old(term) => ComparisonOperand::Constant(term.clone()),
+            V::Old(term) => ComparisonOperand::Owned(term.clone()),
         };
         let result = |a, b| NativeComparisonView {
             format: self.format,
@@ -998,7 +989,7 @@ impl NativeComparisonView<'_> {
                 for (kept, other) in [(a, b), (b, a)] {
                     if same(format, kept, partner) {
                         let zero =
-                            ComparisonOperand::Constant(OldMachineTerm::constant_at32(format, 0));
+                            ComparisonOperand::Owned(OldMachineTerm::constant_at32(format, 0));
                         return Some(if reverse {
                             result(zero, owned(other))
                         } else {
@@ -1036,7 +1027,7 @@ impl NativeComparisonView<'_> {
                     )
                     .expect("shared widening"),
                 ),
-                crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Constant(
+                crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Owned(
                     super::conversion::convert_term(self.format, destination, term.clone()),
                 ),
             });
@@ -1438,7 +1429,7 @@ fn comparison_view_at_format_from_operands(
                 None
             }
             IntegerTerm::Machine(machine) => Some(ComparisonOperand::Observation(machine.clone())),
-            IntegerTerm::Constant(constant) => Some(ComparisonOperand::Constant(
+            IntegerTerm::Constant(constant) => Some(ComparisonOperand::Owned(
                 range::constant_word(ty, constant)?,
             )),
             _ => None,
@@ -1580,7 +1571,7 @@ pub(crate) fn narrow_comparison_as_int32(
     let widen = |term: &OldMachineTerm| {
         super::conversion::convert_term(*format, MachineIntegerType::Int32, term.clone())
     };
-    Some(OldConditionTerm::machine_compare(
+    Some(StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         *relation,
         widen(left),
@@ -1617,7 +1608,7 @@ pub(crate) fn native_narrow_comparison(
     };
     let (format, relation, left, right) = condition.comparison_fact()?;
     (format.format().bits() < 32).then(|| {
-        OldConditionTerm::narrow_compare(
+        StoredConditionTerm::machine_compare(
             format,
             relation,
             left.term(format).into_owned(),
@@ -1698,11 +1689,11 @@ pub(crate) fn integer_observations_of_native_comparison(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return Vec::new();
     };
-    if condition.producer_view().comparison().is_none() {
+    let Some((_, written_relation, _)) = condition.producer_view().comparison() else {
         return Vec::new();
-    }
-    let written = condition.old_form();
-    let Some((left, right, types)) = representation::comparison_readings(written) else {
+    };
+    let written = condition.written_for_condition_match();
+    let Some((left, right, types)) = representation::comparison_readings(&written) else {
         return Vec::new();
     };
     // A native order has four spellings (`a >= 1` is `1 <= a`, and a false
@@ -1734,6 +1725,11 @@ pub(crate) fn integer_observations_of_native_comparison(
             (Op::LessThan, &right, &left, [b, a]),
             (Op::Equal, &left, &right, [a, b]),
         ] {
+            // Both orientations of a machine equality are equalities. Building
+            // candidate orders cannot match either spelling of that premise.
+            if written_relation == crate::kernel::CompareRelation::Equal && operator != Op::Equal {
+                continue;
+            }
             let truth = operator != Op::Equal || *value;
             let (relation, a, b) = order_integer_operands(operator, native_operands, truth);
             if representation::comparison(
@@ -1743,7 +1739,7 @@ pub(crate) fn integer_observations_of_native_comparison(
                 b.boxed_value().clone(),
             )
             .is_some_and(|(native, native_truth)| {
-                (native_truth == *value && native.try_old_form() == Some(written))
+                (native_truth == *value && native.matches_written_condition(&written))
                     || spellings
                         .get_or_init(|| {
                             crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)

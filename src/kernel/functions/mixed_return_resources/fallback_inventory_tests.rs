@@ -11,11 +11,11 @@ fn partition() -> (PureFactContext, ResourceFact, ResourceFact) {
     let n = OldMachineTerm::Variable(Variable(8_915_001));
     let facts = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+            StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+            StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
             true,
         );
     let range = |start, end| {

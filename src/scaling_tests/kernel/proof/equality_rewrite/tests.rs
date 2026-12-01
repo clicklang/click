@@ -646,7 +646,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
                 name: "observes".into(),
                 arguments: vec![
                     PureFunctionArgument::ArrayRef {
-                        point: crate::kernel::ProgramPoint::of_memory(&memory),
+                        point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                         pointer: ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
                         element_type: ProgramType::Int32,
                     };
@@ -782,7 +782,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
     let index = OldMachineTerm::Variable(Variable(47));
     let replacement = OldMachineTerm::constant(9);
     let equality = Proposition::condition_is(
-        OldConditionTerm::equal(index.clone(), replacement.clone()),
+        StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
         true,
     );
     let mut costs = Vec::new();
@@ -795,7 +795,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
             );
         }
         let array = PureFunctionArgument::ArrayRef {
-            point: crate::kernel::ProgramPoint::of_memory(&memory),
+            point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
             pointer: ProgramValue::typed_pointer(
                 Address::symbolic(Variable(48)),
                 ProgramType::UInt8Pointer,
@@ -1118,13 +1118,13 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
             true,
         );
         let range = Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(r.clone(), n.clone()),
+            StoredConditionTerm::uint64_less_equal(r.clone(), n.clone()),
             true,
         );
         let equality = integer_equality(difference, observe(n.clone()));
         let word = OldMachineTerm::uint64_subtract(n.clone(), r.clone());
         let goal =
-            Proposition::condition_is(OldConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
         let mut facts = PureFactStore::default().with_fact(equality.clone());
         for index in 0..size {
             facts = facts.with_fact(Proposition::Predicate {
@@ -1154,7 +1154,7 @@ fn machine_readings_of_selected_integer_facts_ignore_ambient_facts() {
                 assert_eq!(
                     rewritten.proposition(),
                     &Proposition::condition_is(
-                        OldConditionTerm::uint64_less_than(n.clone(), n.clone()),
+                        StoredConditionTerm::uint64_less_than(n.clone(), n.clone()),
                         true,
                     )
                 );
@@ -1196,13 +1196,13 @@ fn modular_integer_rewrite_work_tracks_the_cited_expression() {
         let cited = integer_equality(exact, observe(target.clone()));
         let facts = PureFactStore::default().with_fact(cited.clone());
         let goal =
-            Proposition::condition_is(OldConditionTerm::uint64_less_than(word, n.clone()), true);
+            Proposition::condition_is(StoredConditionTerm::uint64_less_than(word, n.clone()), true);
         let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.check_equality_rewrite(&goal, &cited)
         });
         assert_eq!(
             checked.unwrap().proposition(),
-            &Proposition::condition_is(OldConditionTerm::uint64_less_than(target, n), true,)
+            &Proposition::condition_is(StoredConditionTerm::uint64_less_than(target, n), true,)
         );
         samples.push(work);
     }
@@ -1287,7 +1287,8 @@ fn retained_pointer_index_rewrite_scales_with_distinct_nodes() {
             OldConditionTerm::address_equal(pointer.clone(), Address::symbolic(Variable(1081303))),
             true,
         );
-        let equality = Proposition::condition_is(OldConditionTerm::equal(x, y.clone()), true);
+        let equality =
+            Proposition::condition_is(StoredConditionTerm::int32_equal(x, y.clone()), true);
         let facts = PureFactStore::default().with_fact(equality.clone());
         let exports = KernelTermExport::machine_export_count();
         let (rewritten, work) = crate::instrumentation::measure_deterministic_work(|| {

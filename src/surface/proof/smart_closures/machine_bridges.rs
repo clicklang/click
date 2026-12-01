@@ -1,6 +1,7 @@
 //! Ordinary observation and conditional bridges from explicitly selected facts.
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
+use crate::kernel::StoredConditionTerm;
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Decide only whether this local rule can consume the selected context.
@@ -397,7 +398,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             _ => return Ok(None),
         };
         let upper = Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 value.as_ref().clone(),
                 OldMachineTerm::uint64_constant(0),
             ),

@@ -47,11 +47,11 @@ fn checked_read_endpoint_selects_framed_ranges_without_ambient_scan() {
         };
         let bounded = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(2u32.into(), count.clone()),
+                StoredConditionTerm::signed_less_equal(2u32.into(), count.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(count.clone(), 1000u32.into()),
+                StoredConditionTerm::signed_less_equal(count.clone(), 1000u32.into()),
                 true,
             );
         let context = bounded.clone().assume_proposition(separation);
@@ -176,7 +176,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             );
         }
         let facts = aliases.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_than(
+            StoredConditionTerm::uint64_less_than(
                 full.clone(),
                 OldMachineTerm::uint64_constant(22208),
             ),
@@ -207,7 +207,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         assert!(!resources.permits_memory_read(&query, 2, &facts));
         assert!(!resources.permits_memory_read(&query, 1, &aliases));
         let boundary = aliases.assume_condition_field(
-            OldConditionTerm::uint64_equal(full, OldMachineTerm::uint64_constant(22208)),
+            StoredConditionTerm::uint64_equal(full, OldMachineTerm::uint64_constant(22208)),
             true,
         );
         assert!(!resources.permits_memory_read(&query, 1, &boundary));
@@ -248,7 +248,7 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
             .assume_condition_field(OldConditionTerm::address_equal(query.clone(), narrow), true)
             .assume_condition_field(OldConditionTerm::address_equal(query.clone(), wide), true)
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(
+                StoredConditionTerm::uint64_less_than(
                     native_index.clone(),
                     OldMachineTerm::uint64_constant(15),
                 ),
@@ -344,27 +344,27 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         let mut facts = aliases
             .clone()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(prefix.clone(), length.clone()),
+                StoredConditionTerm::uint64_less_equal(prefix.clone(), length.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(remaining.clone(), prefix.clone()),
+                StoredConditionTerm::uint64_less_equal(remaining.clone(), prefix.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     advance.clone(),
                     OldMachineTerm::uint64_constant(22208),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(advance.clone(), remaining.clone()),
+                StoredConditionTerm::uint64_less_equal(advance.clone(), remaining.clone()),
                 true,
             );
         for value in [&length, &prefix, &remaining] {
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     value.clone(),
                     OldMachineTerm::uint64_constant(i32::MAX as u64),
                 ),

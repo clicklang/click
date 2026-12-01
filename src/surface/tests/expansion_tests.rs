@@ -18200,7 +18200,11 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         .expect("the quantified postcondition should expand");
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(
-        expanded.contains("at(region(2).exit, src[k])"),
+        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("preserve(memory(src[k]), region(1));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("shifted_copy.contract", || {
@@ -18680,7 +18684,11 @@ fn quantified_old_equality_expands_to_bound_indexed_reads() {
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(expanded.contains("intro()"), "{expanded}");
     assert!(
-        expanded.contains("at(region(2).exit, src[k])"),
+        expanded.contains("at(region(1).exit, src[k]) == at(region(1).entry, src[k])"),
+        "{expanded}"
+    );
+    assert!(
+        expanded.contains("preserve(memory(src[k]), region(1));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("shifted_copy.contract", || {

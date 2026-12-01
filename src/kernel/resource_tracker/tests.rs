@@ -973,7 +973,7 @@ fn a_cell_value_on_a_path_crosses_only_a_store_its_facts_place_elsewhere() {
     let after = intern_memory(after);
     let index_is_zero = |value| {
         PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(0)),
+            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(0)),
             value,
         ))
     };
@@ -1002,11 +1002,12 @@ fn a_cell_value_on_a_path_crosses_only_a_store_its_facts_place_elsewhere() {
     else {
         panic!("complete int32 observations");
     };
-    let source = Proposition::condition_is(OldConditionTerm::equal(old, three.clone()), true);
+    let source =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(old, three.clone()), true);
     assert!(crate::kernel::eval::holds_by_read_over_write(&source));
     let premises = [source, equality];
     let facts = crate::kernel::proof::PureFactStore::from_ordered(&premises);
-    let condition = OldConditionTerm::equal(new, three);
+    let condition = StoredConditionTerm::int32_equal(new, three);
     assert!(
         crate::kernel::proof::fact_reasoning::normalize_using_conditions(
             &Proposition::condition_is(condition.clone(), true),
@@ -1340,7 +1341,10 @@ fn structural_read_dependencies_keep_the_observed_point_and_exact_width() {
         &origin,
         "selection should cross the unrelated store"
     );
-    let fact = Proposition::condition_is(OldConditionTerm::equal(read.clone(), 0u32.into()), true);
+    let fact = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(read.clone(), 0u32.into()),
+        true,
+    );
     let reads = reads_of_proposition(&fact);
     assert_eq!(reads.len(), 1);
     assert_eq!(

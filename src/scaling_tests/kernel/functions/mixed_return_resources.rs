@@ -29,11 +29,11 @@ fn executed_body_return_axis(axis: &str) {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(2u32.into(), end.clone()),
+                StoredConditionTerm::signed_less_equal(2u32.into(), end.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
+                StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
                 true,
             );
         let outputs = [
@@ -223,11 +223,11 @@ fn early_return_group_alias_work(symbolic_end: bool) -> Vec<[usize; 3]> {
             if symbolic_end {
                 facts = facts
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(2u32.into(), end.clone()),
+                        StoredConditionTerm::signed_less_equal(2u32.into(), end.clone()),
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
+                        StoredConditionTerm::signed_less_equal(end.clone(), 16u32.into()),
                         true,
                     );
             }
@@ -2789,17 +2789,17 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
             let n = OldMachineTerm::Variable(Variable(8_916_001));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(1u32.into(), n.clone()),
+                    StoredConditionTerm::signed_less_equal(1u32.into(), n.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
+                    StoredConditionTerm::signed_less_equal(n.clone(), 8u32.into()),
                     true,
                 );
             for index in 0..count {
                 if axis == "bounds" {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::signed_less_equal(n.clone(), (100 + index).into()),
+                        StoredConditionTerm::signed_less_equal(n.clone(), (100 + index).into()),
                         true,
                     );
                 } else if axis == "aliases" {

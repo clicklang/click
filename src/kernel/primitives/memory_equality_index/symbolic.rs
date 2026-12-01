@@ -501,11 +501,11 @@ mod tests {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), k.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), k.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_than(k.clone(), n.clone()),
+                StoredConditionTerm::signed_less_than(k.clone(), n.clone()),
                 true,
             );
         let held = ResourceFact::view_memory(range(&base, 0u32.into(), n.clone()));
@@ -581,11 +581,11 @@ mod tests {
         let bounded = equal
             .clone()
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(0u32.into(), k.clone()),
+                StoredConditionTerm::signed_less_equal(0u32.into(), k.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::signed_less_equal(k.clone(), n.clone()),
+                StoredConditionTerm::signed_less_equal(k.clone(), n.clone()),
                 true,
             );
         for width in [1, 2, 4, 8] {
@@ -697,7 +697,7 @@ mod tests {
         );
         let facts = equal_base
             .clone()
-            .assume_condition_field(OldConditionTerm::equal(n.clone(), m.clone()), true);
+            .assume_condition_field(StoredConditionTerm::int32_equal(n.clone(), m.clone()), true);
         let held = ResourceFact::view_memory(range(&loaded, 0u32.into(), n.clone()));
         let other = ResourceFact::view_memory(range(
             &loaded,

@@ -250,6 +250,7 @@ fn anchor_shift_is_small(anchor: &AddressOffset) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::{OffsetTree, OldConditionTerm, ProgramValue, SymbolicMemory, Variable};
 
     fn variable(id: u64) -> OldMachineTerm {
@@ -285,7 +286,7 @@ mod tests {
             let other = pointer(958_002);
             let field = store.offset_by_bytes(8);
             let connected = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(other.clone()),
                 ),
@@ -312,7 +313,7 @@ mod tests {
             );
             let aliased_field = other.offset_by_bytes(8);
             let overlaps = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(aliased_field.clone()),
                 ),
@@ -349,20 +350,23 @@ mod tests {
         vec![
             PureFactContext::new(),
             PureFactContext::new().assume_condition_field(
-                OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(2)),
+                StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(2)),
                 true,
             ),
             PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+                    StoredConditionTerm::signed_less_equal(
+                        OldMachineTerm::constant(0),
+                        index.clone(),
+                    ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
+                    StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(3)),
                     true,
                 ),
             PureFactContext::new().assume_condition_field(
-                OldConditionTerm::equal(variable(900), OldMachineTerm::constant(1)),
+                StoredConditionTerm::int32_equal(variable(900), OldMachineTerm::constant(1)),
                 true,
             ),
         ]

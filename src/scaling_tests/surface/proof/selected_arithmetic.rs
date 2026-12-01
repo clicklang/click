@@ -42,6 +42,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
+            native_parameter_types: Default::default(),
         };
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -183,6 +184,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
+            native_parameter_types: Default::default(),
         };
         let predicates = PredicateEnvironment::new(&[]);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -292,7 +294,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
             let application = SharedPureApplication::intern(
                 "read_length".into(),
                 vec![PureFunctionArgument::ArrayRef {
-                    point: crate::kernel::ProgramPoint::of_memory(&memory),
+                    point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                     pointer: ProgramValue::Pointer(Pointer::new(
                         pointer.clone(),
                         ProgramType::Int32Pointer,

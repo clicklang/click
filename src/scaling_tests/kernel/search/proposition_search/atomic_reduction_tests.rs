@@ -33,11 +33,11 @@ fn repeated_atomic_reduction_does_not_rebuild_its_selected_facts() {
 fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
     let value = OldMachineTerm::Variable(Variable(786_001));
     let wide_guard = Proposition::condition_is(
-        OldConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), value.clone()),
+        StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), value.clone()),
         true,
     );
     let wide_goal = Proposition::condition_is(
-        OldConditionTerm::uint64_less_than(
+        StoredConditionTerm::uint64_less_than(
             OldMachineTerm::uint64_subtract(value.clone(), OldMachineTerm::uint64_constant(1)),
             value.clone(),
         ),
@@ -61,7 +61,7 @@ fn repeated_unsigned_and_integer_reductions_reuse_selected_evidence() {
             vec![
                 wide_guard,
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_less_equal(
+                    StoredConditionTerm::uint64_less_equal(
                         value.clone(),
                         OldMachineTerm::uint64_constant(1000),
                     ),

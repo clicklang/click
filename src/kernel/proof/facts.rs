@@ -2983,7 +2983,10 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
                         element_type,
                     } => {
                         2u8.hash(&mut hasher);
-                        memory.read_key().hash(&mut hasher);
+                        memory
+                            .as_ref()
+                            .map(ProgramPoint::read_key)
+                            .hash(&mut hasher);
                         pointer.hash(&mut hasher);
                         element_type.hash(&mut hasher);
                     }
@@ -3621,7 +3624,7 @@ mod integer_equality_fact_index_tests {
         let alias =
             Proposition::condition_is(OldConditionTerm::address_equal(read.clone(), target), true);
         let goal = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Box::new(read.offset_by_bytes(4)),
@@ -3793,7 +3796,7 @@ mod integer_equality_fact_index_tests {
             right: Box::new(range("b")),
         };
         let bound = Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(0),
                 OldMachineTerm::Variable(Variable(210_000)),
             ),
@@ -4596,7 +4599,7 @@ mod retained_root_context_tests {
             let inputs = (0..size)
                 .map(|index| {
                     Proposition::condition_is(
-                        OldConditionTerm::equal(
+                        StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(Variable(970_000 + u64::from(index))),
                             OldMachineTerm::constant(index),
                         ),
@@ -5031,7 +5034,7 @@ mod integer_witness_freshness_tests {
         };
         let facts = PureFactStore::from_ordered(&[
             Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(load),
                     OldMachineTerm::constant(0),
                 ),
@@ -5062,7 +5065,7 @@ mod quantified_conjunct_projection_tests {
 
     fn equals(var: u64, constant: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(var)),
                 OldMachineTerm::constant(constant),
             ),
@@ -5071,7 +5074,7 @@ mod quantified_conjunct_projection_tests {
     }
     fn at_most(var: u64, bound: u32) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::signed_less_equal(
+            StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::Variable(Variable(var)),
                 OldMachineTerm::constant(bound),
             ),

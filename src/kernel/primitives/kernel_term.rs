@@ -178,9 +178,11 @@ pub enum KernelTermNode {
     /// Semantic observation of a pointer or array argument. The exact
     /// source remains available for raising and explicit output.
     ObservedPointer(KernelObservedPointer),
-    /// A pointer argument with the point its array is read at.
+    /// A pointer argument with the point its array is read at, or none for
+    /// an array formed at no state: a null array, or an argument of a pure
+    /// function that reads no memory.
     ArrayReference {
-        point: ProgramPoint,
+        point: Option<ProgramPoint>,
         pointer: KernelTerm,
         element_type: ProgramType,
     },

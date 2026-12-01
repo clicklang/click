@@ -1,5 +1,6 @@
 use super::diagnostics::*;
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic;
 
 mod arithmetic_engine;
@@ -508,7 +509,7 @@ pub(super) fn comparison_condition(
         ComparisonOperator::NotEqual => Some((bitvector32_equal(actual, expected), false)),
         ComparisonOperator::LessThan => Some((
             if unsigned {
-                OldConditionTerm::unsigned_less_than(actual, expected)
+                StoredConditionTerm::unsigned_less_than(actual, expected)
             } else {
                 signed_less_than(actual, expected)
             },
@@ -516,7 +517,7 @@ pub(super) fn comparison_condition(
         )),
         ComparisonOperator::LessEqual => Some((
             if unsigned {
-                OldConditionTerm::unsigned_less_equal(actual, expected)
+                StoredConditionTerm::unsigned_less_equal(actual, expected)
             } else {
                 signed_less_equal(actual, expected)
             },
@@ -524,7 +525,7 @@ pub(super) fn comparison_condition(
         )),
         ComparisonOperator::GreaterThan => Some((
             if unsigned {
-                OldConditionTerm::unsigned_greater_than(actual, expected)
+                StoredConditionTerm::unsigned_greater_than(actual, expected)
             } else {
                 signed_greater_than(actual, expected)
             },
@@ -532,7 +533,7 @@ pub(super) fn comparison_condition(
         )),
         ComparisonOperator::GreaterEqual => Some((
             if unsigned {
-                OldConditionTerm::unsigned_greater_equal(actual, expected)
+                StoredConditionTerm::unsigned_greater_equal(actual, expected)
             } else {
                 signed_greater_equal(actual, expected)
             },

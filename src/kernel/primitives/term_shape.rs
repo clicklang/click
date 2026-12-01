@@ -419,6 +419,55 @@ impl CompareRelation {
         }
     }
 
+    /// Decide an unsigned order when every value up to the left bound has the same result.
+    pub(in crate::kernel) fn holds_for_unsigned_upper_bound(
+        self,
+        upper: u32,
+        right: u32,
+    ) -> Option<bool> {
+        match self {
+            Self::LessThan if upper < right => Some(true),
+            Self::LessEqual if upper <= right => Some(true),
+            Self::GreaterThan if upper <= right => Some(false),
+            Self::GreaterEqual if upper < right => Some(false),
+            _ => None,
+        }
+    }
+
+    /// A word masked by a constant is strictly below every larger bound.
+    pub(in crate::kernel) fn proved_by_unsigned_word64_mask(
+        self,
+        left: MachineOperandView<'_>,
+        right: Option<u64>,
+    ) -> bool {
+        self == Self::LessThan
+            && right.is_some_and(|bound| {
+                let Some((MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, operands)) =
+                    left.binary()
+                else {
+                    return false;
+                };
+                operands[0]
+                    .uint64_constant()
+                    .or_else(|| operands[1].uint64_constant())
+                    .is_some_and(|mask| mask < bound)
+            })
+    }
+
+    pub(in crate::kernel) fn unsigned_word64_endpoint(
+        self,
+        left: Option<u64>,
+        right: Option<u64>,
+    ) -> Option<bool> {
+        match self {
+            Self::LessThan if right == Some(0) || left == Some(u64::MAX) => Some(false),
+            Self::LessEqual if left == Some(0) || right == Some(u64::MAX) => Some(true),
+            Self::GreaterThan if left == Some(0) || right == Some(u64::MAX) => Some(false),
+            Self::GreaterEqual if right == Some(0) || left == Some(u64::MAX) => Some(true),
+            _ => None,
+        }
+    }
+
     /// The C spelling of the relation.
     pub(crate) fn program_symbol(self) -> &'static str {
         match self {
@@ -503,7 +552,7 @@ impl BitvectorComparisonOp {
     ) -> crate::kernel::StoredConditionTerm {
         match self {
             Self::Compare(format, relation) => {
-                OldConditionTerm::machine_compare(format, relation, left, right)
+                StoredConditionTerm::machine_compare(format, relation, left, right)
             }
             Self::Overflows(format, op) => {
                 StoredConditionTerm::machine_overflows(format, op, left, right)

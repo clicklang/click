@@ -1,6 +1,7 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{OffsetTree, OffsetView};
 
 thread_local! {
@@ -832,7 +833,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_unsigned_strict_fact");
         let less = Proposition::condition_is(
-            OldConditionTerm::unsigned_less_than(lower.clone(), upper.clone()),
+            StoredConditionTerm::unsigned_less_than(lower.clone(), upper.clone()),
             true,
         );
         if let Some(surface) = surface_fact(&less) {
@@ -840,7 +841,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Some((search_input.clone(), surface, lower, upper));
         }
         let greater = Proposition::condition_is(
-            OldConditionTerm::unsigned_greater_than(upper.clone(), lower.clone()),
+            StoredConditionTerm::unsigned_greater_than(upper.clone(), lower.clone()),
             true,
         );
         let surface = surface_fact(&greater)?;
@@ -1613,7 +1614,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return true;
                 };
                 assumptions.decide_boolean_operand(
-                    OldConditionTerm::machine_compare(
+                    StoredConditionTerm::machine_compare(
                         machine.ty(),
                         CompareRelation::Equal,
                         machine.value().clone(),
@@ -5958,11 +5959,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let (left, right) = (left.as_ref().clone(), right.as_ref().clone());
                 vec![(
                     (
-                        OldConditionTerm::unsigned_less_equal(left.clone(), right.clone()),
+                        StoredConditionTerm::unsigned_less_equal(left.clone(), right.clone()),
                         zero(&left),
                     ),
                     (
-                        OldConditionTerm::unsigned_less_equal(right.clone(), left.clone()),
+                        StoredConditionTerm::unsigned_less_equal(right.clone(), left.clone()),
                         zero(&right),
                     ),
                 )]
@@ -5998,11 +5999,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ),
                     (
                         (
-                            OldConditionTerm::uint64_less_equal(left.clone(), right.clone()),
+                            StoredConditionTerm::uint64_less_equal(left.clone(), right.clone()),
                             zero(&left),
                         ),
                         (
-                            OldConditionTerm::uint64_less_equal(right.clone(), left.clone()),
+                            StoredConditionTerm::uint64_less_equal(right.clone(), left.clone()),
                             zero(&right),
                         ),
                     ),
@@ -11992,7 +11993,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     );
                 }
                 reversed_fact(
-                    OldConditionTerm::unsigned_greater_than(right, left),
+                    StoredConditionTerm::unsigned_greater_than(right, left),
                     ComparisonOperator::LessThan,
                 )
             }
@@ -12010,16 +12011,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     );
                 }
                 reversed_fact(
-                    OldConditionTerm::unsigned_greater_equal(right, left),
+                    StoredConditionTerm::unsigned_greater_equal(right, left),
                     ComparisonOperator::LessEqual,
                 )
             }
             UnsignedOrder::Greater => reversed_fact(
-                OldConditionTerm::unsigned_less_than(right, left),
+                StoredConditionTerm::unsigned_less_than(right, left),
                 ComparisonOperator::GreaterThan,
             ),
             UnsignedOrder::GreaterEqual => reversed_fact(
-                OldConditionTerm::unsigned_less_equal(right, left),
+                StoredConditionTerm::unsigned_less_equal(right, left),
                 ComparisonOperator::GreaterEqual,
             ),
         }

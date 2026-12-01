@@ -198,8 +198,10 @@ fn checked_output_composition_carries_the_sources_occurrences_and_projections() 
 #[test]
 fn certified_symbolic_quantities_use_empty_frame_and_block_boundaries() {
     let quantity = OldMachineTerm::Variable(Variable(8_770_099));
-    let facts = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(quantity.clone(), 1u32.into()), true);
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(quantity.clone(), 1u32.into()),
+        true,
+    );
     let output = ResourceFact::Own(
         Resource::Memory(MemoryRange::new_with_element_width(
             at(0),
