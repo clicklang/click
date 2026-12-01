@@ -4344,6 +4344,7 @@ impl Address {
     /// A memory-named load (`ReadKey::Memory`): for a caller that holds only
     /// a memory state. A caller with a program point uses
     /// [`Self::loaded_value_at`].
+    #[cfg(test)]
     pub(crate) fn loaded_value(memory: &SharedMemory, address: &Address) -> Self {
         crate::kernel::Load::at(ProgramPoint::unplaced(memory), address).address()
     }

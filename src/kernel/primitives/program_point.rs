@@ -1803,6 +1803,7 @@ impl ProgramPoint {
 
     /// [`Self::read_at`] when the caller has a site, else
     /// [`Self::unplaced`].
+    #[cfg(test)]
     pub(crate) fn read_at_optional(memory: &SharedMemory, site: Option<&ProgramPoint>) -> Self {
         match site {
             Some(site) => Self::read_at(memory, site),
