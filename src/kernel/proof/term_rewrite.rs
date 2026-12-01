@@ -306,23 +306,11 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
 fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
     match value {
         ProgramValue::PointerInteger(record) => program_value_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
         // A `Bool` binder (Stage 5), carried as its cast.
         ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
             value.operand_view().variable().copied()
         }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
+        crate::kernel::arithmetic_c_value!(word) => word.written_variable().copied(),
         ProgramValue::Pointer(pointer) => match &pointer.base {
             AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
                 Some(*variable)
@@ -497,23 +485,11 @@ pub(crate) fn program_declaration_variable(value: &ProgramValue) -> Option<Varia
 fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> {
     match value {
         ProgramValue::PointerInteger(record) => program_value_declaration_variable(&record.numeric),
-        ProgramValue::Int8(OldMachineTerm::Variable(variable)) => Some(*variable),
         // A `Bool` binder (Stage 5), carried as its cast.
         ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
             value.operand_view().variable().copied()
         }
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
+        crate::kernel::arithmetic_c_value!(word) => word.written_variable().copied(),
         ProgramValue::Pointer(pointer)
             if matches!(
                 &pointer.address().base,
@@ -538,24 +514,8 @@ fn replace_binding_variable(
 ) {
     match (carrier, value) {
         (BindingCarrier::Program, AlgebraicValue::Program(value)) => match value {
-            ProgramValue::Int8(term) if matches!(term, OldMachineTerm::Variable(_)) => {
-                *term = OldMachineTerm::Variable(variable);
-            }
-            ProgramValue::Bool(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::UInt16(term)
-            | ProgramValue::Int32(term)
-            | ProgramValue::UInt32(term)
-            | ProgramValue::Int64(term)
-            | ProgramValue::UInt64(term)
-            | ProgramValue::Int128(term)
-            | ProgramValue::UInt128(term)
-            | ProgramValue::Float32(term)
-            | ProgramValue::Float64(term)
-                if matches!(term, OldMachineTerm::Variable(_)) =>
-            {
-                *term = OldMachineTerm::Variable(variable);
+            crate::kernel::arithmetic_c_value!(word) if word.written_variable().is_some() => {
+                *word = OldMachineTerm::var(variable);
             }
             ProgramValue::Pointer(pointer)
                 if matches!(
