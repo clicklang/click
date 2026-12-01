@@ -171,6 +171,12 @@ pub(crate) enum SurfaceTerm {
         scrutinee: Box<SurfaceTerm>,
         arms: Vec<SurfaceMatchArm>,
     },
+    /// `*pointer` the front end resolved as a load of `value_type`: the
+    /// pointer a native operand, read in the current state.
+    Dereference {
+        pointer: Box<SurfaceTerm>,
+        value_type: super::ProgramType,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {

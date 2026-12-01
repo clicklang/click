@@ -547,6 +547,16 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reads through a typed load.
+            SurfaceTerm::Dereference {
+                pointer,
+                value_type,
+            } => Ok(SpecExpression::MemoryLoad {
+                point: environment.current_point.clone(),
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                value_type: *value_type,
+                exact: false,
+            }),
             SurfaceTerm::At { selector, operand } => {
                 self.lower_surface_native_at(selector, operand, environment)
             }
@@ -974,6 +984,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
+            | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1090,6 +1101,11 @@ impl AnnotationLowerer<'_> {
                 },
             )?;
             return self.lower_surface_algebraic(operand, &retained_state);
+        }
+        // As the Syntax lowering reaches an inlined application: its
+        // specialized body.
+        if let SurfaceTerm::Specialized { body } = term {
+            return self.lower_surface_algebraic(body, environment);
         }
         // As the Syntax lowering converts an Integer to a natural number.
         if let SurfaceTerm::ToNat { operand } = term {
@@ -1652,6 +1668,19 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // A load the front end typed reads its native pointer operand at
+        // that type.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered: ProgramExpression::TypedLoad { value_type, .. },
+        } = &term
+            && let Some(pointer) = self.native_operand(operand, typing)
+        {
+            return SurfaceTerm::Dereference {
+                pointer: Box::new(pointer),
+                value_type: *value_type,
             };
         }
         // A C expression the front end resolved is read as it resolved it,
@@ -2417,6 +2446,15 @@ impl Elaborator<'_> {
             let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
             return SurfaceTerm::ToNat {
                 operand: Box::new(self.integer_surface_term(operand, typing)),
+            };
+        }
+        // An application lowering inlines, because it passes a callback or
+        // returns a proposition, is its specialized body, an algebraic term.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(body) = self.specialized_application(name, arguments, typing)
+        {
+            return SurfaceTerm::Specialized {
+                body: Box::new(self.algebraic_surface_term(body, typing)),
             };
         }
         // An algebraic conditional: its condition a clause, its branches
