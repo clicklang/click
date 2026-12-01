@@ -3372,3 +3372,30 @@ fn resource_run_naming_checks_the_source_without_expanding_slots() {
     let overwritten = named.store(slot, ProgramValue::Int32(OldMachineTerm::constant(7)));
     assert!(super::memory_only_adds_named_cells(&before, &overwritten).is_err());
 }
+
+#[test]
+fn named_boolean_cell_replays_the_guard_and_both_written_machine_arms() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let load = OldMachineTerm::Variable(Variable(1017110));
+    let guard =
+        crate::kernel::StoredConditionTerm::int32_equal(load.clone(), OldMachineTerm::constant(0));
+    let check = |guard, yes, no| {
+        super::cell_value_is_exactly_load(
+            &ProgramValue::Bool(OldMachineTerm::if_then_else_stored(guard, yes, no)),
+            &load,
+        )
+    };
+    let word = OldMachineTerm::constant;
+    assert!(check(guard.clone(), word(0), word(1)));
+    assert!(!check(guard.clone(), word(1), word(0)));
+    assert!(!check(
+        guard.clone(),
+        word(0),
+        OldMachineTerm::uint64_constant(1)
+    ));
+    let other = crate::kernel::StoredConditionTerm::int32_equal(
+        OldMachineTerm::Variable(Variable(1017111)),
+        word(0),
+    );
+    assert!(!check(other, word(0), word(1)));
+}
