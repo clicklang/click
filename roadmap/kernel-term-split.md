@@ -165,6 +165,25 @@ legacy `ProgramValue` still requires its declared output. Move the consuming
 boundary to the retained result before removing the corresponding exporter.
 The shared-result test covers both families and checks zero machine exports.
 
+Step 11c introduces integer program-expression leaves directly into
+execution's typed result path. The producer keeps the written literal
+format separately from its carrier, including all 128 payload bits.
+A registered load variable follows the selected read at execution
+admission. A variable in a bound Surface expression retains its binder.
+Use `MachineOperandView::written_word32()` for the exact bits of a
+written signed or unsigned 32-bit literal and
+`KernelTerm::machine_word(format, bits)` to produce a computed word.
+Arithmetic proof and conversion rules use these interfaces for literal
+tests and result constants. A legacy 128-bit expression still checks
+that its carrier accepts the input before introducing the result.
+
+The constant and variable deletion probe at `a61451c5df` removed both
+old enum arms. The production library check reported errors at 583
+distinct source lines in 114 files. The source AST's numeric
+`ProgramValue` fields, literal-pattern macros, substitution, and
+proof readers still consume their native forms. The number of compiler
+messages includes repeated macro expansions.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
