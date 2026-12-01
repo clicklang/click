@@ -86,6 +86,7 @@ theorem sum(a: Integer, b: Integer, c: Integer, d: Integer) {
     requires c <= d;
     ensures a + c <= b + d by {
         apply(integer::add_le(a, b, c, d));
+        close();
     }
 }
 theorem scaled(x: Integer, y: Integer, k: Integer) {
@@ -93,6 +94,7 @@ theorem scaled(x: Integer, y: Integer, k: Integer) {
     requires 0 <= k;
     ensures x * k <= y * k by {
         apply(integer::multiply_order_nonnegative(x, y, k));
+        close();
     }
 }
 theorem rounded(x: Integer) {
@@ -104,6 +106,7 @@ theorem rounded(x: Integer) {
             close();
         }
         apply(integer::round_down_le(x, 2, 2, 1));
+        close();
     }
 }
 theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
@@ -113,6 +116,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     ensures false by {
         have a + c <= b + d by {
             apply(integer::add_le(a, b, c, d));
+            close();
         }
         close();
     }
@@ -139,7 +143,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         ] {
             let source = format!(
                 "import click::integer; theorem sign(n: Integer, d: Integer) {{ requires d != 0; requires -d != 0;
-                ensures {goal} by {{ apply(integer::{name}(n, d)); }} }}"
+                ensures {goal} by {{ apply(integer::{name}(n, d)); close(); }} }}"
             );
             crate::surface::proof::without_implicit_solve(|| verify_c_sources(&source, &[]))
                 .unwrap();
@@ -1668,7 +1672,7 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn integer_multiply_add_rechecks_application_and_expansion() {
-        let source = "import click::integer; theorem distribute(a: Integer, b: Integer, c: Integer) { ensures (a + b) * c == a * c + b * c by { apply(integer::multiply_add(a, b, c)); } }";
+        let source = "import click::integer; theorem distribute(a: Integer, b: Integer, c: Integer) { ensures (a + b) * c == a * c + b * c by { apply(integer::multiply_add(a, b, c)); close(); } }";
         let verify_explicit = |source: &str| {
             crate::surface::proof::without_implicit_solve(|| verify_c_sources(source, &[]))
         };
@@ -1677,7 +1681,11 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         verify_explicit(&expanded).unwrap();
         for invalid in [
             source.replace("a * c + b * c", "a * c + b"),
-            source.replace("multiply_add(a, b, c)", "multiply_add(a, c, b)"),
+            // Applying the law must check the divisor guard before closing the goal.
+            source.replace(
+                "multiply_add(a, b, c)",
+                "multiply_add(a, b, truncating_quotient(c, a))",
+            ),
             source.replace("multiply_add(a, b, c)", "multiply_add(a, b)"),
             source.replace(": Integer", ": int32"),
         ] {
