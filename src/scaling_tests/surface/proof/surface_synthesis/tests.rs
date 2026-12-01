@@ -1020,7 +1020,7 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         }
         let native = OldMachineTerm::ThreadHandle(ThreadHandleId(999002));
         let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
-        state = state.with_local("h", ProgramValue::UInt64(native));
+        state = state.with_retained_local("h", root.clone().into());
         points.insert(ProgramPointSelector::Mark("created".into()), state.clone());
         let now = state.clone().with_local(
             "h",

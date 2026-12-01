@@ -102,6 +102,30 @@ record the exact dependency and bring that part of step 9 forward before
 starting the other Boolean families. Apply the same test to `ThreadHandle`
 at step 11 before repeating the machine-family work.
 
+The Step 11 deletion probe at `72f1b06244` removed the
+`OldMachineTerm::ThreadHandle` arm and ran
+`cargo check --all-targets --features fast-gate`. It reported 69 distinct
+source lines in 34 files. These interfaces still require old syntax:
+
+- `SharedMachineIntegerTerm::operand_view` calls
+  `KernelTerm::machine_conversion_leaf() -> Option<&OldMachineTerm>`.
+  The conversion caches an old thread word even for a typed root.
+- `KernelTermExport::machine(&KernelTerm) -> Result<OldMachineTerm, _>`
+  exports operands recursively. `StoredMachineTerm::old_form() -> &OldMachineTerm`
+  and `KernelTerm::program_value_native_compat() -> Option<&ProgramValue>`
+  expose that output to descriptor and program-value readers.
+- The modeled pthread store uses `ProgramExpression::Value(ProgramValue)`;
+  its `UInt64` payload must be an old word. Local and recorded-state naming
+  and the scalar storage key also construct an old leaf for a typed handle.
+
+Step 11a moves pending create storage and direct join lookup to the produced
+root. Use `MachineOperandView::thread_handle() -> Option<ThreadHandleId>`
+to read an opaque identity. `MachineOperandView::written_leaf()` supplies
+the literal's written format and low bits, the variable, or the thread ID
+for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_view()`
+to borrow an observed word. A join through an alias still consults the
+path's equality graph. The old output and store interfaces remain open.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two

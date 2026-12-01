@@ -1788,16 +1788,7 @@ impl TermClasses {
                 None
             }
             Node::UInt64(value) => {
-                use crate::kernel::{KernelTermNode, MachineOperandView, OldMachineTerm};
-                let handle = match value.operand_view() {
-                    MachineOperandView::Old(OldMachineTerm::ThreadHandle(id)) => Some(*id),
-                    MachineOperandView::Shared(root) => match root.node() {
-                        KernelTermNode::ThreadHandle(id) => Some(*id),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(handle) = handle {
+                if let Some(handle) = value.operand_view().thread_handle() {
                     self.thread_handles.insert(id, Some(handle));
                 }
                 let literal = match value.operand_view().literal() {
