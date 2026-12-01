@@ -218,7 +218,8 @@ impl super::ProofSearch<PureFactContext> {
             Proposition::ConditionIs(condition, value)
                 if condition.producer_view().is_bool_value_form()
                     || condition.producer_view().constant().is_some()
-                    || condition.producer_view().is_integer_comparison() =>
+                    || condition.producer_view().is_integer_comparison()
+                    || condition.producer_view().overflow().is_some() =>
             {
                 context.decide_boolean_operand(condition.producer_view()) == Some(*value)
                     || context.proves_condition_from_facts(
