@@ -1365,13 +1365,16 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
         .unwrap_or(source.loop_source_index);
     let preserve_site = source.proof_site.as_ref();
 
-    // A trailing shared closer can have a different checked body on each
-    // execution leaf. Capture the whole phase so those bodies stay where
-    // their premises and memory states were established.
+    // A trailing shared closer can run the implicit tail before closing the
+    // bundle. Capture the whole phase so the checked tail and each leaf's
+    // closer stay where their premises and memory states were established.
     let capture_shared_closer = tactics.last().is_some_and(|tactic| {
         matches!(
             tactic,
-            ProofTactic::CloseInvariants | ProofTactic::CloseInvariantsBy(_)
+            ProofTactic::Close
+                | ProofTactic::Solve
+                | ProofTactic::CloseInvariants
+                | ProofTactic::CloseInvariantsBy(_)
         )
     }) && expansion_capture.as_deref().is_some_and(|capture| {
         let index = preserve_source_index + source_tactic_count(&tactics[..tactics.len() - 1]);
@@ -2099,7 +2102,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             .frontier_loop_source
             .preserve_source_index
             .is_none();
-        if !omitted_frontier_preservation
+        if !capture_shared_closer
+            && !omitted_frontier_preservation
             && region_solve.is_some_and(|(_, source_index)| {
                 // Region solve is deferred by the preservation driver, so it
                 // never opens an active tactic capture. Match its selected
