@@ -32,7 +32,7 @@ fn binary_domain(domain: Domain, ty: MachineIntegerType) -> bool {
         _ => false,
     }
 }
-fn modular_parts_view(domain: Domain, term: V<'_>) -> Option<(V<'_>, i128)> {
+pub(super) fn modular_parts_view(domain: Domain, term: V<'_>) -> Option<(V<'_>, i128)> {
     let (ty, op, [a, b]) = term.binary()?;
     if !binary_domain(domain, ty) {
         return None;
@@ -385,40 +385,65 @@ impl DifferenceGraph {
         &self,
         query: &crate::kernel::machine_integer::definedness::OverflowQueryView,
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::Operation as Op;
-        let domain = match query.format {
-            MachineIntegerType::Int32 => Domain::Int32,
-            MachineIntegerType::Int64 => Domain::Int64,
-            _ => return None,
-        };
+        let operands = query
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        self.decide_graph_overflow(GraphOverflow::new(
+            query.format,
+            query.operation_kind(),
+            operands,
+        )?)
+    }
+
+    pub(super) fn decide_graph_overflow(&self, overflow: GraphOverflow<'_>) -> Option<bool> {
+        use OverflowOperation as Op;
+        let GraphOverflow {
+            domain,
+            operation,
+            operands: [a, b],
+        } = overflow;
         if self.contradictory {
-            return Some(false);
+            // Dead paths only discharge arithmetic and division overflow.
+            return (operation != Op::ShiftLeft).then_some(false);
         }
-        let [a, b] = query.operands.each_ref().map(|p| p.operand_view());
         let mut read = Query::new(self);
-        let tag = match query.operation {
-            Op::Add => 0,
-            Op::Subtract => 1,
-            Op::Multiply => 2,
-        } + if domain == Domain::Int64 { 5 } else { 0 };
         if let (Some(a), Some(b)) = (
             read.modular_resolve(domain, a),
             read.modular_resolve(domain, b),
-        ) && self
-            .no_overflow
-            .contains(&overflow_key(tag, a, b, query.operation != Op::Subtract))
+        ) && self.no_overflow.contains(&overflow.key([a, b]))
         {
             return Some(false);
         }
+        if operation == Op::ShiftLeft {
+            let count = constant_view(domain, b)?;
+            if !(0..32).contains(&count) {
+                return None;
+            }
+            let (low, high) = read.interval(domain, a);
+            return (low >= 0 && high <= i128::from(i32::MAX >> count)).then_some(false);
+        }
         let (a0, a1) = read.interval(domain, a);
         let (b0, b1) = read.interval(domain, b);
-        let (lo, hi) = match query.operation {
+        let (lo, hi) = match operation {
             Op::Add => (a0 + b0, a1 + b1),
             Op::Subtract => read.difference(domain, a, b),
             Op::Multiply => {
                 let p = [a0 * b0, a0 * b1, a1 * b0, a1 * b1];
                 (*p.iter().min()?, *p.iter().max()?)
             }
+            Op::Divide => {
+                let divisor = read.resolve(domain, b);
+                let excludes = |value| {
+                    matches!(divisor, Some((Some(node), offset))
+                    if self.excludes(node, value - offset))
+                };
+                let no_pair = a0 > domain.range().0 || b0 > -1 || b1 < -1 || excludes(-1);
+                // Only the 64-bit division condition includes a zero divisor.
+                return (no_pair && (domain == Domain::Int32 || b0 > 0 || b1 < 0 || excludes(0)))
+                    .then_some(false);
+            }
+            Op::ShiftLeft => unreachable!("shift handled above"),
         };
         let (min, max) = domain.range();
         (lo >= min && hi <= max).then_some(false)
@@ -1128,10 +1153,28 @@ mod tests {
         let x = OldMachineTerm::Variable(Variable(997821));
         let y = OldMachineTerm::Variable(Variable(997822));
         let product = OldMachineTerm::multiply(x, y.clone());
-        let source = StoredConditionTerm::signed_add_overflows(product.clone(), y.clone());
+        let mut import = KernelTermImport::default();
+        let roots = [&product, &y].map(|term| import.machine_arithmetic(ty, term).unwrap());
+        let predicate = |arguments| {
+            StoredConditionTerm::from_root(crate::kernel::KernelTerm::boolean_overflow_raw(
+                ty,
+                OverflowOperation::Add,
+                arguments,
+            ))
+            .unwrap()
+        };
+        let source = predicate(roots.clone());
+        let [left, right] = roots;
+        let swapped = predicate([right, left]);
+        let before = KernelTermExport::machine_export_count();
         let parent = DifferenceGraph::new();
         let mut child = parent.clone();
         child.assume_stored_condition(&source, false);
+        assert_eq!(child.decide_stored(&swapped), Some(false));
+        assert_eq!(parent.decide_stored(&swapped), None);
+        assert!(source.available_written().is_none());
+        assert!(swapped.available_written().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
         let shared = |term: &OldMachineTerm| {
             SharedMachineIntegerTerm::from_shared(
                 ty,
