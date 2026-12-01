@@ -4847,14 +4847,13 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
     {
         return;
     }
-    let written = view.native();
-    let condition = written.as_ref();
-    let proposition = Proposition::condition_is(condition.clone(), value);
-    if is_load_variable_defining_fact(&proposition) || is_store_fact(condition, value) {
+    let field = view.stored_field();
+    let proposition = Proposition::condition_is(field.clone(), value);
+    if is_load_variable_defining_fact(&proposition) || is_store_fact(view, value) {
         return;
     }
-    let canonical = canonical_condition(condition);
-    if &canonical == condition {
+    let canonical = canonical_condition(view);
+    if canonical.matches_written_field(&field) {
         return;
     }
     CANONICAL_AT_CREATION_VIOLATIONS.with(|count| {
@@ -4862,10 +4861,11 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
             count.set(Some(seen + 1));
         }
     });
-    let kind = if !condition_mentions_a_memory_load(&canonical) {
+    let canonical_view = canonical.producer_view();
+    let kind = if !guard_mentions_a_memory_load(canonical_view) {
         let mut variables = std::collections::BTreeSet::new();
-        crate::kernel::reasoning::variable_collection::collect_condition_bitvector_variables(
-            &canonical,
+        crate::kernel::reasoning::variable_collection::collect_boolean_bitvector_variables(
+            canonical_view,
             &mut variables,
         );
         if variables.iter().any(is_load_variable) {
@@ -4914,7 +4914,7 @@ pub(crate) fn check_canonical_at_creation(view: BooleanOperandView<'_>, value: b
         return;
     }
     let width = 240usize;
-    let shown = format!("{condition:?}");
+    let shown = format!("{view:?}");
     let shown = &shown[..shown.len().min(width)];
     eprintln!("CANONICAL-AT-CREATION violation [{kind}] created in {creator}\n  example: {shown}");
 }
@@ -4945,19 +4945,19 @@ pub(crate) fn count_canonical_at_creation_violations<T>(body: impl FnOnce() -> T
 /// exported from a certified store record and cited by certificates through
 /// `at(statement(n).exit, ...)`. Like defining facts, store facts are the
 /// base the invariant rests on and keep their load term.
-pub(crate) fn is_store_fact(condition: &OldConditionTerm, value: bool) -> bool {
+pub(crate) fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, value: bool) -> bool {
     if !value {
         return false;
     }
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        relation: CompareRelation::Equal,
-        left,
-        right,
-    } = condition
+    let Some((
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        operands,
+    )) = condition.into().comparison()
     else {
         return false;
     };
+    let [left, right] = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
     let (load, stored) = match (left.as_ref(), right.as_ref()) {
         (OldMachineTerm::MemoryLoad(memory, pointer, kind), stored)
         | (stored, OldMachineTerm::MemoryLoad(memory, pointer, kind)) => {
@@ -5024,13 +5024,19 @@ pub(crate) fn canonical_machine_condition(
 /// [`canonical_term`] form, so terms that are equal by definition compare
 /// identically. The comparison direction of the canonical model for
 /// whole facts.
-pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionTerm {
-    let view = BooleanOperandView::Native(condition);
-    if let Some(canonical) = canonical_machine_condition(view) {
-        return canonical.producer_view().native().into_owned();
+pub(crate) fn canonical_condition(view: BooleanOperandView<'_>) -> StoredConditionTerm {
+    if keeps_written_condition(view) {
+        return match view {
+            BooleanOperandView::Native(written) => {
+                StoredConditionTerm::from_native_input(written.clone())
+            }
+            BooleanOperandView::Shared(_) => view.stored_field(),
+        };
     }
-    match condition {
-        _ if keeps_written_condition(view) => condition.clone(),
+    if let Some(canonical) = canonical_machine_condition(view) {
+        return canonical;
+    }
+    StoredConditionTerm::from_native_input(match view.native().as_ref() {
         OldConditionTerm::Float32(float_condition) => {
             OldConditionTerm::Float32(float_condition.map_bitvector_terms(canonical_term))
         }
@@ -5046,7 +5052,7 @@ pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionT
             Box::new(canonical_address(right)),
         ),
         _ => unreachable!("machine predicates are canonicalized above"),
-    }
+    })
 }
 
 /// The canonical form for a condition fact; non-condition propositions pass
@@ -5076,7 +5082,10 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
                     .into_shared()
             }))
         }
-        _ => return Proposition::condition_is(canonical_condition(condition.old_form()), *value),
+        _ => {
+            let canonical = canonical_condition(condition.producer_view());
+            return Proposition::condition_is(canonical.old_form().clone(), *value);
+        }
     };
     Proposition::condition_is(
         StoredConditionTerm::from_root(root).expect("logical equality"),
@@ -5622,10 +5631,6 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
 /// algebraic equality conservatively require the canonicalization walk.
 pub(in crate::kernel) fn shared_condition_mentions_a_memory_load(root: &KernelTerm) -> bool {
     guard_mentions_a_memory_load(BooleanOperandView::Shared(root))
-}
-
-fn condition_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
-    guard_mentions_a_memory_load(BooleanOperandView::Native(condition))
 }
 
 fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
@@ -11307,6 +11312,12 @@ mod structural_read_connective_tests {
         let Proposition::ConditionIs(result, false) = result else {
             panic!("expected a canonical nonoverflow fact");
         };
+        let canonical = canonical_condition(source.producer_view());
+        assert_eq!(canonical.root(), result.root());
+        let ((), violations) = count_canonical_at_creation_violations(|| {
+            check_canonical_at_creation(source.producer_view(), false);
+        });
+        assert_eq!(violations, 1);
         let (width, op, [left, right]) = result.producer_view().overflow().unwrap();
         assert_eq!(width, format);
         assert_eq!(op, OverflowOperation::Subtract);

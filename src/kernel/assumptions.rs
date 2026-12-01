@@ -7388,16 +7388,15 @@ impl PureFactContext {
         // by definition, is asked too.
         let decide_canonical = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
             let written = BooleanOperandView::Native(condition);
-            if written.overflow().is_some()
-                && let Some(canonical) = crate::kernel::eval::canonical_machine_condition(written)
-            {
+            let canonical = crate::kernel::eval::canonical_condition(written);
+            if written.overflow().is_some() {
                 return (!canonical.producer_view().syntax_equal(written))
                     .then(|| graph.decide_stored(&canonical))
                     .flatten();
             }
-            let canonical = crate::kernel::eval::canonical_condition(condition);
-            (&canonical != condition)
-                .then(|| graph.decide(&canonical))
+            let canonical = canonical.producer_view().native();
+            (canonical.as_ref() != condition)
+                .then(|| graph.decide(canonical.as_ref()))
                 .flatten()
         };
         // A pointer comparison the graph leaves open may still be decided

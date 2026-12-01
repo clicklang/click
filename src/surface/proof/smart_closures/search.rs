@@ -10675,8 +10675,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // forms when present; do not invent spellings by searching history.
         if (is_reflexive_pointer_equality(kernel)
             || matches!(kernel, Proposition::ConditionIs(condition, value)
-                if *value && condition.operand_view().comparison().is_some()
-                    && crate::kernel::is_store_fact(condition.old_form(), true)))
+                if crate::kernel::is_store_fact(condition.producer_view(), *value)))
             && surface_facts.surfaces(kernel).next().is_none()
             && search_input
                 .local_surface_facts()
