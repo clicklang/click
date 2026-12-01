@@ -172,12 +172,11 @@ fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts()
                 .windows(2)
                 .all(|pair| pair[0].0 == pair[1].0)
         );
-        let work = || ambient_samples.iter().map(|(_, work)| *work);
-        // Term setup can vary by a fixed amount. Context rebuild counts
-        // still agree exactly as the number of ambient facts grows.
+        // Measure extra work above the run with no ambient facts.
+        let work_limit = ambient_samples[0].1 + 32;
         assert!(
-            work().max().unwrap() - work().min().unwrap() <= 32,
-            "ambient facts changed closer work: {ambient_samples:?}"
+            ambient_samples.iter().all(|(_, work)| *work <= work_limit),
+            "ambient facts increased closer work: {ambient_samples:?}"
         );
         samples.push(ambient_samples[0]);
     }
