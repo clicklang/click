@@ -542,13 +542,12 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
         let integer_body = observation(body.clone());
         let ((native, integer), work) = crate::instrumentation::measure_deterministic_work(|| {
             let zero = OldMachineTerm::constant(0);
-            let one = OldMachineTerm::constant(1);
             let native = crate::kernel::reasoning::order_reasoning::instantiate_range_fold_step(
                 &body,
                 accumulator,
                 &zero,
                 item,
-                &one,
+                1,
             );
             let integer = crate::kernel::reasoning::instantiate_integer_range_fold_step(
                 &integer_body,

@@ -178,18 +178,20 @@ impl KernelFold {
         let item = KernelTerm::variable(ty, self.item);
         for index in start..end {
             crate::instrumentation::record_deterministic_work(1);
+            // The literal has no free variables. Substitute it before inserting
+            // the accumulator, whose value can contain a free copy of `item`.
+            let index = KernelTerm::int32_literal(index as u32);
             let mut rewrite = TermRewrite::for_machine_operands(
-                MachineOperandView::Shared(&accumulator),
-                MachineOperandView::Shared(&value),
+                MachineOperandView::Shared(&item),
+                MachineOperandView::Shared(&index),
             );
             let step = rewrite.shared_machine_operand(body);
             let refusal = rewrite.refusal();
             drop(rewrite);
             let step = step.filter(|_| refusal.is_none())?;
-            let index = KernelTerm::int32_literal(index as u32);
             let mut rewrite = TermRewrite::for_machine_operands(
-                MachineOperandView::Shared(&item),
-                MachineOperandView::Shared(&index),
+                MachineOperandView::Shared(&accumulator),
+                MachineOperandView::Shared(&value),
             );
             let result = rewrite.shared_machine_operand(&step);
             let refusal = rewrite.refusal();
@@ -278,10 +280,7 @@ impl KernelFold {
         )
     }
 
-    pub(crate) fn import_machine(
-        _import: &mut KernelTermImport,
-        source: &OldMachineTerm,
-    ) -> Option<Self> {
+    pub(crate) fn import_machine(source: &OldMachineTerm) -> Option<Self> {
         let OldMachineTerm::RangeFold {
             start,
             end,
@@ -449,7 +448,7 @@ mod tests {
             item: Variable(12),
             body: Box::new(OldMachineTerm::Variable(Variable(11))),
         };
-        let common = KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
+        let common = KernelFold::import_machine(&native).unwrap();
         assert_eq!(common.export_machine().unwrap(), native);
         assert!(
             common
@@ -577,6 +576,38 @@ mod producer_tests {
     }
 
     #[test]
+    fn machine_fold_step_preserves_free_item_in_seed() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let accumulator = Variable(991141);
+        let item = Variable(991142);
+        let seed = OldMachineTerm::Variable(item);
+        let body = OldMachineTerm::add(OldMachineTerm::Variable(accumulator), seed.clone());
+        let native = OldMachineTerm::RangeFold {
+            start: Box::new(OldMachineTerm::constant(2)),
+            end: Box::new(OldMachineTerm::constant(3)),
+            initial: Box::new(seed.clone()),
+            accumulator,
+            item,
+            body: Box::new(body.clone()),
+        };
+        let fold = KernelFold::import_machine(&native).unwrap();
+        let checked = fold.bounded_int32_result().unwrap();
+        let expected = OldMachineTerm::add(seed.clone(), OldMachineTerm::constant(2));
+        assert_eq!(KernelTermExport::machine(&checked).unwrap(), expected);
+        assert_eq!(
+            OldMachineTerm::range_fold(
+                OldMachineTerm::constant(2),
+                OldMachineTerm::constant(3),
+                seed,
+                accumulator,
+                item,
+                body,
+            ),
+            expected
+        );
+    }
+
+    #[test]
     fn common_machine_fold_checking_preserves_concrete_evaluation() {
         let _session = crate::kernel::VerificationSession::enter();
         let accumulator = Variable(991101);
@@ -594,8 +625,7 @@ mod producer_tests {
                 item,
                 body: Box::new(body.clone()),
             };
-            let fold =
-                KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
+            let fold = KernelFold::import_machine(&native).unwrap();
             let before = KernelTermExport::machine_export_count();
             let result = fold.simplify_machine().unwrap();
             assert_eq!(KernelTermExport::machine_export_count(), before);

@@ -1385,13 +1385,7 @@ impl OldMachineTerm {
             );
             let mut value = initial;
             for index in start_value..end_value {
-                value = instantiate_range_fold_step(
-                    &body,
-                    accumulator,
-                    &value,
-                    item,
-                    &signed_i64_bitvector_constant(index),
-                );
+                value = instantiate_range_fold_step(&body, accumulator, &value, item, index as i32);
             }
             return value;
         }

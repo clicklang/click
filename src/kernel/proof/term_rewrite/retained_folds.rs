@@ -94,8 +94,7 @@ mod tests {
                     Box::new(OldMachineTerm::Variable(Variable(32))),
                 )),
             };
-            let fold =
-                KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
+            let fold = KernelFold::import_machine(&native).unwrap();
             let mut old = TermRewrite::for_bits(&source, &replacement);
             let expected = old.bits(&native);
             assert_eq!(old.refusal(), None);
@@ -125,7 +124,7 @@ mod tests {
             item: Variable(58),
             body: Box::new(read),
         };
-        let fold = KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
+        let fold = KernelFold::import_machine(&native).unwrap();
         let mut old = TermRewrite::for_pointer_variable(source, &replacement);
         let expected = old.bits(&native);
         assert_eq!(old.refusal(), None);
@@ -158,7 +157,7 @@ mod tests {
             item: Variable(58),
             body: Box::new(conditional),
         };
-        let fold = KernelFold::import_machine(&mut KernelTermImport::default(), &native).unwrap();
+        let fold = KernelFold::import_machine(&native).unwrap();
         let conditions = HashMap::from([(condition, true)]);
         let native_conditions = HashMap::new();
         let mut old = TermRewrite::for_decided_guards(&native_conditions, &conditions);

@@ -565,10 +565,10 @@ pub(in crate::kernel) fn instantiate_range_fold_step(
     accumulator: Variable,
     accumulator_value: &OldMachineTerm,
     item: Variable,
-    item_value: &OldMachineTerm,
+    index: i32,
 ) -> OldMachineTerm {
-    let body = substitute_bitvector_variable(body, accumulator, accumulator_value);
-    substitute_bitvector_variable(&body, item, item_value)
+    let body = substitute_bitvector_variable(body, item, &OldMachineTerm::constant(index as u32));
+    substitute_bitvector_variable(&body, accumulator, accumulator_value)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -926,7 +926,7 @@ pub(in crate::kernel) fn count_fold_split_parts_match(
 /// the other returns the enclosing accumulator.
 ///
 /// So the binder question goes to the kernel's one checked answer,
-/// [`crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent`],
+/// [`crate::kernel::proof::fact_keys::machine_fold_bodies_alpha_equivalent`],
 /// which is what [`integer_range_fold_terms_alpha_equivalent`] already uses on
 /// the Integer side. Its alpha key gives bound occurrences structural ordinals
 /// and free occurrences their own identity, so the two can never match; it
@@ -949,9 +949,7 @@ pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
             start: left_start,
             end: left_end,
             initial: left_initial,
-            accumulator: left_accumulator,
-            item: left_item,
-            body: left_body,
+            ..
         },
         OldMachineTerm::RangeFold {
             start: right_start,
@@ -971,16 +969,10 @@ pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
         return false;
     }
 
-    let reindexed = OldMachineTerm::RangeFold {
-        start: right_start.clone(),
-        end: right_end.clone(),
-        initial: right_initial.clone(),
-        accumulator: *left_accumulator,
-        item: *left_item,
-        body: left_body.clone(),
-    };
-    crate::kernel::proof::fact_keys::bitvector_folds_alpha_equivalent(&reindexed, right)
-        == Some(true)
+    crate::kernel::proof::fact_keys::machine_fold_bodies_alpha_equivalent(
+        crate::kernel::MachineOperandView::Old(left),
+        crate::kernel::MachineOperandView::Old(right),
+    ) == Some(true)
 }
 
 /// Endpoint congruence for an `Integer`-carrier range fold.

@@ -269,7 +269,7 @@ impl TermRewrite<'_> {
                         MachineOperandView::Old(&rewritten),
                     )
                 }
-                KernelTermNode::MachineLiteral(_) => term.clone(),
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => term.clone(),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }

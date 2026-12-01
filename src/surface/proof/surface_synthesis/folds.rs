@@ -162,7 +162,7 @@ pub(in crate::surface::proof) fn raise_machine_fold(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let fold = KernelFold::import_machine(&mut crate::kernel::KernelTermImport::default(), term)?;
+    let fold = KernelFold::import_machine(term)?;
     raise_fold(&fold, parameter_binding, state, bound_variables)
 }
 

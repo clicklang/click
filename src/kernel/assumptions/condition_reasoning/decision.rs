@@ -2678,21 +2678,17 @@ impl PureFactContext {
                     self.simplify_bitvector_under_assumptions(else_term),
                 ),
             },
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => OldMachineTerm::range_fold(
-                self.simplify_bitvector_under_assumptions(start),
-                self.simplify_bitvector_under_assumptions(end),
-                self.simplify_bitvector_under_assumptions(initial),
-                *accumulator,
-                *item,
-                self.simplify_bitvector_under_assumptions(body),
-            ),
+            OldMachineTerm::RangeFold { .. } => {
+                let root = crate::kernel::KernelFold::import_machine(term)
+                    .expect("machine range fold")
+                    .into_term();
+                self.simplify_machine_operand_under_assumptions(
+                    MachineOperandView::Shared(&root),
+                    MachineIntegerType::Int32,
+                )
+                .structural_value()
+                .clone()
+            }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 OldMachineTerm::rebuild_pure_application(
                     name.clone(),

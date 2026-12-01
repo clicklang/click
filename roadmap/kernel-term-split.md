@@ -886,6 +886,20 @@ comparison operands and preserve the written relation, truth, and read point.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Step 19 remaining machine export
+
+Symbolic int32 range folds lower to `KernelFold`. Checking and scoped
+rewriting keep the start, end and seed outside both callback binders. Surface
+raising enters those binders only for the body.
+
+The shared machine export still requires the boxed variant.
+`ExecutionValue::into_native` requests a program-valued argument from
+`KernelTermExport::argument`. Its machine case calls
+`KernelTermExport::machine`, whose `Node::Fold` arm calls
+`KernelFold::export_machine` to build `OldMachineTerm::RangeFold`.
+The native result of `TermRewrite::bits` also needs this fold output.
+Retire those return paths before deleting the variant.
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]
