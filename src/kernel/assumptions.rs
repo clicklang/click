@@ -2424,6 +2424,16 @@ fn collect_stored_condition_memory_load_keys(
     condition: &StoredConditionTerm,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
+    if let Some((MachineIntegerType::Int32, relation, operands)) =
+        condition.producer_view().comparison()
+        && relation != CompareRelation::Equal
+        && operands
+            .iter()
+            .all(|operand| operand.variable().is_some() || operand.word32_constant().is_some())
+    {
+        // Neither a variable nor a literal contains a memory read.
+        return;
+    }
     match condition.producer_view() {
         BooleanOperandView::Native(written) => collect_condition_memory_load_keys(written, keys),
         BooleanOperandView::Shared(root) => float_conversions::collect_load_keys(root, keys),

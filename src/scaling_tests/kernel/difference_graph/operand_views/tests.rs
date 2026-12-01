@@ -93,7 +93,7 @@ fn check_changing_context_prefixes(bounded: bool) {
                         ComparisonOperand::Observation(
                             SharedMachineIntegerTerm::from_shared(ty, root.clone()).unwrap(),
                         ),
-                        ComparisonOperand::Constant(10u32.into()),
+                        ComparisonOperand::Owned(10u32.into()),
                     ],
                 };
                 assert_eq!(graph.decide_shared_order(&query), bounded.then_some(true));

@@ -509,7 +509,7 @@ impl ObservationComparisons {
                     } => Some(ComparisonOperand::Observation(index)),
                     OffsetView::Constant(bytes) if bytes % 4 == 0 => {
                         i32::try_from(bytes / 4).ok().map(|value| {
-                            ComparisonOperand::Constant(OldMachineTerm::constant(value as u32))
+                            ComparisonOperand::Owned(OldMachineTerm::constant(value as u32))
                         })
                     }
                     _ => None,

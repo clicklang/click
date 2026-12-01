@@ -41,6 +41,18 @@ pub(crate) fn structural_machine_comparison_view(
     let (format, relation, operands) = condition.comparison()?;
     let [left, right] = operands.map(|operand| match operand {
         crate::kernel::MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
+        crate::kernel::MachineOperandView::Shared(root)
+            if format == MachineIntegerType::Int32
+                && relation != crate::kernel::CompareRelation::Equal =>
+        {
+            root.written_machine_atom()
+                .map(ComparisonOperand::Owned)
+                .or_else(|| {
+                    operand
+                        .try_retain(format)
+                        .map(ComparisonOperand::Observation)
+                })
+        }
         operand => operand
             .try_retain(format)
             .map(ComparisonOperand::Observation),
@@ -919,7 +931,7 @@ pub(crate) struct NativeComparisonView<'a> {
 #[derive(Clone)]
 pub(crate) enum ComparisonOperand<'a> {
     Observation(SharedMachineIntegerTerm),
-    Constant(OldMachineTerm),
+    Owned(OldMachineTerm),
     Written(&'a OldMachineTerm),
 }
 
@@ -927,7 +939,7 @@ impl ComparisonOperand<'_> {
     pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         match self {
             Self::Observation(machine) => machine.operand_view(),
-            Self::Constant(value) => crate::kernel::MachineOperandView::Old(value),
+            Self::Owned(value) => crate::kernel::MachineOperandView::Old(value),
             Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
         }
     }
@@ -935,7 +947,7 @@ impl ComparisonOperand<'_> {
     pub(crate) fn boxed_value(&self) -> &OldMachineTerm {
         match self {
             Self::Observation(machine) => machine.value(),
-            Self::Constant(value) => value,
+            Self::Owned(value) => value,
             Self::Written(value) => value,
         }
     }
@@ -972,7 +984,7 @@ impl NativeComparisonView<'_> {
         };
         let owned = |view: V<'_>| match view {
             V::Shared(_) => ComparisonOperand::Observation(view.retain(self.format)),
-            V::Old(term) => ComparisonOperand::Constant(term.clone()),
+            V::Old(term) => ComparisonOperand::Owned(term.clone()),
         };
         let result = |a, b| NativeComparisonView {
             format: self.format,
@@ -998,7 +1010,7 @@ impl NativeComparisonView<'_> {
                 for (kept, other) in [(a, b), (b, a)] {
                     if same(format, kept, partner) {
                         let zero =
-                            ComparisonOperand::Constant(OldMachineTerm::constant_at32(format, 0));
+                            ComparisonOperand::Owned(OldMachineTerm::constant_at32(format, 0));
                         return Some(if reverse {
                             result(zero, owned(other))
                         } else {
@@ -1036,7 +1048,7 @@ impl NativeComparisonView<'_> {
                     )
                     .expect("shared widening"),
                 ),
-                crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Constant(
+                crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Owned(
                     super::conversion::convert_term(self.format, destination, term.clone()),
                 ),
             });
@@ -1438,7 +1450,7 @@ fn comparison_view_at_format_from_operands(
                 None
             }
             IntegerTerm::Machine(machine) => Some(ComparisonOperand::Observation(machine.clone())),
-            IntegerTerm::Constant(constant) => Some(ComparisonOperand::Constant(
+            IntegerTerm::Constant(constant) => Some(ComparisonOperand::Owned(
                 range::constant_word(ty, constant)?,
             )),
             _ => None,

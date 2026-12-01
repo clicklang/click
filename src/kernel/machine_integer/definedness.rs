@@ -117,7 +117,7 @@ impl OverflowQueryView {
             format,
             operation,
             operands: operands.map(|operand| match operand {
-                MachineOperandView::Old(term) => ComparisonOperand::Constant(term.clone()),
+                MachineOperandView::Old(term) => ComparisonOperand::Owned(term.clone()),
                 MachineOperandView::Shared(_) => {
                     ComparisonOperand::Observation(operand.retain(format))
                 }
@@ -182,7 +182,7 @@ pub(crate) fn overflow_query_of_integer_bound(
                         .then_some(ComparisonOperand::Observation(widened))
                 }
                 IntegerTerm::Constant(value) => {
-                    range::constant_word(ty, value).map(ComparisonOperand::Constant)
+                    range::constant_word(ty, value).map(ComparisonOperand::Owned)
                 }
                 _ => None,
             }

@@ -2675,11 +2675,11 @@ impl PureFactContext {
                     MachineOperandView::Shared(_) => {
                         ComparisonOperand::Observation(value.retain(MachineIntegerType::Int64))
                     }
-                    MachineOperandView::Old(value) => ComparisonOperand::Constant(value.clone()),
+                    MachineOperandView::Old(value) => ComparisonOperand::Owned(value.clone()),
                 });
             }
             let constant = i64::try_from(term.uint64_constant()?).ok()?;
-            Some(ComparisonOperand::Constant(OldMachineTerm::int64_constant(
+            Some(ComparisonOperand::Owned(OldMachineTerm::int64_constant(
                 constant,
             )))
         };
