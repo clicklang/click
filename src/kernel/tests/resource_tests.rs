@@ -2207,7 +2207,7 @@ fn symbolic_resource_indices_preserve_types_equality_and_linear_transfer() {
                 Term::Algebraic(m.clone().into()),
             ),
             Proposition::condition_is(
-                OldConditionTerm::AlgebraicEqual(Box::new(m.clone()), Box::new(n.clone())),
+                crate::kernel::StoredConditionTerm::algebraic_equal(&m, &n),
                 true,
             ),
         ] {

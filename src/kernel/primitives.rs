@@ -1494,8 +1494,6 @@ pub enum OverflowOperation {
 /// order as equal. The `uint32` format is kept for presentation.
 #[derive(Clone, Debug)]
 pub enum OldConditionTerm {
-    /// Logical equality of immutable algebraic values, not a C comparison.
-    AlgebraicEqual(Box<AlgebraicTerm>, Box<AlgebraicTerm>),
     /// `left REL right`, both operands read at `format`. A format of 8 to 32
     /// bits compares 32-bit words, 64 bits 64-bit words and 128 bits 128-bit
     /// words. Equality reads no sign, so an equality is filed at the signed
@@ -1511,8 +1509,6 @@ pub enum OldConditionTerm {
         left: Box<OldMachineTerm>,
         right: Box<OldMachineTerm>,
     },
-    Float32(FloatCondition),
-    Float64(FloatCondition),
     AddressOffsetEqual(Box<AddressOffset>, Box<AddressOffset>),
     AddressEqual(Box<Address>, Box<Address>),
     /// Specification pointer equality includes the designated object and bounds.
@@ -1527,7 +1523,10 @@ pub enum OldConditionTerm {
 enum ConditionIdentity<'a> {
     Constant(bool),
     Variable(&'a Variable),
-    AlgebraicEqual(&'a AlgebraicTerm, &'a AlgebraicTerm),
+    AlgebraicEqual(
+        &'a crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+        &'a crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+    ),
     Compare {
         format: MachineIntegerType,
         relation: CompareRelation,
@@ -1540,8 +1539,8 @@ enum ConditionIdentity<'a> {
         left: &'a OldMachineTerm,
         right: &'a OldMachineTerm,
     },
-    Float32(FloatCondition<&'a OldMachineTerm>),
-    Float64(FloatCondition<&'a OldMachineTerm>),
+    Float32(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
+    Float64(FloatCondition<&'a crate::kernel::execution_value::storage_keys::ScalarStorageKey>),
     AddressOffsetEqual(&'a AddressOffset, &'a AddressOffset),
     AddressEqual(&'a Address, &'a Address),
     PointerEqual(&'a Pointer, &'a Pointer),
@@ -1557,9 +1556,14 @@ enum ConditionIdentity<'a> {
 /// Storage keys hash and order every atom by its written condition identity.
 /// A retained call needs only its application identity to supply that view.
 #[derive(Debug)]
-pub(crate) enum AtomicConditionKey {
+pub(in crate::kernel) enum AtomicConditionKey {
     Written(OldConditionTerm),
     MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
+    FloatPredicate(
+        KernelFloatType,
+        FloatCondition<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
+    ),
+    AlgebraicEquality([crate::kernel::execution_value::storage_keys::AlgebraicStorageKey; 2]),
     IntegerComparison(IntegerComparisonOperator, [SharedIntegerTerm; 2]),
     Constant(bool),
     Variable(Variable),
@@ -1570,6 +1574,16 @@ impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
             Self::Written(term) => term.identity(),
+            Self::AlgebraicEquality([left, right]) => {
+                ConditionIdentity::AlgebraicEqual(left, right)
+            }
+            Self::FloatPredicate(format, predicate) => {
+                let predicate = predicate.map_operands(|operand| operand);
+                match format {
+                    KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
+                    KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
+                }
+            }
             Self::MachinePredicate(operator, operands) => {
                 let [left, right] = operands.as_ref();
                 match *operator {
@@ -1749,15 +1763,12 @@ impl OldConditionTerm {
     fn identity(&self) -> ConditionIdentity<'_> {
         use ConditionIdentity as I;
         match self {
-            Self::AlgebraicEqual(left, right) => I::AlgebraicEqual(left, right),
             Self::Compare {
                 format,
                 relation,
                 left,
                 right,
             } => I::comparison(*format, *relation, left, right),
-            Self::Float32(condition) => I::Float32(condition.map_operands(Box::as_ref)),
-            Self::Float64(condition) => I::Float64(condition.map_operands(Box::as_ref)),
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),

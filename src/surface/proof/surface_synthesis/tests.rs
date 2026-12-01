@@ -6968,11 +6968,11 @@ fn common_float_predicates_round_trip_existing_spelling() {
         }
         for condition in conditions {
             let condition = if spelling == "float" {
-                OldConditionTerm::Float32(condition)
+                crate::kernel::KernelFloatType::Float32.written_predicate(&condition)
             } else {
-                OldConditionTerm::Float64(condition)
+                crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
             };
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
+            let root = condition.kernel_operand();
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
@@ -7086,18 +7086,17 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
     let state = ExecutionState::new().with_local("x", ProgramValue::Float32(variable.clone()));
-    let condition =
-        crate::kernel::OldConditionTerm::Float32(crate::kernel::FloatCondition::Comparison {
+    let condition = crate::kernel::KernelFloatType::Float32.written_predicate(
+        &crate::kernel::FloatCondition::Comparison {
             operator: crate::kernel::ComparisonOperator::LessThan,
             left: Box::new(variable.clone()),
             right: Box::new(OldMachineTerm::constant(0)),
-        });
+        },
+    );
     let source = OldMachineTerm::ClickFunctionApplication {
         name: "mixed_sink".into(),
         arguments: vec![
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(
-                OldMachineTerm::bool_cast(crate::kernel::MachineIntegerType::UInt8, condition),
-            )),
+            crate::kernel::PureFunctionArgument::Value(ProgramValue::of_stored_bool(condition)),
             crate::kernel::PureFunctionArgument::Value(ProgramValue::Float32(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "mixed_seed".into(),
@@ -7540,15 +7539,15 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         variant: "Arm".into(),
         fields: vec![AlgebraicValue::Program(int32(7))],
     };
-    let native =
-        OldConditionTerm::AlgebraicEqual(Box::new(constructor.clone()), Box::new(constructor));
-    let root = KernelTermImport::default().condition(&native);
-    let expected = synthesize_surface_bool(
-        crate::kernel::BooleanOperandView::Native(&native),
-        ParameterBinding::default(),
-        &state,
-        &names,
-    )
+    let root = StoredConditionTerm::algebraic_equal(&constructor, &constructor).kernel_operand();
+    let operand =
+        synthesize_surface_algebraic(&constructor, ParameterBinding::default(), &state, &names)
+            .unwrap();
+    let expected = proposition_bool_value(SyntaxProposition::Comparison {
+        left: operand.clone(),
+        operator: ComparisonOperator::Equal,
+        right: operand,
+    })
     .unwrap();
     assert_raised_bool(&root, expected);
 }
@@ -10169,7 +10168,7 @@ fn literal_float_comparisons_preserve_ieee_truth_and_round_trip() {
                 "{written}"
             );
             assert_eq!(
-                PureFactContext::new().decide(condition.old_form()),
+                PureFactContext::new().decide_boolean_operand(condition.operand_view()),
                 Some(truth),
                 "{written}"
             );
@@ -10663,10 +10662,10 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         .map(|(proposition, _, _, _)| proposition)
     };
     let original = lower(written).unwrap();
-    let Some((OldConditionTerm::AlgebraicEqual(left, right), true)) = original.old_condition()
-    else {
+    let Proposition::ConditionIs(field, true) = &original else {
         panic!("generic value equality: {original:?}");
     };
+    let [left, right] = field.operand_view().written_algebraic_equality().unwrap();
     for term in [left, right] {
         assert!(matches!(
             &term.node,

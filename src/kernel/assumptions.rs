@@ -580,10 +580,7 @@ pub(in crate::kernel) fn conditions_equal_with_load_atoms(
             pointers_equal_with_load_atoms(ll, rl, loads_match)
                 && pointers_equal_with_load_atoms(lr, rr, loads_match)
         }
-        (OldConditionTerm::AlgebraicEqual(ll, lr), OldConditionTerm::AlgebraicEqual(rl, rr)) => {
-            algebraic_terms_equal_with_load_atoms(ll, rl, loads_match)
-                && algebraic_terms_equal_with_load_atoms(lr, rr, loads_match)
-        }
+
         _ => false,
     }
 }
@@ -2491,7 +2488,7 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
             } else if let Some(sides) = leaf.written_algebraic_equality() {
                 5u8.hash(&mut hasher);
                 sides.hash(&mut hasher);
-            } else if let Some(predicate) = leaf.written_float_predicate() {
+            } else if let Some(predicate) = leaf.float_predicate() {
                 6u8.hash(&mut hasher);
                 match predicate {
                     FloatCondition::Comparison {
@@ -2532,17 +2529,11 @@ fn hash_memory_blind_predicate<H: std::hash::Hasher>(condition: &OldConditionTer
             std::hash::Hash::hash(right, hasher);
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            std::hash::Hash::hash(left, hasher);
-            std::hash::Hash::hash(right, hasher);
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             hash_memory_blind_bitvector(left, hasher);
             hash_memory_blind_bitvector(right, hasher);
         }
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            std::hash::Hash::hash(float_condition, hasher);
-        }
+
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             hash_memory_blind_pointer_offset(left, hasher);
             hash_memory_blind_pointer_offset(right, hasher);
@@ -2740,23 +2731,8 @@ fn collect_condition_atom_load_keys(
             }
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|view| {
-                visit_machine_operand_scoped_leaves(view, |term| {
-                    collect_scoped_leaf_memory_load_keys(term, keys)
-                })
-            });
-            right.for_each_machine_operand(|view| {
-                visit_machine_operand_scoped_leaves(view, |term| {
-                    collect_scoped_leaf_memory_load_keys(term, keys)
-                })
-            });
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => collect_binary(left, right),
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition
-                .for_each_bitvector_term(|term| collect_bitvector_memory_load_keys(term, keys));
-        }
+
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_memory_load_keys(left, keys);
             collect_pointer_offset_memory_load_keys(right, keys);
@@ -2985,7 +2961,7 @@ fn collect_condition_operand_memory_loads(
             }
             return Ok(());
         }
-        if let Some(predicate) = leaf.written_float_predicate() {
+        if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
                 collect_bitvector_memory_loads(
                     operand.written_operand().expect("float operand"),
@@ -3081,33 +3057,10 @@ fn collect_condition_atom_memory_loads(
             Ok(())
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            collect_algebraic_memory_loads(left, current_memory, loads, seen_integers)?;
-            collect_algebraic_memory_loads(right, current_memory, loads, seen_integers)
-        }
         OldConditionTerm::Compare { .. } => {
             unreachable!("machine operands are walked before native atoms")
         }
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            let width = if matches!(condition, OldConditionTerm::Float32(_)) {
-                4
-            } else {
-                8
-            };
-            let mut result = Ok(());
-            float_condition.for_each_bitvector_term(|term| {
-                if result.is_ok() {
-                    result = collect_bitvector_memory_loads(
-                        term,
-                        current_memory,
-                        loads,
-                        Some(width),
-                        seen_integers,
-                    );
-                }
-            });
-            result
-        }
+
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_memory_loads(left, current_memory, loads, seen_integers)?;
             collect_pointer_offset_memory_loads(right, current_memory, loads, seen_integers)
@@ -5310,7 +5263,10 @@ impl PureFactContext {
                 self.index_overflow_condition(stored, *value, key, false);
                 continue;
             }
-            let condition = if view.comparison().is_some() {
+            let condition = if view.comparison().is_some()
+                || view.float_predicate().is_some()
+                || view.algebraic_equality().is_some()
+            {
                 view
             } else {
                 BooleanOperandView::Native(stored.old_form())
@@ -6048,10 +6004,7 @@ impl PureFactContext {
             | Proposition::ResourceSeparate { .. } => {}
             Proposition::ConditionIs(condition, true) => {
                 let eligible = match condition.available_written() {
-                    Some(written) => matches!(
-                        written,
-                        OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::PointerEqual(..)
-                    ),
+                    Some(written) => matches!(written, OldConditionTerm::PointerEqual(..)),
                     None => condition.root().is_some_and(|root| {
                         matches!(
                             root.node(),
@@ -8156,7 +8109,10 @@ impl PureFactContext {
         {
             return self.assume_integer_comparison(source, operator, operands, value, known);
         }
-        if view.comparison().is_some() {
+        if view.comparison().is_some()
+            || view.float_predicate().is_some()
+            || view.algebraic_equality().is_some()
+        {
             return self.assume_condition_with_source(view, value, Some(source), known);
         }
         self.assume_condition_with_source(

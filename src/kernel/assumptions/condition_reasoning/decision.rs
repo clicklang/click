@@ -367,8 +367,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if condition.float_predicate().is_some() || condition.written_algebraic_equality().is_some()
-        {
+        if condition.is_value_predicate() {
             let field = condition.stored_field();
             let key = match condition {
                 BooleanOperandView::Shared(root) => ConditionDecisionKey::SharedBoolean(root.id()),
@@ -468,7 +467,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.decide_value_predicate_as_written(field);
         }
         self.decide_as_written(field.try_old_form()?)
@@ -535,7 +534,7 @@ impl PureFactContext {
         if let Some([a, b]) = view.written_algebraic_equality() {
             return self.decide_algebraic_equality(a, b);
         }
-        let predicate = view.written_float_predicate()?;
+        let predicate = view.float_predicate()?;
         if let FloatCondition::Comparison {
             operator,
             left,
@@ -608,9 +607,6 @@ impl PureFactContext {
             return Some(value);
         }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                self.decide_algebraic_equality(left, right)
-            }
             _ => {
                 if let Some(value) = self.known_condition_value(condition) {
                     return Some(value);
@@ -1686,7 +1682,7 @@ impl PureFactContext {
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
-        if view.float_predicate().is_some() || view.written_algebraic_equality().is_some() {
+        if view.is_value_predicate() {
             return self.exact_stored_condition_value(condition);
         }
         match condition.try_old_form() {
@@ -2590,16 +2586,7 @@ impl PureFactContext {
         if let Some(read) = self.shared_word_checking_form(condition.into()) {
             return read;
         }
-        if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-            return predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
-        }
         match condition {
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                if let Some(value) = self.decide_algebraic_equality(left, right) {
-                    return StoredConditionTerm::constant(value);
-                }
-                StoredConditionTerm::from_native_input(condition.clone())
-            }
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 OldConditionTerm::address_offset_equal(
                     left.as_ref().clone(),

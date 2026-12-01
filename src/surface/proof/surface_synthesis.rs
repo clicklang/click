@@ -2618,32 +2618,16 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
-    // Keep a shared comparison intact when passing the Boolean to the atomic
-    // proposition speller. Its producer may already supply a written spelling.
-    let condition = match crate::surface::diagnostics::written_predicate_view(view) {
-        crate::kernel::BooleanOperandView::Shared(root)
-            if view.comparison().is_some() || view.is_integer_comparison() =>
-        {
-            crate::kernel::StoredConditionTerm::from_root(root.clone())?
-        }
-        other => {
-            let written = other.native();
-            if matches!(
-                written.as_ref(),
-                OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
-            ) {
-                return raise_kernel_term(
-                    &crate::kernel::KernelTermImport::default().condition(&written),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                );
-            }
-            written.into_owned().into()
-        }
-    };
+    if let crate::kernel::BooleanOperandView::Shared(root) = view
+        && view.float_predicate().is_some()
+    {
+        return raise_kernel_term(root, parameter_binding, state, bound_variables);
+    }
     proposition_bool_value(synthesize_surface_atomic_proposition(
-        &Proposition::condition_is(condition, true),
+        &Proposition::condition_is(
+            crate::surface::diagnostics::written_predicate_view(view).stored_field(),
+            true,
+        ),
         parameter_binding,
         state,
         bound_variables,

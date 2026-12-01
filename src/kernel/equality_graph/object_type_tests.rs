@@ -48,7 +48,7 @@ fn model_source(pointer: &Address, condition: bool) -> Proposition {
     };
     if condition {
         Proposition::condition_is(
-            OldConditionTerm::AlgebraicEqual(Box::new(variable), Box::new(constructor)),
+            crate::kernel::StoredConditionTerm::algebraic_equal(&variable, &constructor),
             true,
         )
     } else {

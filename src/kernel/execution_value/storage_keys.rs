@@ -183,6 +183,7 @@ impl ConditionStorageKey {
                         .expect("machine predicate key"),
                 ))
             }
+            _ if let Some(key) = root.value_predicate_key() => Self::new(ConditionShape::Atom(key)),
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
         }
     }

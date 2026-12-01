@@ -523,12 +523,7 @@ impl super::ProofSearch<PureFactContext> {
                     AtomicConnectedFact::Condition(condition, expected)
                         if !float
                             || (expected
-                                && matches!(
-                                    condition.try_old_form(),
-                                    Some(
-                                        OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_)
-                                    )
-                                )) =>
+                                && condition.operand_view().float_predicate().is_some()) =>
                     {
                         let premise = Proposition::condition_is(condition.clone(), expected);
                         if let Some(selected) = select(&premise) {

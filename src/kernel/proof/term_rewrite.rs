@@ -1408,33 +1408,12 @@ fn collect_condition_carriers(condition: &OldConditionTerm, variables: &mut Carr
 }
 
 fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut CarrierVariables) {
-    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-        for operand in predicate.operands() {
-            collect_bitvector_carriers(
-                operand.written_operand().expect("float operand"),
-                variables,
-            );
-            if variables.exhausted() {
-                break;
-            }
-        }
-        return;
-    }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
             collect_complete_pointer_carriers(left.shared(), variables);
             if !variables.exhausted() {
                 collect_complete_pointer_carriers(right.shared(), variables);
             }
-        }
-
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            let mut seen = BTreeSet::new();
-            collect_algebraic_carriers_seen(left, variables, &mut seen);
-            if variables.exhausted() {
-                return;
-            }
-            collect_algebraic_carriers_seen(right, variables, &mut seen);
         }
 
         crate::kernel::binary_bitvector_condition!(left, right) => {
@@ -1458,7 +1437,6 @@ fn collect_predicate_carriers(condition: &OldConditionTerm, variables: &mut Carr
             }
             collect_pointer_carriers(right, variables);
         }
-        _ => unreachable!("float predicates are visited above"),
     }
 }
 
@@ -1648,9 +1626,6 @@ pub(in crate::kernel::proof) fn folded_machine_condition(
     condition: OldConditionTerm,
 ) -> StoredConditionTerm {
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            folded_stored_machine_condition(StoredConditionTerm::algebraic_equal(&left, &right))
-        }
         OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             relation: CompareRelation::Equal,
@@ -6939,16 +6914,16 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let sides = view.written_algebraic_equality()?;
+        let originals = view.algebraic_equality()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
         let cited = self
-            .conditions
-            .and_then(|facts| StoredConditionTerm::cited_algebraic_value(facts, sides))
-            .or_else(|| self.logical_conditions?.get(&view.stored_field()).copied())
+            .logical_conditions
+            .and_then(|facts| facts.get(&view.stored_field()).copied())
             .or_else(|| {
                 let graph = self.cited_conditions?;
+                let sides = view.written_algebraic_equality()?;
                 [true, false]
                     .into_iter()
                     .find(|&value| graph.knows_algebraic_condition(sides, value))
@@ -6962,8 +6937,8 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
+        let sides = view.written_algebraic_equality()?;
         let mut import = KernelTermImport::for_exact_field_inputs();
-        let originals = view.algebraic_equality()?;
         let [a, b] = std::array::from_fn(|i| {
             let changed = std::mem::take(&mut self.changed);
             let mapped = self.algebraic(sides[i]);
@@ -6985,23 +6960,16 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let predicate = view.written_float_predicate()?;
-        let view = super::fact_keys::written_float_condition(view);
+        let predicate = view.float_predicate()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
         // The graph has no float predicate truth nodes. Only the selected
         // premise indexes can decide this occurrence.
         let cited = self
-            .conditions
+            .logical_conditions
             .filter(|facts| !facts.is_empty())
-            .and_then(|facts| view.cited_float_value(facts))
-            .or_else(|| {
-                self.logical_conditions
-                    .filter(|facts| !facts.is_empty())?
-                    .get(&view.stored_field())
-                    .copied()
-            });
+            .and_then(|facts| facts.get(&view.stored_field()).copied());
         if let Some(truth) = cited {
             return Some(StoredConditionTerm::constant(truth));
         }
@@ -7080,13 +7048,6 @@ impl<'a> TermRewrite<'a> {
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
-        let view = BooleanOperandView::Native(v);
-        if let Some(result) = self
-            .rewrite_float_predicate(view)
-            .or_else(|| self.rewrite_algebraic_equality(view))
-        {
-            return result;
-        }
         self.reserve_condition_variables_once(v);
         if !self.begin_condition_visit() {
             return StoredConditionTerm::constant(false);
@@ -7129,7 +7090,6 @@ impl<'a> TermRewrite<'a> {
             } => {
                 return self.rewrite_machine_comparison(*format, *relation, [left, right]);
             }
-            _ => unreachable!("float and algebraic predicates are rewritten above"),
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))
     }
