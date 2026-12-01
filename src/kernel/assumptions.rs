@@ -12883,6 +12883,51 @@ mod integer_observation_tests {
     }
 
     #[test]
+    fn signed_bound_selection_cites_a_stored_literal_equality() {
+        use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
+        use crate::kernel::{KernelTerm, KernelTermImport};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, width, other_width, constant) in [
+            (
+                MachineIntegerType::UInt32,
+                SignedDefinedWidth::Int32,
+                SignedDefinedWidth::Int64,
+                OldMachineTerm::uint32_constant(u32::MAX),
+            ),
+            (
+                MachineIntegerType::Int64,
+                SignedDefinedWidth::Int64,
+                SignedDefinedWidth::Int32,
+                OldMachineTerm::int64_constant(-1),
+            ),
+        ] {
+            let term = word(1816);
+            let operands = [&constant, &term]
+                .map(|operand| KernelTermImport::default().machine(format, operand));
+            let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                operands,
+            ))
+            .unwrap();
+            let source = Proposition::condition_is(condition.clone(), true);
+            assert_eq!(
+                exact_signed_equality_constant(width, &source, &term),
+                Some(-1)
+            );
+            assert_eq!(
+                exact_signed_equality_constant(other_width, &source, &term),
+                None
+            );
+            assert!(condition.available_written().is_none());
+            let facts = PureFactContext::new().assume_proposition(source);
+            let selected = facts.signed_constant_bound_facts(width, &term);
+            assert!(selected.iter().any(|fact| matches!(fact,
+                Proposition::ConditionIs(source, true) if source.root() == condition.root())));
+        }
+    }
+
+    #[test]
     fn signed_bound_selection_preserves_sources_and_polarity() {
         for (ty, width) in [
             (MachineIntegerType::Int32, SignedDefinedWidth::Int32),
