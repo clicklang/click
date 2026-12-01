@@ -2191,23 +2191,12 @@ impl EqualityGraph {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn add_uint64_equality(
+    pub(in crate::kernel) fn add_uint64_equality<'a>(
         &mut self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        self.add_uint64_equality_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
-    pub(in crate::kernel) fn add_uint64_equality_views(
-        &mut self,
-        left: MachineOperandView<'_>,
-        right: MachineOperandView<'_>,
-    ) -> bool {
-        self.add_machine_equality(crate::kernel::MachineIntegerType::Int64, [left, right])
+        self.add_machine_equality(MachineIntegerType::Int64, [left.into(), right.into()])
     }
 
     /// Bounds retained on any checked equivalent int32 value. Registration
@@ -2241,24 +2230,12 @@ impl EqualityGraph {
         })
     }
 
-    pub(in crate::kernel) fn add_int32_equality_views(
+    pub(in crate::kernel) fn add_int32_equality<'a>(
         &mut self,
-        left: crate::kernel::MachineOperandView<'_>,
-        right: crate::kernel::MachineOperandView<'_>,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        self.add_machine_equality(crate::kernel::MachineIntegerType::Int32, [left, right])
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn add_int32_equality(
-        &mut self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.add_int32_equality_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
+        self.add_machine_equality(MachineIntegerType::Int32, [left.into(), right.into()])
     }
 
     fn add_machine_equality(

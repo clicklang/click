@@ -4921,12 +4921,17 @@ mod range_width_state_tests {
 mod annotated_address_condition_tests {
     use super::*;
 
-    fn comparison(annotated: bool) -> crate::kernel::StoredConditionTerm {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+    fn comparison(annotated: bool) -> StoredConditionTerm {
+        comparison_with_class(annotated.then_some(CScalarClass::Int))
+    }
+
+    fn comparison_with_class(class: Option<CScalarClass>) -> StoredConditionTerm {
         let address = |id| {
             OldMachineTerm::object_pointer_address(
                 Address::symbolic(Variable(id)),
-                annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
+                class.map(CAccessClass::Scalar),
             )
         };
         StoredConditionTerm::uint64_equal(address(981_020), address(981_021))
@@ -5086,13 +5091,24 @@ mod annotated_address_condition_tests {
     #[test]
     fn normalize_cites_either_address_spelling_without_importing_ambient_negations() {
         let _session = VerificationSession::enter();
-        for annotated in [false, true] {
+        for (source_class, cited_class) in [
+            (None, Some(CScalarClass::Int)),
+            (Some(CScalarClass::Int), None),
+            (Some(CScalarClass::Int), Some(CScalarClass::Long)),
+        ] {
             for value in [false, true] {
-                let source = Proposition::condition_is(comparison(annotated), value);
-                let cited = Proposition::condition_is(comparison(!annotated), value);
+                let source_condition = comparison_with_class(source_class);
+                let cited_condition = comparison_with_class(cited_class);
+                let source = Proposition::condition_is(source_condition.clone(), value);
+                let cited = Proposition::condition_is(cited_condition.clone(), value);
                 let facts = crate::kernel::proof::PureFactStore::from_ordered(&[source]);
-                let goal = choice(comparison(annotated), value);
+                let goal = choice(source_condition, value);
                 normalize_using_conditions(&goal, std::slice::from_ref(&cited), &facts).unwrap();
+                let opposite = Proposition::condition_is(cited_condition, !value);
+                assert!(matches!(
+                    normalize_using_conditions(&goal, &[opposite], &facts),
+                    Err(ConditionalNormalizationError::UnavailablePremise(0))
+                ));
                 assert!(matches!(
                     normalize_using_conditions(
                         &goal,

@@ -533,7 +533,7 @@ mod read_trace_tests {
         let checkpoint = graph.read_equality_checkpoint();
         let exports = KernelTermExport::machine_export_count();
         assert!(!replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
-        assert!(graph.add_int32_equality_views(read.operand_view(), V::Shared(&sum)));
+        assert!(graph.add_int32_equality(read.operand_view(), V::Shared(&sum)));
         assert_eq!(graph.read_equalities_since(&checkpoint).equalities.len(), 1);
         assert!(replay.append_inputs_from(&graph));
         assert!(replay.are_int32_equal(read.operand_view(), V::Shared(&sum)));
@@ -568,9 +568,9 @@ mod read_trace_tests {
                 let exports = KernelTermExport::machine_export_count();
                 let [a, b] = operands;
                 assert!(if wide {
-                    graph.add_uint64_equality_views(a, b)
+                    graph.add_uint64_equality(a, b)
                 } else {
-                    graph.add_int32_equality_views(a, b)
+                    graph.add_int32_equality(a, b)
                 });
                 assert!(replay.append_inputs_from(&graph));
                 for branch in [&graph, &graph.clone(), &replay] {
@@ -609,7 +609,7 @@ mod read_trace_tests {
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [sum, z.clone()]);
         let mut graph = EqualityGraph::default();
         let mut sibling = graph.input_root();
-        assert!(graph.add_int32_equality_views(V::Shared(&y), V::Shared(&z)));
+        assert!(graph.add_int32_equality(V::Shared(&y), V::Shared(&z)));
         assert_eq!(graph.checking_word32_root(&difference, |_| None), x);
         assert!(graph.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
         assert!(sibling.append_inputs_from(&graph));
