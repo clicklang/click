@@ -41,9 +41,8 @@ use operand_views::{
     constant_view, link_parts_view, narrow_cast_view, sign_flip_view, word_mask_view,
 };
 
-/// Read an Integer observation or a stored narrow machine predicate before
-/// widening its operands for the graph. Native predicates keep their existing
-/// admission rules.
+/// Read the producer's comparison operands. Native narrow predicates follow
+/// their existing explicit widening before the graph admits an alias.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
@@ -52,13 +51,9 @@ fn stored_graph_comparison(
         comparison_field_view, native_comparison_view,
     };
     let producer = field.producer_view();
-    if let crate::kernel::BooleanOperandView::Shared(_) = producer
-        && producer.comparison().is_some_and(|(format, relation, _)| {
-            format.format().bits() < 32
-                || format == MachineIntegerType::Int32
-                || (format == MachineIntegerType::UInt32
-                    && relation != crate::kernel::CompareRelation::Equal)
-        })
+    if let Some((format, _, _)) = producer.comparison()
+        && (format.format().bits() >= 32
+            || matches!(producer, crate::kernel::BooleanOperandView::Shared(_)))
     {
         return comparison_field_view(producer, value);
     }
@@ -343,12 +338,12 @@ impl DifferenceGraph {
         {
             return;
         }
-        for (domain, lower, upper, strict) in condition_orders(condition, value) {
+        for (domain, lower, upper, strict) in condition_orders(condition.into(), value) {
             if self.contradictory {
                 return;
             }
-            let lower = self.affine(domain, lower);
-            let upper = self.affine(domain, upper);
+            let lower = self.affine_view(domain, lower);
+            let upper = self.affine_view(domain, upper);
             // lower - upper <= -strict
             self.constrain(upper, lower, -i128::from(strict));
         }
@@ -416,9 +411,6 @@ impl DifferenceGraph {
     }
 
     fn exclude_views(&mut self, format: MachineIntegerType, a: V<'_>, b: V<'_>) {
-        if let (V::Old(a), V::Old(b)) = (a, b) {
-            return self.exclude(format, a, b);
-        }
         for &domain in equality_domains(format) {
             let (term, value) = match (constant_view(domain, a), constant_view(domain, b)) {
                 (None, Some(value)) => (a, value),
@@ -433,19 +425,19 @@ impl DifferenceGraph {
     }
 
     fn alias_equality_views(&mut self, format: MachineIntegerType, a: V<'_>, b: V<'_>) -> bool {
-        if let (V::Old(a), V::Old(b)) = (a, b) {
-            return self.alias_equality(format, a, b);
-        }
         let domains = equality_domains(format);
         let fresh = |graph: &Self, term| {
             domains.iter().all(|&domain| {
                 constant_view(domain, term).is_none()
                     && link_parts_view(domain, term).is_none()
                     && graph.lookup_operand(domain, term).is_none()
-                    && !graph.operand_affines.contains_key(&(
-                        domain,
-                        OperandKey::for_format(operand_views::format(domain), term),
-                    ))
+                    && match term {
+                        V::Old(term) => graph.shared_coordinate_for_native(domain, term).is_none(),
+                        V::Shared(_) => !graph.operand_affines.contains_key(&(
+                            domain,
+                            OperandKey::for_format(operand_views::format(domain), term),
+                        )),
+                    }
             })
         };
         let (new, existing) = if fresh(self, a) {
@@ -489,24 +481,6 @@ impl DifferenceGraph {
         true
     }
 
-    /// Records `a != b` when one side is a constant and the other a node
-    /// plus an offset: the node excludes one value, and its interval steps
-    /// off that value if it is an end.
-    fn exclude(&mut self, format: MachineIntegerType, a: &OldMachineTerm, b: &OldMachineTerm) {
-        let domains = equality_domains(format);
-        for domain in domains {
-            let (term, value) = match (constant(*domain, a), constant(*domain, b)) {
-                (None, Some(value)) => (a, value),
-                (Some(value), None) => (b, value),
-                _ => continue,
-            };
-            let (Some(node), offset) = self.affine(*domain, term) else {
-                continue;
-            };
-            self.exclude_value(node, value - offset);
-        }
-    }
-
     fn exclude_value(&mut self, node: NodeId, value: i128) {
         charge();
         let mut excluded = self.excluded.get(&node).cloned().unwrap_or_default();
@@ -515,71 +489,11 @@ impl DifferenceGraph {
         self.tighten(node, None, None);
     }
 
-    /// Whether the facts exclude a zero `divisor`: its interval lies above
-    /// zero, or `divisor != 0` was recorded. A remainder or quotient by a
-    /// divisor that may be zero is an opaque value and bounds nothing.
-    fn nonzero_divisor(&self, domain: Domain, divisor: &OldMachineTerm) -> bool {
-        self.term_interval(domain, divisor).0 >= 1
-            || matches!(
-                self.resolve(domain, divisor),
-                Some((Some(node), offset)) if self.excludes(node, -offset)
-            )
-    }
-
     /// Whether `node != value` was recorded.
     fn excludes(&self, node: NodeId, value: i128) -> bool {
         self.excluded
             .get(&node)
             .is_some_and(|excluded| excluded.containing(value).is_some())
-    }
-
-    /// Records a true equality between a term the graph has no node for and
-    /// another value by naming that value's node for the new term, instead
-    /// of joining two nodes by a pair of edges. Every term equated to one
-    /// value is then that value's node, so a value with many names stays one
-    /// node and its component does not grow with them. Declines (returns
-    /// `false`) when neither side is such a term, or when the new term is a
-    /// sum or conversion whose own link it would lose.
-    fn alias_equality(
-        &mut self,
-        format: MachineIntegerType,
-        a: &OldMachineTerm,
-        b: &OldMachineTerm,
-    ) -> bool {
-        let domains = equality_domains(format);
-        let fresh = |graph: &Self, term: &OldMachineTerm| {
-            domains.iter().all(|domain| {
-                constant(*domain, term).is_none()
-                    && link_parts(*domain, term).is_none()
-                    && !graph.nodes.contains_key(&(*domain, term.clone()))
-                    && graph.shared_coordinate_for_native(*domain, term).is_none()
-            })
-        };
-        let (new, existing) = if fresh(self, a) {
-            (a, b)
-        } else if fresh(self, b) {
-            (b, a)
-        } else {
-            return false;
-        };
-        let targets = domains
-            .iter()
-            .map(|domain| (*domain, self.affine(*domain, existing)))
-            .collect::<Vec<_>>();
-        if targets
-            .iter()
-            .any(|(_, (node, offset))| node.is_none() || *offset != 0)
-        {
-            // A constant, or an offset from a node: the ordinary edges say it.
-            return false;
-        }
-        for (domain, (node, _)) in targets {
-            charge();
-            self.nodes
-                .insert((domain, new.clone()), node.expect("checked above"));
-            self.index_operand_node(domain, new, node.expect("checked above"));
-        }
-        true
     }
 
     /// `to - from <= weight`.
@@ -896,10 +810,6 @@ impl DifferenceGraph {
         distance
     }
 
-    fn affine(&mut self, domain: Domain, term: &OldMachineTerm) -> Affine {
-        self.affine_view(domain, V::Old(term))
-    }
-
     fn lookup_operand(&self, domain: Domain, term: V<'_>) -> Option<NodeId> {
         match term {
             V::Old(written) => self.nodes.get(&(domain, written.clone())).copied(),
@@ -1035,7 +945,7 @@ impl DifferenceGraph {
                 .literal()
                 .or_else(|| term.variable().copied().map(OldMachineTerm::Variable))
         {
-            return self.affine(domain, &atom);
+            return self.affine_view(domain, V::Old(&atom));
         }
         if matches!(term, V::Shared(_)) {
             self.has_shared_admissions = true;
@@ -1254,41 +1164,6 @@ impl DifferenceGraph {
         by_path.map_or(by_intervals, |path| path.min(by_intervals))
     }
 
-    fn decide_native_wide_equality(&self, a: &OldMachineTerm, b: &OldMachineTerm) -> Option<bool> {
-        let domains = &[Domain::Int64, Domain::UInt64];
-        for domain in domains {
-            if let (Some(a), Some(b)) = (self.resolve(*domain, a), self.resolve(*domain, b)) {
-                match (a, b) {
-                    ((Some(node), offset), (None, value))
-                    | ((None, value), (Some(node), offset))
-                        if self.excludes(node, value - offset) =>
-                    {
-                        return Some(false);
-                    }
-                    _ => {}
-                }
-                let ab = self.difference_bound(a, b);
-                let ba = self.difference_bound(b, a);
-                if ab <= 0 && ba <= 0 {
-                    return Some(true);
-                }
-                if ab < 0 || ba < 0 {
-                    return Some(false);
-                }
-            }
-            // A side the graph has no node for is compared by interval.
-            let (a_low, a_high) = self.term_interval(*domain, a);
-            let (b_low, b_high) = self.term_interval(*domain, b);
-            if a_low == a_high && (a_low, a_high) == (b_low, b_high) {
-                return Some(true);
-            }
-            if a_high < b_low || b_high < a_low {
-                return Some(false);
-            }
-        }
-        self.residues.decide_equal_views(V::Old(a), V::Old(b))
-    }
-
     pub(in crate::kernel) fn decide_stored(
         &self,
         field: &crate::kernel::StoredConditionTerm,
@@ -1344,7 +1219,11 @@ impl DifferenceGraph {
             right,
         } = condition
         {
-            return self.decide_written_comparison(*format, *relation, [left, right]);
+            return self.decide_comparison_operands(
+                *format,
+                *relation,
+                [V::Old(left), V::Old(right)],
+            );
         }
         if let C::AddressOffsetEqual(a, b) = condition
             && let Some(answer) = offset_mismatch(a, b)
@@ -1416,128 +1295,29 @@ impl DifferenceGraph {
         None
     }
 
-    pub(in crate::kernel) fn decide_written_comparison(
+    pub(in crate::kernel) fn decide_comparison_operands(
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [V<'_>; 2],
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::{
-            Relation,
-            comparison::{directed_machine_comparison, widen_written_narrow_comparison},
-        };
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
         if format.format().bits() < 32 {
-            return self
-                .decide_stored(&widen_written_narrow_comparison(format, relation, operands));
+            let condition =
+                crate::kernel::StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format, relation, operands,
+                );
+            let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+                condition.producer_view(),
+            )?;
+            return self.decide_stored(&widened);
         }
         let domain = order_domain(format)?;
         if relation == CompareRelation::Equal {
-            let [left, right] = operands.map(V::Old);
-            return self.decide_equality_views(format, left, right);
+            return self.decide_equality_views(format, operands[0], operands[1]);
         }
-        if self.contradictory {
-            return None;
-        }
-        let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, true);
-        let strict = relation == Relation::Less;
-        // An unsigned `a - b` with `b <= a` does not wrap, so it lies in
-        // `[0, a]`: it is at most `a`, and below `a` when `b >= 1`.
-        if let (
-            Domain::UInt64,
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Subtract,
-                left: a,
-                right: b,
-            },
-        ) = (domain, lower)
-            && a.as_ref() == upper
-        {
-            // `a - a % k` by a nonzero `k`: the remainder is at most `a`.
-            if !strict
-                && let OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Remainder,
-                    left: dividend,
-                    right: divisor,
-                } = b.as_ref()
-                && dividend == a
-                && self.nonzero_divisor(domain, divisor)
-            {
-                return Some(true);
-            }
-            if let (Some(a), Some(b)) = (self.resolve(domain, a), self.resolve(domain, b))
-                && self.difference_bound(a, b) <= 0
-                && (!strict || self.affine_interval(b).0 >= 1)
-            {
-                return Some(true);
-            }
-        }
-        if domain == Domain::UInt64
-            && let Some(value) = self.decide_rounded_upper_bound(
-                crate::kernel::MachineOperandView::Old(lower),
-                crate::kernel::MachineOperandView::Old(upper),
-                strict,
-            )
-        {
-            return Some(value);
-        }
-        // An unsigned remainder by a nonzero divisor is at most its
-        // dividend. `a % 0` is an opaque value and bounds nothing.
-        if let (
-            Domain::UInt64,
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: a,
-                right: b,
-            },
-        ) = (domain, lower)
-            && a.as_ref() == upper
-            && !strict
-            && self.nonzero_divisor(domain, b)
-        {
-            return Some(true);
-        }
-        // lower < upper (or <=) holds when lower - upper <= -strict, and
-        // fails when upper - lower <= -(not strict).
-        let (holds, fails) = match (self.resolve(domain, lower), self.resolve(domain, upper)) {
-            (Some(lower), Some(upper)) => {
-                // Constants have no edge endpoints. Keep their existing
-                // interval route without two fruitless direct-edge queries.
-                if lower.0.is_some() && upper.0.is_some() {
-                    if self
-                        .direct_difference_bound(upper, lower)
-                        .is_some_and(|bound| bound <= -i128::from(strict))
-                    {
-                        return Some(true);
-                    }
-                    if self
-                        .direct_difference_bound(lower, upper)
-                        .is_some_and(|bound| bound <= -i128::from(!strict))
-                    {
-                        return Some(false);
-                    }
-                }
-                (
-                    self.difference_bound(upper, lower),
-                    self.difference_bound(lower, upper),
-                )
-            }
-            // A side the graph has no node for is compared by interval.
-            _ => {
-                let (lower_low, lower_high) = self.term_interval(domain, lower);
-                let (upper_low, upper_high) = self.term_interval(domain, upper);
-                (lower_high - upper_low, upper_high - lower_low)
-            }
-        };
-        if holds <= -i128::from(strict) {
-            return Some(true);
-        }
-        if fails <= -i128::from(!strict) {
-            return Some(false);
-        }
-        None
+        let (relation, operands) = directed_machine_comparison(relation, operands, true);
+        self.decide_order_operands(domain, operands, relation == Relation::Less)
     }
 
     /// An interval holding `term`'s value in `domain`: a resolved term's
@@ -3001,14 +2781,11 @@ fn link_parts(
 /// a true equality is two. Empty for a fact difference logic does not
 /// express.
 fn condition_orders(
-    condition: &OldConditionTerm,
+    condition: crate::kernel::BooleanOperandView<'_>,
     value: bool,
-) -> Vec<(Domain, &OldMachineTerm, &OldMachineTerm, bool)> {
-    use crate::kernel::BitvectorComparisonOp;
+) -> Vec<(Domain, V<'_>, V<'_>, bool)> {
     use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-    let Some((BitvectorComparisonOp::Compare(format, relation), left, right)) =
-        condition.as_bitvector_comparison()
-    else {
+    let Some((format, relation, [left, right])) = condition.comparison() else {
         return Vec::new();
     };
     if relation == CompareRelation::Equal {

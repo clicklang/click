@@ -1273,10 +1273,9 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide_written_comparison(format, relation, [left, right]))
+        if let Some(graph) = self.difference_graph.built()
+            && let Some((_, _, operands)) = view.comparison()
+            && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
         {
             return Some(value);
         }
