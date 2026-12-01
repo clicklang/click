@@ -1,7 +1,10 @@
 use super::*;
 use crate::kernel::MachineBinaryOp;
 use crate::kernel::binary_node;
-use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
+use crate::kernel::{
+    BitvectorComparisonOp, CompareRelation, MachineIntegerType, MachineOperandView,
+    OverflowOperation,
+};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{binary_term, unary_term};
@@ -2733,43 +2736,49 @@ fn synthesize_surface_atomic_proposition(
             bound_variables,
         );
     }
+    let machine_comparison = (|| {
+        let Proposition::ConditionIs(condition, value) = proposition else {
+            return None;
+        };
+        // A producer-supplied legacy spelling takes priority over a
+        // previously cached projection of the shared operand roots.
+        let (op, operands) = match condition.producer_view().native_leaf() {
+            Some(written) => written
+                .as_bitvector_comparison()
+                .map(|(op, left, right)| (op, [left, right])),
+            None => condition.written_machine_predicate_operands(),
+        }?;
+        let BitvectorComparisonOp::Compare(format, relation) = op else {
+            return None;
+        };
+        Some((format, relation, operands, *value))
+    })();
     // A `bool` local's truth, C's test `w != 0` at `uint8` of its carrier:
     // the claim on the local, `w` or `not w`, which is what a claim on it
     // lowers to. Compared with an integer, as `w != 0`, it would not lower.
-    if let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt8,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        value,
-    )) = (proposition).old_condition()
+    if let Some((MachineIntegerType::UInt8, CompareRelation::Equal, [left, right], value)) =
+        machine_comparison
         && right.bool_constant_value() == Some(false)
         && let Some(word) =
             synthesize_surface_bitvector(left, parameter_binding, state, bound_variables)
         && names_bool_local(&word, state)
     {
         let claim = crate::surface::bool_truth(word);
-        return Some(if *value {
+        return Some(if value {
             SyntaxProposition::Not(Box::new(claim))
         } else {
             claim
         });
     }
     if let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = (proposition).old_condition()
-        && let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        [
             OldMachineTerm::Variable(variable),
             OldMachineTerm::MemoryLoad(memory, pointer, kind),
-        ) = (left.as_ref(), right.as_ref())
+        ],
+        true,
+    )) = machine_comparison
         && crate::kernel::is_load_variable(variable)
         && crate::kernel::registered_load_kind_for_variable(variable) == Some(*kind)
     {
@@ -3178,8 +3187,20 @@ fn synthesize_surface_atomic_proposition(
             SyntaxProposition::Not(Box::new(literal))
         });
     }
+    let (format, relation, operands @ [left, right], _) = machine_comparison?;
+    let operator = match relation {
+        CompareRelation::Equal => ComparisonOperator::Equal,
+        CompareRelation::LessThan => ComparisonOperator::LessThan,
+        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
+        CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
+        CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
+    };
     if let Some([left, right]) =
-        crate::kernel::machine_integer::comparison::int32_fold_equality(condition.producer_view())
+        crate::kernel::machine_integer::comparison::int32_fold_equality_operands(
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+        )
     {
         let observe = |term: crate::kernel::MachineOperandView<'_>| -> Option<crate::kernel::SharedIntegerTerm> {
             term.observe(MachineIntegerType::Int32).map(Into::into)
@@ -3198,37 +3219,28 @@ fn synthesize_surface_atomic_proposition(
             bound_variables,
         );
     }
-    if let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition.old_form()
-        && matches!(format.format().bits(), 32 | 64)
-        && let Some(operator) = match relation {
-            CompareRelation::LessThan => Some(ComparisonOperator::LessThan),
-            CompareRelation::LessEqual => Some(ComparisonOperator::LessEqual),
-            CompareRelation::Equal => Some(ComparisonOperator::Equal),
-            _ => None,
-        }
+    if matches!(format.format().bits(), 32 | 64)
+        && matches!(
+            relation,
+            CompareRelation::LessThan | CompareRelation::LessEqual | CompareRelation::Equal
+        )
     {
         let converted = |term: &OldMachineTerm, observed| matches!(term, OldMachineTerm::IntegerToMachine { destination, .. } if *destination == observed);
         let conditional = |term: &OldMachineTerm, observed| {
             matches!(term, OldMachineTerm::If { then_term, else_term, .. }
                 if converted(then_term, observed) || converted(else_term, observed))
         };
-        let operands = [left.as_ref(), right.as_ref()];
         // An unsigned 64-bit equality is filed at Int64. Its observation
         // still needs the unsigned type carried by the conversion.
-        let observed = if *format == MachineIntegerType::Int64
-            && *relation == CompareRelation::Equal
+        let observed = if format == MachineIntegerType::Int64
+            && relation == CompareRelation::Equal
             && operands
                 .iter()
                 .any(|term| conditional(term, MachineIntegerType::UInt64))
         {
             MachineIntegerType::UInt64
         } else {
-            *format
+            format
         };
         if operands.iter().any(|term| conditional(term, observed))
             && operands.iter().copied().all(|operand| {
@@ -3255,12 +3267,14 @@ fn synthesize_surface_atomic_proposition(
             );
         }
     }
-    if let Some(comparison) = synthesize_unsigned_comparison(
-        condition.old_form(),
-        parameter_binding,
-        state,
-        bound_variables,
-    ) {
+    if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
+        let comparison = synthesize_unsigned_comparison(
+            operator,
+            operands,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
         return Some(if *value {
             comparison
         } else {
@@ -3269,22 +3283,18 @@ fn synthesize_surface_atomic_proposition(
     }
     // Keep the narrow interpretation even when rewriting removed the last
     // symbolic operand. Observing a literal as Integer would discard its type.
-    if let OldConditionTerm::Compare {
-        format:
-            format @ (MachineIntegerType::Int8
+    if matches!(
+        format,
+        MachineIntegerType::Int8
             | MachineIntegerType::UInt8
             | MachineIntegerType::Int16
-            | MachineIntegerType::UInt16),
-        relation,
-        left,
-        right,
-    } = condition.old_form()
-    {
+            | MachineIntegerType::UInt16
+    ) {
         // Symbolic observations retain their established Integer spelling.
         // A literal beside one such observation is recovered at that format.
         if format.constant_from_term(left).is_none() || format.constant_from_term(right).is_none() {
             let observe = |term: &OldMachineTerm| -> Option<crate::kernel::SharedIntegerTerm> {
-                crate::kernel::IntegerTerm::from_machine(*format, term.clone()).map(Into::into)
+                crate::kernel::IntegerTerm::from_machine(format, term.clone()).map(Into::into)
             };
             use crate::kernel::IntegerComparisonOperator as Op;
             let operator = match relation {
@@ -3319,13 +3329,7 @@ fn synthesize_surface_atomic_proposition(
         };
         let comparison = SyntaxProposition::Comparison {
             left: operand(left)?,
-            operator: match relation {
-                CompareRelation::LessThan => ComparisonOperator::LessThan,
-                CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-                CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-                CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-                CompareRelation::Equal => ComparisonOperator::Equal,
-            },
+            operator,
             right: operand(right)?,
         };
         return Some(if *value {
@@ -3334,123 +3338,28 @@ fn synthesize_surface_atomic_proposition(
             SyntaxProposition::Not(Box::new(comparison))
         });
     }
-    let (left, operator, right) = match condition.old_form() {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => (left, ComparisonOperator::LessThan, right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => (left, ComparisonOperator::LessEqual, right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => (left, ComparisonOperator::GreaterThan, right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => (left, ComparisonOperator::GreaterEqual, right),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => (left, ComparisonOperator::Equal, right),
-        _ => return None,
+    let direct_format = if relation == CompareRelation::Equal {
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+        )
+    } else {
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        )
     };
+    if !direct_format {
+        return None;
+    }
     // An `int32` order reads its operands' words as `int32`. An operand
     // spelled in `uint32` (a `uint32` local or parameter whose word a sign
     // cast compared signed) would make the spelled comparison unsigned, a
     // different fact, so it is written converted, as `u as int32 < 0`.
-    let signed_order = matches!(
-        condition.old_form(),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan
-                | CompareRelation::LessEqual
-                | CompareRelation::GreaterThan
-                | CompareRelation::GreaterEqual,
-            ..
-        }
-    );
-    let signed_word = matches!(
-        condition.old_form(),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            ..
-        }
-    );
-    let unsigned_word_equality = matches!(
-        condition.old_form(),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            ..
-        }
-    );
+    let signed_word = format == MachineIntegerType::Int32;
+    let signed_order = signed_word && relation != CompareRelation::Equal;
+    let unsigned_word_equality =
+        format == MachineIntegerType::UInt32 && relation == CompareRelation::Equal;
     // A 64-bit equality the source wrote between a 64-bit word and a 32-bit
     // one holds the narrow operand widened. Writing that widening as a cast
     // gives two operands of one format, which lower to a different
@@ -3471,23 +3380,17 @@ fn synthesize_surface_atomic_proposition(
     }
     let wide_constant =
         |term: &OldMachineTerm| term.int64_as_const().is_some() || term.uint64_as_const().is_some();
-    let narrow_operand = matches!(
-        condition.old_form(),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            ..
-        }
-    )
-    .then(|| match (widened(left), widened(right)) {
-        (Some(narrow), None) if !wide_constant(right) => Some((left, narrow)),
-        (None, Some(narrow)) if !wide_constant(left) => Some((right, narrow)),
-        _ => None,
-    })
-    .flatten();
+    let narrow_operand = (format == MachineIntegerType::Int64
+        && relation == CompareRelation::Equal)
+        .then(|| match (widened(left), widened(right)) {
+            (Some(narrow), None) if !wide_constant(right) => Some((left, narrow)),
+            (None, Some(narrow)) if !wide_constant(left) => Some((right, narrow)),
+            _ => None,
+        })
+        .flatten();
     let operand = |term: &OldMachineTerm| {
         if let Some((widening, (narrow, unsigned))) = narrow_operand
-            && std::ptr::eq::<OldMachineTerm>(&**widening, term)
+            && std::ptr::eq(widening, term)
         {
             let narrow =
                 synthesize_surface_bitvector(narrow, parameter_binding, state, bound_variables)?;
@@ -3512,13 +3415,11 @@ fn synthesize_surface_atomic_proposition(
         // Wide comparisons retain signedness at each read and operation.
         // Reconstruct their shared operands rather than defaulting a Bits64
         // read to int64 before an unsigned operation consumes it.
-        let expression = if let OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
-            relation,
-            ..
-        } = condition.old_form()
-        {
-            let root = crate::kernel::KernelTermImport::default().machine(*format, term);
+        let expression = if matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        ) {
+            let root = crate::kernel::KernelTermImport::default().machine(format, term);
             match root.node() {
                 // A 64-bit equality reads both words at its own format,
                 // so a call there is the call as declared: lowering
@@ -3527,7 +3428,7 @@ fn synthesize_surface_atomic_proposition(
                 // not a bare call, so no width changes. Casting the call
                 // to the format would lower to a cast node instead.
                 crate::kernel::KernelTermNode::Call { name, arguments }
-                    if *relation == CompareRelation::Equal =>
+                    if relation == CompareRelation::Equal =>
                 {
                     raise_call(name, arguments, parameter_binding, state, bound_variables)?
                 }
@@ -3535,7 +3436,7 @@ fn synthesize_surface_atomic_proposition(
                 // and not a typed word read at the equality's signedness
                 // (`load<int64>(&s)`), which lowers to a different read.
                 crate::kernel::KernelTermNode::MemoryLoad { .. }
-                    if *relation == CompareRelation::Equal
+                    if relation == CompareRelation::Equal
                         && let Some(read) = synthesize_surface_bitvector(
                             term,
                             parameter_binding,
@@ -5214,32 +5115,12 @@ fn synthesize_observation_operand(
 /// order. A comparison with a state-relative operand has no spelling
 /// here.
 fn synthesize_unsigned_comparison(
-    condition: &OldConditionTerm,
+    operator: ComparisonOperator,
+    [left, right]: [&OldMachineTerm; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::UInt32,
-        relation:
-            relation @ (crate::kernel::CompareRelation::LessThan
-            | crate::kernel::CompareRelation::LessEqual
-            | crate::kernel::CompareRelation::GreaterThan
-            | crate::kernel::CompareRelation::GreaterEqual),
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    let operator = match relation {
-        CompareRelation::LessThan => ComparisonOperator::LessThan,
-        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
-        CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
-        CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
-        CompareRelation::Equal => return None,
-    };
-    let (left, right) = (left.as_ref(), right.as_ref());
     // The `uint32` local holding the operand, named directly: a signed local
     // can hold the same bits, and its name would make the comparison signed.
     let operand = |term: &OldMachineTerm| match term.as_const() {
