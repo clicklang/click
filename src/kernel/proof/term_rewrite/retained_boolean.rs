@@ -367,6 +367,11 @@ mod tests {
             StoredConditionTerm::constant(true),
             StoredConditionTerm::constant(false),
         );
+        let cast_format = MachineIntegerType::UInt16;
+        let cast = OldMachineTerm::BoolCast {
+            to: cast_format,
+            value: field.clone(),
+        };
         for truth in [true, false] {
             let conditions = HashMap::from([(written.clone(), truth)]);
             let replacement = StoredConditionTerm::constant(!truth);
@@ -383,6 +388,16 @@ mod tests {
                 .rewrite_boolean_field(&nested)
                 .expect("retained conditional result");
             assert_eq!(nested.producer_view().constant(), Some(truth));
+            let expected = OldMachineTerm::bool_literal_word(cast_format, truth);
+            assert_eq!(
+                TermRewrite::for_conditions(&conditions).bits(&cast),
+                expected
+            );
+            let logical = HashMap::from([(field.clone(), truth)]);
+            assert_eq!(
+                TermRewrite::for_decided_guards(&HashMap::new(), &logical).bits(&cast),
+                expected
+            );
         }
         let ambient = PureFactContext::new().assume_condition_field(field.clone(), false);
         let conditions = HashMap::new();

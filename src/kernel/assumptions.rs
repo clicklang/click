@@ -8817,7 +8817,12 @@ impl PureFactContext {
         for guard in
             crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(proposition)
         {
-            if let Some(written) = guard.try_old_form() {
+            if let Some((format, op, operands)) = guard.producer_view().overflow() {
+                let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+                if let Some(value) = self.exact_overflow_value(format, op, &left, &right) {
+                    logical.insert(guard, value);
+                }
+            } else if let Some(written) = guard.try_old_form() {
                 if let Some(value) = self.selected_comparison_value(written) {
                     native.insert(written.clone(), value);
                 }

@@ -6499,6 +6499,12 @@ fn transport_framed_atomic_condition(
             )
         });
     }
+    if let Some((op, [left, right])) = field.written_machine_predicate_operands() {
+        return Some(op.build(
+            transport_framed_atomic_bitvector(left, after, assumptions)?,
+            transport_framed_atomic_bitvector(right, after, assumptions)?,
+        ));
+    }
     Some(match field.try_old_form()? {
         // Do not claim a state bridge through an opaque algebraic value.
         OldConditionTerm::PointerEqual(left, right) => OldConditionTerm::PointerEqual(
@@ -6537,15 +6543,7 @@ fn transport_framed_atomic_condition(
             transport_framed_atomic_pointer(left, after, assumptions)?,
             transport_framed_atomic_pointer(right, after, assumptions)?,
         ),
-        condition => {
-            let (op, left, right) = condition
-                .as_bitvector_comparison()
-                .expect("every other condition has its own arm");
-            op.build(
-                transport_framed_atomic_bitvector(left, after, assumptions)?,
-                transport_framed_atomic_bitvector(right, after, assumptions)?,
-            )
-        }
+        _ => unreachable!("machine predicates are handled above"),
     })
 }
 
