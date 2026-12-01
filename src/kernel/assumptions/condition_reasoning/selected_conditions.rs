@@ -162,12 +162,17 @@ impl PureFactContext {
         }
         if atomic
             && relation != Equal
-            && (self
-                .equality_graph
-                .knows_machine_order(format, relation, left, right, value)
-                || self
-                    .equality_graph
-                    .knows_machine_order(format, reversed, right, left, value))
+            && (self.equality_graph.knows_machine_order(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::Old),
+                value,
+            ) || self.equality_graph.knows_machine_order(
+                format,
+                reversed,
+                [right, left].map(MachineOperandView::Old),
+                value,
+            ))
         {
             return true;
         }

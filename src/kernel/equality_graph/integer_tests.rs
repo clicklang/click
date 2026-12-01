@@ -303,7 +303,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
             let mut graph = EqualityGraph::default();
             graph.add_integer_equality(&left.clone().into(), &right.clone().into());
             assert!(
-                graph.are_int32_equal_views(a, b),
+                graph.are_int32_equal(a, b),
                 "missing {wrapped:?} from {condition:?}"
             );
             let parent = graph.clone();
@@ -311,7 +311,7 @@ fn integer_residue_projection_matches_the_legacy_wrapped_consequences() {
                 &OldMachineTerm::Variable(Variable(982702)),
                 &OldMachineTerm::constant(7),
             );
-            assert!(parent.are_int32_equal_views(a, b));
+            assert!(parent.are_int32_equal(a, b));
         }
     }
 }

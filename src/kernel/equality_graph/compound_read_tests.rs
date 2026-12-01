@@ -93,12 +93,12 @@ fn compound_read_queries_require_explicit_equations() {
             assert!(
                 !empty
                     .equality_graph
-                    .are_int32_equal_views(V::Shared(&shared), V::Old(&expected))
+                    .are_int32_equal(V::Shared(&shared), V::Old(&expected))
             );
             assert!(
                 facts
                     .equality_graph
-                    .are_int32_equal_views(V::Shared(&shared), V::Old(&expected))
+                    .are_int32_equal(V::Shared(&shared), V::Old(&expected))
             );
         }
     }

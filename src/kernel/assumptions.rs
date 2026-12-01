@@ -916,11 +916,10 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
 /// joins equal terms by construction rather than by per-query bridging.
 /// The memory state and cell a load term reads, for a raw load or a
 /// registered load variable.
-pub(in crate::kernel) fn load_state_and_pointer(
-    term: &OldMachineTerm,
+pub(in crate::kernel) fn load_state_and_pointer<'a>(
+    term: impl Into<MachineOperandView<'a>>,
 ) -> Option<(SymbolicMemory, Address, LoadKind)> {
-    let read =
-        crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))?;
+    let read = crate::kernel::eval::scalar_read_observation(term.into())?;
     // Checking follows the recorded observation, even when structural version
     // selection retained an earlier representative state in the term.
     Some((
@@ -5721,16 +5720,9 @@ impl PureFactContext {
     /// premise. This indexed query never searches unrelated state facts.
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
-        self.equality_graph.exact_uint64_equalities(term)
-    }
-
-    pub(in crate::kernel) fn exact_uint64_equalities_view(
-        &self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
-        self.equality_graph.exact_uint64_equalities_view(term)
+        self.equality_graph.exact_uint64_equalities(term)
     }
 
     /// A full-width observer result can name the same unchanged cell at a
@@ -5754,11 +5746,8 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> bool {
         let same_load = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
-            let (Some(a), Some(b)) = (a.read_source(), b.read_source()) else {
-                return false;
-            };
             let (Some((am, ap, ak)), Some((bm, bp, bk))) =
-                (load_state_and_pointer(&a), load_state_and_pointer(&b))
+                (load_state_and_pointer(a), load_state_and_pointer(b))
             else {
                 return false;
             };
@@ -5775,12 +5764,12 @@ impl PureFactContext {
                 wide_index_comparison(CompareRelation::Equal, left, right).producer_view(),
             ) == Some(true)
             || same_load(left, right)
-            || self.exact_uint64_equalities_view(left).any(|(other, _)| {
+            || self.exact_uint64_equalities(left).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
                 let other = MachineOperandView::Old(other);
                 equal(other, right) || same_load(other, right)
             })
-            || self.exact_uint64_equalities_view(right).any(|(other, _)| {
+            || self.exact_uint64_equalities(right).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
                 let other = MachineOperandView::Old(other);
                 equal(other, left) || same_load(other, left)
@@ -5792,11 +5781,11 @@ impl PureFactContext {
     /// also match the same pointer in a state whose differing cells are
     /// structurally irrelevant to that pointer; this is an assumption-free
     /// state check, not contextual frame reconstruction.
-    pub(in crate::kernel) fn recorded_uint64_equals(
+    pub(in crate::kernel) fn recorded_uint64_equals<'a>(
         &self,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
-        self.equality_graph.recorded_uint64_equals(term)
+        self.equality_graph.recorded_uint64_equals(term.into())
     }
 
     /// File the original evidence and, for a narrow comparison, its widened
@@ -7561,7 +7550,10 @@ impl PureFactContext {
             && left.address_pointer().is_some()
             && right.address_pointer().is_some()
         {
-            if self.equality_graph.are_uint64_equal(left, right) {
+            if self
+                .equality_graph
+                .are_uint64_equal(left.as_ref(), right.as_ref())
+            {
                 return Some(true);
             }
             if self.equality_graph.knows_condition(condition, false) {
@@ -10721,7 +10713,7 @@ pub(in crate::kernel) fn exact_signed_constant_view(
     crate::instrumentation::record_deterministic_work(1);
     let (_, constant) = assumptions
         .equality_graph
-        .exact_literal_sources_view(term)?
+        .exact_literal_sources(term)?
         .iter()
         .next()?;
     #[cfg(test)]

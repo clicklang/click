@@ -452,10 +452,10 @@ fn common_call_operands_register_complete_pointer_arguments() {
     let (a, b) = (call(p.clone()), call(q.clone()));
     let exports = KernelTermExport::machine_export_count();
     let mut graph = EqualityGraph::default();
-    assert!(!graph.are_int32_equal_views(V::Shared(&a), V::Shared(&b)));
+    assert!(!graph.are_int32_equal(V::Shared(&a), V::Shared(&b)));
     graph.add_equality(p.address(), q.address());
-    assert!(!graph.are_int32_equal_views(V::Shared(&a), V::Shared(&b)));
+    assert!(!graph.are_int32_equal(V::Shared(&a), V::Shared(&b)));
     graph.add_pointer_equality(&p, &q);
-    assert!(graph.are_int32_equal_views(V::Shared(&a), V::Shared(&b)));
+    assert!(graph.are_int32_equal(V::Shared(&a), V::Shared(&b)));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

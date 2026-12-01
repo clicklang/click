@@ -360,6 +360,21 @@ fn shared_wide_endpoint_queries_preserve_exact_sources_and_scope() {
     );
     let edge = fact(source.clone(), query.clone());
     let child = parent.clone().assume_proposition(edge.clone());
+    assert!(
+        child
+            .equality_graph
+            .are_uint64_equal(V::Shared(&root), &source)
+    );
+    assert!(
+        child
+            .equality_graph
+            .are_uint64_equal(&source, V::Shared(&root))
+    );
+    assert!(
+        !parent
+            .equality_graph
+            .are_uint64_equal(&source, V::Shared(&root))
+    );
     let shared = child
         .equality_graph
         .wide_equation_endpoints_equal_to(V::Shared(&root));

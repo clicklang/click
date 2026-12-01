@@ -4144,7 +4144,7 @@ impl PureFactContext {
         {
             return true;
         }
-        if self.equality_graph.are_int32_equal_views(left, right) {
+        if self.equality_graph.are_int32_equal(left, right) {
             return true;
         }
         if let (Some((a, [al, ar])), Some((b, [bl, br]))) =
@@ -4184,7 +4184,7 @@ impl PureFactContext {
                         let equal = if let (Some(a), Some(b)) = (leaf(a), leaf(*b)) {
                             self.bitvector_addend_terms_proven_equal(&a, &b)
                         } else {
-                            self.equality_graph.are_int32_equal_views(a, *b)
+                            self.equality_graph.are_int32_equal(a, *b)
                         };
                         if equal {
                             let taken = count.clone().min(remaining.clone());

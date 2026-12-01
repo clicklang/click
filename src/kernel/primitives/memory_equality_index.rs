@@ -1312,9 +1312,7 @@ impl MemoryFactEntries {
                     .signed_order_bound_views(bound_start.operand_view())
                     .filter_map(move |(endpoint, lower, strict, forward)| {
                         crate::instrumentation::record_deterministic_work(1);
-                        if forward
-                            || !graph.are_int32_equal_views(endpoint, bound_start.operand_view())
-                        {
+                        if forward || !graph.are_int32_equal(endpoint, bound_start.operand_view()) {
                             return None;
                         }
                         let class = graph.indexed_address_class(

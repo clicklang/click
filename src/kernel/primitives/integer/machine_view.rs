@@ -435,6 +435,12 @@ pub(crate) enum MachineOperandView<'a> {
     Old(&'a OldMachineTerm),
 }
 
+impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
+    fn from(term: &'a OldMachineTerm) -> Self {
+        Self::Old(term)
+    }
+}
+
 impl SharedMachineIntegerTerm {
     /// The existing machine-cast constructor used for a generated checking
     /// premise. Stored terms use the structural `cast_operand` constructor.

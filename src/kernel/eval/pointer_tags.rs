@@ -467,7 +467,7 @@ fn form_of_uncached(
     // One exact recorded 64-bit equality may name the word's address form,
     // as a resource fact `word == address(next) + tag` does.
     if let Some(value) = term.read_source() {
-        for (equal, fact) in assumptions.recorded_uint64_equals(&value) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(value.as_ref()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,

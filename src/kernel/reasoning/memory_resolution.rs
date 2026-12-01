@@ -1613,7 +1613,7 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
             ) {
                 return Some(value);
             }
-            if assumptions.equality_graph.are_int32_equal_views(
+            if assumptions.equality_graph.are_int32_equal(
                 delta.index.operand_view(),
                 MachineOperandView::Old(&expected),
             ) {
@@ -2378,10 +2378,7 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         ResolutionQueryKey::OperandEqual(id, bridging, operands[0].clone(), operands[1].clone())
     });
     memoized_resolution_query(key, || {
-        if assumptions
-            .equality_graph
-            .are_int32_equal_views(left, right)
-        {
+        if assumptions.equality_graph.are_int32_equal(left, right) {
             return true;
         }
         // Constants and selected reads are fixed-size leaves, not tree exports.
