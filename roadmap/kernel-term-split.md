@@ -755,6 +755,11 @@ predicate operands. Memory resolution compares those operands in written
 order, preserving comparison format and truth.
 [PR 4860](https://github.com/clicklang/click/pull/4860)
 
+Definedness and conditional interval readers use stored overflow predicates.
+Owned Boolean arguments retain their overflow roots, and checked variable
+walks share their operand reader for overflow and comparison.
+[PR 4861](https://github.com/clicklang/click/pull/4861)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
