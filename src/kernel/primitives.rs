@@ -1556,7 +1556,7 @@ enum ConditionIdentity<'a> {
 /// Storage keys hash and order every atom by its written condition identity.
 /// A retained call needs only its application identity to supply that view.
 #[derive(Debug)]
-pub(crate) enum AtomicConditionKey {
+pub(in crate::kernel) enum AtomicConditionKey {
     Written(OldConditionTerm),
     MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
     FloatPredicate(

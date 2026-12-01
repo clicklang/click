@@ -1841,6 +1841,13 @@ impl PartialEq for StoredConditionTerm {
             if left == right {
                 return true;
             }
+            if let Some(left_key) = left.value_predicate_key() {
+                // Hash-table probes can compare unrelated predicates. Key equality
+                // rejects unequal fingerprints before ordering constructor fields.
+                return right
+                    .value_predicate_key()
+                    .is_some_and(|right_key| left_key == right_key);
+            }
             if let (
                 KernelTermNode::BoolIf {
                     arguments: [a, a_yes, a_no],
