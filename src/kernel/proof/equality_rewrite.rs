@@ -2857,6 +2857,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rebuilt_overflow_goal_keeps_its_operands_and_operation() {
+        use crate::kernel::OverflowOperation;
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let goal = rebuild_goal_machine_comparison(
+            BitvectorComparisonOp::Overflows(format, OverflowOperation::Subtract),
+            OldMachineTerm::constant(7),
+            OldMachineTerm::constant(4),
+        );
+        let (width, op, [left, right]) = goal.producer_view().overflow().unwrap();
+        assert_eq!(width, format);
+        assert_eq!(op, OverflowOperation::Subtract);
+        assert_eq!(left.word32_constant(), Some(7));
+        assert_eq!(right.word32_constant(), Some(4));
+        assert!(goal.root().unwrap().cached_condition_output().is_none());
+    }
+
+    #[test]
     fn checked_pointer_index_rewrite_preserves_shared_arithmetic() {
         for ty in [
             MachineIntegerType::Int32,
