@@ -921,8 +921,9 @@ An explicit old program-value output still reaches the match builder through
 `primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
 The retained result interface in [#4944](https://github.com/clicklang/click/pull/4944)
 serves storage and execution handoffs. Its written `SharedMachineLeaf` accepts
-thread handles. Bool and floating result arms in `evaluate_spec_expression`'s
-symbolic-match path still require a written bitvector result.
+thread handles. Bool and floating result arms in
+`evaluate_spec_expression_paths_with_algebraic_bindings_one_in` still require
+a written bitvector result for a symbolic match.
 
 Step 17 uses the shared Boolean call-argument interface for mixed-sort call
 assembly. A pure word call can retain its ordered operands when their own
