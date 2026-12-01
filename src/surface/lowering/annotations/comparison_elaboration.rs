@@ -615,7 +615,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
-            | SurfaceTerm::AlgebraicApply { .. } => {
+            | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -945,6 +946,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
+            | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -1016,6 +1018,15 @@ impl AnnotationLowerer<'_> {
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecAlgebraicExpression, String> {
+        // As the Syntax lowering reads an enum program value.
+        if let SurfaceTerm::EnumValue { enum_type, value } = term {
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: enum_type.algebraic_type(),
+                node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(
+                    self.lower_surface_native(value, environment)?,
+                )),
+            });
+        }
         // As the Syntax lowering applies a function returning an algebraic
         // value.
         if let SurfaceTerm::AlgebraicApply {
@@ -1989,6 +2000,14 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        // A program value of an enum type is read as the algebraic value it
+        // holds, as lowering decides before reading any other form.
+        if let Some(enum_type) = self.enum_program_value_type(&term, typing) {
+            return SurfaceTerm::EnumValue {
+                enum_type,
+                value: Box::new(self.native_surface_term(term, typing)),
+            };
+        }
         if let SyntaxTerm::Call { name, arguments } = &term
             && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
         {
