@@ -378,8 +378,8 @@ fn call_result_slice(
     if let Some((step, found)) = state.step_results.as_ref().and_then(|results| {
         results.iter().find_map(|(step, value)| {
             crate::instrumentation::record_deterministic_work(1);
-            match &*value.native() {
-                ProgramValue::Pointer(held) if held.is_wide() && held.address() == data => {
+            match value.pointer() {
+                Some(held) if held.is_wide() && held.address() == data => {
                     Some((*step, element(held)?))
                 }
                 _ => None,

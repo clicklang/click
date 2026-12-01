@@ -174,12 +174,12 @@ impl TypeScope for SpecElaborationContext {
         self.contract_result_in_scope
     }
     fn contract_result_pointee_type(&self) -> Option<ProgramType> {
-        match self.contract_result.as_deref() {
-            Some(SpecExpression::Value(ProgramValue::Pointer(pointer))) => {
-                pointer.program_type().pointee_type()
-            }
-            _ => None,
-        }
+        self.contract_result
+            .as_ref()?
+            .value()
+            .pointer()?
+            .program_type()
+            .pointee_type()
     }
 }
 

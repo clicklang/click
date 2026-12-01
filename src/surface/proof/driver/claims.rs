@@ -2083,7 +2083,7 @@ fn close_claim_directly_from_outcome<'a>(
         labels.register_current_state(state);
     }
     if let FunctionOutcome::Return { value, .. } = outcome {
-        labels.source_result(&value.native());
+        labels.source_retained_result(value);
     }
     // A value the outcome state no longer names may be what a local held
     // at a statement boundary this path recorded, which an `ensures` cites
@@ -2115,12 +2115,8 @@ fn close_claim_directly_from_outcome<'a>(
                     root.facts().assumptions(),
                     ContractEnvironment::new(&values, &array_refs)
                         .with_parameters(parameter_binding),
-                    FixedStateFrame::new(
-                        pre_state,
-                        state,
-                        Some(&value.native()),
-                        &RecordedStates::new(),
-                    ),
+                    FixedStateFrame::new(pre_state, state, None, &RecordedStates::new())
+                        .with_retained_result(value),
                     spec_definitions,
                     &BTreeSet::new(),
                 )
@@ -2302,16 +2298,11 @@ fn close_claim_directly_from_outcome<'a>(
     // The pure facts listed are those bearing on the goal, so a premise the
     // closure lacked is not pushed past the item limit by unrelated ones.
     let path_facts = root.facts().propositions().cloned().collect::<Vec<_>>();
-    let native_result = match outcome {
-        FunctionOutcome::Return { value, .. } => Some(value.native()),
-        _ => None,
-    };
     let context = describe_goal_proof_context(
         listed_goal.as_ref(),
         &path_facts,
         &path_case_facts(entry_facts, execution_paths, path_index),
         resource_facts,
-        native_result.as_deref(),
         &mut labels,
         &|fact| proof.round_trip_source_text(fact),
     );
@@ -2657,7 +2648,7 @@ fn prepare_produced_tokens<'a>(
             resource,
             context.parameter_binding(),
             state,
-            &value.native(),
+            value,
         ) else {
             continue;
         };
@@ -2725,7 +2716,7 @@ fn fold_produced_resources<'a>(
                 resource,
                 context.parameter_binding(),
                 state,
-                &value.native(),
+                value,
             )
             && state.resources().contains_exact_representation(&held)
         {

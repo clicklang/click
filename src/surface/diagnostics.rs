@@ -1193,15 +1193,9 @@ pub(super) fn describe_goal_proof_context(
     pure_facts: &[Proposition],
     case_facts: &[Proposition],
     resource_facts: &[ResourceFact],
-    result: Option<&ProgramValue>,
     labels: &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
     spelling: FactSpelling<'_>,
 ) -> String {
-    // The returned value's checked type decides how a constant beside it
-    // prints, even when the value has no source name.
-    if let Some(result) = result {
-        labels.source_result(result);
-    }
     let mut relevant = match goal {
         Some(goal) => pure_facts_relevant_to(goal, pure_facts),
         None => pure_facts.to_vec(),

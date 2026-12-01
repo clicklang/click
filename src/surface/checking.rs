@@ -233,7 +233,7 @@ pub(super) fn prove_ensure_resource<'e>(
                 parameter_binding,
                 entry_state,
                 clause_state,
-                &result.native(),
+                result,
                 &assumptions,
             )
         };

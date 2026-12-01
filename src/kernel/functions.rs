@@ -1812,7 +1812,7 @@ pub(super) fn construct_program_function_resource(
     state: &ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-    result: &ProgramValue,
+    result: &(impl Clone + Into<crate::kernel::StoredExecutionValue>),
     constructed: &ResourceFact,
     assumptions: &PureFactContext,
 ) -> ExecutionResult<Result<ExecutionState, RuntimeError>> {
