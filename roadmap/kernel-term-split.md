@@ -692,6 +692,11 @@ equality. Written fact keys and proof matching share the width and cast rules
 while preserving their distinct treatment of closed arithmetic.
 [PR 4837](https://github.com/clicklang/click/pull/4837)
 
+Arithmetic evaluation now publishes branch obligations from stored overflow
+operands. Proof replay can cite the ordinary result bounds without exporting
+the overflow goal, and memory-aware bound lookup preserves the selected frame.
+[PR 4840](https://github.com/clicklang/click/pull/4840)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
