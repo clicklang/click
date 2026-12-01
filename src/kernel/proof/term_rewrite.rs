@@ -2411,6 +2411,9 @@ impl<'a> OffsetReplacement<'a> {
     }
 }
 
+type PointerAssociationConditions<'a> =
+    HashMap<(u64, u64), Vec<([MachineOperandView<'a>; 2], bool)>>;
+
 pub(crate) struct TermRewrite<'a> {
     // Comparison only: rebuild arithmetic through its assumption-free
     // identities. Ordinary equality rewrites retain the written nodes.
@@ -2431,8 +2434,7 @@ pub(crate) struct TermRewrite<'a> {
     cited_conditions: Option<&'a crate::kernel::equality_graph::EqualityGraph>,
     cited_comparison_context: Option<&'a PureFactContext>,
     bounded_uint64_indices: Option<std::collections::HashSet<BoundedIndexKey>>,
-    pointer_association_conditions:
-        Option<HashMap<(u64, u64), Vec<(OldMachineTerm, OldMachineTerm, bool)>>>,
+    pointer_association_conditions: Option<PointerAssociationConditions<'a>>,
     equality_graph: Option<&'a crate::kernel::equality_graph::EqualityGraph>,
     pointer_context: Option<&'a PureFactContext>,
     collected_conditions: Option<Vec<StoredConditionTerm>>,
@@ -6967,53 +6969,49 @@ impl<'a> TermRewrite<'a> {
                 let guard = StoredConditionTerm::signed_add_overflows(a, b);
                 guard.producer_view().constant() == Some(false)
                     || self.exact_guard_value(&guard) == Some(false)
-            } else if let Some(conditions) = self.conditions {
+            } else {
                 let fingerprint = crate::kernel::assumptions::machine_syntax_fingerprint;
+                let logical = self.logical_conditions;
+                let written = self.conditions;
                 let index = self.pointer_association_conditions.get_or_insert_with(|| {
-                    let mut index = HashMap::<_, Vec<_>>::new();
+                    let conditions = logical
+                        .into_iter()
+                        .flatten()
+                        .map(|(condition, value)| (condition.producer_view(), *value))
+                        .chain(written.into_iter().flatten().map(|(condition, value)| {
+                            (BooleanOperandView::Native(condition), *value)
+                        }));
+                    let mut index = PointerAssociationConditions::new();
                     for (condition, value) in conditions {
                         crate::instrumentation::record_deterministic_work(1);
-                        if let OldConditionTerm::Overflows {
-                            format: MachineIntegerType::Int32,
-                            op: crate::kernel::OverflowOperation::Add,
-                            left,
-                            right,
-                        } = condition
+                        if let Some((
+                            MachineIntegerType::Int32,
+                            crate::kernel::OverflowOperation::Add,
+                            [left, right],
+                        )) = condition.overflow()
                         {
-                            let key = (
-                                fingerprint(MachineOperandView::Old(left)),
-                                fingerprint(MachineOperandView::Old(right)),
-                            );
-                            index.entry(key).or_default().push((
-                                left.as_ref().clone(),
-                                right.as_ref().clone(),
-                                *value,
-                            ));
+                            let key = (fingerprint(left), fingerprint(right));
+                            index.entry(key).or_default().push(([left, right], value));
                         }
                     }
                     index
                 });
-                let key = (
-                    fingerprint(left.operand_view()),
-                    fingerprint(right.operand_view()),
-                );
-                index.get(&key).is_some_and(|bucket| {
-                    bucket.iter().any(|(a, b, value)| {
-                        !value
-                            && crate::kernel::machine_operand_syntax_cmp(
-                                left.operand_view(),
-                                MachineOperandView::Old(a),
-                            )
-                            .is_eq()
-                            && crate::kernel::machine_operand_syntax_cmp(
-                                right.operand_view(),
-                                MachineOperandView::Old(b),
-                            )
-                            .is_eq()
+                let operands = [left.operand_view(), right.operand_view()];
+                let key = (fingerprint(operands[0]), fingerprint(operands[1]));
+                index
+                    .get(&key)
+                    .and_then(|bucket| {
+                        bucket.iter().find(|(candidate, _)| {
+                            operands
+                                .into_iter()
+                                .zip(*candidate)
+                                .all(|(operand, candidate)| {
+                                    crate::kernel::machine_operand_syntax_cmp(operand, candidate)
+                                        .is_eq()
+                                })
+                        })
                     })
-                })
-            } else {
-                false
+                    .is_some_and(|(_, value)| !value)
             };
             if known_false {
                 return true;
