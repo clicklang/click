@@ -10,6 +10,27 @@ pub(in crate::kernel) fn clear_selected_atom_cache() {
     ATOMS.with(|cache| cache.borrow_mut().clear());
 }
 
+fn union_atoms(
+    left: &PersistentSet<BitvectorEqualityAtomKey>,
+    right: &PersistentSet<BitvectorEqualityAtomKey>,
+) -> Option<PersistentSet<BitvectorEqualityAtomKey>> {
+    let (large, small) = if left.len() >= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let mut atoms = large.clone();
+    if !large.shares_root_with(small) {
+        for atom in small.iter() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return None;
+            }
+            atoms = atoms.with_value(atom.clone());
+        }
+    }
+    Some(atoms)
+}
+
 fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtomKey>> {
     ATOMS.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -69,22 +90,19 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                         pending.push((left, false));
                         continue;
                     }
-                    let (left, right) = (&cache[&left.id()], &cache[&right.id()]);
-                    let (large, small) = if left.len() >= right.len() {
-                        (left, right)
-                    } else {
-                        (right, left)
-                    };
-                    let mut atoms = large.clone();
-                    if !large.shares_root_with(small) {
-                        for atom in small.iter() {
-                            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                                return None;
-                            }
-                            atoms = atoms.with_value(atom.clone());
-                        }
+                    union_atoms(&cache[&left.id()], &cache[&right.id()])?
+                }
+                KernelTermNode::MachineWordCall { arguments, .. } => {
+                    if !finish {
+                        pending.push((term, true));
+                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                        continue;
                     }
-                    atoms
+                    arguments
+                        .iter()
+                        .try_fold(PersistentSet::default(), |atoms, child| {
+                            union_atoms(&atoms, &cache[&child.id()])
+                        })?
                 }
                 _ => unreachable!("shared machine observation fragment"),
             };
