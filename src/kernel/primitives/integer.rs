@@ -843,6 +843,21 @@ impl SharedMachineIntegerTerm {
         // Legacy callers already supply a boxed tree. Reuse its existing
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
+        if let OldMachineTerm::PureApplicationCount(application) = &value {
+            let root = KernelTerm::application_count(application).with_machine_observation_type(ty);
+            let identity = Self::observe_shared(ty, root).expect("count observation");
+            // Numeric equality ignores argument spelling. Preserve this producer
+            // when a caller asks for the explicitly supplied native reading.
+            return Self(Arc::new(SharedMachineIntegerNode {
+                id: identity.id(),
+                ty,
+                operand: MachineIntegerOperand::ExactLegacy {
+                    value,
+                    _identity: identity,
+                },
+                reading: OnceLock::new(),
+            }));
+        }
         let key = MachineIntegerKey::native(ty, value);
         if let MachineIntegerKey::Application { application, .. } = &key {
             // Calls compare their typed argument values, independently of
@@ -932,6 +947,12 @@ impl SharedMachineIntegerTerm {
         ty: MachineIntegerType,
         value: &OldMachineTerm,
     ) -> Option<Self> {
+        if let OldMachineTerm::PureApplicationCount(application) = value {
+            return Self::from_shared(
+                ty,
+                KernelTerm::application_count(application).with_machine_observation_type(ty),
+            );
+        }
         if let Some(found) = Self::retained_import(ty, value) {
             return Some(found);
         }

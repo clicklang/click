@@ -2955,8 +2955,15 @@ impl Pointer {
     /// same substitution on machine terms; a thin pointer never calls it.
     pub(crate) fn map_pointers(
         &self,
-        mut map: impl FnMut(&Address) -> Address,
+        map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
+    ) -> Self {
+        self.map_address_fields(map).map_element_count(count)
+    }
+
+    pub(in crate::kernel) fn map_address_fields(
+        &self,
+        mut map: impl FnMut(&Address) -> Address,
     ) -> Self {
         let address = map(self.address());
         let provenance = map(self.provenance());
@@ -2965,7 +2972,7 @@ impl Pointer {
         if provenance != *self.provenance() {
             result = result.with_provenance(provenance);
         }
-        result.with_array_object(array).map_element_count(count)
+        result.with_array_object(array)
     }
 
     pub(in crate::kernel) fn try_map_pointers(
@@ -2998,7 +3005,13 @@ impl Pointer {
             return self;
         };
         let mapped = count(source);
-        if &mapped == source {
+        let unchanged = match (&mapped, source) {
+            (OldMachineTerm::PureApplicationCount(a), OldMachineTerm::PureApplicationCount(b)) => {
+                a.payload_id() == b.payload_id()
+            }
+            _ => &mapped == source,
+        };
+        if unchanged {
             return self;
         }
         self.with_replaced_element_count(mapped)

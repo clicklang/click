@@ -19,6 +19,24 @@ impl KernelTerm {
         )
     }
 
+    pub(crate) fn application_count(application: &SharedPureApplication) -> Self {
+        Self::count_for_observation(MachineIntegerType::UInt64, application, false)
+    }
+
+    pub(in crate::kernel::primitives) fn count_for_observation(
+        format: MachineIntegerType,
+        application: &SharedPureApplication,
+        observed: bool,
+    ) -> Self {
+        Self::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::ApplicationCount(KernelApplicationCount {
+                application: application.clone(),
+                observed,
+            }),
+        )
+    }
+
     /// Preserve this producer's typed root through a still-native field.
     pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
         matches!(self.node(), KernelTermNode::ThreadHandle(_))
@@ -55,6 +73,13 @@ impl KernelTerm {
 
     /// Borrow a selected operand already owned by its machine input.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
+        if let KernelTermNode::ApplicationCount(count) = self.node() {
+            return Some(
+                self.0.machine_leaf.get_or_init(|| {
+                    OldMachineTerm::PureApplicationCount(count.application.clone())
+                }),
+            );
+        }
         retained_machine_input(self.node())
     }
 
@@ -771,6 +796,12 @@ impl KernelTermImport {
                     operand: self.machine_arithmetic(source, operand)?,
                 }
             }
+            Old::PureApplicationCount(application) => {
+                return Some(
+                    KernelTerm::application_count(application)
+                        .with_machine_observation_type(result),
+                );
+            }
             Old::Variable(value) => KernelTermNode::Variable(*value),
             Old::Constant { format, bits } => {
                 KernelTermNode::MachineLiteral(Literal::from_term_bits(*format, *bits))
@@ -859,6 +890,10 @@ impl KernelTermImport {
             return conversion;
         }
         let node = match term {
+            Old::PureApplicationCount(application) => {
+                return KernelTerm::application_count(application)
+                    .with_machine_observation_type(result);
+            }
             Old::SharedLeaf(leaf) => return leaf.root().with_machine_observation_type(result),
             Old::AlgebraicMatch { .. } => {
                 return KernelMatch::import_machine(self, result, term)
@@ -937,10 +972,7 @@ impl KernelTermImport {
             },
             // Unrecognized untyped intrinsics, wrong-sort float inputs and
             // read/address descriptors not admitted above keep exact payloads.
-            // A slice application's count is an opaque `usize` leaf keyed by
-            // its application, so it keeps its exact payload too.
             Old::PureFunctionApplication { .. }
-            | Old::PureApplicationCount(_)
             | Old::MemoryLoad(..)
             | Old::IntegerAddress(..)
             | Old::Float32Negate(_)
@@ -1000,6 +1032,7 @@ impl KernelTermExport {
                 Box::new(address.export()?),
                 AddressObjectClass::new(object_class.clone()),
             ),
+            Node::ApplicationCount(count) => Old::PureApplicationCount(count.application.clone()),
             Node::ThreadHandle(_) => term.retained_machine_leaf().expect("typed leaf"),
             Node::MachineLiteral(value) => value.old_term(),
             Node::Variable(variable) => Old::Variable(*variable),

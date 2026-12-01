@@ -64,6 +64,16 @@ fn a_slice_application_names_both_components() {
         shared.shared().map(KernelTerm::node),
         Some(KernelTermNode::PointerCall { .. })
     ));
+    let Some(MachineOperandView::Shared(root)) = slice.shared().element_count_operand() else {
+        panic!("typed slice count");
+    };
+    let KernelTermNode::ApplicationCount(count) = root.node() else {
+        panic!("application count")
+    };
+    let AddressBase::PureFunctionApplication(producer) = &slice.address().base else {
+        panic!("slice application")
+    };
+    assert_eq!(count.application.payload_id(), producer.payload_id());
     assert!(slice.is_wide());
     assert_eq!(slice.program_type(), bytes());
     let thin = slice.as_ptr();
@@ -74,9 +84,7 @@ fn a_slice_application_names_both_components() {
     );
     assert_eq!(
         slice.len(),
-        Some(&OldMachineTerm::pure_application_count(application(
-            967_000
-        )))
+        Some(&OldMachineTerm::PureApplicationCount(application(967_000)))
     );
     assert_eq!(evaluated(&call(bytes(), 967_000), true).1, slice);
     assert_ne!(
@@ -90,14 +98,90 @@ fn a_slice_application_names_both_components() {
     assert_eq!(string.len(), slice.len());
 }
 
+#[test]
+fn count_observations_keep_each_producers_argument_descriptor() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let word = int32(967_005);
+    let boxed = PureFunctionArgument::Value(ProgramValue::Int32(word.clone()));
+    let retained = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+        MachineIntegerType::Int32,
+        word,
+    ));
+    for args in [[boxed.clone(), retained.clone()], [retained, boxed]] {
+        let [first, second] =
+            args.map(|arg| SharedPureApplication::intern("bytes_of".into(), vec![arg]));
+        assert_eq!(first, second);
+        let slice = pure_slice_application_value(&first, SliceElement::UInt8, bytes());
+        assert_eq!(
+            slice.whole_slice_application().unwrap().payload_id(),
+            first.payload_id()
+        );
+        let mixed = slice.as_ptr().with_application_count(&second);
+        assert!(mixed.whole_slice_application().is_none());
+        let roots = [&first, &second].map(KernelTerm::application_count);
+        assert_ne!(roots[0], roots[1]);
+        let values = roots
+            .each_ref()
+            .map(|root| SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap());
+        assert_eq!(values[0], values[1]);
+        for (application, root) in [first, second].into_iter().zip(roots) {
+            let native = OldMachineTerm::PureApplicationCount(application.clone());
+            let observed = SharedMachineIntegerTerm::intern(format, native);
+            assert_eq!(observed, values[0]);
+            let OldMachineTerm::PureApplicationCount(written) = observed.structural_value() else {
+                panic!("count observation")
+            };
+            assert_eq!(written.payload_id(), application.payload_id());
+            let KernelTermNode::ApplicationCount(count) = root.node() else {
+                panic!("typed count")
+            };
+            assert_eq!(count.application.payload_id(), application.payload_id());
+        }
+    }
+}
+
 /// Substituting `y` for `x` in `bytes_of(x).len()`, or closing over and
 /// renaming `x` in `bytes_of(x).len() == 7`, rewrites the count's application
 /// as it rewrites the thin part's.
 #[test]
 fn rewriting_a_count_rewrites_its_application() {
     let _session = VerificationSession::enter();
-    let (x, y) = (Variable(967_010), Variable(967_011));
-    let count = |id| OldMachineTerm::pure_application_count(application(id));
+    let (source_id, target_id) = (967_010, 967_011);
+    let (x, y) = (Variable(source_id), Variable(target_id));
+    let slice = ProgramValue::Pointer(pure_slice_application_value(
+        &application(source_id),
+        SliceElement::UInt8,
+        bytes(),
+    ));
+    let source = OldMachineTerm::Variable(x);
+    let replacement = OldMachineTerm::Variable(y);
+    let mut rewrite =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, &replacement);
+    let checked = rewrite
+        .term(&Term::ProgramValue(slice.clone().into()))
+        .into_program_value_native()
+        .unwrap();
+    assert!(rewrite.refusal().is_none());
+    let renamed = crate::kernel::reasoning::substitute_bitvector_variable_in_program_value(
+        &slice,
+        x,
+        &replacement,
+    );
+    for value in [checked, renamed] {
+        let ProgramValue::Pointer(value) = value else {
+            panic!("rewritten slice")
+        };
+        let producer = value
+            .whole_slice_application()
+            .expect("data and count keep the rewritten producer");
+        assert_eq!(producer.arguments(), application(target_id).arguments());
+        assert!(matches!(
+            value.shared().element_count_operand(),
+            Some(MachineOperandView::Shared(_))
+        ));
+    }
+    let count = |id| OldMachineTerm::PureApplicationCount(application(id));
     assert_eq!(
         crate::kernel::reasoning::substitute_bitvector_variable(
             &count(967_010),

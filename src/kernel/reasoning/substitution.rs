@@ -162,6 +162,29 @@ impl<'a> BitvectorSubstitution<'a> {
             .simplify_machine()
             .unwrap_or_else(|| result.into_term())
     }
+
+    fn counted_application(&self, application: &SharedPureApplication) -> SharedPureApplication {
+        let arguments: Vec<_> = application
+            .arguments()
+            .iter()
+            .map(|argument| {
+                substitute_bitvector_variable_in_pure_function_argument(
+                    argument, self.from, self.to,
+                )
+            })
+            .collect();
+        // Numeric equality can identify distinct written arguments. Reuse the
+        // producer only when the replacement could not affect a slot.
+        if arguments == application.arguments()
+            && super::variable_collection::application_arguments_exclude_variable(
+                application,
+                self.from,
+            )
+        {
+            return application.clone();
+        }
+        SharedPureApplication::intern(application.name().to_owned(), arguments)
+    }
 }
 
 impl VariableSubstitution for BitvectorSubstitution<'_> {
@@ -193,6 +216,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                 };
             }
             KernelTermNode::Fold(fold) => self.machine_fold(fold),
+            KernelTermNode::ApplicationCount(count) => {
+                KernelTerm::application_count(&self.counted_application(&count.application))
+            }
             KernelTermNode::IntegerToMachine {
                 destination,
                 operand,
@@ -6767,13 +6793,9 @@ pub(crate) fn substitute_bitvector_variable(
             }
         }
         // A slice application's count is rewritten as its application is.
-        OldMachineTerm::PureApplicationCount(application) => {
-            OldMachineTerm::pure_application_count_of_call(substitute_bitvector_variable(
-                application.native_call(),
-                from,
-                to,
-            ))
-        }
+        OldMachineTerm::PureApplicationCount(application) => OldMachineTerm::PureApplicationCount(
+            BitvectorSubstitution::new(from, to).counted_application(application),
+        ),
         OldMachineTerm::AlgebraicMatch { .. } => {
             crate::kernel::proof::term_rewrite::TermRewrite::substitute_written_machine_match(
                 term, from, to,
@@ -7303,6 +7325,43 @@ fn stored_machine_fold_substitution_freshens_both_callback_binders() {
 
 #[cfg(test)]
 #[test]
+fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let from = Variable(84003);
+    let argument = |term| PureFunctionArgument::Value(ProgramValue::Int32(term));
+    let call = SharedPureApplication::intern(
+        "bytes_of".into(),
+        vec![argument(OldMachineTerm::Variable(from))],
+    );
+    let size = AllocationSize::new(
+        OldMachineTerm::PureApplicationCount(call.clone()),
+        AllocationSizeKind::UInt64,
+    );
+    let replacement = OldMachineTerm::constant(7);
+    let before = KernelTermExport::machine_export_count();
+    let untouched =
+        BitvectorSubstitution::new(Variable(84004), &replacement).allocation_size(&size);
+    let MachineOperandView::Shared(root) = untouched.byte_operand() else {
+        panic!("typed allocation count")
+    };
+    let KernelTermNode::ApplicationCount(count) = root.node() else {
+        panic!("slice application count")
+    };
+    assert_eq!(count.application.payload_id(), call.payload_id());
+    let rewritten = BitvectorSubstitution::new(from, &replacement).allocation_size(&size);
+    let MachineOperandView::Shared(root) = rewritten.byte_operand() else {
+        panic!("typed allocation byte count")
+    };
+    let KernelTermNode::ApplicationCount(count) = root.node() else {
+        panic!("slice application count")
+    };
+    assert_eq!(count.application.name(), "bytes_of");
+    assert_eq!(count.application.arguments(), &[argument(replacement)]);
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+#[cfg(test)]
+#[test]
 fn state_size_substitution_preserves_declared_types_and_write_protection() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84001);
@@ -7605,6 +7664,24 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value(
         }
         ProgramValue::Float64(bits) => {
             ProgramValue::Float64(substitute_bitvector_variable(bits, from, to))
+        }
+        ProgramValue::Pointer(pointer) if let Some(source) = pointer.whole_slice_application() => {
+            let application = BitvectorSubstitution::new(from, to).counted_application(source);
+            let mapped = pointer.map_address_fields(|address| {
+                if matches!(&address.base, AddressBase::PureFunctionApplication(old)
+                        if old.payload_id() == source.payload_id())
+                {
+                    Address::new(
+                        AddressBase::PureFunctionApplication(application.clone()),
+                        substitute_bitvector_variable_in_pointer_offset(&address.offset, from, to),
+                    )
+                } else {
+                    substitute_bitvector_variable_in_pointer(address, from, to)
+                }
+            });
+            ProgramValue::Pointer(
+                mapped.with_replaced_typed_count(KernelTerm::application_count(&application)),
+            )
         }
         ProgramValue::Pointer(pointer) => ProgramValue::Pointer(pointer.map_pointers(
             |address| substitute_bitvector_variable_in_pointer(address, from, to),

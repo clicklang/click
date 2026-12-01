@@ -54,6 +54,7 @@ pub(crate) fn shared_machine_syntax_variables(
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::IntegerAddress { .. }
                 | KernelTermNode::MemoryLoad { .. }
@@ -127,6 +128,7 @@ pub(crate) fn shared_machine_conversion_leaves(
                     | KernelTermNode::FloatConvert { .. }
                     | KernelTermNode::BoolCast { .. }
                     | KernelTermNode::MachineObservationInput { .. }
+                    | KernelTermNode::ApplicationCount(_)
                     | KernelTermNode::WrittenMachine(_)
                     | KernelTermNode::IntegerAddress { .. }
                     | KernelTermNode::Call { .. }

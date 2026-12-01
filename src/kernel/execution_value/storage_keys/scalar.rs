@@ -504,6 +504,9 @@ impl ScalarStorageKey {
             KernelTermNode::FloatLiteral { carrier, bits } => {
                 ScalarShape::Atom(ScalarAtom::Constant(*carrier, *bits))
             }
+            KernelTermNode::ApplicationCount(count) => {
+                ScalarShape::Atom(ScalarAtom::ApplicationCount(count.application.identity()))
+            }
             KernelTermNode::ThreadHandle(id) => ScalarShape::Atom(ScalarAtom::ThreadHandle(*id)),
             KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),
             _ => {

@@ -4193,6 +4193,21 @@ fn collect_capture_variables_in_program_value(
     }
 }
 
+pub(super) fn application_arguments_exclude_variable(
+    application: &SharedPureApplication,
+    from: Variable,
+) -> bool {
+    let mut seen = SeenTerms::default();
+    let mut variables = BTreeSet::new();
+    for argument in application.arguments() {
+        collect_capture_variables_in_pure_argument(argument, &mut variables, &mut seen);
+        if variables.contains(&from) || crate::instrumentation::checked_collection_exhausted() {
+            return false;
+        }
+    }
+    true
+}
+
 fn collect_capture_variables_in_pure_argument(
     argument: &PureFunctionArgument,
     variables: &mut BTreeSet<Variable>,
@@ -4671,12 +4686,12 @@ impl RetainedIntegerScopeSummaries {
                     }
                     summary
                 }
-                Node::MachineObservationInput { .. } | Node::WrittenMachine(_) => {
-                    collect_bitvector_scope_summary(
-                        term.retained_machine_input()?,
-                        &mut self.native,
-                    )
-                }
+                Node::MachineObservationInput { .. }
+                | Node::ApplicationCount(_)
+                | Node::WrittenMachine(_) => collect_bitvector_scope_summary(
+                    term.retained_machine_input()?,
+                    &mut self.native,
+                ),
                 Node::ImportedScalar(input) => {
                     collect_bitvector_scope_summary(input.value(), &mut self.native)
                 }

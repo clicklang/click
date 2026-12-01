@@ -2830,13 +2830,23 @@ impl Printer<'_> {
     ) -> Option<(Spelled, bool)> {
         let string = slice.program_type()
             == crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
-        let count = slice.len()?;
         // A parameter's own slice is its name.
         if let Some(naming) = self.labels.naming.clone()
             && let Some(name) = self.exact_pointer_value(slice, &naming)
         {
             return Some((atom(name), string));
         }
+        if let Some(application) = slice.whole_slice_application() {
+            let named = crate::surface::diagnostics::slice_result_element(application.name())
+                .map_or(string, |element| {
+                    element == crate::kernel::SliceElement::Str
+                });
+            return Some((
+                self.call(application.name(), application.arguments(), depth + 1)?,
+                named,
+            ));
+        }
+        let count = slice.len()?;
         let thin = slice.as_ptr();
         let address = thin.address();
         if matches!(address.offset.view(), OffsetView::Constant(0)) {
@@ -2854,20 +2864,6 @@ impl Printer<'_> {
                         return Some((atom(name), named));
                     }
                     return Some((self.pointer(address, depth)?, named));
-                }
-                (
-                    crate::kernel::AddressBase::PureFunctionApplication(application),
-                    OldMachineTerm::PureApplicationCount(counted),
-                ) if application == counted => {
-                    let named =
-                        crate::surface::diagnostics::slice_result_element(application.name())
-                            .map_or(string, |element| {
-                                element == crate::kernel::SliceElement::Str
-                            });
-                    return Some((
-                        self.call(application.name(), application.arguments(), depth + 1)?,
-                        named,
-                    ));
                 }
                 (
                     crate::kernel::AddressBase::SliceData(load),
