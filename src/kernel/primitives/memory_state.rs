@@ -676,6 +676,22 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
+                } else if let Some((format, operation, operands)) = view.overflow() {
+                    use crate::kernel::{KernelTermExport, MachineOperandView};
+                    let [left, right] = operands.map(|operand| match operand {
+                        MachineOperandView::Old(term) => term.clone(),
+                        MachineOperandView::Shared(root) => {
+                            KernelTermExport::condition_machine_operand(root)
+                                .expect("written overflow operand")
+                        }
+                    });
+                    push_havoc_comparison(
+                        &mut identity,
+                        &mut tasks,
+                        BitvectorComparisonOp::Overflows(format, operation),
+                        left,
+                        right,
+                    );
                 } else {
                     tasks.push(HavocIdentityTask::Condition(view.native().into_owned()));
                     continue;
@@ -797,6 +813,34 @@ mod call_havoc_local_retention_tests {
         }
         assert!(call.cached_condition_output().is_none());
         assert!(guard.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn stored_overflow_havoc_encoding_matches_written_operand_order() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let mut import = KernelTermImport::default();
+        let left = OldMachineTerm::Variable(Variable(941_088));
+        let right = OldMachineTerm::constant(7);
+        for (left, right) in [(&left, &right), (&right, &left)] {
+            let written = OldConditionTerm::Overflows {
+                format,
+                op: OverflowOperation::Subtract,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            };
+            let root = KernelTerm::boolean_overflow_raw(
+                format,
+                OverflowOperation::Subtract,
+                [left, right].map(|operand| import.machine(format, operand)),
+            );
+            let encode = |task| write_havoc_identity(String::new(), vec![task]);
+            assert_eq!(
+                encode(HavocIdentityTask::SharedCondition(root.clone())),
+                encode(HavocIdentityTask::Condition(written))
+            );
+            assert!(!root.has_cached_native_argument());
+        }
     }
 
     #[test]
