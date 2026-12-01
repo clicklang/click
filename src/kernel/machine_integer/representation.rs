@@ -196,7 +196,7 @@ pub(crate) fn view_operation(
 }
 
 /// The format-carrying operator of a ring operation.
-pub(super) fn machine_binary_op_of(operation: Operation) -> MachineBinaryOp {
+pub(in crate::kernel) fn machine_binary_op_of(operation: Operation) -> MachineBinaryOp {
     match operation {
         Operation::Add => MachineBinaryOp::Add,
         Operation::Subtract => MachineBinaryOp::Subtract,
