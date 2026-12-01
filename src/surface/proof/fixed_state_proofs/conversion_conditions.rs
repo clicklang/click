@@ -14,10 +14,9 @@
 //! caller already reached.
 
 use super::*;
-use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::surface::proof_diagnostics::render;
 
 #[cfg(test)]
@@ -143,17 +142,6 @@ impl<'a> StatedSite<'a> {
             .get_or_init(|| crate::surface::diagnostics::value_naming_tables(self.values))
     }
 
-    /// One kernel machine term in the user's spelling.
-    fn spell_term(&self, term: &OldMachineTerm) -> Option<String> {
-        let (parameters, arguments) = self.naming();
-        synthesize_surface_machine_expression(
-            term,
-            ParameterBinding::new(parameters, arguments),
-            self.state,
-        )
-        .map(|expression| spelled_alone(&expression))
-    }
-
     /// One kernel proposition as the user would write it, when reconstruction
     /// can name every value it mentions.
     fn spell_proposition(&self, proposition: &Proposition) -> Option<SyntaxProposition> {
@@ -188,6 +176,23 @@ fn spell_condition(
     site: &StatedSite<'_>,
     labels: &mut render::MemoryStateLabels,
 ) -> SpelledCondition {
+    let ordinary_query =
+        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(condition)
+            .map(|query| Proposition::condition_is(query, false));
+    let guard = ordinary_query.as_ref().unwrap_or(condition);
+    if let Proposition::ConditionIs(field, false) = guard
+        && field.producer_view().overflow().is_some()
+        && let Some(SyntaxProposition::Defined { expression }) = site.spell_proposition(guard)
+    {
+        let operation = spelled_alone(&expression);
+        return SpelledCondition {
+            requirement: format!("`{operation}` must not overflow"),
+            subterm: Some(operation.clone()),
+            repair: Some(format!(
+                "state its definedness as a premise in this scope: `defined({operation})`"
+            )),
+        };
+    }
     let surface = site.spell_proposition(condition);
     let spelled = surface.as_ref().map_or_else(
         || render::render_proposition_labeled(condition, labels),
@@ -215,21 +220,6 @@ fn spell_condition(
                         .to_string(),
                 ),
             },
-        };
-    }
-    let ordinary_query =
-        crate::kernel::machine_integer::definedness::ordinary_arithmetic_guard(condition)
-            .map(|query| Proposition::condition_is(query, false));
-    if let Proposition::ConditionIs(condition, false) = ordinary_query.as_ref().unwrap_or(condition)
-        && let Some(operation) = overflowing_operation(condition.producer_view())
-        && let Some(operation) = site.spell_term(&operation)
-    {
-        return SpelledCondition {
-            requirement: format!("`{operation}` must not overflow"),
-            subterm: Some(operation.clone()),
-            repair: Some(format!(
-                "state its definedness as a premise in this scope: `defined({operation})`"
-            )),
         };
     }
     if let Some((side, value, bound)) = conversion_bound(condition, labels) {
@@ -368,35 +358,6 @@ fn conversion_bound(
         render::render_integer_term_labeled(&value, labels),
         render::render_integer_term_labeled(&bound, labels),
     ))
-}
-
-/// The machine operation a signed-overflow guard is about.
-fn overflowing_operation(
-    condition: crate::kernel::BooleanOperandView<'_>,
-) -> Option<OldMachineTerm> {
-    let (format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64), op, operands) =
-        condition.overflow()?
-    else {
-        return None;
-    };
-    let op = match op {
-        OverflowOperation::Add => MachineBinaryOp::Add,
-        OverflowOperation::Subtract => MachineBinaryOp::Subtract,
-        OverflowOperation::Multiply => MachineBinaryOp::Multiply,
-        _ => return None,
-    };
-    let [left, right] = operands.map(|operand| match operand {
-        crate::kernel::MachineOperandView::Old(value) => Some(value.clone()),
-        crate::kernel::MachineOperandView::Shared(root) => {
-            crate::kernel::KernelTermExport::machine(root).ok()
-        }
-    });
-    Some(OldMachineTerm::Binary {
-        format,
-        op,
-        left: Box::new(left?),
-        right: Box::new(right?),
-    })
 }
 
 /// The cell read by the equation naming one memory read, when this condition

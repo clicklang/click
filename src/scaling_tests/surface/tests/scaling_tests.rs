@@ -10637,13 +10637,13 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
             branch
                 .region_result_value(&CodeRegionRef::Region(0))
                 .unwrap(),
-            value(0)
+            value(0).into()
         );
         assert_eq!(
             retained_states
                 .region_result_value(&CodeRegionRef::Region(0))
                 .unwrap(),
-            value(10000)
+            value(10000).into()
         );
         retained_states.record_call_result(0, None);
         assert!(
@@ -11516,7 +11516,7 @@ fn volatile_read_results_use_selected_event_indexes() {
             branch
                 .region_result_value(&CodeRegionRef::Region(0))
                 .unwrap(),
-            first
+            first.clone().into()
         );
         let (_, repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
             points.record_read_event_values(size, std::iter::repeat_n(&first, size));

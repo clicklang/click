@@ -17,7 +17,6 @@
 
 use super::*;
 use crate::kernel::MachineBinaryOp;
-use crate::kernel::binary_term;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation,
 };
@@ -307,91 +306,107 @@ impl GuardedTermRaiser<'_, '_> {
 
     fn operand(&self, value: crate::kernel::MachineOperandView<'_>) -> Option<SyntaxTerm> {
         use crate::kernel::MachineOperandView as V;
-        let V::Shared(root) = value else {
-            let V::Old(value) = value else { unreachable!() };
-            return self.term(value);
-        };
-        // Model fields can name an entire operand at a recorded program state.
-        if !self.accesses.is_empty() {
-            return self.term(&crate::kernel::KernelTermExport::machine(root).ok()?);
-        }
-        if let Some(value) = root
-            .machine_conversion_leaf()
-            .or_else(|| root.machine_read_leaf())
+        if let Some(variable) = value.variable()
+            && let Some(name) = self.bound.get(variable)
         {
-            return self.term(value);
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name.clone().into(),
+            )));
         }
-        if let Some(value) = value
-            .literal()
-            .or_else(|| value.variable().copied().map(OldMachineTerm::Variable))
-        {
-            return self.term(&value);
+        if let Some(field) = self.field_surface(value) {
+            return Some(field);
         }
         if let Some((MachineIntegerType::Int32 | MachineIntegerType::Int64, op, [a, b])) =
             value.binary()
         {
-            let construct: BinaryExpression = match op {
-                MachineBinaryOp::Add => SyntaxTerm::Add,
-                MachineBinaryOp::Subtract => SyntaxTerm::Subtract,
-                MachineBinaryOp::Multiply => SyntaxTerm::Multiply,
-                _ => {
-                    return super::surface_synthesis::raise_kernel_term(
-                        root,
-                        self.view.parameter_binding,
-                        self.view.fixed_state.state,
-                        &self.bound,
-                    );
-                }
+            let construct: Option<BinaryExpression> = match op {
+                MachineBinaryOp::Add => Some(SyntaxTerm::Add),
+                MachineBinaryOp::Subtract => Some(SyntaxTerm::Subtract),
+                MachineBinaryOp::Multiply => Some(SyntaxTerm::Multiply),
+                _ => None,
             };
-            return Some(construct(
-                Box::new(self.operand(a)?),
-                Box::new(self.operand(b)?),
-            ));
+            if let Some(construct) = construct
+                && let (Some(a), Some(b)) = (self.operand(a), self.operand(b))
+            {
+                return Some(construct(Box::new(a), Box::new(b)));
+            }
         }
-        super::surface_synthesis::raise_kernel_term(
-            root,
-            self.view.parameter_binding,
-            self.view.fixed_state.state,
-            &self.bound,
-        )
+        let raise_at = |state: &ExecutionState| match value {
+            V::Old(word) => {
+                synthesize_surface_machine_expression(word, self.view.parameter_binding, state)
+            }
+            V::Shared(root) => super::surface_synthesis::raise_kernel_term(
+                root,
+                self.view.parameter_binding,
+                state,
+                &self.bound,
+            ),
+        };
+        raise_at(self.view.fixed_state.state).or_else(|| {
+            self.preferred_states().find_map(|(selector, state)| {
+                Some(SyntaxTerm::At {
+                    selector: (*selector).clone(),
+                    expression: Box::new(raise_at(state)?),
+                })
+            })
+        })
     }
 
-    fn field_value<'s>(
-        state: &'s ExecutionState,
+    fn field_matches(
+        state: &ExecutionState,
         access: &ResourceFieldAccess,
-    ) -> Option<&'s OldMachineTerm> {
-        let (instance, index) = state.projected_resource_field(
+        operand: crate::kernel::MachineOperandView<'_>,
+    ) -> bool {
+        let Some((instance, index)) = state.projected_resource_field(
             access.identity,
             &access.children,
             access.field_index,
             access.projected_name().as_deref(),
-        )?;
-        match instance.fields().get(index)? {
-            crate::kernel::ResourceFieldValue::Program(
-                crate::kernel::integer64_c_value!(value),
-            ) => Some(value),
-            _ => None,
+        ) else {
+            return false;
+        };
+        let fields = instance.fields();
+        if let Some(value) = fields.retained_program(index) {
+            let Some((format, held)) = value.written_machine() else {
+                return false;
+            };
+            if format.format().bits() > 64 {
+                return false;
+            }
+            // An execution field holding a call exposes its selected argument
+            // carriers. A call nested in a predicate has structural spelling.
+            if let Some(root) = value.shared()
+                && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
+            {
+                return root.machine_conversion_leaf().is_some_and(|word| {
+                    operand.same_predicate_operand(crate::kernel::MachineOperandView::Old(word))
+                });
+            }
+            return operand.same_predicate_operand(held);
         }
+        matches!(fields.get(index), Some(crate::kernel::ResourceFieldValue::Program(
+            crate::kernel::integer64_c_value!(word))) if
+            operand.same_predicate_operand(crate::kernel::MachineOperandView::Old(word)))
     }
 
     /// A model field the goal names, read at the current state, at function
     /// entry, or at the newest recorded state that holds this value.
-    fn field_surface(&self, term: &OldMachineTerm) -> Option<SyntaxTerm> {
+    fn field_surface(&self, term: crate::kernel::MachineOperandView<'_>) -> Option<SyntaxTerm> {
         let named =
             |access: &ResourceFieldAccess| Box::new(SyntaxTerm::ResourceField(access.clone()));
         for access in self.accesses {
-            if Self::field_value(self.view.fixed_state.state, access) == Some(term) {
+            if Self::field_matches(self.view.fixed_state.state, access, term) {
                 return Some(*named(access));
             }
         }
         for access in self.accesses {
-            if Self::field_value(self.view.fixed_state.pre_state, access) == Some(term) {
+            if Self::field_matches(self.view.fixed_state.pre_state, access, term) {
                 return Some(SyntaxTerm::Old(named(access)));
             }
         }
         for (selector, state) in self.preferred_states() {
             for access in self.accesses {
-                if Self::field_value(state, access) == Some(term) {
+                if Self::field_matches(state, access, term) {
                     return Some(SyntaxTerm::At {
                         selector: (*selector).clone(),
                         expression: named(access),
@@ -400,73 +415,6 @@ impl GuardedTermRaiser<'_, '_> {
             }
         }
         None
-    }
-
-    fn term(&self, term: &OldMachineTerm) -> Option<SyntaxTerm> {
-        if let OldMachineTerm::Variable(variable) = term
-            && let Some(name) = self.bound.get(variable)
-        {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                (name.clone()).into(),
-            )));
-        }
-        if let Some(field) = self.field_surface(term) {
-            return Some(field);
-        }
-        let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            Some((Box::new(self.term(left)?), Box::new(self.term(right)?)))
-        };
-        let composite = match term {
-            binary_term!(Int32, Add, left, right) => {
-                binary(left, right).map(|(left, right)| SyntaxTerm::Add(left, right))
-            }
-            binary_term!(Int32, Subtract, left, right) => {
-                binary(left, right).map(|(left, right)| SyntaxTerm::Subtract(left, right))
-            }
-            binary_term!(Int32, Multiply, left, right)
-            | OldMachineTerm::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Multiply,
-                left,
-                right,
-            } => binary(left, right).map(|(left, right)| SyntaxTerm::Multiply(left, right)),
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Add,
-                left,
-                right,
-            } => binary(left, right).map(|(left, right)| SyntaxTerm::Add(left, right)),
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Subtract,
-                left,
-                right,
-            } => binary(left, right).map(|(left, right)| SyntaxTerm::Subtract(left, right)),
-            _ => None,
-        };
-        composite
-            .or_else(|| {
-                synthesize_surface_machine_expression(
-                    term,
-                    self.view.parameter_binding,
-                    self.view.fixed_state.state,
-                )
-            })
-            .or_else(|| {
-                // A local that has left scope (a returned path's locals)
-                // still reads at the recorded point that held it.
-                self.preferred_states().find_map(|(selector, state)| {
-                    let expression = synthesize_surface_machine_expression(
-                        term,
-                        self.view.parameter_binding,
-                        state,
-                    )?;
-                    Some(SyntaxTerm::At {
-                        selector: (*selector).clone(),
-                        expression: Box::new(expression),
-                    })
-                })
-            })
     }
 
     /// Named marks first: they are the author's own stable Surface form.

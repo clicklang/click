@@ -1966,13 +1966,13 @@ pub(in crate::surface) fn lower_resource_clause_at_state_with_result(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: &crate::kernel::StoredExecutionValue,
 ) -> Result<ResourceFact, ClickError> {
     lower_resource_clause_at_state_with_assumptions(
         resource,
         parameter_binding,
         state,
-        Some(result),
+        Some(FixedStateResult::Retained(result)),
         &PureFactContext::new(),
     )
 }
@@ -1984,7 +1984,7 @@ pub(in crate::surface) fn lower_resource_clause_at_state_with_assumptions(
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
@@ -2043,7 +2043,7 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_assumptio
     resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
     lower_resource_clause_at_current_locals_with_entry_and_assumptions(
@@ -2064,7 +2064,7 @@ pub(in crate::surface) fn lower_resource_clause_at_current_locals_with_entry_and
     parameter_binding: ParameterBinding<'_>,
     entry_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
@@ -2106,7 +2106,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
     parameter_binding: ParameterBinding<'_>,
     entry_state: &ExecutionState,
     state: &ExecutionState,
-    result: &ProgramValue,
+    result: &crate::kernel::StoredExecutionValue,
     base_assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let values = resource_clause_parameter_values(resource, parameter_binding)?;
@@ -2116,7 +2116,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
             .with_index(parameter_binding.index),
         entry_state,
         state,
-        Some(result),
+        Some(FixedStateResult::Retained(result)),
         false,
         base_assumptions,
     )
@@ -2174,7 +2174,7 @@ fn lower_resource_clause_with_values(
     parameter_binding: ParameterBinding<'_>,
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<ResourceFact, ClickError> {
     lower_resource_clause_with_values_mode(
         resource,
@@ -2191,7 +2191,7 @@ fn lower_resource_clause_with_values_mode(
     parameter_binding: ParameterBinding<'_>,
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     allow_symbolic_resource_arguments: bool,
 ) -> Result<ResourceFact, ClickError> {
     let base_assumptions = PureFactContext::new();
@@ -2212,7 +2212,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
     clause_parameters: &ClauseParameters<'_>,
     entry_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     allow_symbolic_resource_arguments: bool,
     base_assumptions: &PureFactContext,
 ) -> Result<ResourceFact, ClickError> {
@@ -2354,10 +2354,9 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 contract_segment_element_width_for_result_type(
                     parameters,
                     segment,
-                    result.and_then(|value| match value {
-                        ProgramValue::Pointer(pointer) => Some(pointer.program_type()),
-                        _ => None,
-                    }),
+                    result
+                        .and_then(FixedStateResult::pointer)
+                        .map(crate::kernel::Pointer::program_type),
                 ),
                 base_assumptions,
             )?;
@@ -2373,10 +2372,9 @@ fn lower_resource_clause_with_values_mode_at_entry(
                 contract_segment_element_width_for_result_type(
                     parameters,
                     segment,
-                    result.and_then(|value| match value {
-                        ProgramValue::Pointer(pointer) => Some(pointer.program_type()),
-                        _ => None,
-                    }),
+                    result
+                        .and_then(FixedStateResult::pointer)
+                        .map(crate::kernel::Pointer::program_type),
                 ),
                 base_assumptions,
             )?;
@@ -2687,14 +2685,19 @@ fn evaluate_resource_argument_with_state(
     contract_environment: ContractEnvironment<'_>,
     entry_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<ProgramValue, ClickError> {
     if retained_state == crate::kernel::ResourceStateSource::Entry {
         let direct = crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
             original,
             assumptions,
             contract_environment,
-            FixedStateFrame::new(entry_state, state, result, &RecordedStates::new()),
+            FixedStateFrame {
+                pre_state: entry_state,
+                state,
+                result,
+                recorded_states: &RecordedStates::new(),
+            },
             SpecDefinitions::new(
                 &PredicateEnvironment::new(&[]),
                 &ClickFunctionEnvironment::new(&[]),
@@ -2719,7 +2722,7 @@ fn lower_resource_clause_facts_with_values(
     parameter_binding: ParameterBinding<'_>,
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     lower_resource_clause_facts_with_values_mode(
         resource,
@@ -2736,7 +2739,7 @@ fn lower_resource_clause_facts_with_values_mode(
     parameter_binding: ParameterBinding<'_>,
     values: &ProgramValueBindings,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     allow_symbolic_resource_arguments: bool,
 ) -> Result<Vec<ResourceFact>, ClickError> {
     let base_assumptions = PureFactContext::new();
@@ -2757,7 +2760,7 @@ fn lower_resource_clause_facts_with_values_mode_at_entry(
     clause_parameters: &ClauseParameters<'_>,
     entry_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     allow_symbolic_resource_arguments: bool,
     base_assumptions: &PureFactContext,
 ) -> Result<Vec<ResourceFact>, ClickError> {
@@ -3063,7 +3066,7 @@ fn lower_resource_segment_with_values(
     segment: &ContractSegment,
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     element_width: u32,
     base_assumptions: &PureFactContext,
 ) -> Result<MemoryRange, ClickError> {

@@ -87,7 +87,7 @@ pub(super) fn check_concrete_branch_interface(
                     resource,
                     parameter_binding,
                     state,
-                    result,
+                    result.map(FixedStateResult::Native),
                     concrete_facts.assumptions(),
                 )?;
                 let is_observed_core = resource_is_direct_observed_core(
