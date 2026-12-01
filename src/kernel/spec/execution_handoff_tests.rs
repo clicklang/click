@@ -680,7 +680,7 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
         };
         let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
         values.push(OldMachineTerm::Variable(Variable(999970)));
-        values.push({ format.written_negate(&literal(0)) });
+        values.push(format.written_negate(&literal(0)));
         values.push(match format {
             KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
                 FloatBinaryOperator::Add,
