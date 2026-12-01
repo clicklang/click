@@ -479,8 +479,14 @@ arm's body an algebraic term; lowering takes the result type from the first
 arm, and a match of a rigid result over a constructor is the arm it selects,
 as the Syntax lowering does. A name bound to an algebraic value whose type
 is known here elaborates to `SurfaceTerm::AlgebraicName`, which lowering
-reads among the algebraic bindings. Every other algebraic term stays
-`Untyped`.
+reads among the algebraic bindings. An algebraic `if c { a } else { b }`
+elaborates to `SurfaceTerm::AlgebraicIf`, its condition a clause and its
+branches algebraic terms, which lowering requires to have one type.
+An algebraic body's `let`, one lowering does not reduce first, elaborates to
+`SurfaceTerm::AlgebraicLet`: its value an Integer, algebraic or native
+`SurfaceLetValue` as lowering classifies it, bound as a proposition's `let`
+binds it (`let_body_environment`), for an algebraic body.
+Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
