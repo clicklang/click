@@ -123,6 +123,31 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boolean_arguments_keep_written_overflow_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999200));
+        for left in [word, KernelTerm::int32_literal(i32::MAX as u32)] {
+            let root = KernelTerm::boolean_overflow_raw(
+                format,
+                OverflowOperation::Add,
+                [left, KernelTerm::int32_literal(1)],
+            );
+            let argument = KernelTermExport::default().argument(&root).unwrap();
+            let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+                value,
+                ..
+            })) = argument
+            else {
+                panic!("expected the written overflow predicate as a Boolean word");
+            };
+            assert_eq!(value.root(), Some(&root));
+            assert!(root.cached_condition_output().is_none());
+        }
+    }
+
     fn operations() -> [OverflowOperation; 5] {
         use OverflowOperation::*;
         [Add, Subtract, Multiply, Divide, ShiftLeft]
