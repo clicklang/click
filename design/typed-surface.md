@@ -330,7 +330,10 @@ lowers, that this elaboration equals the one its lowering context gives
 included: `forall` and `exists` become `SurfaceProposition::Quantified` and
 the range forms `SurfaceProposition::Range`, each body elaborated with its
 binder declared in the `TypingEnvironment`, at its declared type or, for a
-range item, the type its endpoints give it (`range_bounds_are_uint64`). Debug
+range item, the type its endpoints give it (`range_bounds_are_uint64`). A
+range carries its endpoints as native terms, and lowering ranges over the
+item type elaboration chose (`lower_range_binder`, shared with the Syntax
+lowering) instead of choosing it again. Debug
 builds check at every binder lowering binds that elaborating the body with
 the binder declared gives the Surface its lowered body context gives
 (`check_binder_body_elaboration`).

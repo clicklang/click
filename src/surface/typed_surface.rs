@@ -535,6 +535,9 @@ pub(crate) enum SurfaceProposition<'s> {
         quantifier: Quantifier,
         item: super::binders::SurfaceBinder,
         item_type: super::ProgramType,
+        /// The range's endpoints, native terms.
+        start: SurfaceTerm,
+        end: SurfaceTerm,
         body: Box<SurfaceProposition<'s>>,
         syntax: SyntaxRef<'s>,
     },
@@ -581,6 +584,8 @@ impl<'s> SurfaceProposition<'s> {
                 quantifier: Quantifier,
                 item: super::binders::SurfaceBinder,
                 item_type: super::ProgramType,
+                start: SurfaceTerm,
+                end: SurfaceTerm,
                 syntax: super::SyntaxProposition,
             },
             BuildAt {
@@ -630,6 +635,8 @@ impl<'s> SurfaceProposition<'s> {
                     quantifier,
                     item,
                     item_type,
+                    start,
+                    end,
                     body,
                     syntax,
                 }) => frames.extend([
@@ -637,6 +644,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         syntax: syntax.into_owned(),
                     },
                     Frame::Visit(*body),
@@ -719,6 +728,8 @@ impl<'s> SurfaceProposition<'s> {
                     quantifier,
                     item,
                     item_type,
+                    start,
+                    end,
                     syntax,
                 } => {
                     let body = Box::new(built.pop().expect("owned range body"));
@@ -726,6 +737,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         body,
                         syntax: std::borrow::Cow::Owned(syntax),
                     });
@@ -828,6 +841,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier,
                         item,
                         item_type,
+                        start,
+                        end,
                         body,
                         ..
                     },
@@ -835,6 +850,8 @@ impl<'s> SurfaceProposition<'s> {
                         quantifier: context_quantifier,
                         item: context_item,
                         item_type: context_item_type,
+                        start: context_start,
+                        end: context_end,
                         body: context_body,
                         ..
                     },
@@ -842,6 +859,8 @@ impl<'s> SurfaceProposition<'s> {
                     && item == context_item
                     && item_type == context_item_type =>
                 {
+                    terms.push((start, context_start));
+                    terms.push((end, context_end));
                     pending.push((body, context_body));
                 }
                 (

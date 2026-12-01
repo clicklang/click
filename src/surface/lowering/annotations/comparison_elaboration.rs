@@ -602,11 +602,43 @@ impl AnnotationLowerer<'_> {
                     let scope = self.proposition_point_scope(selector, environment)?;
                     lowered.push(self.lower_surface_proposition(body, &scope)?);
                 }
-                // A binder form binds as written and lowers the body
+                // A quantifier binds as written and lowers the body
                 // elaboration gave it.
-                SurfaceProposition::Quantified { syntax, body, .. }
-                | SurfaceProposition::Range { syntax, body, .. } => {
+                SurfaceProposition::Quantified { syntax, body, .. } => {
                     lowered.push(self.lower_elaborated_binder(syntax, body, environment)?);
+                }
+                // A range ranges over the item type elaboration chose,
+                // between its elaborated endpoints.
+                SurfaceProposition::Range {
+                    quantifier,
+                    item,
+                    item_type,
+                    start,
+                    end,
+                    body,
+                    syntax,
+                } => {
+                    let (SyntaxProposition::RangeAll {
+                        body: written_body, ..
+                    }
+                    | SyntaxProposition::RangeAny {
+                        body: written_body, ..
+                    }) = &**syntax
+                    else {
+                        unreachable!("a range elaborates from a written range");
+                    };
+                    let start = self.lower_surface_native(start, environment)?;
+                    let end = self.lower_surface_native(end, environment)?;
+                    lowered.push(self.lower_range_binder(
+                        *quantifier == crate::surface::typed_surface::Quantifier::All,
+                        item,
+                        *item_type == ProgramType::UInt64,
+                        start,
+                        end,
+                        written_body,
+                        Some(body),
+                        environment,
+                    )?);
                 }
                 SurfaceProposition::Comparison {
                     kind,
@@ -1882,7 +1914,11 @@ impl Elaborator<'_> {
     /// lowering decides; a `-` that lowering would refuse as an untyped
     /// pointer step stays `Untyped`, so lowering refuses it as before. A `+`
     /// is elaborated by `native_addition`.
-    fn native_surface_term(&self, term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
+    pub(super) fn native_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
         use ArithmeticOperator as Op;
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it.
