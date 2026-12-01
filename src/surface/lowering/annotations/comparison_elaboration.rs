@@ -661,6 +661,16 @@ impl AnnotationLowerer<'_> {
             // As the Syntax lowering reaches an inlined application: its
             // specialized body.
             SurfaceTerm::Specialized { body } => self.lower_surface_native(body, environment),
+            // As the Syntax lowering builds a literal chain: the base, then
+            // each addend in source order, iteratively.
+            SurfaceTerm::AddChain { base, addends } => {
+                let mut lowered = self.lower_surface_native(base, environment)?;
+                for addend in addends {
+                    let addend = self.lower_surface_native(addend, environment)?;
+                    lowered = SpecExpression::Add(Box::new(lowered), Box::new(addend));
+                }
+                Ok(lowered)
+            }
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -1134,6 +1144,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::Read { .. }
             | SurfaceTerm::SequenceLiteral { .. }
+            | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -3274,11 +3285,25 @@ impl Elaborator<'_> {
         }
         if literals > 0 {
             // As lowering does: the call width is read only for a base with
-            // no pointer element type.
+            // no pointer element type. A base with neither is a chain of
+            // native additions, in source order.
             if self.contract_pointer_element_type(base, typing).is_none()
                 && !matches!(self.call_pointer_element_width(base, typing), Ok(Some(_)))
             {
-                return SurfaceTerm::Untyped(term);
+                let mut addends = Vec::with_capacity(literals);
+                let mut current = term;
+                while let SyntaxTerm::Add(inner, literal) = current {
+                    addends.push(*literal);
+                    current = *inner;
+                }
+                addends.reverse();
+                return SurfaceTerm::AddChain {
+                    base: Box::new(self.native_surface_term(current, typing)),
+                    addends: addends
+                        .into_iter()
+                        .map(|addend| self.native_surface_term(addend, typing))
+                        .collect(),
+                };
             }
         }
         let step = |pointer: &SyntaxTerm, elements: &SyntaxTerm, element_width| {

@@ -181,6 +181,13 @@ pub(crate) enum SurfaceTerm {
         then_branch: Box<SurfaceTerm>,
         else_branch: Box<SurfaceTerm>,
     },
+    /// `base + a1 + a2 + ...` of literal addends on a base with no pointer
+    /// element, in source order: native addition lowering builds
+    /// iteratively, so a long chain needs no deep stack.
+    AddChain {
+        base: Box<SurfaceTerm>,
+        addends: Vec<SurfaceTerm>,
+    },
     /// `[elements]`: a sequence literal of native elements.
     SequenceLiteral { elements: Vec<SurfaceTerm> },
     /// `left ++ right` of two sequences.
@@ -1354,6 +1361,18 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::AddChain { base, addends },
+            T::AddChain {
+                base: context_base,
+                addends: context_addends,
+            },
+        ) if addends.len() == context_addends.len() => {
+            pair(base, context_base);
+            for (addend, context_addend) in addends.iter().zip(context_addends) {
+                pair(addend, context_addend);
+            }
+        }
         (
             T::SequenceLiteral { elements },
             T::SequenceLiteral {

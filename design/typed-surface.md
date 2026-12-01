@@ -419,6 +419,10 @@ the type-evidence predicate as before.
 A native application lowering inlines, because it passes a callback or
 returns a proposition, and is no slice operation, elaborates to
 `SurfaceTerm::Specialized`, its body a native term.
+A chain `b + 1 + 2 + ...` of literal addends on a base with no pointer
+element elaborates to `SurfaceTerm::AddChain`, the base and its addends in
+source order, which lowering builds iteratively as native additions, as the
+Syntax lowering does, so a long chain needs no deep stack.
 A native `if c { a } else { b }` elaborates to `SurfaceTerm::NativeIf`: the
 condition a clause where the term is, and native branches.
 A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal
