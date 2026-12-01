@@ -9,8 +9,8 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{binary_term, unary_term};
 use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
+    constant_i64, constant_u32, constant_u64, int32_constant, int64_constant, native_constant,
+    uint32_constant, uint64_constant,
 };
 use std::fmt::Write;
 
