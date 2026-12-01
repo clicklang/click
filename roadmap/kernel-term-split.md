@@ -697,6 +697,12 @@ operands. Proof replay can cite the ordinary result bounds without exporting
 the overflow goal, and memory-aware bound lookup preserves the selected frame.
 [PR 4840](https://github.com/clicklang/click/pull/4840)
 
+The equality graph reads its byte-product evidence from stored overflow
+operands. It checks the original outer factors before naming the product as
+an element offset. A no-overflow fact about multiplication by one leaves a
+possibly wrapping inner product unproved.
+[PR 4842](https://github.com/clicklang/click/pull/4842)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
