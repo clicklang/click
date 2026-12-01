@@ -4,9 +4,7 @@ use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{
-        NativeComparisonView, comparison_view, native_comparison_view, retained_operand_comparison,
-    },
+    comparison::{NativeComparisonView, native_comparison_view, retained_operand_comparison},
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -426,20 +424,16 @@ pub(in crate::kernel) struct ObservationComparisons {
 impl ObservationComparisons {
     pub(super) fn adjust_native_equality(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: BooleanOperandView<'_>,
         truth: bool,
         source: &Proposition,
     ) {
-        if !matches!(
-            condition,
-            OldConditionTerm::Compare {
-                relation: CompareRelation::Equal,
-                ..
-            }
-        ) {
+        if !matches!(condition.comparison(), Some((_, CompareRelation::Equal, _))) {
             return;
         }
-        let view = comparison_view(condition, truth).expect("native equality");
+        let view =
+            crate::kernel::machine_integer::comparison::comparison_field_view(condition, truth)
+                .expect("written equality");
         let key = key(&view);
         let sources = self
             .selected_native_equalities
