@@ -765,6 +765,11 @@ decision memo shares one key across input representations and the final
 read-over-write retry uses the selected memory state.
 [PR 4863](https://github.com/clicklang/click/pull/4863)
 
+Nested Boolean keys read written machine predicates by format, operator,
+and operands. Overflow diagnostics use those operands and retain the
+established notation.
+[PR 4864](https://github.com/clicklang/click/pull/4864)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
