@@ -2683,6 +2683,72 @@ mod tests {
     }
 
     #[test]
+    fn equal_array_slot_keys_keep_each_calls_read_selection() {
+        for first_exact in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+            let point = state.program_point();
+            let pointer = ProgramValue::Pointer(Pointer::new(
+                Address::symbolic(Variable(998854)),
+                ProgramType::Int32Pointer,
+            ));
+            let make = |exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let argument = PureFunctionArgument::ArrayRef {
+                    point: Some(at),
+                    pointer: pointer.clone(),
+                    element_type: ProgramType::Int32,
+                };
+                let application =
+                    SharedPureApplication::intern("selected_read".into(), vec![argument]);
+                let slot = application.common_argument(0).unwrap();
+                let root = KernelTermImport::for_exact_field_inputs()
+                    .machine_call(MachineIntegerType::Int32, &application);
+                let branch = state
+                    .clone()
+                    .with_retained_local("result", crate::kernel::ExecutionValue::Shared(root));
+                (application, slot, branch)
+            };
+            let first = make(first_exact);
+            let second = make(!first_exact);
+            assert_eq!(first.0, second.0);
+            assert_ne!(first.1, second.1);
+            assert_eq!(
+                KernelTerm::observe_pointer_argument(&first.1),
+                KernelTerm::observe_pointer_argument(&second.1)
+            );
+            for ((application, slot, branch), exact) in
+                [(first, first_exact), (second, !first_exact)]
+            {
+                let raised = branch.locals.get("result").unwrap().clone().into_native();
+                let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
+                    arguments, ..
+                }) = raised
+                else {
+                    panic!("machine call")
+                };
+                for argument in [
+                    &arguments[0],
+                    application.argument(0),
+                    &KernelTermExport::default().argument(&slot).unwrap(),
+                ] {
+                    let PureFunctionArgument::ArrayRef {
+                        point: Some(at), ..
+                    } = argument
+                    else {
+                        panic!("array argument")
+                    };
+                    assert_eq!(at.is_exact_read(), exact);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn boxed_and_shared_producers_get_one_observation_identity() {
         use MachineBinaryOp as O;
         use MachineIntegerType as Ty;

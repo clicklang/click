@@ -649,6 +649,11 @@ impl PartialEq for NodeKey {
                             address: q,
                         },
                     ) => m.read_key() == n.read_key() && a == b && p == q,
+                    (
+                        KernelTermNode::ArrayReference { point: a, pointer: p, element_type: x },
+                        KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
+                    ) => a.as_ref().map(ProgramPoint::written_read_key)
+                        == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
                     (KernelTermNode::Match(a), KernelTermNode::Match(b)) => {
                         a == b && a.arms.iter().zip(&b.arms).all(|(a, b)| {
                             a.binding_names.spellings().eq(b.binding_names.spellings())
@@ -672,6 +677,12 @@ impl NodeKey {
         | KernelTermNode::PointerRead { point, .. } = &node
         {
             point.read_key().hash(&mut hash);
+        }
+        if let KernelTermNode::ArrayReference { point, .. } = &node {
+            point
+                .as_ref()
+                .map(ProgramPoint::written_read_key)
+                .hash(&mut hash);
         }
         if let KernelTermNode::Match(matched) = &node {
             for arm in &matched.arms {

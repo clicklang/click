@@ -93,7 +93,7 @@ pub(in crate::kernel) enum ArrayReadStateKey {
 }
 
 impl ArrayReadStateKey {
-    fn of(point: &ProgramPoint) -> Self {
+    pub(in crate::kernel) fn of(point: &ProgramPoint) -> Self {
         if point.read_version_id().is_some() {
             Self::Selected(point.read_key())
         } else {

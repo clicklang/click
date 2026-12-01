@@ -1,7 +1,9 @@
 //! Numeric address observations retain prepared addresses and exact annotations.
 use super::*;
 
-use crate::kernel::execution_value::storage_keys::{PointerStorageKey, pointer_for_root};
+use crate::kernel::execution_value::storage_keys::{
+    ArrayReadStateKey, PointerStorageKey, pointer_for_root,
+};
 
 #[derive(Clone, Debug)]
 pub struct KernelObservedPointer {
@@ -14,7 +16,7 @@ enum PointerObservationIdentity {
     Pointer(PointerStorageKey),
     Array {
         pointer: PointerStorageKey,
-        point: Option<ProgramPoint>,
+        point: Option<ArrayReadStateKey>,
     },
 }
 
@@ -41,7 +43,7 @@ impl KernelTerm {
             KernelTermNode::ArrayReference { point, pointer, .. } => {
                 PointerObservationIdentity::Array {
                     pointer: pointer_for_root(pointer),
-                    point: point.clone(),
+                    point: point.as_ref().map(ArrayReadStateKey::of),
                 }
             }
             _ => PointerObservationIdentity::Pointer(pointer_for_root(source)),
