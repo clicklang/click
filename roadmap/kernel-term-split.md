@@ -969,6 +969,22 @@ comparison operands and preserve the written relation, truth, and read point.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Step 21 machine storage and identity
+
+Scalar literals, variables, thread handles, read names and numeric addresses
+have typed storage keys. Stored memory cells and descriptors retain their
+selected read points and address declarations for written output.
+[PR 4932](https://github.com/clicklang/click/pull/4932),
+[PR 4946](https://github.com/clicklang/click/pull/4946),
+[PR 4954](https://github.com/clicklang/click/pull/4954),
+[PR 4959](https://github.com/clicklang/click/pull/4959)
+
+The remaining map keys include the inner neighbor index of
+`InputData::bitvector64_equality_facts`. Keep the exact admitted comparison
+and its written neighbor together when numeric identities coincide. Step 21
+owns that storage and coordinates its retained-operand readers with Step 22.
+[Graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
+
 ### Step 18 remaining written count reader
 
 The slice data and count retain the same written application through checking
