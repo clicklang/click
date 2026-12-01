@@ -11564,6 +11564,15 @@ pub(super) struct AggregateDestination {
     pub(super) layout: AggregateLayout,
 }
 
+/// A state's memory and the point on its path where it holds.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct StateAt {
+    pub(super) memory: SymbolicMemory,
+    /// The point this state's path has reached; not part of equality
+    /// ([`program_point::PathLink`]).
+    pub(super) point: program_point::PathLink,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ExecutionState {
     pub(super) aggregate_destination: Option<Arc<AggregateDestination>>,
@@ -11577,10 +11586,10 @@ pub struct ExecutionState {
     /// Scratch resource-body evaluation only, like `instance_field_scope`.
     pub(super) body_field_view: Option<Arc<ResourceInstance>>,
     pub(super) locals: LocalEnvironment,
-    pub(super) memory: SymbolicMemory,
-    /// The point this state's path has reached; not part of equality
-    /// ([`program_point::PathLink`]).
-    pub(super) point: program_point::PathLink,
+    /// The state this one stands at: its memory and the point its path has
+    /// reached. Read through [`ExecutionState::memory`] and
+    /// [`ExecutionState::path_link`].
+    pub(super) at: StateAt,
     pub(super) resources: ResourceContext,
     /// Active stable-view authority. `None` is the canonical empty ledger so
     /// independently constructed states retain ordinary structural equality.

@@ -244,7 +244,7 @@ impl AssumedMutexProtocol {
             if output.is_some() {
                 return Err("mutex_use has no protected resource type".into());
             }
-            return Ok((state.memory.clone(), None));
+            return Ok((state.memory().clone(), None));
         };
         // A release forgets everything the thread stops owning
         // (`forget_released_protected_memory`), so this thread holds no
@@ -252,7 +252,7 @@ impl AssumedMutexProtocol {
         // change memory. Its footprint may then depend on memory and reach
         // named children.
         let instance = mint_protected_instance(description, definition, output, budget)?;
-        Ok((state.memory.clone(), Some(instance)))
+        Ok((state.memory().clone(), Some(instance)))
     }
 
     #[cfg(test)]
@@ -355,7 +355,7 @@ impl AssumedMutexProtocol {
                 assumptions,
                 budget,
             )?,
-            None => state.memory.clone(),
+            None => state.memory().clone(),
         };
         let evidence = self.evidence(borrows, transition, &next)?;
         let mut state = state.clone();
@@ -706,7 +706,7 @@ fn forget_released_protected_memory(
     )
     .ok_or("protected mutex resource has no checked memory footprint")?;
     if ranges.is_empty() {
-        return Ok(state.memory.clone());
+        return Ok(state.memory().clone());
     }
     let kept = ranges
         .iter()
@@ -716,7 +716,7 @@ fn forget_released_protected_memory(
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
     Ok(state
-        .memory
+        .memory()
         .clone()
         .with_call_memory_havoc(variable, &ranges, assumptions, kept.as_ref()))
 }
@@ -802,9 +802,9 @@ pub(super) fn fresh_protected_payload(
         return Err("protected mutex resource requires a bounded memory footprint".into());
     }
     let memory = if ranges.is_empty() {
-        state.memory.clone()
+        state.memory().clone()
     } else {
-        state.memory.clone().with_call_memory_havoc(
+        state.memory().clone().with_call_memory_havoc(
             budget
                 .allocate_kernel_variable()
                 .map_err(|_| "protected memory acquisition exceeded its budget")?,
@@ -1057,7 +1057,7 @@ mod tests {
         let assumptions = PureFactContext::new();
         let (state, protocol) = input();
         let (held, guard) = protocol.acquire(&state, &assumptions).unwrap();
-        assert_eq!(held.state.memory, state.memory);
+        assert_eq!(held.state.memory(), state.memory());
         assert!(held.state.mutex_ledger.is_none());
         assert_eq!(held.state.resources.facts().len(), 2);
         assert!(
@@ -1079,7 +1079,7 @@ mod tests {
         assert!(protocol.check_return(&held.state).is_err());
         assert!(protocol.acquire(&held.state, &assumptions).is_err());
         let released = protocol.release(&held.state, &guard, &assumptions).unwrap();
-        assert_eq!(released.state.memory, state.memory);
+        assert_eq!(released.state.memory(), state.memory());
         assert!(protocol.check_return(&released.state).is_ok());
         assert_eq!(released.state.resources.facts(), state.resources.facts());
         let evidence = crate::kernel::borrows::concat_checked_borrow_evidence(
@@ -1192,13 +1192,13 @@ mod tests {
             .unwrap();
         assert!(held.resources.satisfies_fact(&receipt, &assumptions));
         assert!(protocol.check_return(&held).is_err());
-        assert_eq!(held.memory, state.memory);
+        assert_eq!(held.memory(), state.memory());
         let (released, returned) =
             opaque_runtime_transition(&held, mutex, false, &assumptions).unwrap();
         assert!(released.opaque_mutex_acquisitions.is_none());
         assert!(protocol.check_return(&released).is_ok());
         assert_eq!(released.resources.facts(), state.resources.facts());
-        assert_eq!(released.memory, state.memory);
+        assert_eq!(released.memory(), state.memory());
         let evidence = crate::kernel::borrows::concat_checked_borrow_evidence(&acquired, &returned);
         assert_eq!(evidence.len(), 2);
         assert!(evidence.is_valid());

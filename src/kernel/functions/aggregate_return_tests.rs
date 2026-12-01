@@ -61,9 +61,9 @@ fn raw_construction_allocation_owns_storage_without_initializing_values() {
         "node",
     );
     let destination = state.locals.slot("node").unwrap().clone();
-    assert!(state.memory.has_block(&destination.base));
-    assert!(!state.memory.has_initialized_bytes_at(&destination, 16));
-    assert!(state.memory.known_value(&destination).is_none());
+    assert!(state.memory().has_block(&destination.base));
+    assert!(!state.memory().has_initialized_bytes_at(&destination, 16));
+    assert!(state.memory().known_value(&destination).is_none());
     assert!(
         crate::kernel::eval::memory_write_storage_outcome(
             &state,
@@ -74,14 +74,14 @@ fn raw_construction_allocation_owns_storage_without_initializing_values() {
         .is_none()
     );
     assert!(aggregate_copy_reads_uninitialized(
-        &state.memory,
+        &state.memory(),
         &destination,
         &node_layout()
     ));
     let again = allocate_destination(&state, "node");
     assert_ne!(again.locals.slot("node").unwrap(), &destination);
-    assert!(!again.memory.has_block(&destination.base));
-    assert!(again.memory.is_ended_local_block(&destination.base));
+    assert!(!again.memory().has_block(&destination.base));
+    assert!(again.memory().is_ended_local_block(&destination.base));
 }
 
 fn destination_procedure(name: &str, body: ProgramStatement) -> ProgramFunction {
@@ -428,7 +428,7 @@ fn construction_destination_can_alias_an_argument_without_becoming_fresh() {
             };
             assert_eq!(pointer(&value.native()), at);
             assert_eq!(
-                state.memory.known_value(&at.offset_by_bytes(8)),
+                state.memory().known_value(&at.offset_by_bytes(8)),
                 Some(int32(7))
             );
         }
@@ -524,7 +524,7 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
             .unwrap()
             .clone();
         let backing = state.locals.slot("backing").unwrap().clone();
-        let copied = state.memory.known_value(&node).unwrap();
+        let copied = state.memory().known_value(&node).unwrap();
         let referent = if points_to_self {
             temporary.offset_by_bytes(8)
         } else {
@@ -550,12 +550,12 @@ fn construction_temporary_retirement_preserves_copies_and_external_backing() {
             _ => panic!("checked temporary retirement"),
         };
         assert!(after.locals.aggregate_object_pointer("temporary").is_none());
-        assert!(after.memory.is_ended_local_block(&temporary.base));
-        assert!(!after.memory.has_block(&temporary.base));
-        assert!(after.memory.has_block(&node.base));
-        assert!(after.memory.has_block(&backing.base));
-        assert_eq!(after.memory.known_value(&node), Some(copied));
-        assert_eq!(after.memory.known_value(&backing), Some(int32(23)));
+        assert!(after.memory().is_ended_local_block(&temporary.base));
+        assert!(!after.memory().has_block(&temporary.base));
+        assert!(after.memory().has_block(&node.base));
+        assert!(after.memory().has_block(&backing.base));
+        assert_eq!(after.memory().known_value(&node), Some(copied));
+        assert_eq!(after.memory().known_value(&backing), Some(int32(23)));
         assert!(
             after
                 .resources
@@ -666,12 +666,12 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
     for result in [&first, &second] {
         let result = pointer(result);
         assert_eq!(
-            state.memory.known_value(&result),
+            state.memory().known_value(&result),
             Some(self_pointer.clone())
         );
         assert_ne!(pointer(&self_pointer), result.offset_by_bytes(8));
         assert_eq!(
-            state.memory.known_value(&result.offset_by_bytes(8)),
+            state.memory().known_value(&result.offset_by_bytes(8)),
             Some(ProgramValue::Int32(OldMachineTerm::constant(37))),
         );
     }
@@ -905,7 +905,7 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
-    state.set_memory(state.memory.clone().store(
+    state.set_memory(state.memory().clone().store(
         source.clone(),
         ProgramValue::typed_pointer(source.offset_by_bytes(8), ProgramType::Int32Pointer),
     ));
@@ -913,7 +913,7 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
         complete_aggregate_return(&mut state, &copy_function(), value.clone()),
         Err(AggregateReturnRefusal::UninitializedRead),
     );
-    state.set_memory(state.memory.clone().store(
+    state.set_memory(state.memory().clone().store(
         source.offset_by_bytes(8),
         ProgramValue::Int32(OldMachineTerm::constant(37)),
     ));
@@ -1277,12 +1277,12 @@ fn construction_parameter_completion_checks_original_storage() {
                 "callee destination cannot replace caller metadata"
             );
             assert!(!aggregate_copy_reads_uninitialized(
-                &state.memory,
+                &state.memory(),
                 &at,
                 &node_layout()
             ));
             assert!(
-                !state.memory.has_initialized_bytes_at(&at, 16),
+                !state.memory().has_initialized_bytes_at(&at, 16),
                 "padding stays unwritten"
             );
         } else {
@@ -1319,7 +1319,7 @@ fn construction_parameter_completion_checks_original_storage() {
     );
     let at = caller.locals.slot("node").unwrap().clone();
     let other = caller.locals.slot("other").unwrap().clone();
-    let memory = caller.memory.clone().with_initialized_object(&other, 16);
+    let memory = caller.memory().clone().with_initialized_object(&other, 16);
     let caller = caller.with_memory(memory);
     let paths = execute_program_function_paths_with_contract_resources(
         &caller,
@@ -1475,14 +1475,14 @@ fn value_only_constructor_preserves_descriptor_across_result_copy_chains() {
         let result = state.locals.aggregate_object_pointer("result").unwrap();
         let backing = state.locals.slot("backing").unwrap();
         assert_eq!(
-            pointer(&state.memory.known_value(result).unwrap()),
+            pointer(&state.memory().known_value(result).unwrap()),
             *backing
         );
         assert_eq!(
-            state.memory.known_value(&result.offset_by_bytes(8)),
+            state.memory().known_value(&result.offset_by_bytes(8)),
             Some(ProgramValue::UInt64(OldMachineTerm::uint64_constant(37)))
         );
-        assert_eq!(state.memory.known_value(backing), Some(int32(24)));
+        assert_eq!(state.memory().known_value(backing), Some(int32(24)));
         assert!(
             state
                 .resources
@@ -1516,9 +1516,9 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
         .aggregate_object_pointer("target")
         .unwrap()
         .clone();
-    state.set_memory(state.memory.clone().with_initialized_object(&source, 16));
+    state.set_memory(state.memory().clone().with_initialized_object(&source, 16));
     let expected = crate::kernel::eval::symbolic_storage_cell_value(
-        &state.memory,
+        &state.memory(),
         &state.program_point(),
         &source,
         ProgramType::Int32Pointer,
@@ -1549,7 +1549,7 @@ fn copying_unknown_pointer_field_preserves_its_value_after_source_retirement() {
         } => state,
         _ => panic!("initialized unknown pointer copy must complete"),
     };
-    assert_eq!(state.memory.known_value(&target), Some(expected));
+    assert_eq!(state.memory().known_value(&target), Some(expected));
     assert!(state.locals.aggregate_object_pointer("source").is_none());
     assert!(
         state
@@ -1684,11 +1684,11 @@ fn aggregate_return_storage_is_distinct_from_a_same_frame_source_named_return() 
         let destination = pointer(result);
         assert!(destination.base.proven_distinct(&source.base));
         assert_eq!(
-            state.memory.known_value(&destination),
+            state.memory().known_value(&destination),
             Some(self_pointer.clone())
         );
         assert_eq!(
-            state.memory.known_value(&destination.offset_by_bytes(8)),
+            state.memory().known_value(&destination.offset_by_bytes(8)),
             Some(int32(37))
         );
     }

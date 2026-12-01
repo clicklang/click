@@ -36,7 +36,7 @@ fn wide_address_symbolic_arrays_keep_typed_loads_and_bounded_work() {
             let (entry, setup_work) = crate::instrumentation::measure_deterministic_work(|| {
                 initialize_program_function_globals(&ExecutionState::new(), &function)
             });
-            let memory = entry.memory.clone();
+            let memory = entry.memory().clone();
             // Entry declares the array without contents; a read of an
             // element is its typed entry load.
             assert_eq!(memory.cells.representation_len(), 0);

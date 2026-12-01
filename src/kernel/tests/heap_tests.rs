@@ -2690,20 +2690,20 @@ fn fresh_heap_struct_binding_checks_size_alignment_and_resolution() {
                     pending,
                     &PureFactContext::new().assume_condition_field(null.clone(), !succeeds),
                 );
-                assert!(resolved.memory.heap.pending_object_classes.is_empty());
+                assert!(resolved.memory().heap.pending_object_classes.is_empty());
                 let local_native_output_2400 = resolved.locals().get_native("p");
                 let Some(ProgramValue::Pointer(value)) = local_native_output_2400.as_deref() else {
                     panic!("resolved pointer expected")
                 };
                 if succeeds {
                     assert_eq!(
-                        resolved.memory.declared_class(value.address()),
+                        resolved.memory().declared_class(value.address()),
                         typed.then(|| class.clone())
                     );
                     assert_eq!(value.object_class(), typed.then(|| class.clone()));
                 } else {
                     assert_eq!(value.address(), &Address::null());
-                    assert!(resolved.memory.heap.live_allocations.is_empty());
+                    assert!(resolved.memory().heap.live_allocations.is_empty());
                 }
             }
         }
@@ -2761,7 +2761,7 @@ fn an_allocation_that_ends_the_program_on_failure_continues_only_on_success() {
         panic!("resolved pointer expected")
     };
     assert_ne!(value.address(), &Address::null());
-    assert_eq!(resolved.memory.heap.live_allocations.len(), 1);
+    assert_eq!(resolved.memory().heap.live_allocations.len(), 1);
 }
 
 mod free_base_alias_tests;

@@ -1792,7 +1792,7 @@ fn framed_store_beside_instances(state: &ExecutionState, kept: &[Address]) -> (u
             None => assumptions.clone(),
         };
         state
-            .memory
+            .memory()
             .clone()
             .without_possible_aliasing_cells(&write, 4, &assumptions)
     });

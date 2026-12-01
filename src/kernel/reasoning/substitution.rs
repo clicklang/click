@@ -987,9 +987,11 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                 layout: destination.layout.clone(),
             })
         }),
-        memory: s.memory(&state.memory),
-        // Renaming values leaves the state where its path put it.
-        point: state.point.clone(),
+        at: crate::kernel::primitives::StateAt {
+            memory: s.memory(state.memory()),
+            // Renaming values leaves the state where its path put it.
+            point: state.path_link().clone(),
+        },
         resource_bindings: state.resource_bindings.clone(),
         instance_field_scope: walk_resource_context(&state.instance_field_scope, s),
         body_field_view: state.body_field_view.clone(),
@@ -2933,7 +2935,7 @@ pub(in crate::kernel) fn collect_execution_state_bound_variables(
             collect_expression_value_bound_variables(value, variables);
         }
     }
-    collect_memory_bound_variables(&state.memory, variables);
+    collect_memory_bound_variables(&state.memory(), variables);
     for fact in state.resources.facts() {
         collect_resource_bound_variables(fact.resource(), variables);
     }

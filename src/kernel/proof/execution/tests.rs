@@ -861,7 +861,7 @@ fn return_proposition_rejects_sibling_assumptions_and_other_memory() {
     }
     let (function, mut events) = returned_proposition_trace(&state, &sibling);
     let mut other_state = state.clone();
-    other_state.memory = SymbolicMemory::new().with_block("other_memory_state", 4);
+    *other_state.memory_mut() = SymbolicMemory::new().with_block("other_memory_state", 4);
     let other_context = returned_proposition_context(&other_state);
     let wrong_state =
         returned_proposition_event(&other_context, &other_state, &sibling, &sibling, fact);
@@ -1370,7 +1370,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
     }
     let mut wrong_path = checked;
     let mut other = before.clone();
-    other.memory = SymbolicMemory::new().with_block("other", 4);
+    *other.memory_mut() = SymbolicMemory::new().with_block("other", 4);
     Arc::make_mut(wrong_path.return_observation.as_mut().unwrap()).context =
         returned_proposition_context(&other);
     let mut invalid = events;

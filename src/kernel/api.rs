@@ -1859,10 +1859,10 @@ fn abstract_execution_state_for_join_across_with_policy(
         for sibling in sibling_states {
             crate::instrumentation::record_deterministic_work(
                 sibling.locals.bindings.len()
-                    + sibling.memory.blocks.len()
-                    + sibling.memory.cells.len()
-                    + sibling.memory.union_cells.len()
-                    + sibling.memory.forgotten.ended_local_blocks.len()
+                    + sibling.memory().blocks.len()
+                    + sibling.memory().cells.len()
+                    + sibling.memory().union_cells.len()
+                    + sibling.memory().forgotten.ended_local_blocks.len()
                     + sibling.resources().facts().len(),
             );
             // The state scan reserves the `havoc:N` and `call-havoc:N` marker
@@ -1922,9 +1922,9 @@ fn abstract_execution_state_for_join_across_with_policy(
     // this state lacks, so the siblings' blocks are not walked.
     for sibling in sibling_states {
         let differing = abstract_state
-            .memory
+            .memory()
             .blocks
-            .diff(&sibling.memory.blocks)
+            .diff(&sibling.memory().blocks)
             .filter_map(|change| match change {
                 crate::kernel::primitives::HashedOrdMapChange::Removed(_) => None,
                 crate::kernel::primitives::HashedOrdMapChange::Added(block)
@@ -1935,18 +1935,18 @@ fn abstract_execution_state_for_join_across_with_policy(
             .collect::<Vec<_>>();
         for block in differing {
             let contents = sibling
-                .memory
+                .memory()
                 .blocks
                 .get(&block)
                 .expect("a differing block is held");
-            std::sync::Arc::make_mut(&mut abstract_state.memory.blocks)
+            std::sync::Arc::make_mut(&mut abstract_state.memory_mut().blocks)
                 .insert(block, contents.clone());
         }
     }
-    abstract_state.memory.record_diagnostic_transform(
+    abstract_state.memory_mut().record_diagnostic_transform(
         "retain sibling havoc markers",
-        std::iter::once(state.memory.clone())
-            .chain(sibling_states.iter().map(|state| state.memory.clone()))
+        std::iter::once(state.memory().clone())
+            .chain(sibling_states.iter().map(|state| state.memory().clone()))
             .collect(),
         Vec::new(),
     );
@@ -2146,16 +2146,18 @@ fn abstract_execution_state_for_join_across_with_policy(
     // structure the states share, so equal memories cost nothing and
     // unequal ones cost what differs.
     let common_memory = preserve_exact_common_memory
-        && sibling_states
-            .iter()
-            .all(|sibling| state.memory.differs_only_within(&sibling.memory, preserved));
+        && sibling_states.iter().all(|sibling| {
+            state
+                .memory()
+                .differs_only_within(&sibling.memory(), preserved)
+        });
     let mut memory_requirements = BTreeSet::new();
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
                 branch_memory_delta_requirements(
-                    &abstract_state.memory,
-                    &sibling.memory,
+                    &abstract_state.memory(),
+                    &sibling.memory(),
                     ledger,
                     &mut memory_requirements,
                 )?;
@@ -2164,13 +2166,13 @@ fn abstract_execution_state_for_join_across_with_policy(
         if preserve_exact_common_memory {
             let sibling_memories = sibling_states
                 .iter()
-                .map(|sibling| &sibling.memory)
+                .map(|sibling| sibling.memory())
                 .collect::<Vec<_>>();
             // Record the checked arm, not the scratch memory whose marker
             // union above differs depending on which arm is being abstracted.
             // The join itself already unions every incoming arm's blocks.
             let memory = state
-                .memory
+                .memory()
                 .clone()
                 .with_interface_memory_havoc_preserving_borrows(
                     join_variable(&mut variables, &mut budget)?,
@@ -2181,7 +2183,7 @@ fn abstract_execution_state_for_join_across_with_policy(
             abstract_state.set_memory(memory);
         } else {
             let memory = abstract_state
-                .memory
+                .memory()
                 .clone()
                 .with_loop_memory_havoc_preserving_borrows(
                     join_variable(&mut variables, &mut budget)?,
@@ -6082,7 +6084,7 @@ pub(crate) fn function_entry_representation_states_match(
 ) -> bool {
     borrow_authority_states_match(left, right)
         && left.locals == right.locals
-        && left.memory.heap == right.memory.heap
+        && left.memory().heap == right.memory().heap
         && left.local_cell_values().eq(right.local_cell_values())
         && memories_definitionally_equal(left.memory(), right.memory(), assumptions)
         && contract_certification::resource_contexts_definitionally_equal_with_definitions(
