@@ -7778,7 +7778,11 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             OldMachineTerm::RangeFold { .. } => {
-                let fold = KernelFold::import_machine(v).expect("machine range fold");
+                let fold = KernelFold::import_machine_in(
+                    &mut KernelTermImport::for_exact_field_inputs(),
+                    v,
+                )
+                .expect("machine range fold");
                 match self.retained_fold_in(&fold) {
                     Ok(fold) => fold.export_machine().expect("rewritten machine range fold"),
                     Err(refusal) => {

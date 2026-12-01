@@ -277,6 +277,13 @@ impl KernelFold {
     }
 
     pub(crate) fn import_machine(source: &OldMachineTerm) -> Option<Self> {
+        Self::import_machine_in(&mut KernelTermImport::default(), source)
+    }
+
+    pub(crate) fn import_machine_in(
+        import: &mut KernelTermImport,
+        source: &OldMachineTerm,
+    ) -> Option<Self> {
         let OldMachineTerm::RangeFold {
             start,
             end,
@@ -288,8 +295,9 @@ impl KernelFold {
         else {
             return None;
         };
-        let read = |term| {
-            KernelTerm::retained_machine_operand(
+        let mut read = |term| {
+            KernelTerm::retained_machine_operand_in(
+                import,
                 MachineIntegerType::Int32,
                 MachineOperandView::Old(term),
             )
