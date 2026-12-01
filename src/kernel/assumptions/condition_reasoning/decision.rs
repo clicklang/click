@@ -1467,6 +1467,10 @@ impl PureFactContext {
                 })
             });
         }
+        if let Some((format, op, operands)) = condition.producer_view().overflow() {
+            let direct = self.condition_facts.stored_value(condition);
+            return self.exact_overflow_reading(format, op, operands, direct, Some(condition));
+        }
         match condition.try_old_form() {
             Some(written) => self.exact_condition_value(written),
             None => self.exact_stored_condition_value(condition),
@@ -1617,19 +1621,30 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Option<bool> {
-        use crate::kernel::machine_integer::{Operation, definedness, representation};
         let direct = self
             .condition_facts
             .written_overflow_value(format, op, left, right);
+        self.exact_overflow_reading(
+            format,
+            op,
+            [left, right].map(MachineOperandView::Old),
+            direct,
+            None,
+        )
+    }
+
+    fn exact_overflow_reading(
+        &self,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+        direct: Option<bool>,
+        written: Option<&StoredConditionTerm>,
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Operation, definedness, representation};
         let bounds = Operation::from_overflow(op)
             .filter(|_| representation::has_overflow_test(format))
-            .and_then(|operation| {
-                definedness::bounds_for_operation(
-                    format,
-                    operation,
-                    [left, right].map(MachineOperandView::Old),
-                )
-            });
+            .and_then(|operation| definedness::bounds_for_operation(format, operation, operands));
         let from_bounds = bounds.as_ref().is_some_and(|bounds| {
             bounds.iter().all(|bound| {
                 let Proposition::ConditionIs(condition, true) = bound else {
@@ -1644,11 +1659,9 @@ impl PureFactContext {
         let value = if from_bounds { false } else { direct? };
         if implicit_consulted_premises_capturing() {
             if direct.is_some() {
-                let written = crate::kernel::StoredConditionTerm::written_overflow(
-                    format,
-                    op,
-                    [left, right].map(crate::kernel::MachineOperandView::Old),
-                );
+                let written = written
+                    .cloned()
+                    .unwrap_or_else(|| StoredConditionTerm::written_overflow(format, op, operands));
                 record_implicit_consulted_premises(self, &Proposition::ConditionIs(written, value));
             } else if let Some(bounds) = bounds {
                 for bound in bounds {
