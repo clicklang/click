@@ -397,6 +397,10 @@ A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
 and its reduction elaborated there; one whose reduction fails stays
 `Untyped`, so lowering refuses it as before.
+A floating-point classification of a native operand elaborates to
+`SurfaceProposition::FloatClassification`, and `is_a<class>(p)` of a native
+pointer to `SurfaceProposition::IsA`; lowering builds the classification and
+the type-evidence predicate as before.
 A native application lowering inlines, because it passes a callback or
 returns a proposition, and is no slice operation, elaborates to
 `SurfaceTerm::Specialized`, its body a native term.
@@ -437,10 +441,13 @@ Integer at this call, with no callback parameter and one argument per
 parameter, elaborates to `SurfaceTerm::Apply`, holding the definition
 elaboration instantiated for its arguments; lowering applies that
 definition instead of inferring its type arguments again. Each argument is a
-`SurfaceArgument`: typed at an Integer parameter, and at any other kept as
-written, which lowering reads at its parameter's type. Lowering lowers
-each argument as the Syntax lowering does
-(`lower_click_function_argument_to_spec`) and builds the application
+`SurfaceArgument`, typed by its parameter: an Integer, an algebraic term, the
+null pointer constant at a pointer parameter, or a native operand at another
+C-valued parameter, which lowering converts to the parameter's type
+(`native_parameter_argument`, shared with the Syntax lowering). An argument
+at an array-reference parameter, or one with no native form here, stays as
+written, and lowering reads it at its parameter's type
+(`lower_click_function_argument_to_spec`). Lowering builds the application
 (`integer_function_application`). A generic function whose type arguments
 do not follow from its arguments stays `Untyped`.
 An Integer application lowering inlines, of a function that takes a

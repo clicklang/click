@@ -4332,13 +4332,6 @@ fn spec_integer_to_term(
 }
 
 impl AnnotationLowerer<'_> {
-    fn declared_pointer_element_type(
-        &self,
-        name: impl Into<crate::kernel::BindingName>,
-    ) -> Option<ProgramType> {
-        self.declarations().declared_pointer_element_type(name)
-    }
-
     /// Attach the same checked loop clauses to compiler-lowered statements.
     fn lower_kernel_statement(
         &mut self,
@@ -8304,6 +8297,25 @@ impl AnnotationLowerer<'_> {
                         self.lower_surface_integer(argument, environment)?,
                     ),
                 )),
+                crate::surface::SurfaceArgument::Algebraic(argument) => {
+                    Ok(object_pointer_argument(
+                        parameter,
+                        crate::kernel::SpecPureFunctionArgument::Algebraic(
+                            self.lower_surface_algebraic(argument, environment)?,
+                        ),
+                    ))
+                }
+                crate::surface::SurfaceArgument::NullPointer => Ok(object_pointer_argument(
+                    parameter,
+                    self.null_pointer_argument(definition, parameter, environment),
+                )),
+                crate::surface::SurfaceArgument::Native(argument) => {
+                    let value = self.lower_surface_native(argument, environment)?;
+                    Ok(object_pointer_argument(
+                        parameter,
+                        native_parameter_argument(parameter, value),
+                    ))
+                }
                 crate::surface::SurfaceArgument::Untyped(argument) => self
                     .lower_click_function_argument_to_spec(
                         definition,
@@ -8316,6 +8328,41 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Lower one argument at its parameter's type.
+    /// The C null pointer constant at the pointer-typed parameter
+    /// `parameter`: that pointer type's null value, not an `int32` zero, so
+    /// `rb_parent_is(sub, 0)` compares the model's parent payload with a
+    /// pointer. At an array-reference parameter it is a null array, read,
+    /// by a function that reads memory, at the current point.
+    fn null_pointer_argument(
+        &self,
+        definition: &ClickFunctionDefinition,
+        parameter: &FunctionParameter,
+        environment: &SpecElaborationContext,
+    ) -> crate::kernel::SpecPureFunctionArgument {
+        let interface_type = parameter
+            .click_type()
+            .interface_type()
+            .expect("a null pointer argument is at a pointer parameter");
+        let memory_independent = self
+            .spec_definitions
+            .functions
+            .is_memory_independent(definition.name());
+        let pointer = SpecExpression::Value(ProgramValue::typed_pointer(
+            crate::kernel::Address::null(),
+            interface_type.to_kernel_type(),
+        ));
+        match click_array_element_type(interface_type) {
+            Some(element_type) => crate::kernel::SpecPureFunctionArgument::ArrayRef {
+                // A function that reads no memory reads its arrays at no
+                // state.
+                point: (!memory_independent).then(|| environment.current_point.clone()),
+                pointer,
+                element_type,
+            },
+            None => crate::kernel::SpecPureFunctionArgument::Value(pointer),
+        }
+    }
+
     fn lower_click_function_argument_to_spec(
         &mut self,
         definition: &ClickFunctionDefinition,
@@ -8357,23 +8404,7 @@ impl AnnotationLowerer<'_> {
                             *interface_type,
                         ) =>
                     {
-                        let pointer = SpecExpression::Value(ProgramValue::typed_pointer(
-                            crate::kernel::Address::null(),
-                            interface_type.to_kernel_type(),
-                        ));
-                        Ok(match click_array_element_type(*interface_type) {
-                            Some(element_type) => {
-                                crate::kernel::SpecPureFunctionArgument::ArrayRef {
-                                    // A function that reads no memory reads its
-                                    // arrays at no state.
-                                    point: (!memory_independent)
-                                        .then(|| environment.current_point.clone()),
-                                    pointer,
-                                    element_type,
-                                }
-                            }
-                            None => crate::kernel::SpecPureFunctionArgument::Value(pointer),
-                        })
+                        Ok(self.null_pointer_argument(definition, parameter, environment))
                     }
                     ClickType::Program(_) | ClickType::CObjectPointer { .. }
                         if parameter_is_click_array_ref(parameter) =>
@@ -8411,24 +8442,13 @@ impl AnnotationLowerer<'_> {
                             element_type: array_ref.element_type,
                         })
                     }
-                    ClickType::Program(interface_type) => {
-                        // An argument is at its parameter's type (G2).
-                        let value = self
-                            .lower_pure_parameter_argument_to_spec(
-                                parameter,
-                                argument,
-                                environment,
-                            )?
-                            .at_machine_type(interface_type.to_kernel_type());
-                        Ok(crate::kernel::SpecPureFunctionArgument::Value(value))
-                    }
-                    ClickType::CObjectPointer { .. } => {
-                        let value = self.lower_pure_parameter_argument_to_spec(
-                            parameter,
-                            argument,
-                            environment,
-                        )?;
-                        Ok(crate::kernel::SpecPureFunctionArgument::Value(value))
+                    ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
+                        // Lower the borrowed argument once: wrapping its
+                        // surface tree first would clone every nested call's
+                        // subtree.
+                        let value =
+                            self.lower_contract_expression_to_spec(argument, environment)?;
+                        Ok(native_parameter_argument(parameter, value))
                     }
                 }?;
                 Ok(object_pointer_argument(parameter, lowered))
@@ -11300,6 +11320,29 @@ pub(in crate::surface) fn parameter_pointer_structs<'p>(
 
 /// A lowered argument as its parameter takes it: an object pointer's with
 /// its object class.
+/// A native argument `value` at the C-valued parameter `parameter`: coerced
+/// to an untyped pointer parameter's type, or converted to a scalar one's,
+/// and a scalar at its parameter's machine type (G2).
+fn native_parameter_argument(
+    parameter: &FunctionParameter,
+    value: SpecExpression,
+) -> crate::kernel::SpecPureFunctionArgument {
+    let value = match pure_function_parameter_conversion(parameter) {
+        Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
+            SpecExpression::PointerCoercion(Box::new(value), target)
+        }
+        Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
+        None => value,
+    };
+    let value = match parameter.click_type() {
+        ClickType::Program(interface_type) => {
+            value.at_machine_type(interface_type.to_kernel_type())
+        }
+        _ => value,
+    };
+    crate::kernel::SpecPureFunctionArgument::Value(value)
+}
+
 fn object_pointer_argument(
     parameter: &FunctionParameter,
     lowered: crate::kernel::SpecPureFunctionArgument,

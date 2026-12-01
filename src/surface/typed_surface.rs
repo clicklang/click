@@ -350,6 +350,13 @@ pub(crate) enum SurfaceLetValue {
 pub(crate) enum SurfaceArgument {
     /// An argument at an Integer parameter.
     Integer(SurfaceTerm),
+    /// An argument at an algebraic parameter.
+    Algebraic(SurfaceTerm),
+    /// A native argument at a C-valued parameter that is no array
+    /// reference, which lowering converts to the parameter's type.
+    Native(SurfaceTerm),
+    /// The C null pointer constant at a pointer-typed parameter.
+    NullPointer,
     /// An argument at a parameter of another type, which lowering reads at
     /// that type.
     Untyped(SyntaxTerm),
@@ -437,6 +444,18 @@ pub(crate) enum SurfaceProposition<'s> {
     /// the operand elaborated as a native comparison's operand is.
     Defined {
         operand: SurfaceTerm,
+    },
+    /// A floating-point classification of a native operand, such as
+    /// `isnan(x)`.
+    FloatClassification {
+        operand: SurfaceTerm,
+        classification: crate::kernel::FloatClassification,
+    },
+    /// `is_a<class>(pointer)` of a native pointer: the type evidence a
+    /// typed call's domain records.
+    IsA {
+        class: crate::kernel::effective_type::CAccessClass,
+        pointer: SurfaceTerm,
     },
     /// A range form over `item`, which ranges over `item_type`, the type
     /// elaboration gives the range from its endpoints, with the body
@@ -585,6 +604,18 @@ impl<'s> SurfaceProposition<'s> {
                 }
                 Frame::Visit(SurfaceProposition::Defined { operand }) => {
                     built.push(SurfaceProposition::Defined { operand });
+                }
+                Frame::Visit(SurfaceProposition::FloatClassification {
+                    operand,
+                    classification,
+                }) => {
+                    built.push(SurfaceProposition::FloatClassification {
+                        operand,
+                        classification,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::IsA { class, pointer }) => {
+                    built.push(SurfaceProposition::IsA { class, pointer });
                 }
                 Frame::BuildNot => {
                     let body = built.pop().expect("owned negation body");
@@ -742,6 +773,31 @@ impl<'s> SurfaceProposition<'s> {
                         ..
                     },
                 ) if selector == context_selector => pending.push((body, context_body)),
+                (
+                    SurfaceProposition::Defined { operand },
+                    SurfaceProposition::Defined {
+                        operand: context_operand,
+                    },
+                ) => terms.push((operand, context_operand)),
+                (
+                    SurfaceProposition::FloatClassification {
+                        operand,
+                        classification,
+                    },
+                    SurfaceProposition::FloatClassification {
+                        operand: context_operand,
+                        classification: context_classification,
+                    },
+                ) if classification == context_classification => {
+                    terms.push((operand, context_operand));
+                }
+                (
+                    SurfaceProposition::IsA { class, pointer },
+                    SurfaceProposition::IsA {
+                        class: context_class,
+                        pointer: context_pointer,
+                    },
+                ) if class == context_class => terms.push((pointer, context_pointer)),
                 (
                     SurfaceProposition::Let { name, value, body },
                     SurfaceProposition::Let {
@@ -1199,9 +1255,12 @@ where
             for (argument, context_argument) in arguments.iter().zip(context_arguments) {
                 match (argument, context_argument) {
                     (_, SurfaceArgument::Untyped(_)) => {}
-                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context)) => {
+                    (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
+                    | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
+                    | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
                         pair(argument, context)
                     }
+                    (SurfaceArgument::NullPointer, SurfaceArgument::NullPointer) => {}
                     _ => return false,
                 }
             }
