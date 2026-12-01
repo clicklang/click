@@ -2542,6 +2542,42 @@ mod tests {
     /// supplies it as a boxed tree or as a shared root, so a comparison can
     /// hold the observation handle and compare operands by id.
     #[test]
+    fn stored_read_guards_keep_the_native_conditional_observation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&memory),
+            Address::symbolic(Variable(954004)),
+            LoadKind::Int32,
+        );
+        let zero = OldMachineTerm::constant(0);
+        let native = StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+            format,
+            relation: CompareRelation::Equal,
+            left: Box::new(read.clone()),
+            right: Box::new(zero.clone()),
+        });
+        let stored = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [&read, &zero].map(MachineOperandView::Old),
+        );
+        let observe = |condition| {
+            IntegerTerm::from_machine(
+                format,
+                OldMachineTerm::If {
+                    condition,
+                    then_term: Box::new(OldMachineTerm::constant(1)),
+                    else_term: Box::new(zero.clone()),
+                },
+            )
+            .expect("conditional observation")
+        };
+        assert_eq!(observe(stored), observe(native));
+    }
+
+    #[test]
     fn boxed_and_shared_producers_get_one_observation_identity() {
         use MachineBinaryOp as O;
         use MachineIntegerType as Ty;

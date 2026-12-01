@@ -1033,6 +1033,25 @@ impl StoredConditionTerm {
         )))
     }
 
+    /// Keep the predicate and both written operands without evaluating them
+    /// or renaming an operand that reads memory.
+    pub(crate) fn written_machine_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        let operands = operands.map(|operand| match operand {
+            MachineOperandView::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
+                KernelTerm::scalar_read_descriptor(format, point, address, *kind)
+                    .unwrap_or_else(|| Self::machine_predicate_operand(format, operand))
+            }
+            _ => Self::machine_predicate_operand(format, operand),
+        });
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format, relation, operands,
+        )))
+    }
+
     fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
@@ -1052,7 +1071,7 @@ impl StoredConditionTerm {
             MachineOperandView::Old(OldMachineTerm::Constant {
                 format: written,
                 bits,
-            }) => KernelTerm::intern(
+            }) if *bits <= written.format().mask() => KernelTerm::intern(
                 KernelType::Program(format.program_type()),
                 KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(
                     *written, *bits,

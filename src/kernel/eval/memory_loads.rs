@@ -5013,18 +5013,18 @@ fn canonical_address(address: &Address) -> Address {
     address.with_offset(canonical_offset_term(&address.offset))
 }
 
-pub(crate) fn canonical_overflow_condition(
+pub(crate) fn canonical_machine_condition(
     view: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
-    let (format, operation, operands) = view.overflow()?;
+    let (operator, operands) = view.machine_predicate()?;
     let operands = operands.map(|operand| canonical_term(&operand.written_predicate_operand()));
-    Some(StoredConditionTerm::written_overflow(
-        format,
-        operation,
-        operands
-            .each_ref()
-            .map(crate::kernel::MachineOperandView::Old),
-    ))
+    Some(
+        operator.build_written(
+            operands
+                .each_ref()
+                .map(crate::kernel::MachineOperandView::Old),
+        ),
+    )
 }
 
 /// The canonical form for a condition: every operand takes its
@@ -5032,11 +5032,12 @@ pub(crate) fn canonical_overflow_condition(
 /// identically. The comparison direction of the canonical model for
 /// whole facts.
 pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionTerm {
-    if let Some(overflow) = canonical_overflow_condition(BooleanOperandView::Native(condition)) {
-        return overflow.producer_view().native().into_owned();
+    let view = BooleanOperandView::Native(condition);
+    if let Some(canonical) = canonical_machine_condition(view) {
+        return canonical.producer_view().native().into_owned();
     }
     match condition {
-        _ if keeps_written_condition(BooleanOperandView::Native(condition)) => condition.clone(),
+        _ if keeps_written_condition(view) => condition.clone(),
         OldConditionTerm::Float32(float_condition) => {
             OldConditionTerm::Float32(float_condition.map_bitvector_terms(canonical_term))
         }
@@ -5051,20 +5052,7 @@ pub(crate) fn canonical_condition(condition: &OldConditionTerm) -> OldConditionT
             Box::new(canonical_address(left)),
             Box::new(canonical_address(right)),
         ),
-        condition => {
-            let (op, left, right) = condition
-                .as_bitvector_comparison()
-                .expect("every other condition has its own arm");
-            let BitvectorComparisonOp::Compare(format, relation) = op else {
-                unreachable!("overflow is canonicalized above");
-            };
-            OldConditionTerm::raw_machine_comparison(
-                format,
-                relation,
-                canonical_term(left),
-                canonical_term(right),
-            )
-        }
+        _ => unreachable!("machine predicates are canonicalized above"),
     }
 }
 
@@ -5078,7 +5066,7 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
         return fact.clone();
     }
     use crate::kernel::{PointerEquality, StoredConditionTerm};
-    if let Some(canonical) = canonical_overflow_condition(condition.producer_view()) {
+    if let Some(canonical) = canonical_machine_condition(condition.producer_view()) {
         return Proposition::condition_is(canonical, *value);
     }
     // Canonicalize the written displacements, keeping the producer's block
@@ -5406,21 +5394,9 @@ fn select_scalar_reads_impl(
             Task::RebuildConditionBinary(op) => {
                 let right = term_results.pop().expect("visited right condition operand");
                 let left = term_results.pop().expect("visited left condition operand");
-                let condition = match op {
-                    BitvectorComparisonOp::Overflows(format, operation) => {
-                        StoredConditionTerm::written_overflow(
-                            format,
-                            operation,
-                            [&left, &right].map(crate::kernel::MachineOperandView::Old),
-                        )
-                    }
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        StoredConditionTerm::from_native_input(
-                            OldConditionTerm::raw_machine_comparison(format, relation, left, right),
-                        )
-                    }
-                };
-                condition_results.push(condition);
+                condition_results.push(
+                    op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old)),
+                );
             }
             Task::RebuildFloatCondition {
                 is_float64,

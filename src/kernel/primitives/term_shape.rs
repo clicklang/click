@@ -543,6 +543,21 @@ impl BitvectorComparisonOp {
         }
     }
 
+    /// Preserve the written operands and operator without folding.
+    pub(crate) fn build_written(
+        self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> StoredConditionTerm {
+        match self {
+            Self::Compare(format, relation) => {
+                StoredConditionTerm::written_machine_comparison(format, relation, operands)
+            }
+            Self::Overflows(format, operation) => {
+                StoredConditionTerm::written_overflow(format, operation, operands)
+            }
+        }
+    }
+
     /// Applies the comparison through its smart constructor.
     pub(crate) fn build(
         self,
@@ -556,23 +571,6 @@ impl BitvectorComparisonOp {
             Self::Overflows(format, op) => {
                 StoredConditionTerm::machine_overflows(format, op, left, right)
             }
-        }
-    }
-}
-
-impl OldConditionTerm {
-    /// Retain the direction and operands of a comparison without folding.
-    pub(crate) fn raw_machine_comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::Compare {
-            format,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
         }
     }
 }
@@ -818,26 +816,12 @@ mod tests {
     fn every_comparison_splits_back_from_its_bare_node() {
         for op in comparison_ops() {
             let [left, right] = [variable(1), variable(2)];
-            let field = match op {
-                BitvectorComparisonOp::Compare(format, relation) => {
-                    OldConditionTerm::raw_machine_comparison(
-                        format,
-                        relation,
-                        left.clone(),
-                        right.clone(),
-                    )
-                    .into()
-                }
-                BitvectorComparisonOp::Overflows(format, operation) => {
-                    StoredConditionTerm::written_overflow(
-                        format,
-                        operation,
-                        [&left, &right].map(crate::kernel::MachineOperandView::Old),
-                    )
-                }
-            };
+            let field =
+                op.build_written([&left, &right].map(crate::kernel::MachineOperandView::Old));
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
+            assert_eq!(operator.format(), op.format());
+            assert!(field.root().unwrap().cached_condition_output().is_none());
             for (written, operand) in [left, right].iter().zip(operands) {
                 assert!(
                     crate::kernel::machine_operand_syntax_cmp(

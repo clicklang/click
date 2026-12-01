@@ -7380,7 +7380,9 @@ impl PureFactContext {
         // by definition, is asked too.
         let decide_canonical = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
             let written = BooleanOperandView::Native(condition);
-            if let Some(canonical) = crate::kernel::eval::canonical_overflow_condition(written) {
+            if written.overflow().is_some()
+                && let Some(canonical) = crate::kernel::eval::canonical_machine_condition(written)
+            {
                 return (!canonical.producer_view().syntax_equal(written))
                     .then(|| graph.decide_stored(&canonical))
                     .flatten();

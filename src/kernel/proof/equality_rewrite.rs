@@ -35,7 +35,7 @@ pub(super) fn rebuild_machine_comparison(
     relation: CompareRelation,
     left: OldMachineTerm,
     right: OldMachineTerm,
-) -> OldConditionTerm {
+) -> StoredConditionTerm {
     let (left, right) = if matches!(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::UInt32
@@ -44,7 +44,11 @@ pub(super) fn rebuild_machine_comparison(
     } else {
         (left, right)
     };
-    OldConditionTerm::raw_machine_comparison(format, relation, left, right)
+    StoredConditionTerm::written_machine_comparison(
+        format,
+        relation,
+        [&left, &right].map(MachineOperandView::Old),
+    )
 }
 
 /// Rebuild a rewritten top-level goal comparison as specification lowering
@@ -70,35 +74,22 @@ fn rebuild_goal_machine_comparison(
         BitvectorComparisonOp::Compare(format, relation) => (format, relation),
     };
     let rebuilt = rebuild_machine_comparison(format, relation, left, right);
-    if let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = &rebuilt
-        && let Some(value) = crate::kernel::machine_integer::comparison::logical_comparison_decision(
-            *format,
-            *relation,
-            [
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ],
-        )
-    {
+    let (_, _, operands) = rebuilt
+        .producer_view()
+        .comparison()
+        .expect("rewritten comparison");
+    if let Some(value) = crate::kernel::machine_integer::comparison::logical_comparison_decision(
+        format, relation, operands,
+    ) {
         return StoredConditionTerm::constant(value);
     }
     // Rewriting can expose an address mask that the comparison constructor canonicalizes.
-    if rebuilt.as_pointer_alignment().is_some()
-        && let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } = rebuilt
-    {
-        return StoredConditionTerm::int64_equal(*left, *right);
+    if rebuilt.as_pointer_alignment().is_some() {
+        let [left, right] =
+            operands.map(|operand| operand.written_predicate_operand().into_owned());
+        return StoredConditionTerm::int64_equal(left, right);
     }
-    rebuilt.into()
+    rebuilt
 }
 
 pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
