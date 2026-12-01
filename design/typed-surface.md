@@ -397,6 +397,12 @@ A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
 and its reduction elaborated there; one whose reduction fails stays
 `Untyped`, so lowering refuses it as before.
+A sequence comparison's operands are sequence Surface terms
+(`sequence_surface_term`): a literal of native elements
+(`SurfaceTerm::SequenceLiteral`), a concatenation (`SequenceConcat`), or a
+sequence read through `old` or `at`, elaborated in that state's scope. In
+`x in s` the element is a native term and `s` a sequence term. Lowering
+reads them as the Syntax lowering does; any other operand stays `Untyped`.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
 `SurfaceProposition::Separate`, `Contains` and `ResourceViewable` over
 `SurfaceResource` subjects: `at(p, r)` elaborated in that point's scope, a
