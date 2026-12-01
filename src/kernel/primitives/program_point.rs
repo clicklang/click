@@ -1912,6 +1912,17 @@ impl ProgramPoint {
         .settled()
     }
 
+    /// The point a fact places `memory` at: the state at `path`, as a
+    /// fact that quotes a memory and its point says it is.
+    pub(crate) fn of_fact(memory: &SymbolicMemory, path: &PathLink) -> Self {
+        Self {
+            memory: PointMemory::Snapshot(intern_memory_ref(memory)),
+            path: path.clone(),
+            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+        }
+        .settled()
+    }
+
     /// The point a state stands at on its path.
     #[cfg_attr(not(test), allow(dead_code))]
     /// The point a state with `memory` stands at, `path` being the last
@@ -1919,7 +1930,7 @@ impl ProgramPoint {
     /// memory's log, are a point of their own after that one, so the point
     /// handed out holds the memory it names. The log determines the
     /// successor even when the steps return to the predecessor's contents.
-    pub(crate) fn of_state(memory: &SymbolicMemory, path: &PathLink) -> Self {
+    pub(super) fn of_state(memory: &SymbolicMemory, path: &PathLink) -> Self {
         assert!(
             memory.pending_steps.is_none(),
             "a state with staged steps is read before its atomic region completes"

@@ -422,7 +422,7 @@ impl PureFactContext {
             return false;
         }
         let paths = crate::kernel::eval::evaluate_spec_memory_load_paths(
-            &crate::kernel::ProgramPoint::of_state(memory, point),
+            &crate::kernel::ProgramPoint::of_fact(memory, point),
             memory,
             pointer.clone(),
             value_type,
