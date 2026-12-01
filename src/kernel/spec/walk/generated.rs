@@ -382,7 +382,7 @@ impl Gen {
             1 => SpecPureFunctionArgument::Integer(self.int(depth)),
             2 => SpecPureFunctionArgument::Algebraic(self.alg(depth)),
             _ => SpecPureFunctionArgument::ArrayRef {
-                point: self.memory(),
+                point: Some(self.memory()),
                 pointer: self.expr(depth),
                 element_type: ProgramType::Int32,
             },

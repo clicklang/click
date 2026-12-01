@@ -572,7 +572,7 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
                     SpecPureFunctionArgument::Value(argument)
                 } else {
                     SpecPureFunctionArgument::ArrayRef {
-                        point: SpecPoint::Current,
+                        point: Some(SpecPoint::Current),
                         pointer: argument,
                         element_type: ProgramType::Int32,
                     }
@@ -851,7 +851,7 @@ fn cold_native_array_argument_retains_the_entry_point_across_local_stores() {
     let local = Address::new("local:unrelated".into(), AddressOffset::constant(0));
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let argument = SpecPureFunctionArgument::ArrayRef {
-        point: SpecPoint::Current,
+        point: Some(SpecPoint::Current),
         pointer: SpecExpression::Value(ProgramValue::typed_pointer(
             pointer,
             ProgramType::Int32Pointer,
@@ -877,7 +877,10 @@ fn cold_native_array_argument_retains_the_entry_point_across_local_stores() {
         else {
             panic!("native array argument");
         };
-        assert_eq!(point.read_version_id(), entry.observation_point_id());
+        assert_eq!(
+            point.as_ref().unwrap().read_version_id(),
+            entry.observation_point_id()
+        );
         let SpecCallArgument::Native(argument) = &path.value else {
             unreachable!()
         };
@@ -1213,7 +1216,7 @@ fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
     let _session = VerificationSession::enter();
     let array = Address::symbolic(Variable(1013811));
     let argument = SpecPureFunctionArgument::ArrayRef {
-        point: SpecPoint::Current,
+        point: Some(SpecPoint::Current),
         pointer: SpecExpression::Value(ProgramValue::typed_pointer(
             array.clone(),
             ProgramType::Int32Pointer,
@@ -1254,7 +1257,10 @@ fn pure_function_array_keeps_its_selected_point_without_an_indexed_version() {
             let PureFunctionArgument::ArrayRef { point, .. } = argument else {
                 panic!("array argument retains a point");
             };
-            assert_eq!(point.read_version_id(), state.observation_point_id());
+            assert_eq!(
+                point.as_ref().unwrap().read_version_id(),
+                state.observation_point_id()
+            );
         }
     }
 }

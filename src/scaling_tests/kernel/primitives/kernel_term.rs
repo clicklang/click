@@ -997,7 +997,7 @@ fn pointer_call_handoffs_retain_prepared_argument_dags() {
             assert!(work <= 48, "size={size} unrelated={unrelated} work={work}");
             let (reference, work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTerm::shared_array_reference(
-                    crate::kernel::ProgramPoint::at(&memory),
+                    Some(crate::kernel::ProgramPoint::at(&memory)),
                     root.clone(),
                     ProgramType::Int32,
                 )

@@ -529,6 +529,15 @@ impl MemoryStateLabels {
         )
     }
 
+    /// The naming tables of the current state, for a value read at no state.
+    fn current_naming(&self) -> Option<&NamingTables> {
+        self.source_memories
+            .iter()
+            .find(|(_, point, _)| point == "current")
+            .map(|(_, _, naming)| naming.as_ref())
+            .or(self.naming.as_deref())
+    }
+
     fn source_memory_context(&self, memory: &SymbolicMemory) -> Option<(&str, &NamingTables)> {
         // Exact storage roots identify a state without walking memory. When
         // one memory is both the current state and another recorded one,
@@ -2204,8 +2213,11 @@ impl Renderer<'_> {
                 } else {
                     self.push("array-ref(");
                 }
-                self.memory(memory.memory());
-                self.push(", ");
+                // An array read at no state shows its pointer alone.
+                if let Some(memory) = memory {
+                    self.memory(memory.memory());
+                    self.push(", ");
+                }
                 self.cvalue(pointer);
                 self.push(")");
             }

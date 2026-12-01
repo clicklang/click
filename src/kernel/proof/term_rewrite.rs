@@ -8661,7 +8661,7 @@ mod tests {
                 IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "observe_array".into(),
                     vec![PureFunctionArgument::ArrayRef {
-                        point: crate::kernel::ProgramPoint::of_memory(&memory),
+                        point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                         pointer: ProgramValue::Pointer(Pointer::new(
                             pointer,
                             ProgramType::VoidPointer,
@@ -8706,7 +8706,7 @@ mod tests {
             };
             assert_eq!(pointer.address(), &expected_pointer);
             assert_eq!(*element_type, ProgramType::UInt8);
-            let memory = point.memory();
+            let memory = point.as_ref().unwrap().memory();
             assert!(std::sync::Arc::ptr_eq(
                 &memory.blocks,
                 &original_memory.blocks

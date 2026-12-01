@@ -9049,15 +9049,17 @@ fn evaluate_spec_pure_function_argument_paths_in(
             pointer,
             element_type,
         } => {
+            // A function that reads no memory reads its arrays at no state.
             let source = match source {
-                SpecPoint::Current => state.program_point(),
-                SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
+                None => None,
+                Some(SpecPoint::Current) => Some(state.program_point()),
+                Some(SpecPoint::FunctionEntry | SpecPoint::LoopEntry) => {
                     let Some(entry) = loop_entry_state else {
                         return Ok(Vec::new());
                     };
-                    entry.program_point()
+                    Some(entry.program_point())
                 }
-                SpecPoint::At(point) => point.clone(),
+                Some(SpecPoint::At(point)) => Some(point.clone()),
             };
             Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
@@ -9069,7 +9071,9 @@ fn evaluate_spec_pure_function_argument_paths_in(
             .map(|path| {
                 // Preserve the existing selected state; retain the pointer
                 // expression separately from its native descriptor reading.
-                let version = array_ref_argument_point(&source, &path.value.native());
+                let version = source
+                    .as_ref()
+                    .map(|source| array_ref_argument_point(source, &path.value.native()));
                 let value = if budget.machine_result_production_disabled
                     || !path.value.program_type().is_pointer()
                 {

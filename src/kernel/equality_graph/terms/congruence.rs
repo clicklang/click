@@ -20,7 +20,8 @@ use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
     Value(ProgramType),
-    Array(crate::kernel::program_point::ReadKey, ProgramType),
+    /// The array's read state, none for an array read at no state.
+    Array(Option<crate::kernel::program_point::ReadKey>, ProgramType),
     Algebraic,
     ProvenanceRead(ReadKey),
     PointerBoundsRead(ReadKey),
@@ -1323,7 +1324,7 @@ impl TermClasses {
                             element_type,
                         } => {
                             pending.push(Work::Wrap(ArgumentTag::Array(
-                                point.congruence_read_key(),
+                                point.as_ref().map(ProgramPoint::congruence_read_key),
                                 *element_type,
                             )));
                             pending.push(Work::Value(pointer));
