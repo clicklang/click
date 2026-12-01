@@ -9011,6 +9011,7 @@ mod integer_match_substitution_scope_tests {
     fn machine_match_variable_substitution_shadows_and_freshens_each_arm() {
         let x = Variable(31);
         let y = Variable(32);
+        let free = Variable(33);
         let matched = |variable| OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
                 AlgebraicValueType::Program(ProgramType::Int32),
@@ -9021,7 +9022,10 @@ mod integer_match_substitution_scope_tests {
                 bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
                     OldMachineTerm::Variable(variable),
                 ))],
-                body: OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
+                body: OldMachineTerm::add(
+                    OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
+                    OldMachineTerm::Variable(free),
+                ),
             }],
         };
         let replace = |term: &OldMachineTerm| {
@@ -9037,12 +9041,15 @@ mod integer_match_substitution_scope_tests {
         else {
             panic!("machine declaration");
         };
-        assert!(![x, y].contains(fresh));
+        assert!(![x, y, free].contains(fresh));
         assert_eq!(
             arm.body,
             OldMachineTerm::add(
-                OldMachineTerm::Variable(y),
-                OldMachineTerm::Variable(*fresh)
+                OldMachineTerm::add(
+                    OldMachineTerm::Variable(y),
+                    OldMachineTerm::Variable(*fresh)
+                ),
+                OldMachineTerm::Variable(free)
             )
         );
         assert_eq!(arm.binding_names.get(0), Some("payload"));

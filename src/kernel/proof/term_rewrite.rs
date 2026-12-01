@@ -5806,6 +5806,7 @@ impl<'a> TermRewrite<'a> {
         };
         let source = OldMachineTerm::Variable(from);
         let mut rewrite = TermRewrite::for_bits(&source, to);
+        rewrite.ensure_replacement_carriers();
         if arms
             .iter()
             .flat_map(|arm| &arm.bindings)
