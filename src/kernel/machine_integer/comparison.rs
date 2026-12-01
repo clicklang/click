@@ -264,7 +264,7 @@ pub(crate) fn retains_int32_match(
         })
 }
 
-/// Select a native equality over a retained int32 fold or its immediate sum.
+/// Select a machine equality over a retained int32 fold or its immediate sum.
 /// Surface raises these operands as explicit Integer observations because
 /// direct machine comparison syntax retains a different comparison node.
 pub(crate) fn int32_fold_equality(

@@ -649,6 +649,11 @@ and logical alignment checks build the same masked-address predicate. Unit,
 Markdown, Rust import and example checks passed on the merged change.
 [PR 4828](https://github.com/clicklang/click/pull/4828)
 
+Logical machine comparisons and bounded machine conditional guards now store
+their retained comparisons directly as shared Boolean roots. The guard tests
+cover arithmetic depths through 1,024 and require zero machine exports.
+[PR 4830](https://github.com/clicklang/click/pull/4830)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
