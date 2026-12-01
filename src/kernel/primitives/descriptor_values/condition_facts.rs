@@ -33,6 +33,10 @@ impl StoredConditionTerm {
         self.with_written_key(|key| key.compare(WrittenFactKey::native(written)).is_eq())
     }
 
+    pub(in crate::kernel) fn matches_written_field(&self, other: &Self) -> bool {
+        self.with_written_key(|left| other.with_written_key(|right| left.compare(right).is_eq()))
+    }
+
     fn with_written_key<R>(&self, read: impl FnOnce(WrittenFactKey<'_>) -> R) -> R {
         let root = match &self.0 {
             StoredCondition::Input(input) => return read(WrittenFactKey::native(input)),
