@@ -3621,15 +3621,15 @@ impl PureFactContext {
             conclusion => conclusion,
         };
         if let Some((format, op, operands)) = target.overflow() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
             let mut variables = BTreeSet::new();
-            for operand in &written {
+            for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
             candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
+            let written = operands.map(MachineOperandView::written_predicate_operand);
             visit_conclusion_conditions(conclusion, |field| {
                 if let Some((pattern_format, pattern_op, pattern)) =
                     field.producer_view().overflow()
@@ -3654,7 +3654,7 @@ impl PureFactContext {
             // only a bound occurrence in the conclusion supplies a witness.
             if relation != CompareRelation::Equal || format.format().bits() > 32 {
                 let mut variables = BTreeSet::new();
-                for operand in &written {
+                for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
                 candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
