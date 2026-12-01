@@ -1337,10 +1337,14 @@ impl DifferenceGraph {
     /// What the inserted facts decide about a written condition.
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         use OldConditionTerm as C;
-        if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
+        if let C::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } = condition
         {
-            return self.decide_stored(&widened);
+            return self.decide_written_comparison(*format, *relation, [left, right]);
         }
         if let C::AddressOffsetEqual(a, b) = condition
             && let Some(answer) = offset_mismatch(a, b)
@@ -1409,9 +1413,33 @@ impl DifferenceGraph {
         {
             return self.decide_shared_order(&view);
         }
-        let [(domain, lower, upper, strict)] = condition_orders(condition, true)[..] else {
-            return None;
+        None
+    }
+
+    pub(in crate::kernel) fn decide_written_comparison(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{
+            Relation,
+            comparison::{directed_machine_comparison, widen_written_narrow_comparison},
         };
+        if format.format().bits() < 32 {
+            return self
+                .decide_stored(&widen_written_narrow_comparison(format, relation, operands));
+        }
+        let domain = order_domain(format)?;
+        if relation == CompareRelation::Equal {
+            let [left, right] = operands.map(V::Old);
+            return self.decide_equality_views(format, left, right);
+        }
+        if self.contradictory {
+            return None;
+        }
+        let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, true);
+        let strict = relation == Relation::Less;
         // An unsigned `a - b` with `b <= a` does not wrap, so it lies in
         // `[0, a]`: it is at most `a`, and below `a` when `b >= 1`.
         if let (

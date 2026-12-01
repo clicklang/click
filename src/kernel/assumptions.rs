@@ -1669,11 +1669,22 @@ impl ConditionDecisionKey {
             BooleanOperandView::Native(_) => view,
         };
         let (format, relation, operands) = view.comparison()?;
-        let comparison = AtomicConditionKey::MachinePredicate(
+        Some(Self::from_written_comparison(
+            format,
+            relation,
+            operands.map(|operand| operand.written_predicate_operand().into_owned()),
+        ))
+    }
+
+    fn from_written_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [OldMachineTerm; 2],
+    ) -> Self {
+        Self::Comparison(std::sync::Arc::new(AtomicConditionKey::MachinePredicate(
             BitvectorComparisonOp::Compare(format, relation),
-            Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned())),
-        );
-        Some(Self::Comparison(std::sync::Arc::new(comparison)))
+            Box::new(operands),
+        )))
     }
 }
 

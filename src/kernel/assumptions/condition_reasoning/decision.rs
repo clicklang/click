@@ -1201,6 +1201,19 @@ impl PureFactContext {
         let BooleanOperandView::Shared(root) = view else {
             return self.decide(view.native_leaf()?);
         };
+        if matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::BoolCompare { .. }
+        ) {
+            // Keep the supplied output and the existing premise capture spelling.
+            if root.cached_condition_output().is_some() || implicit_consulted_premises_capturing() {
+                return self.decide(&view.native());
+            }
+            return crate::instrumentation::with_decision_fuel(
+                crate::instrumentation::DECISION_FUEL_LIMIT,
+                || self.decide_stored_machine_comparison(&view.stored_field()),
+            );
+        }
         let is_integer = view.is_integer_comparison();
         let is_overflow = matches!(
             root.node(),
@@ -1248,6 +1261,40 @@ impl PureFactContext {
             );
         }
         result
+    }
+
+    fn decide_stored_machine_comparison(&self, field: &StoredConditionTerm) -> Option<bool> {
+        if solve_reasoning_interrupted() {
+            return None;
+        }
+        let (BitvectorComparisonOp::Compare(format, relation), [left, right]) =
+            field.written_machine_predicate_operands()?
+        else {
+            return None;
+        };
+        if let Some(value) = self
+            .difference_graph
+            .built()
+            .and_then(|graph| graph.decide_written_comparison(format, relation, [left, right]))
+        {
+            return Some(value);
+        }
+        let key = ConditionDecisionKey::from_written_comparison(
+            format,
+            relation,
+            [left.clone(), right.clone()],
+        );
+        self.memoized_condition_decision(key, || {
+            if left == right {
+                return Some(relation.holds(0, 0));
+            }
+            self.decide_inner(&OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            })
+        })
     }
 
     pub(in crate::kernel) fn decide_intrinsically(condition: &OldConditionTerm) -> Option<bool> {
@@ -3084,6 +3131,42 @@ fn exact_stored_word_comparison_prefers_the_written_fact_to_its_mirror() {
     facts.condition_facts = facts.condition_facts.with_inserted(query.clone(), false);
     assert_eq!(facts.exact_written_condition_value(&query), Some(false));
     assert!(root.cached_condition_output().is_none());
+}
+
+#[test]
+fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, VerificationSession,
+    };
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int128;
+    let operands = [991126, 991127]
+        .map(|id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id)));
+    let value = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, operands);
+    let context = PureFactContext::new();
+    for (relation, expected, native_first) in [
+        (CompareRelation::LessEqual, true, false),
+        (CompareRelation::LessThan, false, true),
+    ] {
+        let root =
+            KernelTerm::boolean_comparison_raw(format, relation, [value.clone(), value.clone()]);
+        let view = BooleanOperandView::Shared(&root);
+        if native_first {
+            assert_eq!(context.decide(&view.native()), Some(expected));
+        }
+        assert_eq!(context.decide_boolean_operand(view), Some(expected));
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            crate::instrumentation::with_decision_fuel(0, || context.decide_boolean_operand(view)),
+            None
+        );
+        assert_eq!(context.decide_boolean_operand(view), Some(expected));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_condition_output().is_none());
+        if !native_first {
+            assert_eq!(context.decide(&view.native()), Some(expected));
+        }
+    }
 }
 
 #[test]
