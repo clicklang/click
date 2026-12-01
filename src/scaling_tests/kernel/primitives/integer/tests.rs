@@ -6,6 +6,39 @@ use super::*;
 use crate::kernel::MachineCastSpelling;
 
 #[test]
+fn preparing_a_selected_machine_slot_ignores_other_arguments() {
+    let mut samples = Vec::new();
+    for size in [8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let arguments = (0..size)
+            .map(|i| {
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                    Variable(998900 + i),
+                )))
+            })
+            .collect();
+        let application = SharedPureApplication::intern("selected_word".into(), arguments);
+        let index = application.arity() - 1;
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let root = application.common_argument(index).unwrap();
+            assert!(
+                matches!(root.node(), KernelTermNode::Variable(v) if *v == Variable(998900 + index as u64))
+            );
+            assert_eq!(application.common_argument(index), Some(root));
+        });
+        assert!(application.0.output.get().is_none());
+        assert!(application.0.slots[..index].iter().all(
+            |slot| matches!(slot, ApplicationSlot::Machine { output, .. } if output.get().is_none())
+        ));
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn exact_integer_numeric_work_has_explicit_size_scaling() {
     let mut additions = Vec::new();
     let mut products = Vec::new();

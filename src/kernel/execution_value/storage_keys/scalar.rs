@@ -106,6 +106,9 @@ impl ArgumentKey {
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
+        if let Some(producer) = root.written_machine_slot() {
+            return Self::Program(producer.storage_key().clone());
+        }
         if let Some(value) = root.written_argument() {
             return Self::native(value);
         }
@@ -405,6 +408,12 @@ impl ScalarStorageKey {
         values.pop().expect("scalar key")
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
+        if let Some(producer) = root.written_machine_slot() {
+            let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
+                unreachable!("machine argument carrier");
+            };
+            return key.clone();
+        }
         let float = FloatOperandView::from_shared(root);
         let wide = root.ty() == &KernelType::Program(ProgramType::Float64);
         Self::new(match root.node() {
@@ -783,7 +792,8 @@ impl Drop for ScalarStorageKey {
 }
 
 fn has_scalar_key(root: &KernelTerm) -> bool {
-    root.written_argument().is_none()
+    root.written_machine_slot().is_none()
+        && root.written_argument().is_none()
         && matches!(root.ty(), KernelType::Program(ty)
             if MachineIntegerType::from_program_type(*ty).is_some()
                 || KernelFloatType::from_program_type(*ty).is_some())

@@ -486,7 +486,7 @@ pub struct KernelCallArgument {
 
 impl KernelCallArgument {
     pub fn value(&self) -> &PureFunctionArgument {
-        &self.application.arguments()[self.index]
+        self.application.argument(self.index)
     }
 }
 
@@ -1845,6 +1845,22 @@ impl KernelTerm {
         )
     }
 
+    /// The selected C machine argument, including its exact result carrier.
+    pub(in crate::kernel) fn written_machine_slot(
+        &self,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let slot = match self.node() {
+            KernelTermNode::CallArgument(argument)
+            | KernelTermNode::ImportedScalar(KernelImportedScalar {
+                source: ImportedScalarSource::Call { argument, .. },
+                ..
+            }) => argument,
+            KernelTermNode::ObservedArgument(argument) => return argument.0.written_machine_slot(),
+            _ => return None,
+        };
+        slot.application.written_machine_argument(slot.index)
+    }
+
     /// Borrow an explicitly written argument or a still-native input.
     pub(crate) fn written_argument(&self) -> Option<&PureFunctionArgument> {
         match self.node() {
@@ -2022,11 +2038,8 @@ impl KernelTermImport {
                 })
             }
             IntegerTerm::PureFunctionApplication(application) => {
-                let arguments = application
-                    .arguments()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
+                let arguments = (0..application.arity())
+                    .map(|index| {
                         application.common_argument(index).unwrap_or_else(|| {
                             KernelTerm::written_call_argument(application, index)
                         })

@@ -118,14 +118,45 @@ pub(crate) struct PureApplicationIdentity {
 
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
-    call: OldMachineTerm,
+    name: String,
+    slots: Vec<ApplicationSlot>,
+    output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
+}
+
+enum ApplicationSlot {
+    Machine {
+        producer: crate::kernel::RetainedProgramValue,
+        output: OnceLock<PureFunctionArgument>,
+    },
+    Input(PureFunctionArgument),
+}
+
+impl ApplicationSlot {
+    fn new(argument: PureFunctionArgument) -> Self {
+        match argument {
+            PureFunctionArgument::Value(value @ integer_c_value!(_)) => Self::Machine {
+                producer: value.into(),
+                output: OnceLock::new(),
+            },
+            other => Self::Input(other),
+        }
+    }
+
+    fn written(&self) -> &PureFunctionArgument {
+        match self {
+            Self::Machine { producer, output } => {
+                output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
+            }
+            Self::Input(argument) => argument,
+        }
+    }
 }
 
 struct PreparedApplicationArguments {
     thread: std::thread::ThreadId,
     generation: u64,
-    values: Vec<Option<KernelTerm>>,
+    values: HashMap<usize, Option<KernelTerm>>,
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -266,7 +297,9 @@ impl SharedPureApplication {
         // and repeated readings do not accumulate a bucket of payload versions.
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
-            call: OldMachineTerm::ClickFunctionApplication { name, arguments },
+            name,
+            slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
+            output: OnceLock::new(),
             common_arguments: Mutex::new(None),
         }))
     }
@@ -286,23 +319,23 @@ impl SharedPureApplication {
             .as_ref()
             .is_none_or(|old| old.thread != thread || old.generation != generation)
         {
-            let mut import = crate::kernel::KernelTermImport::default();
-            let arguments = self
-                .arguments()
-                .iter()
-                .map(|argument| {
-                    import
-                        .structural_argument(argument)
-                        .filter(|root| !root.requires_native_argument_input())
-                })
-                .collect();
             *cached = Some(PreparedApplicationArguments {
                 thread,
                 generation,
-                values: arguments,
+                values: HashMap::new(),
             });
         }
-        cached.as_ref().unwrap().values[index].clone()
+        cached
+            .as_mut()
+            .unwrap()
+            .values
+            .entry(index)
+            .or_insert_with(|| {
+                KernelTermImport::default()
+                    .structural_argument(self.argument(index))
+                    .filter(|root| !root.requires_native_argument_input())
+            })
+            .clone()
     }
     pub(crate) fn intern(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
         let identity = Self::identity_for(&name, &arguments);
@@ -393,19 +426,42 @@ impl SharedPureApplication {
         Arc::as_ptr(&self.0) as usize
     }
     pub(crate) fn name(&self) -> &str {
-        let OldMachineTerm::ClickFunctionApplication { name, .. } = &self.0.call else {
-            unreachable!("application payload")
-        };
-        name
+        &self.0.name
+    }
+    pub(crate) fn arity(&self) -> usize {
+        self.0.slots.len()
+    }
+    pub(in crate::kernel) fn written_machine_argument(
+        &self,
+        index: usize,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        match &self.0.slots[index] {
+            ApplicationSlot::Machine { producer, .. } => Some(producer),
+            ApplicationSlot::Input(_) => None,
+        }
+    }
+
+    pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
+        self.0.slots[index].written()
     }
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = &self.0.call else {
+        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = self.native_call() else {
             unreachable!("application payload")
         };
         arguments
     }
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
-        &self.0.call
+        self.0
+            .output
+            .get_or_init(|| OldMachineTerm::ClickFunctionApplication {
+                name: self.0.name.clone(),
+                arguments: self
+                    .0
+                    .slots
+                    .iter()
+                    .map(|slot| slot.written().clone())
+                    .collect(),
+            })
     }
 }
 
