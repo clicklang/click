@@ -1330,10 +1330,9 @@ impl PureFactContext {
         &self,
         equivalent: &StoredConditionTerm,
     ) -> Option<bool> {
+        let view = equivalent.producer_view();
         if let Some((op, operands)) =
-            crate::kernel::machine_integer::comparison::written_integer_comparison(
-                equivalent.producer_view(),
-            )
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
         {
             return self.exact_written_condition_value(equivalent).or_else(|| {
                 let truth = [true, false].into_iter().find(|&truth| {
@@ -1347,14 +1346,25 @@ impl PureFactContext {
                 Some(truth)
             });
         }
+        if let Some((format, operation, operands)) = view.overflow() {
+            return self.exact_written_condition_value(equivalent).or_else(|| {
+                let value = [true, false].into_iter().find(|&value| {
+                    self.knows_overflow_in_equality_graph(format, operation, operands, value)
+                })?;
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(equivalent.clone(), value),
+                );
+                Some(value)
+            });
+        }
         if let Some(written) = equivalent.try_old_form() {
             return self.known_condition_value(written);
         }
         self.exact_stored_condition_value(equivalent).or_else(|| {
-            let value = [true, false].into_iter().find(|value| {
-                self.equality_graph
-                    .knows_bool_value(equivalent.producer_view(), *value)
-            })?;
+            let value = [true, false]
+                .into_iter()
+                .find(|value| self.equality_graph.knows_bool_value(view, *value))?;
             record_implicit_consulted_premises(
                 self,
                 &Proposition::condition_is(equivalent.clone(), value),

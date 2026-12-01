@@ -15164,6 +15164,12 @@ mod shared_load_atom_comparison_tests {
         assert!(known);
         assert_eq!(premises, [source]);
         assert!(root.cached_condition_output().is_none(), "fact lookup");
+        assert_eq!(facts.known_stored_condition_value(&stated), Some(false));
+        assert_eq!(facts.known_stored_condition_value(&reversed), None);
+        assert!(
+            root.cached_condition_output().is_none(),
+            "ordered graph lookup"
+        );
         assert!(!facts.contains_known(&Proposition::condition_is(reversed.clone(), false)));
         assert!(facts.has_matching_stored_condition_fact_for_memory_resolution(&stated, false));
         assert!(!facts.has_matching_stored_condition_fact_for_memory_resolution(&reversed, false));
