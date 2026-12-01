@@ -1058,6 +1058,11 @@ impl PureFactContext {
             return crate::kernel::machine_integer::comparison::native_comparison_view(view, true)
                 .is_some_and(|order| graph.decide_shared_order(&order) == Some(true));
         }
+        if let BooleanOperandView::Shared(root) = view
+            && let Some(written) = root.shallow_written_order()
+        {
+            return graph.decide(&written) == Some(true);
+        }
         field
             .try_old_form()
             .is_some_and(|written| graph.decide(written) == Some(true))

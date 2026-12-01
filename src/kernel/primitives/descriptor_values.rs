@@ -819,6 +819,36 @@ fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachi
     )
 }
 
+impl KernelTerm {
+    /// Read the exact spelling of a signed order whose operands take constant space.
+    pub(in crate::kernel) fn shallow_written_order(&self) -> Option<OldConditionTerm> {
+        let KernelTermNode::BoolCompare {
+            format: MachineIntegerType::Int32,
+            relation,
+            arguments: [left, right],
+        } = self.node()
+        else {
+            return None;
+        };
+        if *relation == CompareRelation::Equal {
+            return None;
+        }
+        let shallow = |operand: &KernelTerm| {
+            if let Some(input) = operand.retained_machine_input() {
+                return is_shallow_machine_arithmetic(input, is_machine_atom)
+                    .then(|| input.clone());
+            }
+            operand.written_shallow_machine_arithmetic()
+        };
+        Some(OldConditionTerm::Compare {
+            format: MachineIntegerType::Int32,
+            relation: *relation,
+            left: Box::new(shallow(left)?),
+            right: Box::new(shallow(right)?),
+        })
+    }
+}
+
 impl StoredConditionTerm {
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
         Self(StoredCondition::Input(Arc::new(value)))
@@ -1294,28 +1324,8 @@ impl StoredConditionTerm {
         if let Some(written) = self.available_written() {
             return Cow::Borrowed(written);
         }
-        if let Some(KernelTermNode::BoolCompare {
-            format: MachineIntegerType::Int32,
-            relation,
-            arguments: [left, right],
-        }) = self.root().map(KernelTerm::node)
-            && *relation != CompareRelation::Equal
-        {
-            let shallow = |operand: &KernelTerm| {
-                if let Some(input) = operand.retained_machine_input() {
-                    return is_shallow_machine_arithmetic(input, is_machine_atom)
-                        .then(|| input.clone());
-                }
-                operand.written_shallow_machine_arithmetic()
-            };
-            if let (Some(left), Some(right)) = (shallow(left), shallow(right)) {
-                return Cow::Owned(OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: *relation,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                });
-            }
+        if let Some(written) = self.root().and_then(KernelTerm::shallow_written_order) {
+            return Cow::Owned(written);
         }
         Cow::Borrowed(self.old_form())
     }

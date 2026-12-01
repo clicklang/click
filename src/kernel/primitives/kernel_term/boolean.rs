@@ -444,7 +444,10 @@ impl<'a> BooleanOperandView<'a> {
         let Self::Shared(root) = self else {
             unreachable!()
         };
-        std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean operand"))
+        std::borrow::Cow::Owned(
+            root.shallow_written_order()
+                .unwrap_or_else(|| KernelTermExport::condition(root).expect("Boolean operand")),
+        )
     }
 
     /// Select an atomic predicate with the spelling of its enclosing field.
