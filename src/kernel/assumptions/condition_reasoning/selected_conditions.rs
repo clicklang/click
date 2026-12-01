@@ -559,6 +559,11 @@ impl SelectedFacts<'_> {
                 .or_else(|| self.known_boolean_field(field))
                 .or(Some(literal));
         }
+        if let Some((format, relation, operands)) = view.comparison()
+            && relation != CompareRelation::Equal
+        {
+            return self.decide_selected_machine_order(field, format, relation, operands, true);
+        }
         let known = if view.overflow().is_some() {
             self.known_selected_overflow(field)
         } else if view.is_bool_value_form() {
@@ -596,26 +601,22 @@ impl SelectedFacts<'_> {
     }
 
     pub(crate) fn decide_selected_condition(&self, condition: &OldConditionTerm) -> Option<bool> {
+        let view = BooleanOperandView::Native(condition);
+        if let Some((format, relation, operands)) = view.comparison()
+            && relation != CompareRelation::Equal
+        {
+            return self.decide_selected_machine_order(
+                &view.stored_field(),
+                format,
+                relation,
+                operands,
+                true,
+            );
+        }
         if let Some(value) = self.known_condition_value(condition) {
             return Some(value);
         }
-        if let Some(value) = self
-            .decide_small_uint64_index_order(condition)
-            .or_else(|| {
-                self.decide_indexed_greater_equal(crate::kernel::BooleanOperandView::Native(
-                    condition,
-                ))
-            })
-            .or_else(|| {
-                self.decide_masked_order(crate::kernel::BooleanOperandView::Native(condition))
-            })
-            .or_else(|| {
-                self.decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(condition))
-            })
-        {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_exact_signed_constant_order(condition) {
+        if let Some(value) = self.decide_selected_order_prefix(view) {
             return Some(value);
         }
 
@@ -718,107 +719,120 @@ impl SelectedFacts<'_> {
                     None
                 }
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } if self.selected_increment_preserves_order(left, right) => Some(true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } if left.as_ref().add_const_base(1).is_some_and(|base| {
-                self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
-                    base,
-                    right.as_ref().clone(),
-                )) == Some(true)
-            }) =>
-            {
-                Some(true)
+            _ => self.decide_selected_fact_or_order(view, true),
+        }
+    }
+
+    fn decide_selected_order_prefix(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+        self.decide_small_uint64_index_order(view)
+            .or_else(|| self.decide_indexed_greater_equal(view))
+            .or_else(|| self.decide_masked_order(view))
+            .or_else(|| self.decide_widened_sum_bound(view))
+            .or_else(|| self.decide_exact_signed_constant_order(view))
+    }
+
+    fn decide_selected_machine_order(
+        &self,
+        field: &StoredConditionTerm,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [V<'_>; 2],
+        scan_propositions: bool,
+    ) -> Option<bool> {
+        let view = field.producer_view();
+        if let Some(value) = self
+            .known_stored_condition_value(field)
+            .or_else(|| self.decide_selected_order_prefix(view))
+        {
+            return Some(value);
+        }
+        if format == MachineIntegerType::Int32 {
+            match relation {
+                CompareRelation::LessEqual if scan_propositions => {
+                    let [left, right] = operands.map(V::written_predicate_operand);
+                    if self.selected_increment_preserves_order(&left, &right)
+                        || left.add_const_base(1).is_some_and(|base| {
+                            self.exact_written_condition_value(
+                                &StoredConditionTerm::signed_less_than(
+                                    base,
+                                    right.as_ref().clone(),
+                                ),
+                            ) == Some(true)
+                        })
+                    {
+                        return Some(true);
+                    }
+                }
+                CompareRelation::LessThan => {
+                    let [left, right] = operands.map(V::written_predicate_operand);
+                    if self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
+                        left.as_ref().clone(),
+                        binary_node!(
+                            Int32,
+                            Add,
+                            Box::new(right.as_ref().clone()),
+                            Box::new(OldMachineTerm::constant(1)),
+                        ),
+                    )) == Some(true)
+                        && self.has_exact_bitvector_inequality_after_cancellation(&left, &right)
+                    {
+                        return Some(true);
+                    }
+                    if scan_propositions
+                        && self
+                            .selected_positive_offset_is_proven_above(V::Old(&left), V::Old(&right))
+                    {
+                        return Some(true);
+                    }
+                }
+                _ => {}
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } if self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
-                left.as_ref().clone(),
-                binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(right.as_ref().clone()),
-                    Box::new(OldMachineTerm::constant(1)),
-                ),
-            )) == Some(true)
-                && self.has_exact_bitvector_inequality_after_cancellation(left, right) =>
-            {
-                Some(true)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } if self.selected_positive_offset_is_proven_above(V::Old(left), V::Old(right)) => {
-                Some(true)
-            }
-            _ if crate::kernel::machine_integer::comparison::positive_decrement_base(
-                BooleanOperandView::Native(condition),
-            )
-            .is_some_and(|base| {
-                let premise =
-                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+        }
+        if scan_propositions
+            && crate::kernel::machine_integer::comparison::positive_decrement_base(view)
+                .is_some_and(|base| {
+                    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+                    let zero = OldMachineTerm::constant(0);
+                    let premise = condition_for_operand_views(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterThan,
-                        [base, V::Old(&OldMachineTerm::constant(0))],
+                        [base, V::Old(&zero)],
                     );
-                self.exact_written_condition_value(&premise) == Some(true)
-            }) =>
+                    self.exact_written_condition_value(&premise) == Some(true)
+                })
+        {
+            return Some(true);
+        }
+        self.decide_selected_fact_or_order(view, scan_propositions)
+    }
+
+    fn decide_selected_fact_or_order(
+        &self,
+        view: BooleanOperandView<'_>,
+        scan_propositions: bool,
+    ) -> Option<bool> {
+        if scan_propositions
+            && let Some(value) = [true, false]
+                .into_iter()
+                .find(|&value| self.proves_condition_from_selected_facts(view, value))
+        {
+            return Some(value);
+        }
+        for value in [true, false] {
+            if let Some((left, right, strict)) = retained_order_fact(view, value)
+                && self.has_selected_order_path(left.operand_view(), right.operand_view(), strict)
             {
-                Some(true)
+                return Some(value);
             }
-            _ => {
-                if self.proves_condition_from_selected_facts(
-                    BooleanOperandView::Native(condition),
-                    true,
-                ) {
-                    return Some(true);
-                }
-                if self.proves_condition_from_selected_facts(
-                    BooleanOperandView::Native(condition),
-                    false,
-                ) {
-                    return Some(false);
-                }
-                // This stronger normalization is tactic-local. Keep its atomic
-                // checks structural: calling the general condition solver here
-                // can recurse through fact transport and memory alias solving.
-                if let Some((left, right, strict)) = retained_order_fact(condition, true)
-                    && self.has_selected_order_path(
-                        left.operand_view(),
-                        right.operand_view(),
-                        strict,
-                    )
-                {
-                    return Some(true);
-                }
-                if let Some((left, right, strict)) = retained_order_fact(condition, false)
-                    && self.has_selected_order_path(
-                        left.operand_view(),
-                        right.operand_view(),
-                        strict,
-                    )
-                {
-                    return Some(false);
-                }
-                if order_view_at_format(condition, true, MachineIntegerType::Int32).is_some() {
-                    PureFactContext::decide_intrinsically(condition)
-                } else {
-                    self.decide(condition)
-                }
-            }
+        }
+        // Keep the structural signed-order check out of general memory alias
+        // solving, which can re-enter selected proof search.
+        if !scan_propositions
+            || order_view_at_format(view, true, MachineIntegerType::Int32).is_some()
+        {
+            PureFactContext::decide_intrinsic_operand(view)
+        } else {
+            self.decide_boolean_operand(view)
         }
     }
 
@@ -877,17 +891,17 @@ impl SelectedFacts<'_> {
                     if *value {
                         return false;
                     }
-                    let OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        relation: CompareRelation::Equal,
-                        left: fact_left,
-                        right: fact_right,
-                    } = condition.old_form()
+                    let Some((
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        CompareRelation::Equal,
+                        operands,
+                    )) = condition.producer_view().comparison()
                     else {
                         return false;
                     };
+                    let [fact_left, fact_right] = operands.map(V::written_predicate_operand);
                     let Some((fact_left, fact_right)) =
-                        bitvector_equality_after_additive_cancellation(fact_left, fact_right)
+                        bitvector_equality_after_additive_cancellation(&fact_left, &fact_right)
                     else {
                         return false;
                     };
@@ -920,6 +934,11 @@ impl SelectedFacts<'_> {
                 .known_boolean_field(field)
                 .or_else(|| PureFactContext::intrinsic_context().decide_boolean_operand(view));
         }
+        if let Some((format, relation, operands)) = view.comparison()
+            && relation != CompareRelation::Equal
+        {
+            return self.decide_selected_machine_order(field, format, relation, operands, false);
+        }
         self.decide_selected_condition_without_propositions(field.old_form())
     }
 
@@ -930,55 +949,9 @@ impl SelectedFacts<'_> {
         if let Some(value) = self.known_condition_value(condition) {
             return Some(value);
         }
-        if let Some(value) = self
-            .decide_small_uint64_index_order(condition)
-            .or_else(|| {
-                self.decide_indexed_greater_equal(crate::kernel::BooleanOperandView::Native(
-                    condition,
-                ))
-            })
-            .or_else(|| {
-                self.decide_masked_order(crate::kernel::BooleanOperandView::Native(condition))
-            })
-            .or_else(|| {
-                self.decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(condition))
-            })
-        {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_exact_signed_constant_order(condition) {
-            return Some(value);
-        }
-        if let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } = condition
-            && self.exact_written_condition_value(&StoredConditionTerm::signed_less_than(
-                left.as_ref().clone(),
-                binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(right.as_ref().clone()),
-                    Box::new(OldMachineTerm::constant(1)),
-                ),
-            )) == Some(true)
-            && self.has_exact_bitvector_inequality_after_cancellation(left, right)
-        {
-            return Some(true);
-        }
-        if let Some((left, right, strict)) = retained_order_fact(condition, true)
-            && self.has_selected_order_path(left.operand_view(), right.operand_view(), strict)
-        {
-            return Some(true);
-        }
-        if let Some((left, right, strict)) = retained_order_fact(condition, false)
-            && self.has_selected_order_path(left.operand_view(), right.operand_view(), strict)
-        {
-            return Some(false);
-        }
-        PureFactContext::decide_intrinsically(condition)
+        let view = BooleanOperandView::Native(condition);
+        self.decide_selected_order_prefix(view)
+            .or_else(|| self.decide_selected_fact_or_order(view, false))
     }
 
     fn proves_condition_from_selected_facts(
@@ -1311,6 +1284,41 @@ mod retained_order_tests {
             [V::Shared(a), V::Shared(b)],
         )
     }
+    #[test]
+    fn selected_order_replay_reads_raw_comparison_mirrors_in_both_modes() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [a, b] = [root(993504), root(993505)];
+        let query = KernelTerm::boolean_comparison_raw(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [a.clone(), b.clone()],
+        );
+        let mirror = KernelTerm::boolean_comparison_raw(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [b, a],
+        );
+        let queried = StoredConditionTerm::from_root(query.clone()).unwrap();
+        let mirror = StoredConditionTerm::from_root(mirror).unwrap();
+        let parent = PureFactContext::new();
+        for value in [true, false] {
+            let branch = parent.clone().assume_condition_field(mirror.clone(), value);
+            let selected = branch.selected_for_test();
+            assert_eq!(selected.decide_selected_field(&queried), Some(value));
+            assert_eq!(
+                selected.decide_selected_field_without_propositions(&queried),
+                Some(value)
+            );
+            assert!(query.cached_condition_output().is_none());
+        }
+        let unselected = parent.selected_for_test();
+        assert_eq!(unselected.decide_selected_field(&queried), None);
+        assert_eq!(
+            unselected.decide_selected_field_without_propositions(&queried),
+            None
+        );
+    }
+
     #[test]
     fn selected_shared_paths_preserve_strictness_and_branch_scope_without_export() {
         let _session = crate::kernel::VerificationSession::enter();
