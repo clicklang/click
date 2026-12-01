@@ -6245,14 +6245,10 @@ fn collect_equality_address_base_read_points(block: &AddressBase, points: &mut V
     }
     if let AddressBase::Symbolic(variable) = block
         && let Some((origin, _)) =
-            crate::kernel::eval::registered_load_origin_for_variable(variable)
+            crate::kernel::eval::registered_load_origin_point_for_variable(variable)
+        && !points.contains(&origin)
     {
-        // The legacy load-variable registry keeps the read's memory, not
-        // its point, so the read stands at no place until the registry does.
-        let point = ProgramPoint::unplaced(&origin);
-        if !points.contains(&point) {
-            points.push(point);
-        }
+        points.push(origin);
     }
 }
 
