@@ -1625,7 +1625,7 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         let value = complete_loaded_word(
             ProgramValue::UInt64(OldMachineTerm::Variable(Variable(989_705))),
             &memory,
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&memory),
             &word,
         );
         assert!(matches!(value, ProgramValue::PointerInteger(_)));
@@ -1860,14 +1860,18 @@ fn typed_pointer_read_store_frames_use_the_selected_edge_and_owners() {
                     .pointer_read_source(&after, &slot)
                     .expect("complete owned frame");
                 assert_eq!(source.read_identity(), before.read_identity());
-                let ProgramValue::Pointer(before_value) =
-                    source.symbolic_pointer_version_load(None, &slot, ProgramType::Int64Pointer)
-                else {
+                let ProgramValue::Pointer(before_value) = source.symbolic_pointer_version_load(
+                    &crate::kernel::ProgramPoint::starting_at(&source),
+                    &slot,
+                    ProgramType::Int64Pointer,
+                ) else {
                     unreachable!()
                 };
-                let ProgramValue::Pointer(after_value) =
-                    memory.symbolic_pointer_version_load(None, &slot, ProgramType::Int64Pointer)
-                else {
+                let ProgramValue::Pointer(after_value) = memory.symbolic_pointer_version_load(
+                    &crate::kernel::ProgramPoint::starting_at(&memory),
+                    &slot,
+                    ProgramType::Int64Pointer,
+                ) else {
                     unreachable!()
                 };
                 let fact =

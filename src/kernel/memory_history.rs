@@ -3350,7 +3350,7 @@ fn checked_pointer_read_endpoint_and_kind(
                 // The read made at `memory`, of the state the walk found
                 // its bytes unchanged from.
                 Some((
-                    Address::loaded_value_read_at(cell.node(), Some(&memory), &address),
+                    Address::loaded_value_read_at(cell.node(), &memory, &address),
                     false,
                 ))
             }

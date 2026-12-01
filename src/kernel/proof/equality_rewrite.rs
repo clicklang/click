@@ -919,7 +919,7 @@ fn rewrite_through_loaded_address_base(
         crate::instrumentation::record_deterministic_work(1);
         let memory = site.shared_memory();
         let Some(kind) = kind else {
-            return Some(Address::version_read_at(memory, Some(site), &address));
+            return Some(Address::version_read_at(memory, site, &address));
         };
         // Name the legacy scalar-carrier read, too: folding stored bits can
         // discard the rewritten read or cease to be a pointer carrier.
@@ -2996,7 +2996,11 @@ mod tests {
             to.clone(),
             ProgramValue::pointer(Address::symbolic(Variable(998_943))),
         );
-        let _ = later.symbolic_pointer_version_load(None, &to, ProgramType::Int32Pointer);
+        let _ = later.symbolic_pointer_version_load(
+            &crate::kernel::ProgramPoint::starting_at(&later),
+            &to,
+            ProgramType::Int32Pointer,
+        );
         let goal = Proposition::condition_is(
             OldConditionTerm::address_equal(input.offset_by_bytes(8), from.clone()),
             true,

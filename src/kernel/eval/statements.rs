@@ -3482,6 +3482,12 @@ fn execute_program_heap_free_paths(
                 &resources,
             )
             .expect("validated live heap base should free");
+        // The freed memory is the next state; its reads are made at its point.
+        let mut next = state
+            .clone()
+            .with_memory(memory.clone())
+            .with_resource_context(resources);
+        let after_point = next.program_point();
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {
@@ -3490,15 +3496,14 @@ fn execute_program_heap_free_paths(
                 // `before_free` is the state's memory: the read is made at
                 // its point.
                 let ProgramValue::Pointer(read) =
-                    before_free.symbolic_pointer_version_load(Some(&point), &address, value_type)
+                    before_free.symbolic_pointer_version_load(&point, &address, value_type)
                 else {
                     unreachable!("a pointer version read has pointer type");
                 };
                 read
             };
-            // The freed memory has no point of its own yet.
             let ProgramValue::Pointer(after) =
-                memory.symbolic_pointer_version_load(None, &address, value_type)
+                memory.symbolic_pointer_version_load(&after_point, &address, value_type)
             else {
                 unreachable!("a pointer version read has pointer type");
             };
@@ -3509,10 +3514,6 @@ fn execute_program_heap_free_paths(
                 )));
             }
         }
-        let mut next = state
-            .clone()
-            .with_memory(memory.clone())
-            .with_resource_context(resources);
         if let Err(error) = next.retire_population_storage(&pointer.base) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(error),

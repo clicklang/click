@@ -4354,14 +4354,14 @@ impl Address {
     /// memory's read key, is the one `loaded_value` gives
     /// (`design/point-named-reads.md`, stage 1: a point everywhere).
     pub(crate) fn loaded_value_at(point: &ProgramPoint, address: &Address) -> Self {
-        Self::loaded_value_read_at(point.shared_memory(), Some(point), address)
+        Self::loaded_value_read_at(point.shared_memory(), point, address)
     }
 
     /// [`Self::loaded_value_at`] of the unchanged-bytes source of `point`'s
     /// memory, the state a memory-named read is keyed by, read at `point`.
     pub(crate) fn loaded_source_value_at(point: &ProgramPoint, address: &Address) -> Self {
         let source = point.shared_memory().unchanged_bytes_source();
-        Self::loaded_value_read_at(&source, Some(point), address)
+        Self::loaded_value_read_at(&source, point, address)
     }
 
     /// [`Self::loaded_value`] of `memory`, recording `site` as the read site
@@ -4371,10 +4371,10 @@ impl Address {
     /// `loaded_value(memory, address)` gives; only the record differs.
     pub(crate) fn loaded_value_read_at(
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) -> Self {
-        crate::kernel::Load::at(ProgramPoint::read_at_optional(memory, site), address).address()
+        crate::kernel::Load::at(ProgramPoint::read_at(memory, site), address).address()
     }
 
     /// The read of the pointer cell at `address` in `memory`, identified by
@@ -4461,14 +4461,14 @@ impl Address {
     /// is that read.
     #[cfg(test)]
     pub(crate) fn version_read(memory: &SharedMemory, address: &Address) -> Self {
-        Self::version_read_at(memory, None, address)
+        Self::version_read_at(memory, &ProgramPoint::starting_at(memory.memory()), address)
     }
 
     /// [`Self::version_read`], recording `site` as where the read was made
     /// when the caller has one. The term is the same.
     pub(crate) fn version_read_at(
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) -> Self {
         match Self::version_read_value(memory, site, address) {
@@ -4484,7 +4484,7 @@ impl Address {
     /// as its read site when the caller has one.
     pub(crate) fn version_read_value(
         memory: &SharedMemory,
-        site: Option<&ProgramPoint>,
+        site: &ProgramPoint,
         address: &Address,
     ) -> Result<Pointer, Self> {
         let source = memory.unchanged_bytes_source();
@@ -4526,7 +4526,7 @@ impl Address {
         // Pointer values retain the selected read directly. Observation metadata
         // records the live source independently of the term's identity.
         let bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at_optional(memory, site),
+            ProgramPoint::read_at(memory, site),
             address.clone(),
             LoadKind::Int32,
         );
