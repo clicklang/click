@@ -722,6 +722,19 @@ site.
 
 **Checked examples:** [`execute_until_runs_to_a_statement_region.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_runs_to_a_statement_region.md), [`execute_until_current_frontier.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_current_frontier.md), [`execute_until_selects_loop_entry.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_selects_loop_entry.md), [`execute_until_assignment.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_assignment.md), [`execute_until_read.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_read.md), [`execute_until_back_edge.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge.md), [`execute_until_back_edge_of_a_named_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/execute_until_back_edge_of_a_named_loop.md), [`a_chained_region_ends_in_an_assignment_or_read.md`](https://github.com/clicklang/click/blob/master/mdtests/a_chained_region_ends_in_an_assignment_or_read.md), [`step_until_steps_to_function_exit.md`](https://github.com/clicklang/click/blob/master/mdtests/step_until_steps_to_function_exit.md)
 
+### What facts survive a join?
+
+A join combines paths that reach a common continuation. Click keeps incoming
+facts that still hold in the joined context. It compares facts the paths
+already hold to determine what else carries forward. At a loop exit, the
+incoming paths are the possible ordinary exits, and Click can express
+shared facts using the values at the joined exit.
+
+An `ensuring` interface names facts or resources each live arm must supply.
+During execution, these assertions are added to what the paths already
+share. After function exit, a logical join over the returned state exports
+the stated interface facts as a `have` proof would.
+
 ### Source branches
 
 **Form:** `branch [ensuring { ... }] { true => { ... } false => { ... } }`
@@ -2961,7 +2974,7 @@ proof, the header determines what the arms owe.
 
 - With `ensuring { ... } then`, each live arm proves the interface and
   reaches a common program point. Click checks the continuation once.
-  `ensuring {} then` requests a join without exporting assertions.
+  `ensuring {} then` requests a join with no additional assertions.
 - A bare proof `if` requires each live arm to finish the enclosing proof.
   In a function proof each arm reaches function exit and closes the claims.
   In `maintain` each arm reaches its own loop boundary.
@@ -3008,7 +3021,7 @@ every arm proves it. In an execution proof an explicit join uses
 `cases ensuring { fact ...; owns ...; views ...; } { ... }`. The arms can
 execute different steps, then must reach a common program point and
 establish the interface. The continuation runs once. An empty interface
-`ensuring {}` requests a join without exporting assertions. After function
+`ensuring {}` requests a join with no additional assertions. After function
 exit, a join can prove facts over the shared returned state, as with
 `if ... ensuring`.
 
