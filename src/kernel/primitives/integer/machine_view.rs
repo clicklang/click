@@ -787,6 +787,16 @@ impl<'a> MachineOperandView<'a> {
         Some((point.shared_memory(), address, kind))
     }
 
+    /// Inspect the original word inside a generic scalar or call argument.
+    pub(crate) fn written_input_view(self) -> Self {
+        match self {
+            Self::Shared(root) if let Some(input) = root.written_machine_input() => {
+                Self::Old(input)
+            }
+            _ => self,
+        }
+    }
+
     /// Inspect a written load, including a scalar supplied by a call argument.
     pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
         match self {

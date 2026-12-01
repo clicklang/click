@@ -50,6 +50,13 @@ impl MachineComponent {
         }
     }
 
+    pub(super) fn written_operand(&self) -> MachineOperandView<'_> {
+        match self.written.get() {
+            Some(Ok(term)) => MachineOperandView::Old(term),
+            _ => MachineOperandView::Shared(self.kernel_term()),
+        }
+    }
+
     pub(in crate::kernel::primitives::kernel_term) fn kernel_term(&self) -> &KernelTerm {
         self.kernel.get_or_init(|| {
             let Some(Ok(written)) = self.written.get() else {
