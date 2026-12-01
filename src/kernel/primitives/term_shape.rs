@@ -400,7 +400,7 @@ impl OldConditionTerm {
 }
 
 impl CompareRelation {
-    pub(in crate::kernel) fn holds<T: Ord>(self, left: T, right: T) -> bool {
+    pub(crate) fn holds<T: Ord>(self, left: T, right: T) -> bool {
         match self {
             Self::LessThan => left < right,
             Self::LessEqual => left <= right,

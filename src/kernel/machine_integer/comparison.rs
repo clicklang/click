@@ -10,8 +10,8 @@ pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 use super::{Relation, identity, range, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    KernelTermNode, MachineIntegerType, OldConditionTerm, OldMachineTerm, Proposition,
-    SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
+    KernelTermNode, MachineIntegerType, MachineOperandView, OldConditionTerm, OldMachineTerm,
+    Proposition, SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
@@ -195,8 +195,16 @@ pub(crate) fn native_comparison_of_integer_observation(
 /// Decide a written machine comparison without assumptions. Wide equality
 /// also admits expressions recognized by the native 64-bit constant reader.
 pub(crate) fn literal_native_comparison_value(condition: BooleanOperandView<'_>) -> Option<bool> {
-    use crate::kernel::{KernelMachineLiteral, MachineOperandView};
     let (format, relation, operands) = condition.comparison()?;
+    literal_machine_comparison_value(format, relation, operands)
+}
+
+pub(crate) fn literal_machine_comparison_value(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    use crate::kernel::KernelMachineLiteral;
     let [left, right] = operands.map(|operand| match operand {
         MachineOperandView::Shared(root) if let Some(value) = root.written_machine_input() => {
             MachineOperandView::Old(value)
