@@ -220,9 +220,21 @@ impl PureFactContext {
             self.checked_scalar_facts
                 .singleton_equality(endpoint)
                 .is_some_and(|fact| {
-                    target.try_old_form().is_some_and(|written| {
-                        self.condition_matches_after_memory_resolution(fact, written)
-                    })
+                    let Some((format, relation, [left, right])) =
+                        stored_word_match_operands(&target)
+                    else {
+                        return false;
+                    };
+                    let target_operands = MemoryMatchOperands::Words(format, relation, left, right);
+                    let Some((format, relation, [left, right])) = stored_word_match_operands(fact)
+                    else {
+                        return false;
+                    };
+                    fact == &target
+                        || self.memory_operands_match(
+                            MemoryMatchOperands::Words(format, relation, left, right),
+                            target_operands,
+                        )
                 })
         })
     }

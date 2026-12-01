@@ -1785,6 +1785,39 @@ fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
 }
 
 #[test]
+fn stored_read_equality_keeps_its_anchored_premise() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = ProgramPoint::at(&memory).for_exact_read();
+    let address = Address::symbolic(Variable(982_907));
+    let read =
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &address, LoadKind::Int32, 4);
+    let word = OldMachineTerm::Variable(Variable(982_908));
+    let fact = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [&read, &word].map(MachineOperandView::Old),
+    );
+    let mut context = PureFactContext::new().assume_condition_field(fact.clone(), true);
+    assert_eq!(
+        context
+            .checked_scalar_facts
+            .singleton_equality(&word)
+            .and_then(StoredConditionTerm::root),
+        fact.root()
+    );
+    context.rebuild_condition_match_indexes();
+    assert_eq!(
+        context
+            .checked_scalar_facts
+            .singleton_equality(&word)
+            .and_then(StoredConditionTerm::root),
+        fact.root()
+    );
+    assert!(fact.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
 fn rebuilding_order_bounds_indexes_a_cold_narrow_comparison() {
     use crate::kernel::machine_integer::comparison::widen_written_narrow_comparison;
 
