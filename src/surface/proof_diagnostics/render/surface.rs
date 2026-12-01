@@ -867,6 +867,30 @@ impl Printer<'_> {
                 operand(right, SHIFT)
             )));
         }
+        use crate::kernel::{BitvectorComparisonOp, BooleanOperandView, MachineOperandView};
+        // Nested predicates can carry a producer spelling alongside the shared root.
+        let view = match view {
+            BooleanOperandView::Shared(root) => root
+                .cached_condition_output()
+                .map(BooleanOperandView::Native)
+                .unwrap_or(view),
+            other => other,
+        };
+        if let Some((format, relation, operands)) = view.comparison() {
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            let operator = BitvectorComparisonOp::Compare(format, relation);
+            return self.machine_comparison(
+                operator,
+                &left,
+                &right,
+                comparison(operator.program_symbol(), polarity),
+                depth,
+            );
+        }
+        if let Some((format, operation, operands)) = view.overflow() {
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            return self.overflow(format, operation, &left, &right, polarity, depth);
+        }
         let written = view.native();
         let condition = written.as_ref();
         match condition {
@@ -1022,14 +1046,19 @@ impl Printer<'_> {
                     }
                 };
             }
-            _ => {}
+            _ => None,
         }
-        let (operator, left, right) = condition.as_bitvector_comparison()?;
+    }
+
+    fn machine_comparison(
+        &mut self,
+        operator: crate::kernel::BitvectorComparisonOp,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+        operator_text: &str,
+        depth: usize,
+    ) -> Option<Spelled> {
         let symbol = operator.program_symbol();
-        if operator.is_overflow() {
-            return self.overflow(condition, operator, left, right, polarity, depth);
-        }
-        let operator_text = comparison(symbol, polarity);
         let operand_type = operator.operand_type();
         let is_equality = symbol == "==";
         // A `uint32` order spells its operands as `uint32` values.
@@ -1116,39 +1145,25 @@ impl Printer<'_> {
     /// right operand reads as the bound it puts on the left one.
     fn overflow(
         &mut self,
-        condition: &OldConditionTerm,
-        operator: crate::kernel::BitvectorComparisonOp,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
         a: &OldMachineTerm,
         b: &OldMachineTerm,
         polarity: bool,
         depth: usize,
     ) -> Option<Spelled> {
-        if let (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                ..
-            }
-            | OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                ..
-            },
-            int32_constant!(bits),
-        ) = (condition, b)
+        if format == MachineIntegerType::Int32
+            && matches!(
+                operation,
+                OverflowOperation::Add | OverflowOperation::Subtract
+            )
+            && let int32_constant!(bits) = b
         {
             let offset = constant_u32(*bits) as i32 as i64;
             if offset == 0 {
                 return Some(atom((!polarity).to_string()));
             }
-            let addition = matches!(
-                condition,
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    ..
-                }
-            );
+            let addition = operation == OverflowOperation::Add;
             let lower = if addition { offset < 0 } else { offset > 0 };
             let bound = if addition {
                 if lower {
@@ -1173,12 +1188,12 @@ impl Printer<'_> {
         if !self.source_mode() {
             return None;
         }
-        let hint = if operator.operand_type() == "int64" {
+        let hint = if format == MachineIntegerType::Int64 {
             Hint::Int64
         } else {
             Hint::Signed32
         };
-        let precedence = match operator.program_symbol() {
+        let precedence = match operation.program_symbol() {
             "+" | "-" => ADD,
             "<<" => SHIFT,
             _ => MULTIPLY,
@@ -1188,7 +1203,7 @@ impl Printer<'_> {
         let operation = format!(
             "{} {} {}",
             operand(left, precedence),
-            operator.program_symbol(),
+            operation.program_symbol(),
             operand(right, precedence + 1)
         );
         Some(if polarity {

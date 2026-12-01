@@ -806,6 +806,16 @@ impl PointerEquality<'_> {
         StoredConditionTerm(StoredCondition::Shared(root))
     }
 }
+impl<'a> MachineOperandView<'a> {
+    /// The exact operand spelling for consumers that print a machine predicate.
+    pub(crate) fn written_predicate_operand(self) -> std::borrow::Cow<'a, OldMachineTerm> {
+        match self {
+            Self::Old(value) => std::borrow::Cow::Borrowed(value),
+            Self::Shared(root) => written_predicate_operand(root),
+        }
+    }
+}
+
 fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachineTerm> {
     if let Some(input) = root.retained_machine_input() {
         return std::borrow::Cow::Borrowed(input);
