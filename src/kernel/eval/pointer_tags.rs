@@ -502,11 +502,11 @@ fn form_of_uncached(
     {
         crate::instrumentation::record_deterministic_work(1);
         if term.retain(MachineIntegerType::UInt64)
-            == MachineOperandView::Old(&endpoint).retain(MachineIntegerType::UInt64)
+            == endpoint.operand_view().retain(MachineIntegerType::UInt64)
         {
             continue;
         }
-        for (equal, fact) in assumptions.recorded_uint64_equals(&endpoint) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,

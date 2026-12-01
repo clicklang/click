@@ -706,7 +706,7 @@ pub(super) struct TermClasses {
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
     // A merge moves the smaller set.
-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<crate::kernel::OldMachineTerm>>,
+    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -2043,26 +2043,21 @@ impl TermClasses {
         self.registering_dependencies = false;
     }
 
-    pub(super) fn record_wide_equation_endpoint(&mut self, term: &crate::kernel::OldMachineTerm) {
-        let id = self.intern_uint64(term);
-        self.register_pending_loads();
+    pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
         let root = self.root(id);
         let endpoints = self
             .wide_equation_endpoints
             .get(&root)
             .cloned()
             .unwrap_or_default();
-        if !endpoints.contains(term) {
+        if !endpoints.contains(&term) {
             self.wide_equation_endpoints
-                .insert(root, endpoints.with_value(term.clone()));
+                .insert(root, endpoints.with_value(term));
         }
     }
 
     /// The recorded equality endpoints in `term`'s class.
-    pub(super) fn wide_equation_endpoints_of_class(
-        &self,
-        id: u64,
-    ) -> PersistentSet<crate::kernel::OldMachineTerm> {
+    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
         self.wide_equation_endpoints
             .get(&self.root(id))
             .cloned()

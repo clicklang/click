@@ -2845,9 +2845,7 @@ impl PureFactContext {
         if let Some(value) = term.word32_constant() {
             return Some(i64::from(value as i32));
         }
-        if let MachineOperandView::Old(term) = term
-            && let Some(value) = self.equality_graph.known_atom_constant(term)
-        {
+        if let Some(value) = self.equality_graph.known_atom_constant(term) {
             return Some(value);
         }
         match self.equality_graph.scalar_normalization_class_view(term)?.1 {

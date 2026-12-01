@@ -5624,7 +5624,7 @@ impl PureFactContext {
             return;
         };
         let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
-            stored.written_comparison_operands()
+            stored.producer_view().comparison()
         else {
             return;
         };
@@ -5658,6 +5658,12 @@ impl PureFactContext {
             }
         }
 
+        // These source indexes still store the original native neighbour for citation.
+        let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
+            stored.written_comparison_operands()
+        else {
+            return;
+        };
         let admitted = &mut *self.equality_graph.admitted;
         let pointer_alias_endpoints = &admitted.pointer_alias_endpoints_by_object;
         admitted
@@ -9924,17 +9930,41 @@ impl PropositionDerivation {
 
 /// Whether `term`'s arithmetic names a pointer address, the shape the
 /// integer-to-pointer cast recovers a pointer from.
-fn mentions_pointer_address(term: &OldMachineTerm) -> bool {
+fn mentions_pointer_address(term: MachineOperandView<'_>) -> bool {
     let mut pending = vec![term];
+    let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
-        if matches!(term, OldMachineTerm::IntegerAddress(..)) {
-            return true;
-        }
-        if let Some((_, left, right)) = term.as_binary() {
-            pending.push(left);
-            pending.push(right);
-        } else if let Some((_, value)) = term.as_unary() {
-            pending.push(value);
+        match term {
+            MachineOperandView::Old(term) => {
+                if matches!(term, OldMachineTerm::IntegerAddress(..)) {
+                    return true;
+                }
+                if let Some((_, left, right)) = term.as_binary() {
+                    pending.extend([left, right].map(MachineOperandView::Old));
+                } else if let Some((_, value)) = term.as_unary() {
+                    pending.push(MachineOperandView::Old(value));
+                }
+            }
+            MachineOperandView::Shared(root) => {
+                if !seen.insert(root.id()) {
+                    continue;
+                }
+                match root.node() {
+                    KernelTermNode::IntegerAddress { .. } => return true,
+                    KernelTermNode::MachineBinary { arguments, .. } => {
+                        pending.extend(arguments.each_ref().map(MachineOperandView::Shared));
+                    }
+                    KernelTermNode::MachineUnary { operand, .. }
+                    | KernelTermNode::MachineCast { operand, .. } => {
+                        pending.push(MachineOperandView::Shared(operand))
+                    }
+                    _ => {
+                        if let Some(term) = root.retained_machine_input() {
+                            pending.push(MachineOperandView::Old(term));
+                        }
+                    }
+                }
+            }
         }
     }
     false

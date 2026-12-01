@@ -2111,25 +2111,36 @@ impl EqualityGraph {
 
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
-    pub(in crate::kernel) fn record_wide_equation_endpoint(&self, term: &OldMachineTerm) {
-        let term = exact_read_comparison_input(term);
-        let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &term, &term);
-        state.terms.record_wide_equation_endpoint(&term);
+    pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
+        with_selected_graph_operands([operand], |views| {
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, views, [], []);
+            let [id] = state
+                .terms
+                .machine_classes(crate::kernel::CarrierWidth::Bits64, views);
+            state.terms.record_wide_equation_endpoint(
+                id,
+                MachineAtom::from_operand(MachineIntegerType::UInt64, views[0]),
+            );
+        });
     }
 
-    /// Return only explicitly recorded spellings for citation.
+    /// Enumerate the recorded spellings in source syntax order for citation.
     pub(in crate::kernel) fn wide_equation_endpoints_equal_to(
         &self,
         term: MachineOperandView<'_>,
-    ) -> Vec<OldMachineTerm> {
-        self.with_wide_classes([term], |terms, [id]| {
-            terms
-                .wide_equation_endpoints_of_class(id)
-                .iter()
-                .cloned()
-                .collect()
-        })
+    ) -> Vec<MachineAtom> {
+        let endpoints = self.with_wide_classes([term], |terms, [id]| {
+            terms.wide_equation_endpoints_of_class(id)
+        });
+        let mut endpoints: Vec<_> = endpoints.iter().cloned().collect();
+        endpoints.sort_by(|a, b| {
+            crate::kernel::machine_operand_syntax_cmp(a.operand_view(), b.operand_view())
+        });
+        endpoints.dedup_by(|a, b| {
+            crate::kernel::machine_operand_syntax_cmp(a.operand_view(), b.operand_view()).is_eq()
+        });
+        endpoints
     }
 
     pub(in crate::kernel) fn uint64_constant_view(
@@ -3521,17 +3532,24 @@ impl EqualityGraph {
     /// filed about it, and a compound term is not looked up. One lookup and
     /// no change to the graph, so a run's work does not depend on what an
     /// earlier query interned.
-    pub(in crate::kernel) fn known_atom_constant(&self, term: &OldMachineTerm) -> Option<i64> {
-        let term = exact_read_comparison_input(term);
-        let state = self.state.lock().expect("equality graph");
-        if !state.has_scalar_inputs {
-            return None;
-        }
-        let node = state.terms.existing_scalar_atom(&term)??;
-        match state.terms.scalar_constant_of_class(node) {
-            crate::kernel::assumptions::SignedConstantResolution::Known(value) => Some(value),
-            _ => None,
-        }
+    pub(in crate::kernel) fn known_atom_constant(
+        &self,
+        term: MachineOperandView<'_>,
+    ) -> Option<i64> {
+        with_selected_graph_operands([term], |[term]| {
+            let MachineOperandView::Old(term) = term else {
+                return None;
+            };
+            let state = self.state.lock().expect("equality graph");
+            if !state.has_scalar_inputs {
+                return None;
+            }
+            let node = state.terms.existing_scalar_atom(term)??;
+            match state.terms.scalar_constant_of_class(node) {
+                crate::kernel::assumptions::SignedConstantResolution::Known(value) => Some(value),
+                _ => None,
+            }
+        })
     }
 
     pub(in crate::kernel) fn scalar_conditional_members(&self, id: u64) -> Vec<MachineAtom> {
