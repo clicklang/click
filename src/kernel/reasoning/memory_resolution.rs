@@ -2222,7 +2222,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // for the load term, then fall through to the variable-form
     // paths if the load view does not decide.
     let canonical_view = |term: &OldMachineTerm| {
-        if let OldMachineTerm::Variable(variable) = term {
+        if let Some(variable) = term.written_variable() {
             return crate::kernel::eval::registered_load_origin_term_for_variable(variable);
         }
         None

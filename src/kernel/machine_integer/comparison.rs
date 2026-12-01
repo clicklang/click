@@ -779,9 +779,8 @@ fn condition_for_operand_views_in(
             .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
             .or_else(|| root.machine_read_leaf().cloned())
             .or_else(|| {
-                // A signedness cast of one variable is still a fixed-size
-                // atom. Keep the native guard spelling used by cited bounds;
-                // never export a shared arithmetic operand here.
+                // A variable or its low word under a signedness cast keeps
+                // its written guard in a cited machine bound.
                 let crate::kernel::KernelTermNode::MachineCast {
                     encoding: crate::kernel::MachineCastSpelling::Generic,
                     source,
@@ -794,14 +793,21 @@ fn condition_for_operand_views_in(
                 if !crate::kernel::is_sign_cast32(*source, *destination) {
                     return None;
                 }
-                let crate::kernel::KernelTermNode::Variable(variable) = operand.node() else {
-                    return None;
+                let word = match operand.node() {
+                    crate::kernel::KernelTermNode::Variable(variable) => {
+                        OldMachineTerm::Variable(*variable)
+                    }
+                    crate::kernel::KernelTermNode::MachineCast {
+                        encoding: crate::kernel::MachineCastSpelling::UInt32From64,
+                        operand,
+                        ..
+                    } => OldMachineTerm::legacy_cast(
+                        crate::kernel::MachineCastSpelling::UInt32From64,
+                        Box::new(OldMachineTerm::Variable(*V::Shared(operand).variable()?)),
+                    ),
+                    _ => return None,
                 };
-                Some(OldMachineTerm::sign_cast32(
-                    *source,
-                    *destination,
-                    OldMachineTerm::Variable(*variable),
-                ))
+                Some(OldMachineTerm::sign_cast32(*source, *destination, word))
             })
             .or_else(|| conditional_atom(root)),
         V::Old(_) => None,

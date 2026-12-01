@@ -12,6 +12,32 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    /// Import one exact descriptor leaf without resolving a variable through
+    /// the load registry or reinterpreting a literal at its enclosing carrier.
+    pub(in crate::kernel) fn from_written_machine_leaf(
+        carrier: MachineIntegerType,
+        word: &OldMachineTerm,
+    ) -> Option<Self> {
+        let node = match MachineOperandView::from(word) {
+            MachineOperandView::Shared(root) => {
+                return Some(root.with_machine_observation_type(carrier));
+            }
+            MachineOperandView::Old(OldMachineTerm::Constant { format, bits })
+                if *bits <= format.format().mask() =>
+            {
+                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(*format, *bits))
+            }
+            MachineOperandView::Old(OldMachineTerm::Variable(var)) => {
+                KernelTermNode::Variable(*var)
+            }
+            _ => return None,
+        };
+        Some(Self::intern(
+            KernelType::Program(carrier.program_type()),
+            node,
+        ))
+    }
+
     pub(crate) fn thread_handle(id: ThreadHandleId) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::UInt64),

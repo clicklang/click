@@ -2326,7 +2326,7 @@ fn bounded_uint64_indices(
                 _ => return None,
             };
             (limit <= i32::MAX as u64).then(|| {
-                if let OldMachineTerm::Variable(variable) = lower {
+                if let Some(variable) = lower.written_variable() {
                     BoundedIndexKey::Variable(*variable)
                 } else {
                     BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
@@ -2731,10 +2731,10 @@ impl<'a> TermRewrite<'a> {
                     ),
                     (value, dependencies),
                 );
-            } else if let OldMachineTerm::Variable(variable) = source {
+            } else if let Some(variable) = source.written_variable() {
                 // Registered names use the exact read table, including its
                 // lexical address dependencies, just like structural reads.
-                named.insert(variable, TypedProgramValueReplacement::Bitvector(value));
+                named.insert(*variable, TypedProgramValueReplacement::Bitvector(value));
             }
         }
         if named.is_empty() && reads.is_empty() && algebraic_reads.is_empty() {
@@ -7829,12 +7829,12 @@ impl<'a> TermRewrite<'a> {
         if self.checked_work_exhausted() {
             return OldMachineTerm::constant(0);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
             return OldMachineTerm::Variable(*mapped);
         }
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
             && let Some(TypedProgramValueReplacement::Bitvector(replacement)) =
                 replacements.program_values.get(variable)
@@ -7846,7 +7846,7 @@ impl<'a> TermRewrite<'a> {
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
         // count is the new binder's count, and a binder replaced by a slice
         // value has that value's count. One lookup of the counted slice.
-        if let OldMachineTerm::Variable(variable) = v
+        if let Some(variable) = v.written_variable()
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
@@ -7890,7 +7890,7 @@ impl<'a> TermRewrite<'a> {
             };
         }
         if self.resolve_registered_loads
-            && let OldMachineTerm::Variable(variable) = v
+            && let Some(variable) = v.written_variable()
             && crate::kernel::is_load_variable(variable)
         {
             // Keep the load's state exact and rewrite only its selected

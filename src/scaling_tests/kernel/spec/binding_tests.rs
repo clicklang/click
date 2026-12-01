@@ -84,6 +84,7 @@ fn selected_let_lookup_does_not_scan_other_lexical_values() {
             values: Some(&values),
             ..SpecScope::unbound(&state, None)
         };
+        let shadow = KernelTerm::machine_word(MachineIntegerType::UInt64, 9);
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::persistent::measure_persistent_work(|| {
             for _ in 0..8 {
@@ -92,8 +93,10 @@ fn selected_let_lookup_does_not_scan_other_lexical_values() {
                     SpecValue::Shared(selected.clone())
                 );
                 assert_eq!(
-                    evaluate(scope, &bind("selected", word(9), name("selected"))).value,
-                    word_value(9)
+                    evaluate(scope, &bind("selected", word(9), name("selected")))
+                        .value
+                        .shared(),
+                    Some(&shadow)
                 );
             }
         });

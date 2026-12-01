@@ -435,6 +435,13 @@ pub(crate) enum MachineOperandView<'a> {
     Old(&'a OldMachineTerm),
 }
 
+impl OldMachineTerm {
+    /// Borrow a binder or a registered read name from a written word slot.
+    pub(crate) fn written_variable(&self) -> Option<&Variable> {
+        MachineOperandView::from(self).variable()
+    }
+}
+
 impl<'a> From<&'a OldMachineTerm> for MachineOperandView<'a> {
     fn from(value: &'a OldMachineTerm) -> Self {
         match value {

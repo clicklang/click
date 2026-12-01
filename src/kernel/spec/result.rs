@@ -671,6 +671,60 @@ mod pointer_observation_tests {
 mod condition_output_tests {
     use super::*;
     #[test]
+    fn evaluated_written_machine_leaves_keep_bits_and_variable_in_predicate_arguments() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(10994037);
+        let state = ExecutionState::new();
+        for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
+            for (word, expected) in [
+                (
+                    OldMachineTerm::Constant {
+                        format: written,
+                        bits: written.format().mask(),
+                    },
+                    crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
+                ),
+                (
+                    OldMachineTerm::Variable(variable),
+                    crate::kernel::WrittenMachineLeaf::Variable(variable),
+                ),
+            ] {
+                let expression = SpecProposition::Predicate {
+                    name: "written_argument".into(),
+                    arguments: vec![SpecPredicateArgument::Value(SpecExpression::Value(
+                        crate::kernel::wrap_exact_machine_value(carrier, word),
+                    ))],
+                    resource_state_dependent: false,
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let paths = lower_spec_proposition_at_state_with_loop_entry(
+                    &state,
+                    &expression,
+                    None,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                let Proposition::Predicate { arguments, .. } = &paths[0].proposition else {
+                    panic!("predicate output");
+                };
+                let [Term::ExecutionState(_), Term::ProgramValue(argument)] = arguments.as_slice()
+                else {
+                    panic!("evaluated machine argument");
+                };
+                let root = argument.root().expect("typed predicate argument");
+                assert_eq!(root.ty(), &KernelType::Program(carrier.program_type()));
+                assert_eq!(
+                    MachineOperandView::Shared(root).written_leaf(),
+                    Some(expected)
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
+    }
+
+    #[test]
     fn evaluated_machine_comparisons_retain_roots_and_exact_native_outputs() {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [
