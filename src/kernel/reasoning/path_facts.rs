@@ -1630,13 +1630,10 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
     let Proposition::ConditionIs(condition, value) = proposition else {
         return false;
     };
-    if let Some(OldConditionTerm::Compare {
-        format: MachineIntegerType::Int64,
-        relation: CompareRelation::Equal,
-        left,
-        right,
-    }) = condition.try_old_form()
-        && *value
+    if *value
+        && let Some((MachineIntegerType::Int64, CompareRelation::Equal, _)) =
+            condition.producer_view().comparison()
+        && let Some((_, [left, right])) = condition.written_machine_predicate_operands()
         && assumptions.uint64_values_known_equal(left, right)
     {
         crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, proposition);
@@ -1647,6 +1644,26 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
     }
     !assumptions.should_defer_non_exact_condition_reasoning()
         && assumptions.decide_boolean_operand(condition.producer_view()) == Some(*value)
+}
+
+fn call_input_equality_needs_indexed_evidence(condition: &StoredConditionTerm) -> bool {
+    let view = condition.producer_view();
+    matches!(
+        view.comparison(),
+        Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            _,
+        ))
+    ) || condition.pointer_equality().is_some()
+        || matches!(
+            view.native_leaf(),
+            Some(
+                OldConditionTerm::PointerEqual(..)
+                    | OldConditionTerm::AddressEqual(..)
+                    | OldConditionTerm::AddressOffsetEqual(..)
+            )
+        )
 }
 
 /// Retain logical input evidence from the incoming checked context only.
@@ -1663,12 +1680,7 @@ pub(in crate::kernel) fn call_input_fact_is_already_known(
             || assumptions.contains_known(side)
             || matches!(side, Proposition::ConditionIs(condition, value)
                 if PureFactContext::decide_intrinsic_operand(condition.producer_view()) == Some(*value)
-                    || !matches!(condition.try_old_form(), Some(
-                        OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, .. }
-                        | OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, .. }
-                        | OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressEqual(..)
-                        | OldConditionTerm::AddressOffsetEqual(..)))
+                    || !call_input_equality_needs_indexed_evidence(condition)
                         && bare_condition_is_decided(assumptions, side))
     };
     crate::kernel::primitives::first_unavailable_connective_side(proposition, &available).is_none()
@@ -2611,6 +2623,65 @@ mod sequence_equality_tests {
 #[cfg(test)]
 mod mandatory_integer_obligation_tests {
     use super::*;
+
+    #[test]
+    fn bare_word_order_obligation_uses_its_stored_comparison() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::Variable(Variable(991_205));
+        let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [&word, &word].map(MachineOperandView::Old),
+        );
+        let assumptions = PureFactContext::new();
+        assert!(bare_condition_is_decided(
+            &assumptions,
+            &Proposition::condition_is(condition.clone(), true),
+        ));
+        assert!(!bare_condition_is_decided(
+            &assumptions,
+            &Proposition::condition_is(condition.clone(), false),
+        ));
+        assert!(
+            condition
+                .root()
+                .unwrap()
+                .cached_condition_output()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn bare_wide_equality_obligation_keeps_its_graph_shortcut() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let [left, right] = [991_206, 991_207].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let equality = |format| {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [&left, &right].map(MachineOperandView::Old),
+            )
+        };
+        let signed = equality(MachineIntegerType::Int64);
+        assert!(call_input_equality_needs_indexed_evidence(&signed));
+        assert!(!call_input_equality_needs_indexed_evidence(&equality(
+            MachineIntegerType::UInt64
+        )));
+        let mut assumptions = PureFactContext::new();
+        assumptions
+            .equality_graph
+            .add_uint64_equality(&left, &right);
+
+        assert!(bare_condition_is_decided(
+            &assumptions,
+            &Proposition::condition_is(signed.clone(), true),
+        ));
+        assert!(!bare_condition_is_decided(
+            &assumptions,
+            &Proposition::condition_is(signed.clone(), false),
+        ));
+        assert!(signed.root().unwrap().cached_condition_output().is_none());
+    }
 
     fn call_source(interface: &str, ordinal: usize) -> std::sync::Arc<CallRequirementSource> {
         std::sync::Arc::new(CallRequirementSource::new(
