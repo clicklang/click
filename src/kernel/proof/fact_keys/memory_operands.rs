@@ -18,6 +18,7 @@ enum Node {
         MemoryErasedBitvectorKey,
         MemoryErasedBitvectorKey,
     ),
+    Leaf(crate::kernel::WrittenMachineLeaf),
     Exact(OldMachineTerm),
     ExactOperand(crate::kernel::SharedMachineIntegerTerm),
 }
@@ -106,7 +107,7 @@ fn intern(node: Node) -> MemoryErasedBitvectorKey {
         Node::If(c, a, b) => {
             c.requires_checked_match() || a.requires_checked_match() || b.requires_checked_match()
         }
-        Node::Exact(_) | Node::ExactOperand(_) => false,
+        Node::Leaf(_) | Node::Exact(_) | Node::ExactOperand(_) => false,
     };
     let record = Arc::new(Record {
         id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
@@ -118,7 +119,24 @@ fn intern(node: Node) -> MemoryErasedBitvectorKey {
     MemoryErasedBitvectorKey(record)
 }
 
+fn leaf_key(leaf: crate::kernel::WrittenMachineLeaf) -> MemoryErasedBitvectorKey {
+    if let crate::kernel::WrittenMachineLeaf::Variable(variable) = leaf
+        && crate::kernel::is_load_variable(&variable)
+        && let Some((_, pointer)) = crate::kernel::registered_load_for_variable(&variable)
+        && let Some(kind) = crate::kernel::registered_load_kind_for_variable(&variable)
+    {
+        return intern(Node::Load(
+            Box::new(memory_erased_address_key(&pointer)),
+            kind,
+        ));
+    }
+    intern(Node::Leaf(leaf))
+}
+
 pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
+    if let Some(leaf) = crate::kernel::MachineOperandView::from(term).written_leaf() {
+        return leaf_key(leaf);
+    }
     // Conversions remain exact opaque keys, with the same identity on both
     // sides of the native/shared boundary. Import without evaluating the call.
     if let Some(root) =
@@ -132,17 +150,6 @@ pub(super) fn written(term: &OldMachineTerm) -> MemoryErasedBitvectorKey {
         }
         OldMachineTerm::MemoryLoad(_, pointer, kind) => {
             Node::Load(Box::new(memory_erased_address_key(pointer)), *kind)
-        }
-        OldMachineTerm::Variable(variable) if crate::kernel::is_load_variable(variable) => {
-            match (
-                crate::kernel::registered_load_for_variable(variable),
-                crate::kernel::registered_load_kind_for_variable(variable),
-            ) {
-                (Some((_, pointer)), Some(kind)) => {
-                    Node::Load(Box::new(memory_erased_address_key(&pointer)), kind)
-                }
-                _ => Node::Exact(term.clone()),
-            }
         }
         // Keep the existing opaque If boundary for Integer and Bool
         // predicates; only top-level machine observations have a key view.
@@ -268,10 +275,8 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
             .or_else(|| root.written_machine_input())
         {
             written(value)
-        } else if let Some(variable) = view.variable() {
-            written(&OldMachineTerm::Variable(*variable))
-        } else if let Some(literal) = view.literal() {
-            intern(Node::Exact(literal))
+        } else if let Some(leaf) = view.written_leaf() {
+            leaf_key(leaf)
         } else if let Some((format, op, [a, b])) = view.binary() {
             intern(Node::Binary(
                 BitvectorBinaryOp::Machine(format, op),

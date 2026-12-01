@@ -8432,7 +8432,7 @@ fn rewrite_int32_term_by_exact_equality(
         )
     };
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             ..

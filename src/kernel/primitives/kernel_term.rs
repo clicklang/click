@@ -1047,6 +1047,10 @@ impl KernelTerm {
     /// Reuse the existing root-owned compatibility slot; cloning or retaining
     /// the stored value never requests this reading.
     pub(crate) fn program_value_native_compat(&self) -> Option<&ProgramValue> {
+        if matches!(self.node(), KernelTermNode::ThreadHandle(_)) {
+            // An output word retains this root. Its owner provides the cache.
+            return None;
+        }
         if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
             return Some(value);
         }
@@ -2605,6 +2609,15 @@ impl KernelTermExport {
         }
         if let KernelTermNode::ObservedPointer(value) = term.node() {
             return self.argument(value.source());
+        }
+        if let Some(word) = term.retained_machine_leaf() {
+            let KernelType::Program(ty) = term.ty() else {
+                unreachable!("machine leaf type")
+            };
+            return Ok(PureFunctionArgument::Value(machine::wrap_exact(
+                MachineIntegerType::from_program_type(*ty).ok_or("machine leaf format")?,
+                word,
+            )));
         }
         if let Some(argument) = term.written_argument() {
             return Ok(argument.clone());

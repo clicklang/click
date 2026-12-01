@@ -2767,7 +2767,7 @@ fn collect_bitvector_integer_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_pointer_integer_variables(pointer.address(), variables, seen)
@@ -3575,7 +3575,7 @@ pub(crate) fn collect_bitvector_variables(
     variables: &mut BTreeSet<Variable>,
 ) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             let newly_seen = variables.insert(*variable);
@@ -3709,7 +3709,7 @@ fn collect_bitvector_capture_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
         OldMachineTerm::Variable(variable) => {
             variables.insert(*variable);
@@ -4949,7 +4949,7 @@ fn collect_bitvector_scope_summary(
         return IntegerScopeSummary::default();
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => IntegerScopeSummary::default(),
+        OldMachineTerm::SharedLeaf(_) => IntegerScopeSummary::default(),
         OldMachineTerm::Constant { .. } => IntegerScopeSummary::default(),
         OldMachineTerm::Variable(variable) => {
             let mut summary = IntegerScopeSummary::bitvector_variable(*variable);
@@ -5619,7 +5619,7 @@ fn collect_bitvector_binder_variables_seen(
         return;
     }
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. }
         | OldMachineTerm::Variable(_)
         | OldMachineTerm::MemoryLoad(_, _, _)

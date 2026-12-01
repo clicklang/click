@@ -1558,6 +1558,9 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             fold_keys::integer_operand_key(operand, bindings, next_binder)?,
                         )
                     }
+                    V::Shared(root) if let N::ThreadHandle(id) = root.node() => {
+                        AlphaBitvectorKey::ThreadHandle(*id)
+                    }
                     V::Shared(root) if root.machine_conversion_leaf().is_some() => {
                         alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
                             root.machine_conversion_leaf().expect("conversion leaf"),
@@ -2689,7 +2692,9 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         return None;
     }
     Some(match term {
-        OldMachineTerm::ThreadHandle(id) => AlphaBitvectorKey::ThreadHandle(*id),
+        OldMachineTerm::SharedLeaf(leaf) => AlphaBitvectorKey::ThreadHandle(
+            crate::kernel::MachineOperandView::Shared(leaf.root()).thread_handle()?,
+        ),
         OldMachineTerm::BoolCast { to, value } => AlphaBitvectorKey::BoolCast(
             *to,
             Box::new(alpha_condition_view_key::<ALLOW_LOADS>(

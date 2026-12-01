@@ -212,10 +212,8 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             }
             _ => return word.map_native(|term| self.bitvector(term)),
         };
-        StoredMachineTerm::from_value(ExecutionValue::Shared(
-            rewritten.with_machine_observation_type(format),
-        ))
-        .expect("stored machine conversion")
+        StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
+            .expect("stored machine conversion")
     }
     fn integer(&self, term: &IntegerTerm) -> IntegerTerm {
         substitute_bitvector_variable_in_integer(term, self.from, self.to)
@@ -4071,7 +4069,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
 
 fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTreeSet<Variable>) {
     match term {
-        OldMachineTerm::ThreadHandle(_) => {}
+        OldMachineTerm::SharedLeaf(_) => {}
         bits32_constant!(_) | OldMachineTerm::Variable(_) => {}
         crate::kernel::binary_bitvector32_term!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
@@ -6713,7 +6711,7 @@ pub(crate) fn substitute_bitvector_variable(
     to: &OldMachineTerm,
 ) -> OldMachineTerm {
     match term {
-        OldMachineTerm::ThreadHandle(_) => term.clone(),
+        OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::Constant { .. } => term.clone(),
         OldMachineTerm::Variable(variable) if *variable == from => to.clone(),
         OldMachineTerm::Variable(variable) => {
