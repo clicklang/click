@@ -11551,12 +11551,12 @@ mod pointer_association_boundary_tests {
             Box::new(scaled(sum)),
         );
         let guard = StoredConditionTerm::signed_add_overflows(native, z);
-        let present = HashMap::from([(guard.old_form().clone(), false)]);
-        let opposite = HashMap::from([(guard.old_form().clone(), true)]);
+        let present = HashMap::from([(guard.clone(), false)]);
+        let opposite = HashMap::from([(guard, true)]);
         let absent = HashMap::new();
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
-            TermRewrite::for_conditions(&present)
+            TermRewrite::for_decided_guards(&HashMap::new(), &present)
                 .condition(&condition)
                 .operand_view()
                 .constant(),
@@ -11564,7 +11564,7 @@ mod pointer_association_boundary_tests {
         );
         for conditions in [&absent, &opposite] {
             assert_ne!(
-                TermRewrite::for_conditions(conditions)
+                TermRewrite::for_decided_guards(&HashMap::new(), conditions)
                     .condition(&condition)
                     .operand_view()
                     .constant(),

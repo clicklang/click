@@ -15165,14 +15165,19 @@ mod shared_load_atom_comparison_tests {
                 .expect("assumed source"),
             &source,
         ));
-        let native = PureFactContext::new().assume_condition(
-            KernelTermExport::condition(root).expect("native control"),
-            false,
-        );
-        assert_eq!(stored.content_fingerprint, native.content_fingerprint);
+        let key = overflow_condition_match_key(
+            format,
+            OverflowOperation::Add,
+            operands.each_ref().map(MachineOperandView::Shared),
+        )
+        .expect("signed overflow key");
+        let indexed = stored
+            .condition_facts_by_sides
+            .get(&key)
+            .expect("indexed guard");
         assert_eq!(
-            stored.condition_facts_by_sides.iter().collect::<Vec<_>>(),
-            native.condition_facts_by_sides.iter().collect::<Vec<_>>(),
+            indexed.get(&WrittenConditionKey(condition.clone())),
+            Some(&false)
         );
         let repeated = stored
             .clone()

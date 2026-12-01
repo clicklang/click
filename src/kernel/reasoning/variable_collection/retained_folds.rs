@@ -1436,10 +1436,13 @@ mod tests {
             FoldVariableRead::MachineBinders,
         ] {
             let mut expected = BTreeSet::new();
-            let mut seen = SeenTerms::default();
-            for word in [&left, &right] {
-                let argument = PureFunctionArgument::Value(ProgramValue::Int32(word.clone()));
-                collect_argument(&argument, mode, &mut expected, &mut seen);
+            // This Boolean boundary excludes machine predicates from Integer-free
+            // collection. The other modes read both original operands.
+            if mode != FoldVariableRead::IntegerFree {
+                let mut seen = SeenTerms::default();
+                for word in [&left, &right] {
+                    collect_machine_leaf(word, mode, &mut expected, &mut seen);
+                }
             }
             let mut actual = BTreeSet::new();
             collect_boolean_variables(overflow.producer_view(), mode, &mut actual);

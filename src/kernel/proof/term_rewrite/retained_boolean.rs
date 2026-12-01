@@ -331,16 +331,15 @@ mod tests {
         );
         let root = field.root().expect("stored overflow");
         assert_eq!(root.written_boolean_atom().unwrap().root(), Some(root));
-        let written = KernelTermExport::condition(root).expect("written control");
         let word = OldMachineTerm::If {
             condition: field.clone(),
             then_term: Box::new(OldMachineTerm::constant(1)),
             else_term: Box::new(OldMachineTerm::constant(2)),
         };
         for (truth, result) in [(true, 1), (false, 2)] {
-            let conditions = HashMap::from([(written.clone(), truth)]);
+            let conditions = HashMap::from([(field.clone(), truth)]);
             assert_eq!(
-                TermRewrite::for_conditions(&conditions).bits(&word),
+                TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&word),
                 OldMachineTerm::constant(result)
             );
         }
@@ -361,7 +360,6 @@ mod tests {
             operands.each_ref().map(MachineOperandView::Old),
         );
         let root = field.root().expect("stored overflow");
-        let written = KernelTermExport::condition(root).expect("written control");
         let nested = StoredConditionTerm::boolean_if_raw(
             field.clone(),
             StoredConditionTerm::constant(true),
@@ -373,9 +371,10 @@ mod tests {
             value: field.clone(),
         };
         for truth in [true, false] {
-            let conditions = HashMap::from([(written.clone(), truth)]);
+            let conditions = HashMap::from([(field.clone(), truth)]);
             let replacement = StoredConditionTerm::constant(!truth);
-            let mut direct = TermRewrite::for_conditions(&conditions);
+            let native = HashMap::new();
+            let mut direct = TermRewrite::for_decided_guards(&native, &conditions);
             direct.condition_exact = Some((field.producer_view(), replacement.producer_view()));
             assert_eq!(
                 direct
@@ -384,18 +383,13 @@ mod tests {
                     .constant(),
                 Some(truth)
             );
-            let nested = TermRewrite::for_conditions(&conditions)
+            let nested = TermRewrite::for_decided_guards(&HashMap::new(), &conditions)
                 .rewrite_boolean_field(&nested)
                 .expect("retained conditional result");
             assert_eq!(nested.producer_view().constant(), Some(truth));
             let expected = OldMachineTerm::bool_literal_word(cast_format, truth);
             assert_eq!(
-                TermRewrite::for_conditions(&conditions).bits(&cast),
-                expected
-            );
-            let logical = HashMap::from([(field.clone(), truth)]);
-            assert_eq!(
-                TermRewrite::for_decided_guards(&HashMap::new(), &logical).bits(&cast),
+                TermRewrite::for_decided_guards(&HashMap::new(), &conditions).bits(&cast),
                 expected
             );
         }

@@ -2661,14 +2661,7 @@ fn synthesize_surface_atomic_proposition(
         } else {
             ComparisonOperator::NotEqual
         };
-        // Native producers may already have supplied the written carriers.
-        // A signed overflow test can, for example, contain a uint32 literal.
-        let written = condition
-            .root()
-            .and_then(|root| root.cached_condition_output())
-            .map(crate::kernel::BooleanOperandView::Native)
-            .unwrap_or(operand);
-        if let Some((format, operation, arguments)) = written.overflow() {
+        if let Some((format, operation, arguments)) = operand.overflow() {
             return synthesize_overflow_proposition(
                 format,
                 operation,
@@ -4288,9 +4281,15 @@ fn synthesize_overflow_proposition(
         OverflowOperation::Multiply => SyntaxTerm::Multiply,
         _ => return None,
     };
-    let raise = |operand| match operand {
+    let raise = |operand: crate::kernel::MachineOperandView<'_>| match operand {
         crate::kernel::MachineOperandView::Shared(root) => {
-            raise_kernel_term(root, parameter_binding, state, bound_variables)
+            // A literal retains its written carrier independently of the
+            // predicate format, including unsigned words in signed guards.
+            if let Some(literal) = operand.literal() {
+                synthesize_surface_bitvector(&literal, parameter_binding, state, bound_variables)
+            } else {
+                raise_kernel_term(root, parameter_binding, state, bound_variables)
+            }
         }
         crate::kernel::MachineOperandView::Old(term) => {
             synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
