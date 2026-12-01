@@ -1932,7 +1932,7 @@ fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
             StoredConditionTerm::signed_int32_at_least(&(i32::MAX as u32).into(), &owned),
             true,
         );
-    let equal = bounds.assume_condition_field(
+    let equal = bounds.clone().assume_condition_field(
         StoredConditionTerm::int32_equal(owned.clone(), requested.clone()),
         true,
     );
