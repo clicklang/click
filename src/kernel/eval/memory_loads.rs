@@ -8670,6 +8670,13 @@ mod tests {
             assert_eq!(written_point.read_version_id(), point.read_version_id());
             assert_eq!(binding.spelling(), Some(name));
             assert_eq!(binding.program_type(), Some(ty));
+            assert!(
+                facts[0]
+                    .clone()
+                    .with_proposition(proposition.clone())
+                    .generated_load_binding()
+                    .is_some()
+            );
             let Proposition::ConditionIs(condition, true) = proposition else {
                 unreachable!("typed equality");
             };
