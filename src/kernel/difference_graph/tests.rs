@@ -44,13 +44,8 @@ fn le(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionT
     StoredConditionTerm::signed_less_equal(a.clone(), b.clone())
 }
 
-fn add_overflows(a: &OldMachineTerm, b: &OldMachineTerm) -> OldConditionTerm {
-    OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: OverflowOperation::Add,
-        left: Box::new(a.clone()),
-        right: Box::new(b.clone()),
-    }
+fn add_overflows(a: &OldMachineTerm, b: &OldMachineTerm) -> StoredConditionTerm {
+    StoredConditionTerm::signed_add_overflows(a.clone(), b.clone())
 }
 
 fn graph(facts: &[(crate::kernel::StoredConditionTerm, bool)]) -> DifferenceGraph {
@@ -69,7 +64,10 @@ fn constant_bounds_decide_orders_and_overflow() {
     assert_eq!(graph.decide_stored(&lt(&i, &constant(0))), Some(false));
     assert_eq!(graph.decide_stored(&lt(&i, &constant(3))), None);
     // `i + 1` cannot overflow for `0 <= i < 4`.
-    assert_eq!(graph.decide(&add_overflows(&i, &constant(1))), Some(false));
+    assert_eq!(
+        graph.decide_stored(&add_overflows(&i, &constant(1))),
+        Some(false)
+    );
     assert_eq!(
         graph.decide_stored(&lt(&plus(&i, 1), &constant(5))),
         Some(true)
@@ -101,7 +99,10 @@ fn a_sum_is_linked_only_when_it_cannot_wrap() {
     // Unbounded `x`: `x + 1` may wrap, so it says nothing about `x`.
     let unbounded = graph(&[(lt(&plus(&x, 1), &constant(10)), true)]);
     assert_eq!(unbounded.decide_stored(&lt(&x, &constant(9))), None);
-    assert_eq!(unbounded.decide(&add_overflows(&x, &constant(1))), None);
+    assert_eq!(
+        unbounded.decide_stored(&add_overflows(&x, &constant(1))),
+        None
+    );
     // Bounded below `INT_MAX`: the sum is exact, and its bound reaches `x`.
     let bounded = graph(&[
         (lt(&x, &max), true),
@@ -123,10 +124,19 @@ fn a_sum_is_linked_only_when_it_cannot_wrap() {
 fn overflow_is_decided_at_the_edges_of_the_range() {
     let x = variable(0);
     let near_max = graph(&[(le(&constant(i32::MAX - 1), &x), true)]);
-    assert_eq!(near_max.decide(&add_overflows(&x, &constant(2))), None);
-    assert_eq!(near_max.decide(&add_overflows(&x, &constant(1))), None);
+    assert_eq!(
+        near_max.decide_stored(&add_overflows(&x, &constant(2))),
+        None
+    );
+    assert_eq!(
+        near_max.decide_stored(&add_overflows(&x, &constant(1))),
+        None
+    );
     let below = graph(&[(le(&x, &constant(i32::MAX - 1)), true)]);
-    assert_eq!(below.decide(&add_overflows(&x, &constant(1))), Some(false));
+    assert_eq!(
+        below.decide_stored(&add_overflows(&x, &constant(1))),
+        Some(false)
+    );
 }
 
 #[test]
@@ -712,31 +722,20 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
 #[test]
 fn a_disequality_at_a_range_end_tightens_it() {
     let (x, y) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let divide = OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: OverflowOperation::Divide,
-        left: boxed(&x),
-        right: boxed(&y),
-    };
-    let negate = OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: OverflowOperation::Subtract,
-        left: boxed(&constant(0)),
-        right: boxed(&x),
-    };
-    assert_eq!(graph(&[]).decide(&divide), None);
+    let divide = StoredConditionTerm::signed_divide_overflows(x.clone(), y.clone());
+    let negate = StoredConditionTerm::signed_subtract_overflows(constant(0), x.clone());
+    assert_eq!(graph(&[]).decide_stored(&divide), None);
     let not_min = graph(&[(
         StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
         false,
     )]);
-    assert_eq!(not_min.decide(&negate), Some(false));
-    assert_eq!(not_min.decide(&divide), Some(false));
+    assert_eq!(not_min.decide_stored(&negate), Some(false));
+    assert_eq!(not_min.decide_stored(&divide), Some(false));
     let not_minus_one = graph(&[(
         StoredConditionTerm::int32_equal(y.clone(), constant(-1)),
         false,
     )]);
-    assert_eq!(not_minus_one.decide(&divide), Some(false));
+    assert_eq!(not_minus_one.decide_stored(&divide), Some(false));
     assert_eq!(
         not_minus_one.decide_stored(&StoredConditionTerm::int32_equal(y.clone(), constant(-1))),
         Some(false)
@@ -761,7 +760,7 @@ fn a_disequality_at_a_range_end_tightens_it() {
     ]);
     assert!(pinned.is_contradictory());
     // A dead path answers only that an overflow is absent.
-    assert_eq!(pinned.decide(&divide), Some(false));
+    assert_eq!(pinned.decide_stored(&divide), Some(false));
     assert_eq!(pinned.decide_stored(&lt(&x, &y)), None);
 }
 
@@ -823,12 +822,10 @@ fn a_named_compound_term_keeps_its_operands_bounds() {
         (le(&constant(0), &x), true),
     ]);
     assert_eq!(
-        graph.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: boxed(&difference),
-            right: boxed(&constant(1))
-        }),
+        graph.decide_stored(&StoredConditionTerm::signed_subtract_overflows(
+            difference.clone(),
+            constant(1)
+        )),
         Some(false)
     );
 }
@@ -841,34 +838,20 @@ fn overflow_facts_shifts_and_products_are_read() {
     let (x, y) = (variable(0), variable(1));
     let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let recorded = graph(&[(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: boxed(&x),
-            right: boxed(&y),
-        }
-        .into(),
+        StoredConditionTerm::signed_add_overflows(x.clone(), y.clone()),
         false,
     )]);
     assert_eq!(
-        recorded.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: boxed(&y),
-            right: boxed(&x)
-        }),
+        recorded.decide_stored(&StoredConditionTerm::signed_add_overflows(
+            y.clone(),
+            x.clone()
+        )),
         Some(false)
     );
     let alias = variable(2);
     let renamed = graph(&[
         (
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: boxed(&x),
-                right: boxed(&y),
-            }
-            .into(),
+            StoredConditionTerm::signed_add_overflows(x.clone(), y.clone()),
             false,
         ),
         (
@@ -877,32 +860,26 @@ fn overflow_facts_shifts_and_products_are_read() {
         ),
     ]);
     assert_eq!(
-        renamed.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: boxed(&alias),
-            right: boxed(&y)
-        }),
+        renamed.decide_stored(&StoredConditionTerm::signed_add_overflows(
+            alias.clone(),
+            y.clone()
+        )),
         Some(false)
     );
     let byte = graph(&[(le(&constant(0), &x), true), (le(&x, &constant(255)), true)]);
     assert_eq!(
-        byte.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::ShiftLeft,
-            left: boxed(&x),
-            right: boxed(&constant(1))
-        }),
+        byte.decide_stored(&StoredConditionTerm::signed_shift_left_overflows(
+            x.clone(),
+            constant(1)
+        )),
         Some(false)
     );
     let doubled = binary_node!(Int32, Multiply, boxed(&x), boxed(&constant(2)));
     assert_eq!(
-        byte.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: boxed(&doubled),
-            right: boxed(&constant(1))
-        }),
+        byte.decide_stored(&StoredConditionTerm::signed_subtract_overflows(
+            doubled.clone(),
+            constant(1)
+        )),
         Some(false)
     );
 }
@@ -999,20 +976,15 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
         crate::kernel::StoredConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
         true,
     )]);
-    let divide = OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int64,
-        op: OverflowOperation::Divide,
-        left: Box::new(n.clone()),
-        right: Box::new(d.clone()),
-    };
-    assert_eq!(nonnegative.decide(&divide), None);
+    let divide = StoredConditionTerm::int64_signed_divide_overflows(n.clone(), d.clone());
+    assert_eq!(nonnegative.decide_stored(&divide), None);
     let zero = graph(&[(StoredConditionTerm::int64_equal(d.clone(), int64(0)), true)]);
-    assert_eq!(zero.decide(&divide), None);
+    assert_eq!(zero.decide_stored(&divide), None);
     let positive = graph(&[(
         crate::kernel::StoredConditionTerm::int64_signed_less_than(int64(0), d.clone()),
         true,
     )]);
-    assert_eq!(positive.decide(&divide), Some(false));
+    assert_eq!(positive.decide_stored(&divide), Some(false));
     let nonzero = graph(&[
         (
             crate::kernel::StoredConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
@@ -1020,15 +992,10 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
         ),
         (StoredConditionTerm::int64_equal(d.clone(), int64(0)), false),
     ]);
-    assert_eq!(nonzero.decide(&divide), Some(false));
+    assert_eq!(nonzero.decide_stored(&divide), Some(false));
     let int32 = graph(&[(le(&constant(0), &d), true)]);
     assert_eq!(
-        int32.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Divide,
-            left: Box::new(n),
-            right: Box::new(d)
-        }),
+        int32.decide_stored(&StoredConditionTerm::signed_divide_overflows(n, d)),
         Some(false)
     );
 }
@@ -1287,20 +1254,23 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
         .into(),
         true,
     )]);
-    let increment_overflows = |value: &OldMachineTerm| OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int64,
-        op: OverflowOperation::Add,
-        left: Box::new(value.clone()),
-        right: Box::new(T::int64_constant(1)),
+    let increment_overflows = |value: &OldMachineTerm| {
+        StoredConditionTerm::int64_signed_add_overflows(value.clone(), T::int64_constant(1))
     };
-    assert_eq!(all_ones.decide(&increment_overflows(&x)), Some(false));
+    assert_eq!(
+        all_ones.decide_stored(&increment_overflows(&x)),
+        Some(false)
+    );
     let cast = T::Cast {
         spelling: MachineCastSpelling::Generic,
         value: boxed(&x),
         from: M::UInt64,
         to: M::Int64,
     };
-    assert_eq!(all_ones.decide(&increment_overflows(&cast)), Some(false));
+    assert_eq!(
+        all_ones.decide_stored(&increment_overflows(&cast)),
+        Some(false)
+    );
     // The largest signed value is its own unsigned reading, and its
     // increment overflows: nothing says otherwise.
     let largest = graph(&[(
@@ -1313,7 +1283,7 @@ fn signed_and_unsigned_readings_of_a_word_bound_each_other() {
         .into(),
         true,
     )]);
-    assert_eq!(largest.decide(&increment_overflows(&x)), None);
+    assert_eq!(largest.decide_stored(&increment_overflows(&x)), None);
 }
 
 /// Quotients, remainders, unsigned narrowing and conditional values are
@@ -1385,12 +1355,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         right: Box::new(divisor),
     };
     assert_eq!(
-        pinned.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left: Box::new(quotient),
-            right: Box::new(T::int64_constant(1))
-        }),
+        pinned.decide_stored(&StoredConditionTerm::int64_signed_add_overflows(
+            quotient,
+            T::int64_constant(1)
+        )),
         Some(false)
     );
     // A divisor that may be zero bounds nothing, and an undecided condition
@@ -1406,12 +1374,10 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         )),
     };
     assert_eq!(
-        unknown.decide(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left: Box::new(any_quotient),
-            right: Box::new(T::int64_constant(1))
-        }),
+        unknown.decide_stored(&StoredConditionTerm::int64_signed_add_overflows(
+            any_quotient,
+            T::int64_constant(1)
+        )),
         None
     );
     let either = T::If {
@@ -2002,31 +1968,24 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
     let (l, r, v) = (variable(0), variable(1), variable(2));
     let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let one_more = |x: &OldMachineTerm| binary_node!(Int32, Add, boxed(&constant(1)), boxed(x));
-    let overflows = |x: &OldMachineTerm| OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: OverflowOperation::Add,
-        left: Box::new(one_more(x)),
-        right: boxed(&r),
-    };
+    let overflows =
+        |x: &OldMachineTerm| StoredConditionTerm::signed_add_overflows(one_more(x), r.clone());
     let graph = graph(&[
-        (overflows(&l).into(), false),
+        (overflows(&l), false),
         (StoredConditionTerm::int32_equal(v.clone(), l.clone()), true),
     ]);
-    assert_eq!(graph.decide(&overflows(&v)), Some(false));
+    assert_eq!(graph.decide_stored(&overflows(&v)), Some(false));
     let other = graph_of_other(&l, &r);
-    assert_eq!(other.decide(&overflows(&v)), None);
+    assert_eq!(other.decide_stored(&overflows(&v)), None);
 
     fn graph_of_other(l: &OldMachineTerm, r: &OldMachineTerm) -> DifferenceGraph {
         let boxed = |term: &OldMachineTerm| Box::new(term.clone());
         // `1 + l` with `l` unrelated to `v`.
         super::tests::graph(&[(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(binary_node!(Int32, Add, boxed(&constant(1)), boxed(l))),
-                right: boxed(r),
-            }
-            .into(),
+            StoredConditionTerm::signed_add_overflows(
+                binary_node!(Int32, Add, boxed(&constant(1)), boxed(l)),
+                r.clone(),
+            ),
             false,
         )])
     }

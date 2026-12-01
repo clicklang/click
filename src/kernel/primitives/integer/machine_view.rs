@@ -616,6 +616,9 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn fold(self) -> Option<(Variable, Variable, [Self; 4])> {
+        if let Some(value) = self.retained_native_input() {
+            return Self::Old(value).fold();
+        }
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::Fold(fold) => Some((
