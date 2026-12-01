@@ -72,9 +72,7 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
 fn goal_comparison_reads(
     search_input: &Proof<'_>,
 ) -> Option<(Option<OldMachineTerm>, Option<OldMachineTerm>)> {
-    let Some((OldConditionTerm::Compare { left, right, .. }, true)) =
-        search_input.goal().and_then(Proposition::old_condition)
-    else {
+    let (_, _, [left, right], true) = search_input.goal()?.written_machine_comparison()? else {
         return None;
     };
     let load = |term: &OldMachineTerm| {
@@ -7877,18 +7875,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             return Ok(None);
         };
-        let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                right,
-                ..
-            },
-            true,
-        )) = search_input.goal().and_then(Proposition::old_condition)
+        let Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, _, [_, right], true)) =
+            search_input
+                .goal()
+                .and_then(Proposition::written_machine_comparison)
         else {
             return Ok(None);
         };
-        let load = match right.as_ref() {
+        let load = match right {
             OldMachineTerm::Variable(variable) => {
                 crate::kernel::registered_load_term_for_variable(variable)
             }
@@ -8249,15 +8243,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let kept = if let Some(cell) = cell {
             cell
         } else {
-            let Some((
-                OldConditionTerm::Compare {
-                    format,
-                    left,
-                    right,
-                    ..
-                },
-                true,
-            )) = search_input.goal().and_then(Proposition::old_condition)
+            let Some((format, _, [left, right], true)) = search_input
+                .goal()
+                .and_then(Proposition::written_machine_comparison)
             else {
                 return Ok(None);
             };
@@ -8296,7 +8284,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             left,
                             right,
                             ..
-                        } = term.as_ref()
+                        } = term
                         else {
                             return None;
                         };
@@ -8828,16 +8816,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [left, right],
             true,
         )) = search_input
             .goal()
-            .and_then(Proposition::written_numeric_condition)
+            .and_then(Proposition::written_machine_comparison)
         else {
             return Ok(None);
         };

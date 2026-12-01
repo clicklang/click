@@ -4347,21 +4347,18 @@ pub(super) fn plan_pointer_advanced_load_equality(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
-    let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        CompareRelation::Equal,
+        [left, right],
         true,
-    )) = goal.old_condition()
+    ) = goal.written_machine_comparison()?
     else {
         return None;
     };
     let (left_pointer, right_pointer) = (
-        registered_load_pointer(left.as_ref())?,
-        registered_load_pointer(right.as_ref())?,
+        registered_load_pointer(left)?,
+        registered_load_pointer(right)?,
     );
 
     for (pointer_kernel, pointer_surface) in premise_pairs {
