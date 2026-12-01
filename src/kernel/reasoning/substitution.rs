@@ -5487,7 +5487,7 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
         };
         let source = OldMachineTerm::Variable(temporary_item);
         let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
                 &source,
                 operand.operand_view(),
             );
@@ -10403,7 +10403,7 @@ mod integer_range_fold_substitution_tests {
         let from = OldMachineTerm::Variable(source);
         let exports = KernelTermExport::machine_export_count();
         let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operand_checked(
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
                 &from,
                 replacement.operand_view(),
             );

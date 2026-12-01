@@ -2779,10 +2779,6 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
-    pub(crate) fn for_bits(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operands(MachineOperandView::Old(from), MachineOperandView::Old(to))
-    }
-
     fn for_bits_with_budget(
         from: MachineOperandView<'a>,
         to: MachineOperandView<'a>,
@@ -2875,34 +2871,23 @@ impl<'a> TermRewrite<'a> {
     }
 
     /// Ordinary substitution accepts either written operands or shared roots.
-    pub(crate) fn for_machine_operands(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        Self::for_bits_with_budget(from, to, false)
+        Self::for_bits_with_budget(from.into(), to.into(), false)
     }
 
     /// Construct the checked machine rewrite used by range-fold laws. Setup
     /// collection and the subsequent traversal share the tactic's bounded
     /// work state, so a partial term is never accepted as a checked result.
-    pub(crate) fn for_bits_checked(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operand_checked(from, MachineOperandView::Old(to))
-    }
-
-    pub(crate) fn for_machine_operand_checked(
-        from: &'a OldMachineTerm,
-        to: MachineOperandView<'a>,
-    ) -> Self {
-        Self::for_machine_operands_checked(MachineOperandView::Old(from), to)
-    }
-
-    pub(crate) fn for_machine_operands_checked(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits_checked(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        let mut rewrite = Self::for_bits_with_budget(from, to, true);
+        let mut rewrite = Self::for_bits_with_budget(from.into(), to.into(), true);
         rewrite.enforce_integer_work_limit = true;
         rewrite.integer_work_exhausted |= crate::instrumentation::checked_collection_exhausted();
         rewrite
@@ -11987,7 +11972,7 @@ fn checked_word_rewrite_preserves_the_memory_loadable_point_and_width_operand() 
         bytes,
         wide: true,
     };
-    let mut rewrite = TermRewrite::for_machine_operands_checked(
+    let mut rewrite = TermRewrite::for_bits_checked(
         MachineOperandView::Shared(&a),
         MachineOperandView::Shared(&c),
     );

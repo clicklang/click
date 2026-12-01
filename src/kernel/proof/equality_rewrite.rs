@@ -1309,7 +1309,7 @@ fn rewrite_atomic_by_word_equality(
         condition.producer_view(),
     )
     .expect("projected word comparison");
-    let mut rewrite = super::term_rewrite::TermRewrite::for_machine_operands_checked(
+    let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(
         view.operands[0].operand_view(),
         view.operands[1].operand_view(),
     );

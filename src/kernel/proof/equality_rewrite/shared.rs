@@ -1111,7 +1111,7 @@ mod tests {
             MachineOperandView::Shared(&source_root),
         ] {
             let mut rewrite =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_machine_operands_checked(
+                crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
                     from,
                     MachineOperandView::Old(&replacement),
                 );

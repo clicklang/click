@@ -366,7 +366,7 @@ fn substituted_conditional_guards_match_evaluation_with_linear_work() {
             );
         }
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
-            TermRewrite::for_machine_operand_checked(
+            TermRewrite::for_bits_checked(
                 &source,
                 MachineOperandView::Shared(&replacement),
             )
