@@ -3810,6 +3810,32 @@ mod tests {
     }
 
     #[test]
+    fn stored_overflow_bounds_print_the_written_operation_and_polarity() {
+        use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let mut labels = MemoryStateLabels::default();
+        let a = Variable(994745);
+        labels.source_name(a, "a".into());
+        labels.source_types.insert(a, ProgramType::Int32);
+        let variable = KernelTerm::variable(KernelType::Program(ProgramType::Int32), a);
+        let minus_one =
+            KernelTermImport::default().machine(ty, &OldMachineTerm::constant(u32::MAX));
+        for (op, truth, expected) in [
+            (OverflowOperation::Add, false, "a >= -2147483647"),
+            (OverflowOperation::Subtract, true, "a > 2147483646"),
+        ] {
+            let root =
+                KernelTerm::boolean_overflow_raw(ty, op, [variable.clone(), minus_one.clone()]);
+            let field = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let fact = Proposition::condition_is(field, truth);
+            assert_eq!(source(&fact, &mut labels), expected);
+            assert_eq!(render(&fact, &mut labels).as_deref(), Some(expected));
+            assert!(root.cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
     fn machine_arithmetic_comparisons_preserve_their_observations() {
         for (format, source_type) in [
             (MachineIntegerType::Int32, ProgramType::Int32),
