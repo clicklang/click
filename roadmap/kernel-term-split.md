@@ -821,6 +821,10 @@ lookup. Unresolved comparisons still reach the compatibility checker, and
 cited decisions preserve their premise spelling.
 [PR 4875](https://github.com/clicklang/click/pull/4875)
 
+Quantified resource quantity bounds and same-format allocation size checks
+use stored comparisons that keep the written operands and read points.
+[PR 4876](https://github.com/clicklang/click/pull/4876)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
