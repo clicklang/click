@@ -10,6 +10,7 @@ mod shifts;
 mod wide;
 use casts::cast;
 pub(super) use casts::cast_in_evaluation;
+pub(in crate::kernel) use casts::execution_machine_cast;
 #[cfg(test)]
 pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
 

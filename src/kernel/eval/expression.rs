@@ -2058,16 +2058,49 @@ fn evaluate_program_cast_paths(
             budget,
         );
     }
+    Ok(evaluate_cast_value_paths(
+        state,
+        expression,
+        target_type,
+        integer_mode,
+        pointee_struct_size,
+        explicit_qualification,
+        assumptions,
+        budget,
+    )?
+    .into_iter()
+    .map(ExpressionPath::into_native)
+    .collect())
+}
+
+pub(super) fn evaluate_cast_value_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    target_type: ProgramType,
+    integer_mode: IntegerCastMode,
+    pointee_struct_size: Option<u32>,
+    explicit_qualification: bool,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath<ExecutionValue>>> {
     let _word_representation = target_type
         .is_pointer()
         .then(|| WordRepresentationScope::enter(true));
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
+    let destination = MachineIntegerType::from_program_type(target_type);
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
+        if let (Some(destination), ExpressionOutcome::Value(value)) = (destination, &path.outcome)
+            && let Some(result) =
+                crate::kernel::spec::execution_machine_cast(value, destination, integer_mode)
+        {
+            paths.push(path.map_value(|_| ExecutionValue::Shared(result)));
+            continue;
+        }
         let ExpressionPath {
             outcome,
             mut facts,
             mut obligations,
-        } = path;
+        } = path.into_native();
         // Converting a freed pointer to an integer (or to `_Bool`) uses its
         // indeterminate value; a pointer-to-pointer cast only retags it, like
         // a store. See `freed_pointer_use`.
@@ -2372,7 +2405,7 @@ fn evaluate_program_cast_paths(
             ExpressionOutcome::RuntimeError(error) => ExpressionOutcome::RuntimeError(error),
         };
         paths.push(ExpressionPath {
-            outcome,
+            outcome: outcome.map_value(ExecutionValue::Native),
             facts,
             obligations,
         });

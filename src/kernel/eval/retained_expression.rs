@@ -158,6 +158,45 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
+    if let ProgramExpression::Cast {
+        expression: operand,
+        target_type,
+        integer_mode,
+        pointee_struct_size,
+        explicit_qualification,
+        ..
+    } = expression
+        && MachineIntegerType::from_program_type(*target_type)
+            .is_some_and(|format| format.format().bits() <= 64)
+        && matches!(
+            integer_mode,
+            IntegerCastMode::Modulo
+                | IntegerCastMode::Standard
+                | IntegerCastMode::CConversion
+                | IntegerCastMode::ResultConversion
+        )
+    {
+        budget.consume_expression_step()?;
+        let paths = super::expression::evaluate_cast_value_paths(
+            state,
+            operand,
+            *target_type,
+            *integer_mode,
+            *pointee_struct_size,
+            *explicit_qualification,
+            assumptions,
+            budget,
+        )?;
+        return Ok(paths
+            .into_iter()
+            .map(|path| {
+                path.map_value(|value| match value {
+                    ExecutionValue::Native(native) => ExecutionValue::retain_formed_pointer(native),
+                    shared => shared,
+                })
+            })
+            .collect());
+    }
     let narrow = if let ProgramExpression::Cast {
         expression,
         target_type,
@@ -1803,6 +1842,99 @@ mod tests {
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn execution_modulo_casts_keep_the_conversion_table_spelling_and_bool_guard() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let evaluate = |value, destination: MachineIntegerType, integer_mode| {
+            let expression = ProgramExpression::Cast {
+                expression: Box::new(ProgramExpression::Value(value)),
+                target_type: destination.program_type(),
+                integer_mode,
+                pointee_struct: None,
+                pointee_struct_size: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            };
+            evaluate_expression_value_paths(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let formats = [
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
+        ];
+        for source in formats {
+            let sign_bit = 1u128 << (source.format().bits() - 1);
+            for word in [
+                OldMachineTerm::Variable(Variable(998328)),
+                source
+                    .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
+                        source.format(),
+                        sign_bit,
+                    ))
+                    .unwrap(),
+            ] {
+                let input = source.value_from_term(word);
+                for destination in formats {
+                    let expected = crate::kernel::machine_integer::conversion::convert_value(
+                        input.clone(),
+                        destination,
+                    )
+                    .unwrap();
+                    let exports = KernelTermExport::machine_export_count();
+                    let path = evaluate(input.clone(), destination, IntegerCastMode::Modulo);
+                    assert!(path.facts.is_empty() && path.obligations.is_empty());
+                    let ExpressionOutcome::Value(result) = path.outcome else {
+                        panic!("conversion refused");
+                    };
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    if source != destination {
+                        assert!(result.shared().is_some());
+                    }
+                    assert_eq!(
+                        result.into_native(),
+                        expected,
+                        "{source:?} to {destination:?}"
+                    );
+                }
+            }
+        }
+        let guard =
+            KernelTerm::checked_call(KernelType::Bool, "execution_cast_guard".into(), vec![]);
+        let input =
+            ProgramValue::of_stored_bool(StoredConditionTerm::from_root(guard.clone()).unwrap());
+        for mode in [
+            IntegerCastMode::Standard,
+            IntegerCastMode::CConversion,
+            IntegerCastMode::ResultConversion,
+            IntegerCastMode::Modulo,
+        ] {
+            let path = evaluate(input.clone(), T::Int16, mode);
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = path.outcome else {
+                panic!("expected typed Boolean cast");
+            };
+            assert!(
+                matches!(result.node(), KernelTermNode::BoolCast { destination: T::Int16, operand } if operand == &guard)
+            );
+        }
     }
 
     #[test]
