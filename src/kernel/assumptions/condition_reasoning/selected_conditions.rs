@@ -158,12 +158,12 @@ impl PureFactContext {
             && (self.equality_graph.knows_machine_order(
                 format,
                 relation,
-                [left, right].map(MachineOperandView::Old),
+                [left, right].map(V::Old),
                 value,
             ) || self.equality_graph.knows_machine_order(
                 format,
                 reversed,
-                [right, left].map(MachineOperandView::Old),
+                [right, left].map(V::Old),
                 value,
             ))
         {
