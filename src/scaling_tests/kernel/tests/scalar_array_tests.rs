@@ -285,9 +285,11 @@ fn scalar_array_state_region_does_not_scan_unrelated_sibling_cells() {
                 ProgramValue::UInt32(11u32.into()),
             );
         }
+        // The copy reads its source where it runs, a point held before it.
+        let site = ProgramPoint::starting_at(&memory);
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
             memory
-                .write_scalar_array_region(
+                .write_scalar_array_region_at(
                     &target,
                     ProgramType::UInt32,
                     4,
@@ -295,6 +297,10 @@ fn scalar_array_state_region_does_not_scan_unrelated_sibling_cells() {
                     true,
                     false,
                     &PureFactContext::new(),
+                    Some(crate::kernel::ArrayCopyRead {
+                        naming: None,
+                        site: &site,
+                    }),
                 )
                 .unwrap()
         });

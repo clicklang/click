@@ -3628,10 +3628,12 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         };
         crate::kernel::eval::declare_load_access_width(&source, 4);
         let before = load(&written);
+        // The copy reads its source where it runs, a point held before it.
+        let site = ProgramPoint::starting_at(&written);
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
             let copied = written
                 .clone()
-                .write_scalar_array_region(
+                .write_scalar_array_region_at(
                     &target,
                     ProgramType::UInt32,
                     count,
@@ -3639,6 +3641,10 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                     true,
                     false,
                     &assumptions,
+                    Some(crate::kernel::ArrayCopyRead {
+                        naming: None,
+                        site: &site,
+                    }),
                 )
                 .unwrap();
             let capture = CheckedLoadEqualityCapture::start();

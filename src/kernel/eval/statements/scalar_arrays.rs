@@ -219,7 +219,11 @@ pub(super) fn execute(
                 copy,
                 fresh,
                 fresh_assumptions.as_ref().unwrap_or(&selected),
-                source_point,
+                // The statement's copy reads its source where it runs.
+                source_point.map(|point| crate::kernel::ArrayCopyRead {
+                    naming: Some(point),
+                    site: point,
+                }),
             );
             let outcome = match memory {
                 Ok(memory) => {

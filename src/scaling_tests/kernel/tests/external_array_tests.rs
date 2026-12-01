@@ -177,8 +177,24 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
                 ProgramValue::UInt32(11u32.into()),
             );
         }
+        // The copy reads its source where it runs, a point held before it.
+        let site = ProgramPoint::starting_at(&memory);
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
-            copy(memory, &target, &source, 4)
+            memory
+                .write_scalar_array_region_at(
+                    &target,
+                    ProgramType::UInt32,
+                    4,
+                    ProgramValue::pointer(source.clone()),
+                    true,
+                    false,
+                    &PureFactContext::new(),
+                    Some(crate::kernel::ArrayCopyRead {
+                        naming: None,
+                        site: &site,
+                    }),
+                )
+                .unwrap()
         });
         assert_eq!(
             typed_load(&copied, &target),

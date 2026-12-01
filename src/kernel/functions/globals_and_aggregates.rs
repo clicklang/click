@@ -1320,7 +1320,7 @@ pub(super) fn copy_aggregate_fields_from(
         if let ProgramType::UInt32Array(count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
             let target_field = destination.offset_by_layout(field.offset());
-            let point = naming;
+            let point = Some(crate::kernel::ArrayCopyRead { naming, site });
             if let Ok(copied) = memory.clone().write_scalar_array_region_at(
                 &target_field,
                 ProgramType::UInt32,
