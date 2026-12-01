@@ -9,6 +9,7 @@ use crate::kernel::binary_node;
 use crate::kernel::{
     CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
 };
+use crate::surface::tests::raw_machine_comparison;
 
 /// `probe(p, index)` with `p` an external `int32*` argument and `index`
 /// symbolic: the shape a pure theorem's parameters reach a lowering in.
@@ -117,12 +118,12 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
     let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let assumptions = PureFactContext::new()
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: Box::new(OldMachineTerm::constant(0)),
-                right: Box::new(OldMachineTerm::Variable(Variable(1))),
-            },
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                &OldMachineTerm::constant(0),
+                &OldMachineTerm::Variable(Variable(1)),
+            ),
             true,
         ))
         .assume_proposition(Proposition::MemoryLoadable {
@@ -390,12 +391,12 @@ fn a_conditional_fold_body_quotes_the_condition_it_carried_out() {
         &crate::kernel::DroppedFoldBody {
             body_paths: 1,
             unavailable_body_fact: Some(Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(Variable(1 << 41))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(1))),
-                },
+                raw_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    &OldMachineTerm::Variable(Variable(1 << 41)),
+                    &OldMachineTerm::Variable(Variable(1)),
+                ),
                 true,
             )),
             item: Variable(1 << 41),
@@ -448,12 +449,12 @@ mod scaling_tests {
 #[test]
 fn quantified_reflexive_domain_guard_needs_no_search_or_ambient_fact() {
     let premise = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: Box::new(OldMachineTerm::Variable(Variable(760_000))),
-            right: Box::new(OldMachineTerm::constant(10)),
-        },
+        raw_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            &OldMachineTerm::Variable(Variable(760_000)),
+            &OldMachineTerm::constant(10),
+        ),
         true,
     );
     let guard = |conclusion| {
