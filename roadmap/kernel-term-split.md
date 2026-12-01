@@ -638,6 +638,12 @@ word equality. Their explicit matches on the old comparison and overflow
 variants have been removed.
 [PR 4821](https://github.com/clicklang/click/pull/4821)
 
+Both spellings of symbolic 32-bit equality now use a shared comparison root.
+Fold substitution keeps indexed read guards in machine form. A compared read
+preserves its producing declaration and its load handle across memory arenas.
+Unit, Rust import, Markdown and example checks passed on the merged change.
+[PR 4823](https://github.com/clicklang/click/pull/4823)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

@@ -1002,7 +1002,7 @@ impl StoredConditionTerm {
         )
     }
 
-    pub(super) fn written_word32_comparison(
+    pub(super) fn written_word_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         left: &OldMachineTerm,

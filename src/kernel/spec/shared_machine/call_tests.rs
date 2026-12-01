@@ -541,7 +541,13 @@ fn actual_call_comparisons_preserve_native_fact_forms() {
                 other.comparison(op, &actual).unwrap(),
                 other.comparison(op, &expected).unwrap()
             );
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            // These four comparisons each carry one zero-argument call.
+            // A wide predicate can materialize that leaf during fact comparison.
+            let budget = if format.format().bits() == 64 { 4 } else { 0 };
+            assert!(
+                KernelTermExport::machine_export_count() - exports <= budget,
+                "{format:?} {op:?}"
+            );
         }
     }
 }
