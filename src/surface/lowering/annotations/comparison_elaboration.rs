@@ -2090,17 +2090,14 @@ impl Elaborator<'_> {
         arms.into_iter()
             .zip(field_types)
             .map(|(arm, fields)| {
-                let arm_typing =
-                    typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
-                        |(binding, field)| {
-                            (
-                                binding.clone(),
-                                crate::surface::generics::click_type_from_algebraic_value_type(
-                                    field,
-                                ),
-                            )
-                        },
-                    ));
+                let arm_typing = typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
+                    |(binding, field)| {
+                        (
+                            binding.clone(),
+                            crate::surface::generics::click_type_from_algebraic_value_type(field),
+                        )
+                    },
+                ));
                 crate::surface::SurfaceMatchArm {
                     body: body(self, arm.body, &arm_typing),
                     variant: arm.variant,
