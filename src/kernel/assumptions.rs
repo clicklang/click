@@ -5149,19 +5149,24 @@ impl PureFactContext {
                 continue;
             };
             if let Some(definitions) = prior_typed_reads.get(variable) {
+                let name = OldMachineTerm::Variable(*variable);
                 for ((_, address), (pointer_value, memory)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    let definition = OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(*variable)),
-                        right: Box::new(crate::kernel::OldMachineTerm::read_named(
-                            ProgramPoint::unplaced(memory),
-                            address.clone(),
-                            kind,
-                        )),
-                    };
-                    if self.condition_facts.get(&definition) == Some(&true) {
+                    let read = OldMachineTerm::read_named(
+                        ProgramPoint::unplaced(memory),
+                        address.clone(),
+                        kind,
+                    );
+                    if self
+                        .condition_facts
+                        .written_comparison_fact(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            &name,
+                            &read,
+                        )
+                        .is_some_and(|(_, value)| value)
+                    {
                         // The filed definition keeps its memory, not the
                         // point it was read at.
                         self.file_typed_pointer_read(
