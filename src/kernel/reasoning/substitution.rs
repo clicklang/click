@@ -987,11 +987,14 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                 layout: destination.layout.clone(),
             })
         }),
-        at: crate::kernel::primitives::StateAt {
-            memory: s.memory(state.memory()),
-            // Renaming values leaves the state where its path put it.
-            point: state.path_link().clone(),
-        },
+        at: state
+            .at
+            .as_ref()
+            .map(|at| crate::kernel::primitives::StateAt {
+                memory: s.memory(&at.memory),
+                // Renaming values leaves the state where its path put it.
+                point: at.point.clone(),
+            }),
         resource_bindings: state.resource_bindings.clone(),
         instance_field_scope: walk_resource_context(&state.instance_field_scope, s),
         body_field_view: state.body_field_view.clone(),

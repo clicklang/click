@@ -4224,7 +4224,11 @@ impl LValue {
         match &self.storage {
             LValueStorage::Local { name } => {
                 let pointer = state.locals.slot(name)?.clone();
-                state.at.memory.has_block(&pointer.base).then_some(pointer)
+                state
+                    .state_at()
+                    .memory
+                    .has_block(&pointer.base)
+                    .then_some(pointer)
             }
             LValueStorage::Memory { pointer } => Some(pointer.clone()),
         }

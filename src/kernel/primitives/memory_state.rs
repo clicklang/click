@@ -9168,7 +9168,7 @@ impl ExecutionState {
             });
         }
         let parts: [(&str, bool); 23] = [
-            ("memory", self.at.memory != other.at.memory),
+            ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
                 "the resource bindings",
@@ -9551,8 +9551,13 @@ impl ExecutionState {
         self.named_mutex_authorities = Some(Arc::new(next));
         Ok(self)
     }
+    /// A state at the start of an execution, whose memory holds nothing
+    /// yet.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            at: Some(super::StateAt::default()),
+            ..Self::default()
+        }
     }
 
     pub(in crate::kernel) fn next_local_frame(&self) -> u64 {
@@ -10308,7 +10313,7 @@ impl ExecutionState {
         {
             return Err("Requires one folded authority control resource".into());
         }
-        let mut evaluation = ExecutionState::new().with_memory(self.at.memory.clone());
+        let mut evaluation = ExecutionState::new().with_memory(self.state_at().memory.clone());
         evaluation.population_effects = self.population_effects.clone();
         for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
             let value = argument
@@ -10435,8 +10440,12 @@ impl ExecutionState {
     pub(in crate::kernel) fn population_storage_created_here(&self, pointer: &Address) -> bool {
         matches!(pointer.offset.view(), OffsetView::Constant(0))
             && (matches!(&pointer.base, AddressBase::Heap(_))
-                && self.at.memory.live_heap_block_size(pointer).is_some()
-                || pointer.base.is_local_block() && self.at.memory.has_block(&pointer.base))
+                && self
+                    .state_at()
+                    .memory
+                    .live_heap_block_size(pointer)
+                    .is_some()
+                || pointer.base.is_local_block() && self.state_at().memory.has_block(&pointer.base))
             && self
                 .population_effects
                 .creation
@@ -10494,8 +10503,13 @@ impl ExecutionState {
         if !imported_retirement
             && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
                 || !(matches!(&anchor.base, AddressBase::Heap(_))
-                    && self.at.memory.live_heap_block_size(anchor).is_some()
-                    || anchor.base.is_local_block() && self.at.memory.has_block(&anchor.base)))
+                    && self
+                        .state_at()
+                        .memory
+                        .live_heap_block_size(anchor)
+                        .is_some()
+                    || anchor.base.is_local_block()
+                        && self.state_at().memory.has_block(&anchor.base)))
         {
             return Err("Requires live base storage for authority(R(p))".into());
         }
@@ -10626,8 +10640,13 @@ impl ExecutionState {
         if !imported_member_exchange
             && (!matches!(anchor.offset.view(), OffsetView::Constant(0))
                 || !(matches!(&anchor.base, AddressBase::Heap(_))
-                    && self.at.memory.live_heap_block_size(anchor).is_some()
-                    || anchor.base.is_local_block() && self.at.memory.has_block(&anchor.base)))
+                    && self
+                        .state_at()
+                        .memory
+                        .live_heap_block_size(anchor)
+                        .is_some()
+                    || anchor.base.is_local_block()
+                        && self.state_at().memory.has_block(&anchor.base)))
         {
             return Err("Requires live base storage for R(p)".into());
         }
@@ -10707,9 +10726,9 @@ impl ExecutionState {
             // current ambient loadability facts.
             if produce
                 && !imported_member_exchange
-                && !self.at.memory.access_in_bounds(&base, bytes)
+                && !self.state_at().memory.access_in_bounds(&base, bytes)
                 && !assumptions.proves_memory_loadable_for_memory_resolution(
-                    &self.at.memory,
+                    &self.state_at().memory,
                     &self.memory_point(),
                     &base,
                     &OldMachineTerm::constant(bytes),
@@ -10973,10 +10992,16 @@ impl ExecutionState {
 
     #[cfg(test)]
     pub(crate) fn shares_nonlocal_storage_with(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.at.memory.blocks, &other.at.memory.blocks)
-            && std::sync::Arc::ptr_eq(&self.at.memory.cells, &other.at.memory.cells)
-            && std::sync::Arc::ptr_eq(&self.at.memory.union_cells, &other.at.memory.union_cells)
-            && std::sync::Arc::ptr_eq(&self.at.memory.heap, &other.at.memory.heap)
+        std::sync::Arc::ptr_eq(
+            &self.state_at().memory.blocks,
+            &other.state_at().memory.blocks,
+        ) && std::sync::Arc::ptr_eq(
+            &self.state_at().memory.cells,
+            &other.state_at().memory.cells,
+        ) && std::sync::Arc::ptr_eq(
+            &self.state_at().memory.union_cells,
+            &other.state_at().memory.union_cells,
+        ) && std::sync::Arc::ptr_eq(&self.state_at().memory.heap, &other.state_at().memory.heap)
             && self.resources.shares_storage_with(&other.resources)
             && match (&self.borrow_ledger, &other.borrow_ledger) {
                 (None, None) => true,
@@ -11043,7 +11068,7 @@ impl ExecutionState {
     /// unrelated resource views and make a resource rewrite appear to change
     /// more authority than its definition exchanges.
     pub(crate) fn with_materialized_memory(mut self, memory: SymbolicMemory) -> Self {
-        self.at.memory = memory;
+        self.install_memory(memory);
         self
     }
 
@@ -11054,22 +11079,20 @@ impl ExecutionState {
         mut self,
         mut memory: SymbolicMemory,
     ) -> Self {
-        let source = super::intern_memory_ref(&self.at.memory);
+        let source = super::intern_memory_ref(&self.state_at().memory);
         let view = super::intern_memory_ref(&memory);
         let verified = super::program_point::StepLog::materializes_from(
             &source,
-            self.at.memory.pending_steps.as_ref(),
+            self.state_at().memory.pending_steps.as_ref(),
             &view,
             memory.pending_steps.as_ref(),
         );
         assert!(
-            self.at.memory.pending_steps.is_none(),
+            self.state_at().memory.pending_steps.is_none(),
             "a proof-only view is installed at a settled point"
         );
-        self.at.point = self
-            .at
-            .point
-            .with_materialized_view(&source, &view, verified);
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point = point.with_materialized_view(&source, &view, verified);
         memory.pending_steps = None;
         self.with_materialized_memory(memory)
     }
@@ -11077,9 +11100,9 @@ impl ExecutionState {
     /// Start the path of a standalone function proof after preparing its
     /// storage. Contract-provided cells belong to this entry point.
     pub(crate) fn begin_function_entry_memory(mut self) -> Self {
-        self.at.memory.pending_steps = None;
-        let memory = super::intern_memory_ref(&self.at.memory);
-        self.at.point = super::program_point::PathLink::function_entry(memory);
+        self.state_at_mut().memory.pending_steps = None;
+        let memory = super::intern_memory_ref(&self.state_at().memory);
+        self.state_at_mut().point = super::program_point::PathLink::function_entry(memory);
         self
     }
 
@@ -11088,11 +11111,10 @@ impl ExecutionState {
     /// executed statements. Keep the ordinary resource invalidation checks.
     pub(crate) fn with_function_entry_memory(mut self, memory: SymbolicMemory) -> Self {
         self.replace_memory(memory, false);
-        self.at.memory.pending_steps = None;
-        self.at.point = self
-            .at
-            .point
-            .with_entry_view(&super::intern_memory_ref(&self.at.memory));
+        self.state_at_mut().memory.pending_steps = None;
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point =
+            point.with_entry_view(&super::intern_memory_ref(&self.state_at().memory));
         self
     }
 
@@ -11106,13 +11128,17 @@ impl ExecutionState {
     /// ([`SymbolicMemory::eq_relative_to`]), so the cost is the arms' changes; the
     /// answer is exact whatever the memories share.
     pub(crate) fn eq_with_memories_from(&self, other: &Self, base: &SymbolicMemory) -> bool {
-        if !self.at.memory.eq_relative_to(&other.at.memory, base) {
+        if !self
+            .state_at()
+            .memory
+            .eq_relative_to(&other.state_at().memory, base)
+        {
             return false;
         }
         // The memories are equal, so the rest is compared with one memory
         // standing on both sides, where it is equal by identity.
         let mut other = other.clone();
-        other.at.memory = self.at.memory.clone();
+        other.install_memory(self.state_at().memory.clone());
         *self == other
     }
 
@@ -11129,11 +11155,11 @@ impl ExecutionState {
         stores_checked: bool,
     ) {
         self.replace_memory(memory, stores_checked);
-        let steps = self.at.memory.pending_steps.take();
-        self.at.point = self
-            .at
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        self.state_at_mut().point = self
+            .state_at()
             .point
-            .after(super::intern_memory_ref(&self.at.memory), steps);
+            .after(super::intern_memory_ref(&self.state_at().memory), steps);
     }
 
     /// Take `source`'s memory, with [`Self::set_memory`]'s resource
@@ -11141,7 +11167,7 @@ impl ExecutionState {
     /// that memory were taken on `source`'s path, so this state's path
     /// continues from there.
     pub(crate) fn set_memory_of(&mut self, source: &Self) {
-        self.set_memory_continuing(source, source.at.memory.clone());
+        self.set_memory_continuing(source, source.state_at().memory.clone());
     }
 
     /// [`Self::set_memory_of`], by value.
@@ -11167,7 +11193,11 @@ impl ExecutionState {
         callee: &Self,
         resources: ResourceContext,
     ) -> Self {
-        self.with_memory_and_resources_continuing(callee, callee.at.memory.clone(), resources)
+        self.with_memory_and_resources_continuing(
+            callee,
+            callee.state_at().memory.clone(),
+            resources,
+        )
     }
 
     /// Continue from the producer's path with the memory and resource
@@ -11179,15 +11209,15 @@ impl ExecutionState {
         resources: ResourceContext,
     ) -> Self {
         let base = from.program_point();
-        self.at.memory = memory;
+        self.install_memory(memory);
         self.record_memory_continuation(&base);
         self.with_resource_context(resources)
     }
 
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
-        let steps = self.at.memory.pending_steps.take();
-        let shared = super::intern_memory_ref(&self.at.memory);
-        self.at.point = if steps.is_none() && base.shared_memory() == &shared {
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        let shared = super::intern_memory_ref(&self.state_at().memory);
+        self.state_at_mut().point = if steps.is_none() && base.shared_memory() == &shared {
             base.path_link().clone()
         } else {
             base.path_link().after(shared, steps)
@@ -11202,20 +11232,23 @@ impl ExecutionState {
 
     /// Replace memory, dropping the resource projections it touches.
     fn replace_memory(&mut self, memory: SymbolicMemory, stores_checked: bool) {
+        // A state's first memory changes everything it holds from none.
+        let nothing = SymbolicMemory::new();
+        let before = self.at.as_ref().map_or(&nothing, |at| &at.memory);
         self.resources = self
             .resources
             .clone()
-            .invalidate_memory_support(&self.at.memory, &memory)
-            .invalidate_iterated_facts(&self.at.memory, &memory, stores_checked);
+            .invalidate_memory_support(before, &memory)
+            .invalidate_iterated_facts(before, &memory, stores_checked);
         self.borrow_bindings = crate::kernel::borrows::BorrowBindings::from_state(
             self.resources.borrow_dependency_state(),
         );
-        self.at.memory = memory;
+        self.install_memory(memory);
     }
 
     /// The point this state stands at on its path.
     pub(crate) fn program_point(&self) -> super::ProgramPoint {
-        super::ProgramPoint::of_state(&self.at.memory, &self.at.point)
+        super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
     }
 
     /// This state's memory as a memory-named point placed where the state
@@ -11230,8 +11263,8 @@ impl ExecutionState {
     /// a callee frame) starts here, so its reads stay on the point's path.
     pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::new();
-        state.at.memory = point.memory().clone();
-        state.at.point = point.path_link().clone();
+        state.install_memory(point.memory().clone());
+        state.state_at_mut().point = point.path_link().clone();
         state
     }
 
@@ -11244,15 +11277,15 @@ impl ExecutionState {
     pub(crate) fn at_state(state: &Self) -> Self {
         let point = state.program_point();
         let mut fresh = Self::new();
-        fresh.at.memory = state.at.memory.clone();
-        fresh.at.memory.pending_steps = None;
-        fresh.at.point = point.path_link().clone();
+        fresh.install_memory(state.state_at().memory.clone());
+        fresh.state_at_mut().memory.pending_steps = None;
+        fresh.state_at_mut().point = point.path_link().clone();
         fresh
     }
 
     /// Where on its path this state stands.
     pub(crate) fn path_link(&self) -> &super::program_point::PathLink {
-        &self.at.point
+        &self.state_at().point
     }
 
     /// The point this state's memory is the state at, for a fact that
@@ -11260,23 +11293,23 @@ impl ExecutionState {
     /// between points, and no fact quotes its memory.
     pub(crate) fn memory_point(&self) -> super::program_point::PathLink {
         assert!(
-            self.at.memory.pending_steps.is_none(),
+            self.state_at().memory.pending_steps.is_none(),
             "a fact quotes a state with staged steps before its atomic region completes"
         );
-        self.at.point.clone()
+        self.state_at().point.clone()
     }
 
     /// The identity of the point this state stands at, without interning its
     /// memory.
     pub(crate) fn program_point_id(&self) -> Option<super::program_point::ProgramPointId> {
-        self.at.point.id()
+        self.state_at().point.id()
     }
 
     /// Point of an observation in this state: the point it stands at. A
     /// state with staged steps is between points and is never observed.
     pub(crate) fn observation_point_id(&self) -> Option<super::program_point::ProgramPointId> {
         assert!(
-            self.at.memory.pending_steps.is_none(),
+            self.state_at().memory.pending_steps.is_none(),
             "a state with staged steps is read before its atomic region completes"
         );
         self.program_point_id()
@@ -11296,35 +11329,35 @@ impl ExecutionState {
     /// stands where `source` stands and takes its memory, staged steps
     /// included, with [`Self::stage_memory`]'s resource invalidation.
     pub(crate) fn with_staged_memory_of(mut self, source: &Self) -> Self {
-        self.at.point = source.at.point.clone();
-        self.stage_memory(source.at.memory.clone());
+        self.state_at_mut().point = source.state_at().point.clone();
+        self.stage_memory(source.state_at().memory.clone());
         self
     }
 
     /// [`Self::stage_memory`] without its resource invalidation, for a step
     /// that has already accounted for it, as [`Self::set_memory_directly`].
     pub(crate) fn stage_memory_directly(&mut self, memory: SymbolicMemory) {
-        self.at.memory = memory;
+        self.install_memory(memory);
     }
 
     /// Ends the atomic region in progress: a state with staged memory moves
     /// to the one new point those steps reach. Without staged memory it
     /// stays where it is.
     pub(crate) fn complete_staged_memory(&mut self) {
-        let steps = self.at.memory.pending_steps.take();
-        let shared = super::intern_memory_ref(&self.at.memory);
-        if steps.is_none() && self.at.point.memory() == Some(&shared) {
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        let shared = super::intern_memory_ref(&self.state_at().memory);
+        if steps.is_none() && self.state_at().point.memory() == Some(&shared) {
             return;
         }
-        self.at.point = self.at.point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.after(shared, steps);
     }
 
     /// Ends the atomic region in progress at a new point, even when it
     /// staged nothing: a contract call's exit, which follows its effect point.
     pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
-        let steps = self.at.memory.pending_steps.take();
-        let shared = super::intern_memory_ref(&self.at.memory);
-        self.at.point = self.at.point.after(shared, steps);
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        let shared = super::intern_memory_ref(&self.state_at().memory);
+        self.state_at_mut().point = self.state_at().point.after(shared, steps);
     }
 
     /// Moves this state past a record of writes whose steps lie on no path
@@ -11334,16 +11367,16 @@ impl ExecutionState {
         writes: super::program_point::PointWrites,
     ) {
         self.complete_staged_memory();
-        self.at.point = self.at.point.after_point_writes(writes);
+        self.state_at_mut().point = self.state_at().point.after_point_writes(writes);
     }
 
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one.
     pub(crate) fn complete_staged_memory_as_call_effect(&mut self) {
-        let steps = self.at.memory.pending_steps.take();
-        let shared = super::intern_memory_ref(&self.at.memory);
-        self.at.point = self.at.point.after_call_effect(shared, steps);
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        let shared = super::intern_memory_ref(&self.state_at().memory);
+        self.state_at_mut().point = self.state_at().point.after_call_effect(shared, steps);
     }
 
     /// The state at the effect point this state's call reached its exit
@@ -11351,7 +11384,7 @@ impl ExecutionState {
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
-        let [effect] = self.at.point.predecessors() else {
+        let [effect] = self.state_at().point.predecessors() else {
             return None;
         };
         if !effect.is_call_effect() {
@@ -11359,8 +11392,8 @@ impl ExecutionState {
         }
         let memory = effect.memory()?.memory().clone();
         let mut state = self.clone();
-        state.at.memory = memory;
-        state.at.point = effect.clone();
+        state.install_memory(memory);
+        state.state_at_mut().point = effect.clone();
         if let Some(entry) = entry {
             state.locals = entry.locals.clone();
         }
@@ -11371,12 +11404,12 @@ impl ExecutionState {
     /// [`Self::set_memory`], for a transition that has already accounted for
     /// it. It is still a transition, so the state moves to a new point.
     pub(crate) fn set_memory_directly(&mut self, memory: SymbolicMemory) {
-        self.at.memory = memory;
-        let steps = self.at.memory.pending_steps.take();
-        self.at.point = self
-            .at
+        self.install_memory(memory);
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        self.state_at_mut().point = self
+            .state_at()
             .point
-            .after(super::intern_memory_ref(&self.at.memory), steps);
+            .after(super::intern_memory_ref(&self.state_at().memory), steps);
     }
 
     /// Take `before`'s memory and stand where `before` stood, without the
@@ -11384,8 +11417,7 @@ impl ExecutionState {
     /// around unchanged memory, or one taking the memory a transition that
     /// already accounted for its resources produced.
     pub(crate) fn keep_memory_of(&mut self, before: &Self) {
-        self.at.memory = before.at.memory.clone();
-        self.at.point = before.at.point.clone();
+        self.at = before.at.clone();
     }
 
     /// Stand this state at a new point reached from both arms of a join.
@@ -11395,11 +11427,11 @@ impl ExecutionState {
         right: &Self,
         split: &super::program_point::PathLink,
     ) {
-        self.at.point = super::program_point::PathLink::joining(
+        self.state_at_mut().point = super::program_point::PathLink::joining(
             left.program_point(),
             right.program_point(),
             split,
-            super::intern_memory_ref(&self.at.memory),
+            super::intern_memory_ref(&self.state_at().memory),
         );
     }
 
@@ -11409,9 +11441,9 @@ impl ExecutionState {
         split: &Self,
         other_abstraction: Option<&Self>,
     ) {
-        self.at.memory.pending_steps = None;
+        self.state_at_mut().memory.pending_steps = None;
         if let Some(other) = other_abstraction {
-            self.at.point = other.at.point.clone();
+            self.state_at_mut().point = other.state_at().point.clone();
         } else {
             self.join_program_points(arms[0], arms[1], split.path_link());
         }
@@ -11422,19 +11454,23 @@ impl ExecutionState {
         arms: [&Self; 2],
         split: &Self,
     ) -> bool {
-        let [left, right] = self.at.point.predecessors() else {
+        let [left, right] = self.state_at().point.predecessors() else {
             return false;
         };
         left.id() == arms[0].program_point().id()
             && right.id() == arms[1].program_point().id()
             && self
-                .at
+                .state_at()
                 .point
                 .split()
                 .and_then(super::program_point::PathLink::id)
                 == split.program_point_id()
-            && self.at.point.memory().map(super::SharedMemory::arena_id)
-                == Some(super::intern_memory_ref(&self.at.memory).arena_id())
+            && self
+                .state_at()
+                .point
+                .memory()
+                .map(super::SharedMemory::arena_id)
+                == Some(super::intern_memory_ref(&self.state_at().memory).arena_id())
     }
 
     /// Apply a loop-head local replacement and its normal resource
@@ -11444,7 +11480,7 @@ impl ExecutionState {
         slot: Address,
         value: ProgramValue,
     ) {
-        let memory = self.at.memory.clone().store(slot, value);
+        let memory = self.state_at().memory.clone().store(slot, value);
         self.replace_memory(memory, false);
     }
 
@@ -11453,11 +11489,11 @@ impl ExecutionState {
     /// execution stores supplying new indexed values.
     pub(in crate::kernel) fn set_loop_head_memory(&mut self, memory: SymbolicMemory) {
         self.replace_memory(memory, false);
-        let steps = self.at.memory.pending_steps.take();
-        self.at.point = self
-            .at
+        let steps = self.state_at_mut().memory.pending_steps.take();
+        self.state_at_mut().point = self
+            .state_at()
             .point
-            .after_loop_head(super::intern_memory_ref(&self.at.memory), steps);
+            .after_loop_head(super::intern_memory_ref(&self.state_at().memory), steps);
     }
 
     /// The loop successor carries only read versions shared by its exits.
@@ -11466,11 +11502,11 @@ impl ExecutionState {
             .iter()
             .map(|state| state.program_point())
             .collect::<Vec<_>>();
-        self.at.memory.pending_steps = None;
-        self.at.point = super::program_point::PathLink::joining_points(
+        self.state_at_mut().memory.pending_steps = None;
+        self.state_at_mut().point = super::program_point::PathLink::joining_points(
             &points,
             None,
-            super::intern_memory_ref(&self.at.memory),
+            super::intern_memory_ref(&self.state_at().memory),
         );
     }
 
@@ -11570,7 +11606,7 @@ impl ExecutionState {
     ) -> Option<RuntimeError> {
         self.borrow_ledger
             .as_ref()?
-            .automatic_storage_retirement_refusal(block, self.at.memory.block_size(block)?)
+            .automatic_storage_retirement_refusal(block, self.state_at().memory.block_size(block)?)
             .map(|refusal| RuntimeError::BorrowRefusal(Box::new(refusal)))
     }
 
@@ -11601,19 +11637,49 @@ impl ExecutionState {
             .flatten()
     }
 
+    /// The state this one stands at. Only a state that evaluates something
+    /// memory-independent stands at none, and nothing there reads memory or
+    /// asks where it stands: reaching here without one is a defect.
+    pub(in crate::kernel) fn state_at(&self) -> &super::StateAt {
+        self.at
+            .as_ref()
+            .expect("a state at no state has no memory or point")
+    }
+
+    /// [`Self::state_at`], to change in place.
+    pub(in crate::kernel) fn state_at_mut(&mut self) -> &mut super::StateAt {
+        self.at
+            .as_mut()
+            .expect("a state at no state has no memory or point")
+    }
+
+    /// Give this state `memory`, keeping where it stands. A state at no
+    /// state is given its first one at the start of a new path.
+    fn install_memory(&mut self, memory: SymbolicMemory) {
+        match &mut self.at {
+            Some(at) => at.memory = memory,
+            None => {
+                self.at = Some(super::StateAt {
+                    memory,
+                    point: super::program_point::PathLink::default(),
+                })
+            }
+        }
+    }
+
     /// This state's memory, to change in place without moving to a new
     /// point, as a direct field write would.
     pub(crate) fn memory_mut(&mut self) -> &mut SymbolicMemory {
-        &mut self.at.memory
+        &mut self.state_at_mut().memory
     }
 
     /// Where on its path this state stands, to set without a step.
     pub(crate) fn path_link_mut(&mut self) -> &mut super::program_point::PathLink {
-        &mut self.at.point
+        &mut self.state_at_mut().point
     }
 
     pub fn memory(&self) -> &SymbolicMemory {
-        &self.at.memory
+        &self.state_at().memory
     }
 
     /// The value one scalar local or parameter holds now, by name: a stored
@@ -11628,11 +11694,11 @@ impl ExecutionState {
                 slot,
                 ..
             } => self
-                .at
+                .state_at()
                 .memory
                 .known_value(slot)
                 .or_else(|| Some(value.clone().into_native())),
-            LocalBinding::Object { slot, .. } => self.at.memory.known_value(slot),
+            LocalBinding::Object { slot, .. } => self.state_at().memory.known_value(slot),
             _ => None,
         }
     }
@@ -11643,13 +11709,13 @@ impl ExecutionState {
     pub fn local_cell_values(&self) -> impl Iterator<Item = (&BindingName, ProgramValue)> + '_ {
         // A local's slot is at offset zero of its block, so a run holds one
         // only at the slot spelled that way, looked up rather than visited.
-        let run_slots = self.at.memory.cells.runs().filter_map(|run| {
+        let run_slots = self.state_at().memory.cells.runs().filter_map(|run| {
             let pointer = run.base().with_offset(AddressOffset::constant(0));
             let index = run.live_slot_index(&pointer)?;
             Some((pointer, run.value(index)))
         });
         let mut values = self
-            .at
+            .state_at()
             .memory
             .cells
             .concrete()
@@ -11687,7 +11753,7 @@ impl ExecutionState {
                 continue;
             };
             if matches!(pointer.offset.view(), OffsetView::Constant(0))
-                && self.at.memory.cells.bitvector_variable_at(pointer) == Some(variable)
+                && self.state_at().memory.cells.bitvector_variable_at(pointer) == Some(variable)
                 && held.is_none_or(|(first, _): (&Address, &BindingName)| pointer < first)
             {
                 held = Some((pointer, name));
@@ -11711,7 +11777,8 @@ impl ExecutionState {
         if self.locals.is_array_object(name) || self.locals.is_aggregate_object(name) {
             return None;
         }
-        (self.at.memory.cells.bitvector_variable_at(pointer) == Some(variable)).then_some(name)
+        (self.state_at().memory.cells.bitvector_variable_at(pointer) == Some(variable))
+            .then_some(name)
     }
 
     /// Refresh caller scalar bindings after call-site code has modified their
@@ -11722,7 +11789,7 @@ impl ExecutionState {
     /// slots indexed under its block without enumerating the run's elements.
     /// Certified stores also refresh a slot invalidated by a partial write.
     pub(in crate::kernel) fn sync_changed_scalar_locals(&mut self, before: &SymbolicMemory) {
-        let cells = &self.at.memory.cells;
+        let cells = &self.state_at().memory.cells;
         let mut names = cells
             .concrete()
             .diff(before.cells.concrete())
