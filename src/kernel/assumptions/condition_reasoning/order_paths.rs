@@ -4255,7 +4255,7 @@ mod shared_read_equality_rule_tests {
         let read = |memory: SymbolicMemory, at: &Address| {
             let memory = crate::kernel::intern_memory(memory);
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 at,
                 LoadKind::Int32,
                 4,

@@ -325,11 +325,11 @@ fn scalar_read_conflicts_require_the_same_state() {
     let changed = crate::kernel::intern_memory(after);
     let read = |memory: crate::kernel::SharedMemory| {
         OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &p,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         ))
     };
     let value = |term, n| {

@@ -337,7 +337,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
         ),
     );
     let load = crate::kernel::eval::load_variable_for_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
     );
@@ -395,7 +395,7 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
     let item = Variable(71_109);
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("array", 16));
     let inner = crate::kernel::eval::load_variable_for_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &Address::new(
             AddressBase::Concrete("array".into()),
             AddressOffset::scaled_int32_node(
@@ -409,7 +409,7 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
         crate::kernel::LoadKind::Int32,
     );
     let outer = crate::kernel::eval::load_variable_for_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &Address::new(
             AddressBase::Concrete("array".into()),
             AddressOffset::raw_add(AddressOffset::constant(0), AddressOffset::variable(inner)),
@@ -451,7 +451,7 @@ fn fold_body_drops_only_exact_registered_load_definition_conjuncts() {
         AddressOffset::constant(0),
     );
     let load = crate::kernel::eval::load_variable_for_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
     );
@@ -666,7 +666,7 @@ fn integer_existential_branch_filters_exact_load_definitions_only() {
         AddressOffset::constant(0),
     );
     let load = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
         4,

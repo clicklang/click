@@ -1456,7 +1456,11 @@ mod tests {
 
         let index = OldMachineTerm::Variable(Variable(1006200));
         let indexed = pointer.offset_by_int32_elements(index.clone());
-        let read = crate::kernel::eval::load_variable_for_cell(&memory, &indexed, LoadKind::Int32);
+        let read = crate::kernel::eval::load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &indexed,
+            LoadKind::Int32,
+        );
         let native = OldMachineTerm::Variable(read);
         let root = imported(T::Int32, &native);
         let one = OldMachineTerm::constant(1);

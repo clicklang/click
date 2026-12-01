@@ -388,11 +388,11 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
             .map(|block| crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 4)));
         let variables = [(&left, &origins[0]), (&right, &origins[1])].map(|(pointer, origin)| {
             crate::kernel::eval::load_variable_for_cell_with_origin(
-                &named,
+                &crate::kernel::ProgramPoint::starting_at((&named).memory()),
                 pointer,
                 LoadKind::Int32,
                 4,
-                origin,
+                &crate::kernel::ProgramPoint::starting_at((origin).memory()),
             )
         });
         let [left_load, right_load] = variables.map(OldMachineTerm::Variable);
@@ -445,11 +445,11 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
         }
         // Widening a registered read must invalidate the retained 4-byte rule.
         crate::kernel::eval::load_variable_for_cell_with_origin(
-            &named,
+            &crate::kernel::ProgramPoint::starting_at((&named).memory()),
             &right,
             LoadKind::Int32,
             8,
-            &origins[1],
+            &crate::kernel::ProgramPoint::starting_at((&origins[1]).memory()),
         );
         assert!(!witness.checks(&assumptions));
         assert!(!checked_origin_load_equality(
@@ -1310,11 +1310,11 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &retained_state,
+            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
             &field,
             LoadKind::Int32,
             C_POINTER_BYTE_WIDTH,
-            &retained_state,
+            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
         );
         let pointer = Address::loaded(&OldMachineTerm::Variable(variable)).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);

@@ -929,7 +929,11 @@ mod tests {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(998_301));
         let memory = intern_memory(SymbolicMemory::new());
-        let name = crate::kernel::eval::load_variable_for_cell(&memory, &address, LoadKind::Int32);
+        let name = crate::kernel::eval::load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &address,
+            LoadKind::Int32,
+        );
         let read = crate::kernel::eval::registered_load_term_for_variable(&name).unwrap();
         let named = OldMachineTerm::Variable(name);
         let lower = OldMachineTerm::Variable(Variable(998_302));

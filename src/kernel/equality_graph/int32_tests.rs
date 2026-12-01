@@ -174,11 +174,11 @@ fn fact_transport_uses_registered_load_congruence_only_in_one_state() {
     let pointer = |index| Address::new("int32".into(), AddressOffset::scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (var(11), var(12));
@@ -227,21 +227,21 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     );
     let load = |memory: &SharedMemory| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let old_load = load(&before);
     let new_load = load(&after);
     let byte_load = OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-        &byte_memory,
+        &crate::kernel::ProgramPoint::starting_at((&byte_memory).memory()),
         &pointer,
         crate::kernel::LoadKind::UInt8,
         1,
-        &byte_memory,
+        &crate::kernel::ProgramPoint::starting_at((&byte_memory).memory()),
     ));
     let target = sum(b.clone());
     let premise = eq(&a, &b);
@@ -307,7 +307,11 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
             crate::kernel::LoadKind::Int32
         };
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory, pointer, kind, width, memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            pointer,
+            kind,
+            width,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let left = load(&before, &left_pointer, 4);
@@ -342,11 +346,11 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     };
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (var(51), var(52));
@@ -390,11 +394,11 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
     };
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (var(61), var(62));
@@ -451,11 +455,11 @@ fn certification_uses_graph_int32_equality_with_state_scope() {
     };
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (var(81), var(82));
@@ -489,11 +493,11 @@ fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
     let pointer = |index| Address::new("int32".into(), AddressOffset::scale_int32(index, 4));
     let load = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &pointer(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let (a, b) = (var(21), var(22));
@@ -606,11 +610,11 @@ fn int32_load_identity_keeps_states_separate() {
         )
     };
     let named = OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
         4,
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
     ));
     let a = var(41);
     let context = PureFactContext::new()

@@ -2555,7 +2555,7 @@ fn interface_load_definition_rejects_wrong_variable_address_and_state() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let pointer = Address::new("interface_definition".into(), AddressOffset::constant(0));
     let variable = crate::kernel::eval::load_variable_for_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
     );

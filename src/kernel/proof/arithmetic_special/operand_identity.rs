@@ -162,7 +162,7 @@ mod tests {
         let address = Address::symbolic(Variable(997109));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let name = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &address,
             LoadKind::UInt16,
             2,

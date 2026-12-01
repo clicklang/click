@@ -152,7 +152,7 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
             crate::kernel::eval::declare_load_access_width(&pointer, 4);
             let read = |memory: &SharedMemory| {
                 let name = crate::kernel::eval::load_variable_for_exact_cell(
-                    memory,
+                    &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                     &pointer,
                     LoadKind::Int32,
                     4,

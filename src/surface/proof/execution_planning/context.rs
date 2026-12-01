@@ -1298,11 +1298,11 @@ mod tests {
         // alternative below: its kind, and the width that term's naming
         // walks with.
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_access_width_or_widest(&memory, &pointer),
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         use crate::kernel::{
             KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
@@ -1372,11 +1372,11 @@ mod tests {
             AddressOffset::constant(0),
         );
         let dynamic_variable = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &dynamic_pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_access_width_or_widest(&memory, &dynamic_pointer),
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let dynamic_load = Proposition::condition_is(
             OldConditionTerm::Compare {

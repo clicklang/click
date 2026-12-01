@@ -9314,7 +9314,7 @@ mod integer_mixed_quantifier_tests {
         // free in the replacement even though the load itself is opaque.
         let free_index = Variable(9_101);
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &Address::new(
                 AddressBase::Concrete("integer-witness-capture".into()),
                 AddressOffset::scaled_int32_node(
@@ -10096,7 +10096,7 @@ mod integer_range_fold_substitution_tests {
             AddressOffset::scaled_int32_node(OldMachineTerm::Variable(item), 4),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );
@@ -10143,7 +10143,7 @@ mod integer_range_fold_substitution_tests {
             ),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );

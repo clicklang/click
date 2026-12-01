@@ -429,8 +429,12 @@ fn a_registered_zero_index_permits_null_pointer_formation() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let address = Address::symbolic(Variable(933_100));
-    let load =
-        crate::kernel::eval::load_variable_for_exact_cell(&memory, &address, LoadKind::Int32, 4);
+    let load = crate::kernel::eval::load_variable_for_exact_cell(
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+        &address,
+        LoadKind::Int32,
+        4,
+    );
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(OldMachineTerm::Variable(load), 0u32.into()),
         true,

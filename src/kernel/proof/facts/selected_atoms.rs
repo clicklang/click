@@ -379,7 +379,11 @@ mod tests {
             AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(1005301)), 4),
         );
         let memory = intern_memory(SymbolicMemory::new());
-        let load = crate::kernel::eval::load_variable_for_cell(&memory, &pointer, LoadKind::Int32);
+        let load = crate::kernel::eval::load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &pointer,
+            LoadKind::Int32,
+        );
         let conversion = OldMachineTerm::IntegerToMachine {
             destination: MachineIntegerType::Int32,
             value: IntegerTerm::Machine(SharedMachineIntegerTerm::intern(

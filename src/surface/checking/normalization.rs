@@ -801,11 +801,11 @@ mod tests {
                     ),
             );
             let load = crate::kernel::load_variable_for_cell_with_origin(
-                &identity,
+                &crate::kernel::ProgramPoint::starting_at((&identity).memory()),
                 &source,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &observed,
+                &crate::kernel::ProgramPoint::starting_at((&observed).memory()),
             );
             let goal = Proposition::condition_is(
                 OldConditionTerm::Compare {
@@ -852,11 +852,11 @@ mod tests {
             SymbolicMemory::new().with_block(AddressBase::Heap(930_001), 16),
         );
         let loaded = crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &source,
             crate::kernel::LoadKind::Int32,
             8,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let (target_loaded, _) =
             crate::kernel::load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(

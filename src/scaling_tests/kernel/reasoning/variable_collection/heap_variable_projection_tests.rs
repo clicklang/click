@@ -104,7 +104,7 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
     let address = Variable(crate::kernel::ExecutionBudget::KERNEL_VARIABLE_BASE + 124);
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let load = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &Address::symbolic(address),
         crate::kernel::LoadKind::Int32,
         4,
