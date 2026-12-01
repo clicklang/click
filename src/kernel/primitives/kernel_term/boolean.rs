@@ -460,12 +460,15 @@ impl<'a> BooleanOperandView<'a> {
         )
     }
 
-    /// Select an atomic predicate with the spelling of its enclosing field.
-    /// Calls and connectives have typed readers and need no written output.
+    /// Select a written predicate for consumers that still need the old form.
     pub(in crate::kernel) fn written_predicate_field(
         self,
     ) -> Option<std::borrow::Cow<'a, OldConditionTerm>> {
-        if self.is_bool_value_form() || self.constant().is_some() || self.variable().is_some() {
+        if self.is_bool_value_form()
+            || self.constant().is_some()
+            || self.variable().is_some()
+            || self.overflow().is_some()
+        {
             return None;
         }
         Some(match self {

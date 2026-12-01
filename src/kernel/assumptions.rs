@@ -14,12 +14,14 @@ use super::primitives::WrittenConditionKey;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::difference_graph::DifferenceGraph;
 use crate::kernel::{BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
     native_constant, uint32_constant, uint64_constant,
 };
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum SignedIntervalOperandKey {
@@ -2279,6 +2281,14 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
             } else if let Some(value) = leaf.constant() {
                 3u8.hash(&mut hasher);
                 value.hash(&mut hasher);
+            } else if let Some((operator, operands)) = leaf.machine_predicate() {
+                // The shape distinguishes comparisons from overflow guards.
+                // The exact format and operator are checked after lookup.
+                4u8.hash(&mut hasher);
+                operator.is_overflow().hash(&mut hasher);
+                for operand in operands {
+                    hash_memory_blind_bitvector(&operand.written_predicate_operand(), &mut hasher);
+                }
             } else {
                 0u8.hash(&mut hasher);
                 hash_memory_blind_predicate(&leaf.native(), &mut hasher);
@@ -7319,22 +7329,31 @@ impl PureFactContext {
         condition: &OldConditionTerm,
         extra: &[(OldConditionTerm, bool)],
     ) -> Option<bool> {
-        self.fast_leaf_decision(condition, extra).or_else(|| {
-            // A 64-bit word equality may relate tagged addresses
-            // (`address(p) + tag`): the pointer-tag rules decide it, asking
-            // only these fast decisions at their leaves.
-            let OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } = condition
-            else {
-                return None;
-            };
-            let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
-            self.decide_pointer_word_equality_citing(left, right, &mut used)
-        })
+        self.difference_decision_with_graph(condition, || self.difference_graph_with_facts(extra))
+    }
+
+    pub(in crate::kernel) fn difference_decision_with_graph<'a>(
+        &self,
+        condition: &OldConditionTerm,
+        graph: impl FnOnce() -> Cow<'a, DifferenceGraph>,
+    ) -> Option<bool> {
+        self.fast_leaf_decision_with_graph(condition, graph)
+            .or_else(|| {
+                // A 64-bit word equality may relate tagged addresses
+                // (`address(p) + tag`): the pointer-tag rules decide it, asking
+                // only these fast decisions at their leaves.
+                let OldConditionTerm::Compare {
+                    format: MachineIntegerType::Int64,
+                    relation: CompareRelation::Equal,
+                    left,
+                    right,
+                } = condition
+                else {
+                    return None;
+                };
+                let mut used = crate::kernel::eval::pointer_tags::UsedFacts::fast_only();
+                self.decide_pointer_word_equality_citing(left, right, &mut used)
+            })
     }
 
     pub(in crate::kernel) fn stored_difference_decision(
@@ -7355,6 +7374,25 @@ impl PureFactContext {
         &self,
         condition: &OldConditionTerm,
         extra: &[(OldConditionTerm, bool)],
+    ) -> Option<bool> {
+        self.fast_leaf_decision_with_graph(condition, || self.difference_graph_with_facts(extra))
+    }
+
+    fn difference_graph_with_facts(
+        &self,
+        facts: &[(OldConditionTerm, bool)],
+    ) -> Cow<'_, DifferenceGraph> {
+        let mut graph = Cow::Borrowed(self.condition_difference_graph());
+        for (fact, value) in facts {
+            graph.to_mut().assume_condition(fact, *value);
+        }
+        graph
+    }
+
+    fn fast_leaf_decision_with_graph<'a>(
+        &self,
+        condition: &OldConditionTerm,
+        graph: impl FnOnce() -> Cow<'a, DifferenceGraph>,
     ) -> Option<bool> {
         if matches!(
             condition,
@@ -7393,37 +7431,26 @@ impl PureFactContext {
                 return Some(false);
             }
         }
-        let decide = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
-            let written = BooleanOperandView::Native(condition);
-            if let Some((format, operation, operands)) = written.overflow() {
-                return self.fast_overflow_on_graph(graph, format, operation, operands);
-            }
-            graph
-                .decide(condition)
-                .or_else(|| {
-                    let canonical = crate::kernel::eval::canonical_condition(written);
-                    let canonical = canonical.producer_view().native();
-                    (canonical.as_ref() != condition)
-                        .then(|| graph.decide(canonical.as_ref()))
-                        .flatten()
-                })
-                .or_else(|| match condition {
-                    OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..) => {
-                        self.decide_pointer_disequality(condition)
-                    }
-                    _ => None,
-                })
-        };
-        let graph = self.condition_difference_graph();
-        if extra.is_empty() {
-            return decide(graph);
+        let graph = graph();
+        let written = BooleanOperandView::Native(condition);
+        if let Some((format, operation, operands)) = written.overflow() {
+            return self.fast_overflow_on_graph(&graph, format, operation, operands);
         }
-        let mut graph = graph.clone();
-        for (fact, value) in extra {
-            graph.assume_condition(fact, *value);
-        }
-        decide(&graph)
+        graph
+            .decide(condition)
+            .or_else(|| {
+                let canonical = crate::kernel::eval::canonical_condition(written);
+                let canonical = canonical.producer_view().native();
+                (canonical.as_ref() != condition)
+                    .then(|| graph.decide(canonical.as_ref()))
+                    .flatten()
+            })
+            .or_else(|| match condition {
+                OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..) => {
+                    self.decide_pointer_disequality(condition)
+                }
+                _ => None,
+            })
     }
 
     pub(in crate::kernel) fn fast_overflow_decision(
@@ -7439,7 +7466,7 @@ impl PureFactContext {
         )
     }
 
-    fn fast_overflow_on_graph(
+    pub(in crate::kernel) fn fast_overflow_on_graph(
         &self,
         graph: &crate::kernel::difference_graph::DifferenceGraph,
         format: MachineIntegerType,
@@ -15536,6 +15563,42 @@ mod pointer_index_walk_tests {
         memory_blind_condition_fingerprint(BooleanOperandView::Shared(&repeated));
         assert!(shared.cached_condition_output().is_none());
         assert!(call.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn memory_blind_machine_guard_fingerprints_keep_kind_and_written_order() {
+        let _session = VerificationSession::enter();
+        let operands = [1007212, 1007213].map(|id| OldMachineTerm::Variable(Variable(id)));
+        let [left, right] = operands.each_ref().map(MachineOperandView::Old);
+        let add = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [left, right],
+        );
+        let subtract = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int64,
+            OverflowOperation::Subtract,
+            [left, right],
+        );
+        let reversed = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [right, left],
+        );
+        let comparison = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [left, right],
+        );
+        let fingerprint = |condition: &StoredConditionTerm| {
+            memory_blind_condition_fingerprint(condition.producer_view())
+        };
+        assert_eq!(fingerprint(&add), fingerprint(&subtract));
+        assert_ne!(fingerprint(&add), fingerprint(&reversed));
+        assert_ne!(fingerprint(&add), fingerprint(&comparison));
+        for field in [add, subtract, reversed, comparison] {
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
     }
 
     #[test]

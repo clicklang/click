@@ -4369,20 +4369,21 @@ fn decide_program_guard(
     facts: &ExecutionFacts,
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
-    if let Some(native) = condition.try_old_form() {
+    let view = condition.producer_view();
+    if view.overflow().is_some() {
+        crate::kernel::reasoning::decide_stored_with_facts(assumptions, facts, condition)
+    } else if let Some(native) = condition.try_old_form() {
         decide_with_facts(assumptions, facts, native)
     } else {
-        assumptions
-            .decide_boolean_operand(condition.producer_view())
-            .or_else(|| {
-                if facts.is_empty() {
-                    return None;
-                }
-                let context = facts.iter().fold(assumptions.clone(), |context, fact| {
-                    context.assume_proposition(fact.proposition().clone())
-                });
-                context.decide_boolean_operand(condition.producer_view())
-            })
+        assumptions.decide_boolean_operand(view).or_else(|| {
+            if facts.is_empty() {
+                return None;
+            }
+            let context = facts.iter().fold(assumptions.clone(), |context, fact| {
+                context.assume_proposition(fact.proposition().clone())
+            });
+            context.decide_boolean_operand(view)
+        })
     }
 }
 

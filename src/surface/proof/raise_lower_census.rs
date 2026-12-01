@@ -105,9 +105,8 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
     {
         return format!("Integer{operator:?}");
     }
-    let condition = field.old_form();
     // A machine comparison or overflow test names its format and relation.
-    if let Some((op, _, _)) = condition.as_bitvector_comparison() {
+    if let Some((op, _)) = view.machine_predicate() {
         let kind = if op.is_overflow() {
             "Overflows"
         } else {
@@ -115,7 +114,7 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
         };
         return format!("{kind}({} {})", op.format().name(), op.program_symbol());
     }
-    let debug = format!("{condition:?}");
+    let debug = format!("{:?}", field.old_form());
     debug
         .split(|c: char| !c.is_alphanumeric())
         .next()

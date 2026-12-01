@@ -276,9 +276,7 @@ impl DifferenceGraph {
         value: bool,
     ) {
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
-            if let Some(overflow) = GraphOverflow::new(format, operation, operands) {
-                self.assume_overflow(overflow, value);
-            }
+            self.assume_overflow_operands(format, operation, operands, value);
             return;
         }
         if let Some(view) = stored_graph_comparison(field, value) {
@@ -298,6 +296,18 @@ impl DifferenceGraph {
             }
         } else if let Some(written) = field.try_old_form() {
             self.assume_condition(written, value);
+        }
+    }
+
+    pub(in crate::kernel) fn assume_overflow_operands(
+        &mut self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'_>; 2],
+        value: bool,
+    ) {
+        if let Some(overflow) = GraphOverflow::new(format, operation, operands) {
+            self.assume_overflow(overflow, value);
         }
     }
 

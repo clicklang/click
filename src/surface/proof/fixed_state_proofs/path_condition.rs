@@ -58,7 +58,7 @@ fn memory_erased_comparison(proposition: &Proposition) -> Option<Proposition> {
     let Proposition::ConditionIs(condition, value) = proposition else {
         return None;
     };
-    let erased = match condition.old_form() {
+    let erased = match condition.written_numeric_comparison()? {
         // A 32-bit comparison, signed or `uint32` (equality is filed at
         // `int32`).
         OldConditionTerm::Compare {

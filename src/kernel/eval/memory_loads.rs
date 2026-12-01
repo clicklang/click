@@ -5875,9 +5875,13 @@ pub(crate) mod load_variable_fact_census {
             {
                 "condition: integer comparison".to_string()
             }
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().overflow().is_some() =>
+            {
+                "condition: overflow".to_string()
+            }
             Proposition::ConditionIs(condition, _) => match condition.old_form() {
                 OldConditionTerm::Compare { .. } => "condition: native comparison".to_string(),
-                OldConditionTerm::Overflows { .. } => "condition: overflow".to_string(),
                 condition => {
                     let shown = format!("{condition:?}");
                     let name = shown

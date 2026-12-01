@@ -373,7 +373,7 @@ pub(in crate::surface) fn decomposed_signed_claim(
         },
         _ => return None,
     };
-    let (relation, left, right, strict) = match (condition.old_form(), value) {
+    let (relation, left, right, strict) = match (condition.written_numeric_comparison()?, value) {
         (
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
