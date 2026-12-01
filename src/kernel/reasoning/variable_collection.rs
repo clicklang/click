@@ -3567,11 +3567,11 @@ pub(crate) fn collect_bitvector_variables(
                 collect_stored_load_connection_variables(&memory, &pointer, variables);
                 if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
                     && let Some((origin, _)) =
-                        crate::kernel::eval::registered_load_origin_for_variable(variable)
+                        crate::kernel::eval::registered_load_origin_point_for_variable(variable)
                 {
                     // The canonical state may be a jumped placeholder.
                     // Frame dependencies belong to the live origin DAG.
-                    collect_shared_memory_bitvector_variables(&origin, variables);
+                    collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
                 }
             }
         }

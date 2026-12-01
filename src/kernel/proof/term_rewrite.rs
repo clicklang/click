@@ -3005,7 +3005,8 @@ impl<'a> TermRewrite<'a> {
         // Substitution can expose another cell even when it changes only
         // a fold's bound index. Its producer state, rather than the old
         // address's projected value state, owns that new read.
-        let origin = crate::kernel::registered_load_origin_for_variable(&variable);
+        let origin = crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
+            .map(|(point, pointer)| (point.shared_memory().clone(), pointer));
         let Some((memory, pointer)) =
             origin.or_else(|| crate::kernel::eval::registered_load_for_variable(&variable))
         else {

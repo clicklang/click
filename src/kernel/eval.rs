@@ -167,6 +167,7 @@ pub(crate) use memory_loads::record_load_variable_defining_fact;
 pub(crate) use memory_loads::recorded_load_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
+#[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;

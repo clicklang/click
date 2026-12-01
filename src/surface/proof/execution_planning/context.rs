@@ -1108,7 +1108,7 @@ fn registered_static_load_matches_state(
         return false;
     };
     let Some((origin, origin_pointer)) =
-        crate::kernel::registered_load_origin_for_variable(variable)
+        crate::kernel::registered_load_origin_point_for_variable(variable)
     else {
         return false;
     };

@@ -958,11 +958,18 @@ fn rewrite_through_loaded_address_base(
                 load.cell().clone(),
                 None,
             )),
+            // A load variable's read is made at its origin point; one with no
+            // recorded origin names only the canonical memory.
             AddressBase::Symbolic(variable) if crate::kernel::is_load_variable(variable) => {
-                crate::kernel::registered_load_origin_for_variable(variable)
-                    .or_else(|| crate::kernel::registered_load_for_variable(variable))
-                    .zip(crate::kernel::registered_load_kind_for_variable(variable))
-                    .map(|((memory, address), kind)| (memory, None, address, Some(kind)))
+                let kind = crate::kernel::registered_load_kind_for_variable(variable);
+                crate::kernel::eval::registered_load_origin_point_for_variable(variable)
+                    .map(|(point, address)| (point.shared_memory().clone(), Some(point), address))
+                    .or_else(|| {
+                        crate::kernel::registered_load_for_variable(variable)
+                            .map(|(memory, address)| (memory, None, address))
+                    })
+                    .zip(kind)
+                    .map(|((memory, site, address), kind)| (memory, site, address, Some(kind)))
             }
             _ => None,
         };

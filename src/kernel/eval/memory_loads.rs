@@ -4440,6 +4440,7 @@ pub(crate) fn registered_load_bytes_for_variable(variable: &Variable) -> Option<
 /// function that minted it. First-seen is deterministic because mint order
 /// is execution order; per-epoch because two functions in one session can
 /// mint the same variable from unconnected states.
+#[cfg(test)]
 pub(crate) fn registered_load_origin_for_variable(
     variable: &Variable,
 ) -> Option<(SharedMemory, Address)> {
@@ -4491,9 +4492,10 @@ pub(crate) fn loaded_pointer_predates_block(variable: &Variable, block: &Address
     if !block.is_local_block() && !matches!(block, AddressBase::Heap(_)) {
         return false;
     }
-    let Some((origin, _)) = registered_load_origin_for_variable(variable) else {
+    let Some((origin, _)) = registered_load_origin_point_for_variable(variable) else {
         return false;
     };
+    let origin = origin.memory();
     match block {
         AddressBase::Heap(identity) => !origin.heap_identity_allocated(*identity),
         _ => !origin.has_block(block) && !origin.forgotten.ended_local_blocks.contains(block),

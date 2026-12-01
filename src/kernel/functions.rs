@@ -5912,7 +5912,7 @@ fn source_load_state_for_proposition(
                         continue;
                     }
                     let Some((origin, _)) =
-                        crate::kernel::registered_load_origin_for_variable(variable)
+                        crate::kernel::eval::registered_load_origin_point_for_variable(variable)
                     else {
                         return Ok(None);
                     };
