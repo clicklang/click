@@ -1619,7 +1619,7 @@ impl EqualityGraph {
     /// Callers must supply the addresses and state of actual pointer reads;
     /// decoding a storage-relative pointer value as a load is ambiguous with
     /// ordinary indexed pointer arithmetic.
-    #[allow(dead_code, reason = "live comparisons use filed graph bridges")]
+    #[cfg(test)]
     pub(in crate::kernel) fn are_pointer_loads_equal(
         &self,
         memory: &crate::kernel::SharedMemory,
