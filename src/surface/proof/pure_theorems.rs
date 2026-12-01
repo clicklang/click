@@ -3247,7 +3247,7 @@ fn lower_pure_theorem_proposition_opaque(
 /// lowers to that orientation (`canonical_observation_form`), while a kernel
 /// axiom states the order its lemma writes; both name the same fact.
 fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
-    use crate::kernel::{IntegerComparisonOperator as Op, OldConditionTerm as Condition};
+    use crate::kernel::{IntegerComparisonOperator as Op, StoredConditionTerm};
     match proposition {
         Proposition::ConditionIs(condition, value) => {
             if let Some((op, [left, right], truth)) = proposition.written_integer_comparison() {
@@ -3263,8 +3263,8 @@ fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
                 | MachineIntegerType::Int64
                 | MachineIntegerType::UInt64),
                 relation,
-                _,
-            )) = proposition.machine_comparison_kind()
+                [left, right],
+            )) = condition.producer_view().comparison()
             else {
                 return proposition.clone();
             };
@@ -3273,18 +3273,8 @@ fn oriented_order_comparisons(proposition: &Proposition) -> Proposition {
                 CompareRelation::GreaterEqual => CompareRelation::LessEqual,
                 _ => return proposition.clone(),
             };
-            let Some(Condition::Compare { left, right, .. }) =
-                condition.written_numeric_comparison()
-            else {
-                return proposition.clone();
-            };
             Proposition::condition_is(
-                Condition::Compare {
-                    format,
-                    relation: reversed,
-                    left: right.clone(),
-                    right: left.clone(),
-                },
+                StoredConditionTerm::written_machine_comparison(format, reversed, [right, left]),
                 *value,
             )
         }
@@ -3328,22 +3318,28 @@ mod tests {
 
     #[test]
     fn axiom_comparison_states_each_order_as_less_than_or_less_equal() {
-        use crate::kernel::OldConditionTerm as Condition;
+        use crate::kernel::{
+            MachineOperandView, OldConditionTerm as Condition, StoredConditionTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
         let word = |index| Box::new(OldMachineTerm::Variable(crate::kernel::Variable(index)));
         let fact = |condition| Proposition::condition_is(condition, true);
+        let signed_greater = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [word(0).as_ref(), word(1).as_ref()].map(MachineOperandView::Old),
+        );
+        let unsigned_at_least = StoredConditionTerm::written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::GreaterEqual,
+            [word(2).as_ref(), word(3).as_ref()].map(MachineOperandView::Old),
+        );
         let greater = Proposition::Implies(
-            Box::new(fact(Condition::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: word(0),
-                right: word(1),
-            })),
-            Box::new(Proposition::Not(Box::new(fact(Condition::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterEqual,
-                left: word(2),
-                right: word(3),
-            })))),
+            Box::new(Proposition::condition_is(signed_greater.clone(), true)),
+            Box::new(Proposition::Not(Box::new(Proposition::condition_is(
+                unsigned_at_least.clone(),
+                true,
+            )))),
         );
         let less = Proposition::Implies(
             Box::new(fact(Condition::Compare {
@@ -3360,6 +3356,15 @@ mod tests {
             })))),
         );
         assert_eq!(oriented_order_comparisons(&greater), less);
+        for condition in [&signed_greater, &unsigned_at_least] {
+            assert!(
+                condition
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
         assert_eq!(oriented_order_comparisons(&less), less);
         // Orientation swaps operands; it does not reverse the order.
         let reversed = fact(Condition::Compare {
