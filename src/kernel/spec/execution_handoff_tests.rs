@@ -143,18 +143,40 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
             .pop()
             .unwrap()
         };
-        let native = evaluate(true);
         let exports = KernelTermExport::machine_export_count();
-        let retained = evaluate(false);
+        for disabled in [false, true] {
+            let path = evaluate(disabled);
+            let root = path.value.shared().expect("retained conversion");
+            let KernelTermNode::IntegerToMachine {
+                destination: actual,
+                operand,
+            } = root.node()
+            else {
+                panic!("expected Integer conversion")
+            };
+            assert_eq!(*actual, destination);
+            assert!(matches!(
+                operand.node(),
+                KernelTermNode::Variable(name) if *name == Variable(999996)
+            ));
+            let (lower, upper) = integer_machine_bounds(destination);
+            assert_eq!(path.obligations.len(), 2);
+            for (debt, (op, bound)) in path.obligations.iter().zip([
+                (IntegerComparisonOperator::GreaterEqual, lower),
+                (IntegerComparisonOperator::LessEqual, upper),
+            ]) {
+                let (actual, [source, limit], true) =
+                    debt.proposition().written_integer_comparison().unwrap()
+                else {
+                    panic!("expected positive range bound")
+                };
+                assert_eq!(actual, op);
+                assert_eq!(source.root(), operand);
+                assert_eq!(limit.as_ref(), &bound);
+            }
+            assert!(path.facts.is_empty());
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let root = retained.value.shared().expect("retained conversion");
-        assert!(
-            matches!(root.node(), KernelTermNode::IntegerToMachine { destination: actual, .. } if *actual == destination)
-        );
-        assert_eq!(retained.facts, native.facts);
-        assert_eq!(retained.obligations, native.obligations);
-        assert!(!retained.obligations.is_empty());
-        assert_eq!(retained.value.into_native(), native.value.into_native());
     }
 }
 
