@@ -10252,7 +10252,6 @@ fn allocation_continuity(
             AllocationContinuity::CrossKind
         };
     }
-    let (input_bytes, output_bytes) = (input_size.bytes(), output_size.bytes());
     if pointers_proven_equal_for_memory_resolution(input_base, output_base, assumptions) {
         let format = match input_size.kind() {
             AllocationSizeKind::Int32 => MachineIntegerType::Int32,
@@ -10265,24 +10264,22 @@ fn allocation_continuity(
         ) {
             return AllocationContinuity::Same;
         }
-        let condition = OldConditionTerm::Compare {
+        let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
             format,
-            relation: CompareRelation::Equal,
-            left: Box::new(input_bytes.clone()),
-            right: Box::new(output_bytes.clone()),
-        };
+            CompareRelation::Equal,
+            [input_size.byte_operand(), output_size.byte_operand()],
+        );
         // Two allocation sizes at one base are the same allocation, a
         // refuted one, or an undecided pair. The refutation uses the exact
-        // fact index and the frozen condition checker on the bare condition;
-        // anything else stays undecided and travels on as a condition the
-        // consumer must settle.
+        // fact index and the frozen condition checker on the bare condition.
+        // An undecided pair admits retirement without asserting a free.
         if required_obligation_is_exactly_discharged(
             assumptions,
             &Proposition::condition_is(condition.clone(), false),
         ) {
             AllocationContinuity::Inconsistent
         } else {
-            AllocationContinuity::Undecided(condition.into())
+            AllocationContinuity::Undecided(condition)
         }
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
