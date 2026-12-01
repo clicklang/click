@@ -643,7 +643,7 @@ fn structural_read_graph_registration_keeps_native_version_identity() {
     let native = EqualityGraph::default().are_int32_equal(&named, &raw);
     assert!(native);
     assert_eq!(
-        EqualityGraph::default().are_int32_equal_views(V::Shared(&source), V::Shared(&root)),
+        EqualityGraph::default().are_int32_equal(V::Shared(&source), V::Shared(&root)),
         native
     );
     assert_eq!(root.machine_read_leaf(), Some(&raw));
@@ -662,9 +662,7 @@ fn structural_read_graph_registration_keeps_native_version_identity() {
     let changed = KernelTermImport::default()
         .machine_arithmetic(MachineIntegerType::Int32, &changed)
         .unwrap();
-    assert!(
-        !EqualityGraph::default().are_int32_equal_views(V::Shared(&source), V::Shared(&changed))
-    );
+    assert!(!EqualityGraph::default().are_int32_equal(V::Shared(&source), V::Shared(&changed)));
 }
 
 #[test]
@@ -696,7 +694,7 @@ fn structural_word_read_requires_its_explicit_store_equation() {
     assert!(
         !empty
             .equality_graph
-            .are_int32_equal_views(V::Shared(&shared), V::Old(&value)),
+            .are_int32_equal(V::Shared(&shared), V::Old(&value)),
         "registering a read must not import its cached value"
     );
     assert!(!empty.equality_graph.are_int32_equal(&read, &value));
@@ -710,12 +708,12 @@ fn structural_word_read_requires_its_explicit_store_equation() {
     assert!(
         established
             .equality_graph
-            .are_int32_equal_views(V::Shared(&shared), V::Old(&value))
+            .are_int32_equal(V::Shared(&shared), V::Old(&value))
     );
     assert!(
         !empty
             .equality_graph
-            .are_int32_equal_views(V::Shared(&shared), V::Old(&value))
+            .are_int32_equal(V::Shared(&shared), V::Old(&value))
     );
     assert_eq!(shared.machine_read_leaf(), Some(&read));
 }

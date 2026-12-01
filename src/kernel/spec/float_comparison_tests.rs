@@ -57,7 +57,7 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
             budget.machine_result_production_disabled = native;
             let paths = lower_spec_float_classification_proposition_at_state_in(
                 SpecScope::unbound(&state, None),
-                &SpecExpression::Value(format.value(source)),
+                &SpecExpression::value(format.value(source)),
                 FloatClassification::Zero,
                 &PureFactContext::new(),
                 &mut budget,
@@ -247,7 +247,7 @@ fn float_call_results_retain_nested_arguments_and_match_native_production() {
             pointer_result: None,
             result_object_class: None,
         };
-        let expression = call(call(SpecExpression::Value(
+        let expression = call(call(SpecExpression::value(
             format.value(OldMachineTerm::Variable(Variable(1008203))),
         )));
         let state = ExecutionState::new();
@@ -347,7 +347,7 @@ fn float_specification_values_and_program_reads_keep_execution_roots() {
         assert_eq!(paths[0].value.shared(), Some(&root));
         assert_eq!(KernelTermExport::float_export_count(), exports);
         let expression =
-            SpecExpression::Value(format.value(OldMachineTerm::Variable(Variable(1008300))));
+            SpecExpression::value(format.value(OldMachineTerm::Variable(Variable(1008300))));
         let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
             SpecScope::unbound(&state, None),
             &expression,

@@ -2111,7 +2111,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
     let read = |state: &ExecutionState, bytes| {
         let expression = SpecExpression::MemoryLoad {
             point: SpecPoint::Current,
-            pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+            pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                 address.offset_by_bytes(bytes),
                 ProgramType::Int32Pointer,
             ))),

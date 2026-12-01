@@ -88,15 +88,6 @@ pub(in crate::kernel) struct InputData {
         Variable,
         crate::persistent::PersistentMap<((u32, u32), Address), (Address, ProgramPoint)>,
     >,
-    /// The canonical oriented edges of exact int32 premises. Several
-    /// spellings can name one edge.
-    pub(in crate::kernel) int32_graph_equalities: crate::persistent::PersistentMap<
-        (
-            crate::kernel::equality_graph::MachineAtom,
-            crate::kernel::equality_graph::MachineAtom,
-        ),
-        (),
-    >,
     /// Normalized same-block pointer equalities, indexed under each offset.
     pub(in crate::kernel) pointer_offset_aliases: crate::persistent::PersistentMap<
         AddressOffset,

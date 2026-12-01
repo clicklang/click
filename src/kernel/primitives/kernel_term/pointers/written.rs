@@ -31,6 +31,16 @@ pub(crate) struct MachineComponent {
 }
 
 impl MachineComponent {
+    fn element_count(count: OldMachineTerm) -> Self {
+        match count {
+            OldMachineTerm::PureApplicationCount(application) => Self::kernel(
+                MachineIntegerType::UInt64,
+                KernelTerm::application_count(&application),
+            ),
+            other => Self::written(MachineIntegerType::UInt64, other),
+        }
+    }
+
     pub(in crate::kernel::primitives::kernel_term) fn kernel(
         format: MachineIntegerType,
         term: KernelTerm,
@@ -47,6 +57,13 @@ impl MachineComponent {
             format,
             kernel: OnceLock::new(),
             written: OnceLock::from(Ok(term)),
+        }
+    }
+
+    pub(super) fn written_operand(&self) -> MachineOperandView<'_> {
+        match self.written.get() {
+            Some(Ok(term)) => MachineOperandView::Old(term),
+            _ => MachineOperandView::Shared(self.kernel_term()),
         }
     }
 
@@ -371,7 +388,11 @@ pub(crate) enum PointerMetadata<'a> {
 impl<'a> PointerMetadata<'a> {
     fn from_kernel(metadata: &'a KernelPointerMetadata) -> Self {
         match metadata {
-            KernelPointerMetadata::ElementCount(count) => Self::ElementCount(count.written_term()),
+            KernelPointerMetadata::ElementCount(count) => Self::ElementCount(
+                count
+                    .try_written()
+                    .expect("a written pointer has a machine element count"),
+            ),
         }
     }
 
@@ -574,6 +595,31 @@ impl Pointer {
         self.metadata().map(PointerMetadata::element_count)
     }
 
+    /// A whole pure-call slice has the same written producer for its data and count.
+    pub(crate) fn whole_slice_application(&self) -> Option<&SharedPureApplication> {
+        let address = self.address();
+        if !matches!(
+            address.offset.view(),
+            crate::kernel::OffsetView::Constant(0)
+        ) {
+            return None;
+        }
+        let AddressBase::PureFunctionApplication(application) = &address.base else {
+            return None;
+        };
+        let counted = match self.shared().element_count_operand()? {
+            MachineOperandView::Old(OldMachineTerm::PureApplicationCount(counted)) => counted,
+            MachineOperandView::Shared(root) => {
+                let KernelTermNode::ApplicationCount(count) = root.node() else {
+                    return None;
+                };
+                &count.application
+            }
+            _ => return None,
+        };
+        (application.payload_id() == counted.payload_id()).then_some(application)
+    }
+
     pub(crate) fn is_wide(&self) -> bool {
         self.node().metadata.is_some()
     }
@@ -582,7 +628,19 @@ impl Pointer {
     /// term (`design/rust-slice-values.md`, "Construction"). Its type is the
     /// slice pointer type whose thin part has this pointer's type
     /// ([`widened_type`]): a `T *` becomes a pointer to `[T]`.
-    pub(crate) fn with_element_count(mut self, count: OldMachineTerm) -> Self {
+    pub(crate) fn with_element_count(self, count: OldMachineTerm) -> Self {
+        self.with_count_component(MachineComponent::element_count(count))
+    }
+
+    /// The written pointer and its typed metadata refer to this same producer.
+    pub(crate) fn with_application_count(self, application: &SharedPureApplication) -> Self {
+        self.with_count_component(MachineComponent::kernel(
+            MachineIntegerType::UInt64,
+            KernelTerm::application_count(application),
+        ))
+    }
+
+    fn with_count_component(mut self, count: MachineComponent) -> Self {
         assert!(
             !self.is_wide(),
             "internal error: a wide pointer is built from a thin pointer"
@@ -590,24 +648,29 @@ impl Pointer {
         let program_type = widened_type(self.program_type());
         self.update(|value| {
             value.program_type = program_type;
-            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(
-                MachineComponent::written(MachineIntegerType::UInt64, count),
-            )))
+            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(count)))
         });
         self
     }
 
     /// The same wide pointer with another element count, as a substitution
     /// maps it: the type, `[T]` or `str`, is kept.
-    pub(crate) fn with_replaced_element_count(mut self, count: OldMachineTerm) -> Self {
+    pub(crate) fn with_replaced_element_count(self, count: OldMachineTerm) -> Self {
+        self.replace_count_component(MachineComponent::element_count(count))
+    }
+
+    pub(crate) fn with_replaced_typed_count(self, count: KernelTerm) -> Self {
+        debug_assert_eq!(count.ty(), &KernelType::Program(ProgramType::UInt64));
+        self.replace_count_component(MachineComponent::kernel(MachineIntegerType::UInt64, count))
+    }
+
+    fn replace_count_component(mut self, count: MachineComponent) -> Self {
         assert!(
             self.is_wide(),
-            "internal error: only a wide pointer has an element count to replace"
+            "only a wide pointer has an element count to replace"
         );
         self.update(|value| {
-            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(
-                MachineComponent::written(MachineIntegerType::UInt64, count),
-            )))
+            value.metadata = Some(Arc::new(KernelPointerMetadata::ElementCount(count)))
         });
         self
     }
@@ -732,6 +795,11 @@ impl SharedPointer {
     /// Borrow the count in an available representation without importing or exporting it.
     pub(crate) fn element_count_operand(&self) -> Option<MachineOperandView<'_>> {
         let KernelPointerMetadata::ElementCount(count) = self.node().metadata.as_deref()?;
+        if let Some(root) = count.kernel.get()
+            && matches!(root.node(), KernelTermNode::ApplicationCount(_))
+        {
+            return Some(MachineOperandView::Shared(root));
+        }
         Some(match count.written.get() {
             Some(Ok(term)) => MachineOperandView::Old(term),
             _ => MachineOperandView::Shared(

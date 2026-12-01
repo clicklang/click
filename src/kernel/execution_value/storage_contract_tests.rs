@@ -53,6 +53,50 @@ fn memory_matrix(values: &[ProgramValue]) {
 }
 
 #[test]
+fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
+    let _session = VerificationSession::enter();
+    for word in [
+        OldMachineTerm::constant(19),
+        OldMachineTerm::uint64_constant(19),
+        OldMachineTerm::Variable(Variable(998845)),
+    ] {
+        let native = ProgramValue::UInt64(word.clone());
+        let stored = RetainedProgramValue::from(native.clone());
+        let root =
+            KernelTermImport::for_exact_field_inputs().machine(MachineIntegerType::UInt64, &word);
+        let typed = RetainedProgramValue::from(ExecutionValue::Shared(root));
+        assert_eq!(stored, typed);
+        assert_eq!(
+            stored.storage_key().cmp(typed.storage_key()),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(hash(stored.storage_key()), hash(typed.storage_key()));
+        let StoredProgramPayload::Machine { output, .. } = &stored.0.value else {
+            panic!("written machine producer");
+        };
+        assert!(output.get().is_none());
+        let cell = StoredMemoryValue::from(native.clone());
+        let shared_cell = StoredMemoryValue::from(typed.value().clone());
+        assert_eq!(hash(&cell), hash(&native));
+        assert_eq!(hash(&cell), hash(&shared_cell));
+        assert_eq!(cell.cmp(&shared_cell), std::cmp::Ordering::Equal);
+        assert_eq!(cell, native);
+        let StoredProgramPayload::Machine {
+            output: cell_output,
+            ..
+        } = &cell.0.value
+        else {
+            panic!("written cell producer");
+        };
+        assert!(cell_output.get().is_none());
+        assert_eq!(cell.native(), &native);
+        assert!(cell_output.get().is_some());
+        assert_eq!(stored.old_form(), &native);
+        assert!(output.get().is_some());
+    }
+}
+
+#[test]
 fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
     use std::collections::{BTreeMap, HashMap};
     let _session = VerificationSession::enter();
@@ -76,6 +120,12 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         KernelTerm::thread_handle(ThreadHandleId(8))
             .retained_machine_leaf()
             .unwrap(),
+        OldMachineTerm::PureApplicationCount(SharedPureApplication::intern(
+            "bytes_of".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::constant(8),
+            ))],
+        )),
     ];
     let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
     for kind in [LoadKind::Int32, LoadKind::Bits64] {
@@ -133,6 +183,79 @@ fn selecting_a_shared_read_key_leaves_the_exact_read_output_cold() {
         assert_eq!(key.cmp(&supplied), std::cmp::Ordering::Equal);
         assert_eq!(hash(&key), hash(&supplied));
         assert!(!root.has_cached_machine_leaf());
+    }
+}
+
+#[test]
+fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    for classes in [
+        [CScalarClass::Char, CScalarClass::Int],
+        [CScalarClass::Int, CScalarClass::Char],
+    ] {
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(998897));
+        let cells = classes.map(|class| {
+            StoredMemoryValue::from(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(
+                Box::new(address.clone()),
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            )))
+        });
+        assert_eq!(cells[0], cells[1]);
+        assert_eq!(hash(&cells[0]), hash(&cells[1]));
+        for (cell, class) in cells.iter().zip(classes) {
+            let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
+                panic!("stored address")
+            };
+            assert!(output.get().is_none());
+            let ProgramValue::UInt64(OldMachineTerm::IntegerAddress(selected, declaration)) =
+                cell.native()
+            else {
+                panic!("written address")
+            };
+            assert_eq!(selected.as_ref(), &address);
+            assert_eq!(declaration.class(), Some(CAccessClass::Scalar(class)));
+        }
+    }
+}
+
+#[test]
+fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998894));
+        let cell = |exact| {
+            let selected = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            StoredMemoryValue::from(ProgramValue::UInt64(OldMachineTerm::read_named(
+                selected,
+                address.clone(),
+                LoadKind::Bits64,
+            )))
+        };
+        let first = cell(exact_first);
+        let second = cell(!exact_first);
+        assert_eq!(first, second);
+        assert_eq!(hash(&first), hash(&second));
+        for (cell, expected) in [(second, !exact_first), (first, exact_first)] {
+            let StoredProgramPayload::Machine { output, .. } = &cell.0.value else {
+                panic!("stored read")
+            };
+            assert!(output.get().is_none());
+            let ProgramValue::UInt64(OldMachineTerm::MemoryLoad(selected, cell, LoadKind::Bits64)) =
+                cell.native()
+            else {
+                panic!("written read")
+            };
+            assert_eq!(selected.is_exact_read(), expected);
+            assert_eq!(cell.address(), &address);
+        }
     }
 }
 

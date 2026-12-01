@@ -89,7 +89,7 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
             );
         }
         let claim = |i| {
-            let value = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+            let value = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                 Variable(694_000 + i),
             )));
             SpecProposition::ExistsInt32 {
@@ -101,7 +101,7 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
                         destination: MachineIntegerType::UInt8,
                     },
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(crate::kernel::uint8(255u32)),
+                    right: SpecExpression::value(crate::kernel::uint8(255u32)),
                 }),
             }
         };

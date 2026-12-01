@@ -2421,6 +2421,9 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
                 held_term_atom(term.machine_read_leaf()?, hash);
                 return Some(());
             }
+            N::ApplicationCount(count) => {
+                OldMachineTerm::PureApplicationCount(count.application.clone())
+            }
             N::WrittenMachine(input) => {
                 held_term_atom(input.value(), hash);
                 return Some(());
@@ -10330,7 +10333,7 @@ impl ExecutionState {
                         byte_width: 4,
                     } => {
                         is_parameter(pointer)
-                            && matches!(elements.as_ref(), SpecExpression::Value(ProgramValue::Int32(zero)) if zero.as_const() == Some(0))
+                            && matches!(elements.as_ref(), SpecExpression::Value(value) if value.int32_word().and_then(|word| word.word32_constant()) == Some(0))
                     }
                     _ => false,
                 }

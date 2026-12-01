@@ -499,7 +499,11 @@ impl TermClasses {
                         .1;
                     self.intern_observation_round_trip(*destination, word)
                 }
-                N::IntegerToMachine { .. }
+                N::ApplicationCount(count) if width == W::Bits64 => {
+                    self.pure_application_count(&count.application)
+                }
+                N::ApplicationCount(_)
+                | N::IntegerToMachine { .. }
                 | N::BoolCast { .. }
                 | N::IntegerAddress { .. }
                 | N::MachineObservationInput { .. }

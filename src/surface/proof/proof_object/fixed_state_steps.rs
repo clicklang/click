@@ -1761,7 +1761,7 @@ impl<'a> Proof<'a> {
             ContractEnvironment::new(&values, &array_refs),
             view.fixed_state.pre_state,
             view.fixed_state.state,
-            view.fixed_state.native_result().as_deref(),
+            view.fixed_state.result,
             self.facts().assumptions(),
             view.spec_definitions,
             view.fixed_state.recorded_states,

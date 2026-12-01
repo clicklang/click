@@ -5537,7 +5537,7 @@ impl PureFactContext {
                 left_width == right_width
                     && self
                         .equality_graph
-                        .are_int32_equal_views(left.operand_view(), right.operand_view())
+                        .are_int32_equal(left.operand_view(), right.operand_view())
             }
             _ => false,
         }

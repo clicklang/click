@@ -4,7 +4,7 @@ pub(in crate::surface) fn lower_outcome_proposition(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     available_pure_facts: &(impl PropositionSource + ?Sized),
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
@@ -27,7 +27,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_auxiliary_facts(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
@@ -42,7 +42,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_auxiliary_facts(
         proposition,
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-        FixedStateFrame::new(pre_state, post_state, Some(result), &RecordedStates::new()),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), &RecordedStates::new()),
         spec_definitions,
         FixedStateLoweringOptions::default(),
     )
@@ -60,7 +60,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_assumptions(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     assumptions: &PureFactContext,
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
@@ -78,7 +78,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_assumptions(
         proposition,
         assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-        FixedStateFrame::new(pre_state, post_state, Some(result), &RecordedStates::new()),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), &RecordedStates::new()),
         spec_definitions,
     )
 }
@@ -88,7 +88,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_recorded_states(
     parameter_binding: ParameterBinding<'_>,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: &ProgramValue,
+    result: FixedStateResult<'_>,
     available_pure_facts: &(impl PropositionSource + ?Sized),
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
@@ -105,7 +105,7 @@ pub(in crate::surface) fn lower_outcome_proposition_with_recorded_states(
         proposition,
         &assumptions,
         ContractEnvironment::new(&values, &array_refs).with_parameters(parameter_binding),
-        FixedStateFrame::new(pre_state, post_state, Some(result), recorded_states),
+        FixedStateFrame::from_result(pre_state, post_state, Some(result), recorded_states),
         spec_definitions,
     )
 }

@@ -467,7 +467,7 @@ fn form_of_uncached(
     // One exact recorded 64-bit equality may name the word's address form,
     // as a resource fact `word == address(next) + tag` does.
     if let Some(value) = term.read_source() {
-        for (equal, fact) in assumptions.recorded_uint64_equals(&value) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(value.as_ref()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,
@@ -502,11 +502,11 @@ fn form_of_uncached(
     {
         crate::instrumentation::record_deterministic_work(1);
         if term.retain(MachineIntegerType::UInt64)
-            == MachineOperandView::Old(&endpoint).retain(MachineIntegerType::UInt64)
+            == endpoint.operand_view().retain(MachineIntegerType::UInt64)
         {
             continue;
         }
-        for (equal, fact) in assumptions.recorded_uint64_equals(&endpoint) {
+        for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
             if let Some(form) = form_of(
                 MachineOperandView::Old(&equal),
                 assumptions,

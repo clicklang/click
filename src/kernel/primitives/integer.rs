@@ -700,6 +700,11 @@ enum MachineIntegerOperand {
         native_source: OnceLock<MachineIntegerNativeSource>,
         structural: OnceLock<OldMachineTerm>,
     },
+    // The observation key can coincide while the typed producers spell different arguments.
+    ExactShared {
+        producer: SharedMachineIntegerTerm,
+        _identity: SharedMachineIntegerTerm,
+    },
     Legacy(OldMachineTerm),
     // Keep this producer's complete payload even when legacy equality omits
     // annotations. The retained identity keeps the old native key alive.
@@ -843,6 +848,22 @@ impl SharedMachineIntegerTerm {
         // Legacy callers already supply a boxed tree. Reuse its existing
         // interned observation before importing, and retain that explicit tree
         // instead of exporting it again on the first checker read.
+        if let OldMachineTerm::PureApplicationCount(application) = &value {
+            let root = KernelTerm::application_count(application).with_machine_observation_type(ty);
+            let identity = Self::from_shared(ty, observation_identity::normalize(&root))
+                .expect("count observation");
+            // Numeric equality ignores argument spelling. Preserve this producer
+            // when a caller asks for the explicitly supplied native reading.
+            return Self(Arc::new(SharedMachineIntegerNode {
+                id: identity.id(),
+                ty,
+                operand: MachineIntegerOperand::ExactLegacy {
+                    value,
+                    _identity: identity,
+                },
+                reading: OnceLock::new(),
+            }));
+        }
         let key = MachineIntegerKey::native(ty, value);
         if let MachineIntegerKey::Application { application, .. } = &key {
             // Calls compare their typed argument values, independently of
@@ -932,6 +953,12 @@ impl SharedMachineIntegerTerm {
         ty: MachineIntegerType,
         value: &OldMachineTerm,
     ) -> Option<Self> {
+        if let OldMachineTerm::PureApplicationCount(application) = value {
+            return Self::from_shared(
+                ty,
+                KernelTerm::application_count(application).with_machine_observation_type(ty),
+            );
+        }
         if let Some(found) = Self::retained_import(ty, value) {
             return Some(found);
         }
@@ -995,7 +1022,20 @@ impl SharedMachineIntegerTerm {
     /// Observe retained arithmetic without exporting prefixes. Opaque producer
     /// identities are mapped once to their existing numeric observation keys.
     pub(crate) fn observe_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
-        Self::from_shared(ty, observation_identity::normalize(&term))
+        let normalized = observation_identity::normalize(&term);
+        let identity = Self::from_shared(ty, normalized.clone())?;
+        if term != normalized && matches!(term.node(), KernelTermNode::ApplicationCount(_)) {
+            return Some(Self(Arc::new(SharedMachineIntegerNode {
+                id: identity.id(),
+                ty,
+                operand: MachineIntegerOperand::ExactShared {
+                    producer: Self::from_shared(ty, term)?,
+                    _identity: identity,
+                },
+                reading: OnceLock::new(),
+            })));
+        }
+        Some(identity)
     }
 
     /// Retain exact operand identity, including producer and read metadata.
@@ -1019,6 +1059,7 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn shared_operand(&self) -> Option<&KernelTerm> {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { term, .. } => Some(term),
             MachineIntegerOperand::Legacy(_) | MachineIntegerOperand::ExactLegacy { .. } => None,
         }
@@ -1027,6 +1068,9 @@ impl SharedMachineIntegerTerm {
     /// `value`, this never exports a shared operand or fills its cache.
     pub(crate) fn retained_written_operand(&self) -> Option<&OldMachineTerm> {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => {
+                producer.retained_written_operand()
+            }
             MachineIntegerOperand::Shared {
                 native_source,
                 structural,
@@ -1056,6 +1100,7 @@ impl SharedMachineIntegerTerm {
     /// separate written-input cache can contain a registered read name.
     pub(crate) fn structural_value(&self) -> &OldMachineTerm {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.structural_value(),
             MachineIntegerOperand::Shared {
                 term, structural, ..
             } => structural
@@ -1067,6 +1112,7 @@ impl SharedMachineIntegerTerm {
 
     pub fn value(&self) -> &OldMachineTerm {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.value(),
             MachineIntegerOperand::Shared {
                 term,
                 native_source,

@@ -302,7 +302,11 @@ fn shared_wide_endpoint_queries_reuse_growing_prefixes() {
                 let endpoints = context
                     .equality_graph
                     .wide_equation_endpoints_equal_to(V::Shared(&root));
-                assert_eq!(endpoints, vec![name.clone()]);
+                assert_eq!(endpoints.len(), 1);
+                assert_eq!(
+                    endpoints[0].operand_view().variable(),
+                    Some(&Variable(984101))
+                );
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);

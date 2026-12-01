@@ -48,19 +48,36 @@ impl StoredMachineTerm {
             MachineIntegerType::Int128 => ProgramValue::Int128(value),
             MachineIntegerType::UInt128 => ProgramValue::UInt128(value),
         };
-        Self(value.into())
+        Self::from_value(value.into()).expect("machine descriptor")
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
             ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(_))) => {
+                if let crate::kernel::integer_c_value!(
+                    OldMachineTerm::PureApplicationCount(ref application)
+                ) = value
+                {
+                    let format = MachineIntegerType::from_program_type(value.program_type())?;
+                    return Self::from_root(
+                        KernelTerm::application_count(application)
+                            .with_machine_observation_type(format),
+                    );
+                }
                 Some(Self(value.into()))
             }
             ExecutionValue::Native(_) => None,
         }
     }
     pub(crate) fn as_const(&self) -> Option<u32> {
-        self.operand_view().word32_constant()
+        match self.0.written_machine_leaf() {
+            Some(WrittenMachineLeaf::Literal(
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                bits,
+            )) => Some(bits as u32),
+            Some(_) => None,
+            None => self.operand_view().word32_constant(),
+        }
     }
     pub(crate) fn map_native(
         &self,
@@ -127,6 +144,12 @@ impl PartialOrd for StoredMachineTerm {
 }
 impl Ord for StoredMachineTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if let (Some(left), Some(right)) = (
+            self.0.written_machine_leaf(),
+            other.0.written_machine_leaf(),
+        ) {
+            return left.cmp(&right);
+        }
         match (self.root(), other.root()) {
             (None, None) => self.old_form().cmp(other.old_form()),
             (Some(a), Some(b)) if a == b => std::cmp::Ordering::Equal,
@@ -136,6 +159,9 @@ impl Ord for StoredMachineTerm {
 }
 impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        if let Some(leaf) = self.0.written_machine_leaf() {
+            return crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf).hash(h);
+        }
         self.old_form().hash(h);
     }
 }
@@ -222,6 +248,11 @@ mod tests {
 /// Exact program payload storage for protocol values and native output DTOs.
 #[derive(Clone)]
 pub struct StoredProgramValue(RetainedProgramValue);
+impl From<RetainedProgramValue> for StoredProgramValue {
+    fn from(value: RetainedProgramValue) -> Self {
+        Self(value)
+    }
+}
 impl From<ProgramValue> for StoredProgramValue {
     fn from(value: ProgramValue) -> Self {
         Self(value.into())
@@ -242,6 +273,13 @@ impl From<StoredProgramValue> for ProgramValue {
     }
 }
 impl StoredProgramValue {
+    pub(crate) fn program_type(&self) -> ProgramType {
+        self.value().program_type()
+    }
+    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+        let (format, word) = self.value().written_machine()?;
+        (format == MachineIntegerType::Int32).then_some(word)
+    }
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value()
     }

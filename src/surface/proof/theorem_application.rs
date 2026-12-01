@@ -73,7 +73,7 @@ pub(super) struct TheoremApplicationContext<'a> {
     pub(super) algebraic_values: &'a BTreeMap<String, SpecAlgebraicExpression>,
     pub(super) pre_state: &'a ExecutionState,
     pub(super) post_state: &'a ExecutionState,
-    pub(super) result: Option<&'a ProgramValue>,
+    pub(super) result: Option<FixedStateResult<'a>>,
     pub(super) recorded_states: &'a RecordedStates,
     pub(super) integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     /// Physical pointee widths for C parameters in the caller's scope.  A
@@ -546,7 +546,7 @@ fn instantiate_integer_range_fold_theorem_application(
             assumptions,
             ContractEnvironment::new(context.values, context.array_refs)
                 .with_parameters(context.parameters),
-            FixedStateFrame::new(
+            FixedStateFrame::from_result(
                 context.pre_state,
                 context.post_state,
                 context.result,
@@ -710,7 +710,7 @@ fn instantiate_population_member_count_zero(
                 assumptions,
                 ContractEnvironment::new(context.values, context.array_refs)
                     .with_parameters(context.parameters),
-                FixedStateFrame::new(
+                FixedStateFrame::from_result(
                     context.pre_state,
                     context.post_state,
                     context.result,
@@ -972,7 +972,7 @@ fn theorem_application_argument_type(
             .with_parameters(context.parameters),
         algebraic_bindings,
         context.integer_values,
-        FixedStateFrame::new(
+        FixedStateFrame::from_result(
             context.pre_state,
             context.post_state,
             context.result,
@@ -1039,7 +1039,7 @@ fn evaluate_retained_theorem_argument(
             .with_parameters(context.parameters),
         algebraic_values,
         context.integer_values,
-        FixedStateFrame::new(
+        FixedStateFrame::from_result(
             context.pre_state,
             context.post_state,
             context.result,
@@ -1106,7 +1106,7 @@ pub(super) fn theorem_application_bindings(
                         assumptions,
                         ContractEnvironment::new(context.values, context.array_refs)
                             .with_parameters(context.parameters),
-                        FixedStateFrame::new(
+                        FixedStateFrame::from_result(
                             context.pre_state,
                             context.post_state,
                             context.result,
@@ -1146,7 +1146,7 @@ pub(super) fn theorem_application_bindings(
                     .with_parameters(context.parameters),
                 algebraic_bindings,
                 context.integer_values,
-                FixedStateFrame::new(
+                FixedStateFrame::from_result(
                     context.pre_state,
                     context.post_state,
                     context.result,
@@ -1278,7 +1278,7 @@ pub(super) fn theorem_application_bindings(
                     .with_parameters(context.parameters),
                 algebraic_bindings,
                 context.integer_values,
-                FixedStateFrame::new(
+                FixedStateFrame::from_result(
                     context.pre_state,
                     context.post_state,
                     context.result,
@@ -1843,7 +1843,7 @@ theorem nested_count(value: int32) {
             algebraic_values: &algebraic,
             pre_state: &pre_state,
             post_state: &post_state,
-            result: Some(&result),
+            result: Some(FixedStateResult::Native(&result)),
             recorded_states: &retained_states,
             integer_values: &integers,
             pointer_element_widths: BTreeMap::new(),
@@ -2096,7 +2096,7 @@ pub(super) fn theorem_resource_argument_bindings(
             assumptions,
             ContractEnvironment::new(context.values, context.array_refs)
                 .with_parameters(context.parameters),
-            FixedStateFrame::new(
+            FixedStateFrame::from_result(
                 context.pre_state,
                 context.post_state,
                 context.result,

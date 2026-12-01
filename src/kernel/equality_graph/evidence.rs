@@ -342,13 +342,10 @@ impl EqualityGraph {
     /// The existing class summary nominates the constant, but does not supply
     /// the written premise. State that equality explicitly when a chain or
     /// arithmetic folding is needed to derive it. Ambiguous classes decline.
-    pub(in crate::kernel) fn direct_scalar_constant_view(
+    pub(in crate::kernel) fn direct_scalar_constant(
         &self,
         term: MachineOperandView<'_>,
     ) -> Option<u32> {
-        if let MachineOperandView::Old(term) = term {
-            return self.direct_scalar_constant(term);
-        }
         if let Some(bits) = term.word32_constant() {
             return Some(bits);
         }
@@ -356,20 +353,13 @@ impl EqualityGraph {
         let (_, R::Known(value)) = self.scalar_normalization_class_view(term)? else {
             return None;
         };
-        crate::instrumentation::record_deterministic_work(1);
-        self.admitted
-            .scalar_literal_inputs
-            .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
-            .then_some(value as u32)
-    }
-
-    pub(in crate::kernel) fn direct_scalar_constant(&self, term: &OldMachineTerm) -> Option<u32> {
-        if let Some(value) = term.as_const() {
-            return Some(value);
-        }
-        use crate::kernel::assumptions::SignedConstantResolution as R;
-        let (_, R::Known(value)) = self.scalar_constant_class(term)? else {
-            return None;
+        let MachineOperandView::Old(term) = term else {
+            crate::instrumentation::record_deterministic_work(1);
+            return self
+                .admitted
+                .scalar_literal_inputs
+                .contains(&(term.retain(MachineIntegerType::Int32), value as u32))
+                .then_some(value as u32);
         };
         let literal = OldMachineTerm::constant(value as u32);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {

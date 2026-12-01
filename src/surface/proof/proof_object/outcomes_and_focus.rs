@@ -730,7 +730,7 @@ impl<'a> Proof<'a> {
                         .frontier
                         .execution_start_state(&execution.core.state),
                     state,
-                    &value.native(),
+                    FixedStateResult::Retained(value),
                     &facts,
                     &case.condition,
                     context.spec_definitions,

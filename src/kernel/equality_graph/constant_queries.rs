@@ -26,14 +26,6 @@ impl EqualityGraph {
     pub(in crate::kernel) fn wide_constant(
         &self,
         context: &PureFactContext,
-        term: &OldMachineTerm,
-    ) -> Option<u64> {
-        self.wide_constant_view(context, V::Old(term))
-    }
-
-    pub(in crate::kernel) fn wide_constant_view(
-        &self,
-        context: &PureFactContext,
         term: V<'_>,
     ) -> Option<u64> {
         fn evaluate(

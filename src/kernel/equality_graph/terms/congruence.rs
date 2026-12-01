@@ -1365,7 +1365,20 @@ impl TermClasses {
                         // A wide pointer's element count is one more
                         // operand, so equal counts are congruent; the head
                         // holds the thin remainder.
-                        let count = pointer.len().map(|count| self.intern_uint64(count));
+                        let count =
+                            pointer
+                                .shared()
+                                .element_count_operand()
+                                .map(|view| match view {
+                                    crate::kernel::MachineOperandView::Shared(root) => self
+                                        .intern_shared_machine(
+                                            root,
+                                            crate::kernel::CarrierWidth::Bits64,
+                                        ),
+                                    crate::kernel::MachineOperandView::Old(count) => {
+                                        self.intern_uint64(count)
+                                    }
+                                });
                         let metadata = pointer
                             .as_ptr()
                             .with_address(crate::kernel::Address::null())
@@ -2040,7 +2053,7 @@ impl TermClasses {
     /// step 2b-iii-b-ii): a projection of the application's identity beside
     /// its provenance and bounds. One key lookup; the identity's definition
     /// from the argument classes is queued once.
-    fn pure_application_count(&mut self, application: &SharedPureApplication) -> u64 {
+    pub(super) fn pure_application_count(&mut self, application: &SharedPureApplication) -> u64 {
         let identity = self.pointer_call_identity(application);
         let head = self.intern_node(Node::ArgumentTag(ArgumentTag::PointerCallCount));
         self.intern_node(Node::Apply(head, identity))
@@ -2416,13 +2429,9 @@ impl TermClasses {
             return Some(self.integer_comparison_node(op, operands.each_ref()));
         }
         if let Some((operator, operands)) = operand.machine_predicate() {
-            let written = super::super::graph_written_predicate_operands(operands);
-            let operands = written.as_ref().map_or(operands, |written| {
-                written
-                    .each_ref()
-                    .map(|value| crate::kernel::MachineOperandView::Old(value))
+            return super::super::with_graph_machine_operands(operands, |operands| {
+                self.machine_predicate_node(operator, operands)
             });
-            return self.machine_predicate_node(operator, operands);
         }
         if let Some(operands) = operand.written_algebraic_equality() {
             return self.algebraic_condition_node(operands);
