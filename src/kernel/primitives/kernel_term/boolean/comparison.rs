@@ -285,6 +285,83 @@ mod tests {
     }
 
     #[test]
+    fn surface_word32_comparisons_keep_signed_relations_and_written_operands() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::Variable(Variable(971_113));
+        let sum = OldMachineTerm::add(word, OldMachineTerm::constant(1));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let read = OldMachineTerm::read_named(
+            point,
+            Address::symbolic(Variable(971_114)),
+            LoadKind::Int32,
+        );
+        let minimum = OldMachineTerm::uint32_constant(i32::MIN as u32);
+        for relation in [
+            CompareRelation::Equal,
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+        ] {
+            let literal = StoredConditionTerm::signed_word32_comparison(
+                relation,
+                minimum.clone(),
+                OldMachineTerm::constant(1),
+            );
+            assert_eq!(
+                literal.operand_view().constant(),
+                Some(relation.holds(i32::MIN, 1))
+            );
+            for left in [&sum, &read] {
+                let condition = StoredConditionTerm::signed_word32_comparison(
+                    relation,
+                    left.clone(),
+                    minimum.clone(),
+                );
+                let (format, actual, _) = condition.producer_view().comparison().unwrap();
+                assert_eq!((format, actual), (MachineIntegerType::Int32, relation));
+                let (_, [written, literal]) =
+                    condition.written_machine_predicate_operands().unwrap();
+                assert_eq!(written, left);
+                assert!(matches!(
+                    literal,
+                    OldMachineTerm::Constant {
+                        format: MachineIntegerType::UInt32,
+                        bits: 0x8000_0000,
+                    }
+                ));
+                assert!(
+                    condition
+                        .root()
+                        .unwrap()
+                        .cached_condition_output()
+                        .is_none()
+                );
+            }
+        }
+        let negated = StoredConditionTerm::signed_word32_comparison(
+            CompareRelation::Equal,
+            read.clone(),
+            sum.clone(),
+        )
+        .negated();
+        let [guard, no, yes] = negated.producer_view().conditional().unwrap();
+        assert_eq!((no.constant(), yes.constant()), (Some(false), Some(true)));
+        let (format, relation, [left, right]) = guard.comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (MachineIntegerType::Int32, CompareRelation::Equal)
+        );
+        assert_eq!(left.written_predicate_operand().as_ref(), &read);
+        assert!(matches!(
+            right,
+            MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::MachineBinary { .. })
+        ));
+        assert_eq!(right.written_predicate_operand().as_ref(), &sum);
+    }
+
+    #[test]
     fn unsigned_word_orders_keep_mask_boundaries_and_equality_keeps_its_format() {
         let _session = crate::kernel::VerificationSession::enter();
         let x = OldMachineTerm::Variable(Variable(971_111));

@@ -850,6 +850,31 @@ impl KernelTerm {
 }
 
 impl StoredConditionTerm {
+    /// Fold two literal words and retain the written operands of a symbolic comparison.
+    pub(crate) fn signed_word32_comparison(
+        relation: CompareRelation,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        use crate::kernel::{bits32_constant, constant_u32};
+        if let (bits32_constant!(a), bits32_constant!(b)) = (&left, &right) {
+            return Self::constant(
+                relation.holds(constant_u32(*a) as i32, constant_u32(*b) as i32),
+            );
+        }
+        let format = MachineIntegerType::Int32;
+        let mut import = KernelTermImport::for_exact_field_inputs();
+        let operands = [&left, &right].map(|operand| {
+            written_arithmetic_operand(format, operand, &mut import, false).unwrap_or_else(|| {
+                Self::machine_predicate_operand(format, MachineOperandView::Old(operand))
+            })
+        });
+        crate::instrumentation::record_deterministic_work(1);
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format, relation, operands,
+        )))
+    }
+
     pub(crate) fn from_native_input(value: OldConditionTerm) -> Self {
         Self(StoredCondition::Input(Arc::new(value)))
     }
