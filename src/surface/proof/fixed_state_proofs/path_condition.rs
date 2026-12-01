@@ -1,84 +1,8 @@
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType, binary_node, binary_term};
-use crate::kernel::{OffsetTree, OffsetView};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
-/// Erases every embedded memory state from a comparison proposition so
-/// two forms of the same comparison at different states compare
-/// equal when comparing a written branch condition to the program test.
-fn memory_erased_comparison(proposition: &Proposition) -> Option<Proposition> {
-    fn erase_term(term: &OldMachineTerm) -> OldMachineTerm {
-        match term {
-            OldMachineTerm::MemoryLoad(_, pointer, kind) => {
-                crate::kernel::OldMachineTerm::read_named(
-                    crate::kernel::ProgramPoint::unplaced(
-                        &(crate::kernel::intern_memory(SymbolicMemory::default())),
-                    ),
-                    pointer.with_offset(erase_offset(&pointer.offset)),
-                    *kind,
-                )
-            }
-            binary_term!(Bits32 @ format32, Add, left, right) => {
-                binary_node!(
-                @ *format32,
-                Add,
-                    Box::new(erase_term(left)),
-                    Box::new(erase_term(right))
-                )
-            }
-            binary_term!(Bits32 @ format32, Subtract, left, right) => {
-                binary_node!(
-                @ *format32,
-                Subtract,
-                    Box::new(erase_term(left)),
-                    Box::new(erase_term(right))
-                )
-            }
-            binary_term!(Bits32 @ format32, Multiply, left, right) => {
-                binary_node!(
-                @ *format32,
-                Multiply,
-                    Box::new(erase_term(left)),
-                    Box::new(erase_term(right))
-                )
-            }
-            other => other.clone(),
-        }
-    }
-    fn erase_offset(offset: &AddressOffset) -> AddressOffset {
-        match offset.view() {
-            OffsetView::Add(left, right) => {
-                AddressOffset::raw_add(erase_offset(left), erase_offset(right))
-            }
-            OffsetView::Int32Scaled { index, byte_width } => {
-                AddressOffset::scaled_int32_node(erase_term(index.structural_value()), byte_width)
-            }
-            _ => offset.clone(),
-        }
-    }
-    let Proposition::ConditionIs(condition, value) = proposition else {
-        return None;
-    };
-    let erased = match condition.written_numeric_comparison()? {
-        // A 32-bit comparison, signed or `uint32` (equality is filed at
-        // `int32`).
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation,
-            left,
-            right,
-        } => OldConditionTerm::Compare {
-            format: *format,
-            relation: *relation,
-            left: Box::new(erase_term(left)),
-            right: Box::new(erase_term(right)),
-        },
-        _ => return None,
-    };
-    Some(Proposition::condition_is(erased, *value))
-}
-
-/// Compares branch facts after erasing the memory state captured at the
-/// branch split. In addition to the kernel's canonical forms, accept the
+/// Compares branch facts, both lowered at the branch's own point. In
+/// addition to the kernel's canonical forms, accept the
 /// ordinary complementary and operand-reversed forms of 32-bit order
 /// comparisons, signed or `uint32` (for example, `!(a < b)` and `a >= b`).
 pub(in crate::surface::proof) fn path_condition_equivalent(
@@ -173,13 +97,5 @@ pub(in crate::surface::proof) fn path_condition_equivalent(
     {
         return true;
     }
-    let (Some(left), Some(right)) = (
-        memory_erased_comparison(left),
-        memory_erased_comparison(right),
-    ) else {
-        return false;
-    };
-    condition_polarity_equivalent(&left, &right)
-        || signed_order_equivalent(&left, &right)
-        || symmetric_equality_equivalent(&left, &right)
+    false
 }

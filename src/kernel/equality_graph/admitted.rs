@@ -86,7 +86,7 @@ pub(in crate::kernel) struct InputData {
     /// are required before a graph query may use the read as a bridge.
     pub(in crate::kernel) typed_pointer_read_definitions: crate::persistent::PersistentMap<
         Variable,
-        crate::persistent::PersistentMap<((u32, u32), Address), (Address, SharedMemory)>,
+        crate::persistent::PersistentMap<((u32, u32), Address), (Address, ProgramPoint)>,
     >,
     /// The canonical oriented edges of exact int32 premises. Several
     /// spellings can name one edge.
