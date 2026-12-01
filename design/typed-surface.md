@@ -394,6 +394,13 @@ An Integer operand's `let` elaborates to `SurfaceTerm::IntegerLet`: an
 Integer-typed `let` binds an Integer value, and a `let` of a C value at a
 type known here binds that native value, for an Integer body elaborated
 with the name at the value's type.
+An Integer `match` over a scrutinee of a known algebraic type, with one arm
+per variant each binding one name per field, elaborates to
+`SurfaceTerm::IntegerMatch`: the scrutinee an algebraic term, and each
+arm's body an Integer elaborated with its bindings at its variant's field
+types. Lowering binds each arm's names to the variant's fields
+(`symbolic_match_scope`) as the Syntax lowering did. A match lowering
+refuses, or one whose scrutinee's type is not known here, stays `Untyped`.
 An Integer `if c { a } else { b }` elaborates to `SurfaceTerm::IntegerIf`:
 the condition elaborated as a clause where the term is, and owned, since a
 term owns its parts, and Integer branches.
@@ -466,8 +473,14 @@ definition instantiated for its arguments, its arguments typed as an
 Integer application's are. A program value of an enum type, which lowering
 reads as the algebraic value it holds before reading any other form,
 elaborates to `SurfaceTerm::EnumValue`, the value a native operand; the
-decision lowering made from typing is elaboration's. Every other algebraic
-term stays `Untyped`.
+decision lowering made from typing is elaboration's. A `match` whose arms an
+Integer `match` would type elaborates to `SurfaceTerm::AlgebraicMatch`, each
+arm's body an algebraic term; lowering takes the result type from the first
+arm, and a match of a rigid result over a constructor is the arm it selects,
+as the Syntax lowering does. A name bound to an algebraic value whose type
+is known here elaborates to `SurfaceTerm::AlgebraicName`, which lowering
+reads among the algebraic bindings. Every other algebraic term stays
+`Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a

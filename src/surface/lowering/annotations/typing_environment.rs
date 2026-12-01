@@ -316,6 +316,23 @@ impl<'a> TypingEnvironment<'a> {
         inner
     }
 
+    /// This environment with each of `declared` bound at its type, as a
+    /// `match` arm's body sees its bindings.
+    pub(super) fn with_declared_all(
+        &self,
+        declared: impl IntoIterator<Item = (crate::surface::binders::SurfaceBinder, ClickType)>,
+    ) -> Self {
+        let mut inner = TypingEnvironment {
+            outer: self.outer,
+            binders: self.binders.clone(),
+            call_result_point: self.call_result_point,
+        };
+        for (name, click_type) in declared {
+            inner.declare(name, click_type);
+        }
+        inner
+    }
+
     /// Whether a binder of the term being typed declares `name`.
     pub(super) fn declares<Q: crate::surface::binders::BinderKey + ?Sized>(
         &self,

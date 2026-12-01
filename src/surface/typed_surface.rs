@@ -140,6 +140,19 @@ pub(crate) enum SurfaceTerm {
         variant: String,
         fields: Vec<SurfaceField>,
     },
+    /// A name bound to an algebraic value of `algebraic_type`, which
+    /// lowering reads among the algebraic bindings.
+    AlgebraicName {
+        name: String,
+        algebraic_type: super::AlgebraicTypeApplication,
+    },
+    /// `match scrutinee { arms }` of algebraic arm bodies: the scrutinee an
+    /// algebraic term, and each arm's body elaborated with its bindings at
+    /// the types of its variant's fields.
+    AlgebraicMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {
@@ -176,6 +189,13 @@ pub(crate) enum SurfaceTerm {
         name: super::binders::SurfaceBinder,
         value: Box<SurfaceLetValue>,
         body: Box<SurfaceTerm>,
+    },
+    /// `match scrutinee { arms }` of Integer arm bodies: the scrutinee an
+    /// algebraic term, and each arm's body elaborated with its bindings at
+    /// the types of its variant's fields.
+    IntegerMatch {
+        scrutinee: Box<SurfaceTerm>,
+        arms: Vec<SurfaceMatchArm>,
     },
     /// `if condition { then_branch } else { else_branch }` of Integer
     /// branches, the condition elaborated as a clause where the term is.
@@ -222,6 +242,15 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+}
+
+/// An arm of a typed `match`: the variant it matches, the names it binds
+/// to the variant's fields, and its body.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SurfaceMatchArm {
+    pub(crate) variant: String,
+    pub(crate) bindings: Vec<super::binders::SurfaceBinder>,
+    pub(crate) body: SurfaceTerm,
 }
 
 /// A constructor's field, by the kind its type's definition gives it.
