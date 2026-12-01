@@ -7356,15 +7356,15 @@ impl PureFactContext {
             }
             // `left != INT_MIN or right != -1` kept whole as a fact: two
             // keyed lookups (`divide_overflow_excluded_by_disjunction`).
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } => self
-                .divide_overflow_excluded_by_disjunction(left, right)
-                .then_some(false),
-            _ => None,
+            _ => {
+                let (MachineIntegerType::Int32, OverflowOperation::Divide, operands) =
+                    BooleanOperandView::Native(condition).overflow()?
+                else {
+                    return None;
+                };
+                self.divide_overflow_excluded_by_disjunction(operands)
+                    .then_some(false)
+            }
         };
         if extra.is_empty() {
             return graph

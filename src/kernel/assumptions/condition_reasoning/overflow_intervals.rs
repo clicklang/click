@@ -6,7 +6,7 @@ use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::int32_constant;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
-use crate::kernel::{bits32_constant, constant_i64, constant_u32, int64_constant};
+use crate::kernel::{constant_i64, int64_constant};
 
 #[cfg(test)]
 thread_local! {
@@ -90,110 +90,12 @@ impl PureFactContext {
         {
             return self.decide_ring_overflow(format, operation, operands);
         }
+        if let Some((format, OverflowOperation::Divide, operands)) =
+            BooleanOperandView::Native(condition).overflow()
+        {
+            return self.decide_division_overflow(format, operands);
+        }
         match condition {
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } => {
-                let (a, _) = self.int64_interval(left).unwrap_or((i64::MIN, i64::MAX));
-                let (c, d) = self.int64_interval(right).unwrap_or((i64::MIN, i64::MAX));
-                // This guard includes zero and the sole signed overflow pair MIN / -1.
-                ((c > 0 || d < 0) && (a > i64::MIN || c > -1 || d < -1)).then_some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } if right.as_ref() == &OldMachineTerm::constant((-1i32) as u32) => {
-                let int_min = OldMachineTerm::constant(i32::MIN as u32);
-                let left = left.as_ref().clone();
-                self.decide_boolean_operand(
-                    StoredConditionTerm::int32_equal(left, int_min).producer_view(),
-                )
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } if left.as_ref() == &OldMachineTerm::constant(i32::MIN as u32) => {
-                let minus_one = OldMachineTerm::constant((-1i32) as u32);
-                let right = right.as_ref().clone();
-                self.decide_boolean_operand(
-                    StoredConditionTerm::int32_equal(right, minus_one).producer_view(),
-                )
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left: _,
-                right,
-            } if matches!(right.as_ref(), bits32_constant!(value) if constant_u32(*value) != (-1i32) as u32) => {
-                Some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right: _,
-            } if matches!(left.as_ref(), bits32_constant!(value) if constant_u32(*value) != i32::MIN as u32) => {
-                Some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } => {
-                // Both operands are symbolic here; the arms above decide every
-                // constant operand. The zero divisor is split off before this
-                // condition is asked (`apply_program_int32_division_nonzero`), and the
-                // condition is exactly `left == INT_MIN && right == -1`
-                // (`StoredConditionTerm::signed_divide_overflows`), so, as the int64
-                // arm decides from intervals, a divisor range without `-1` or
-                // a dividend range without `INT_MIN` says the division does
-                // not overflow. The ranges are each operand's own, moved past
-                // the values its exact disequalities exclude, and a recorded
-                // `right != -1` or `left != INT_MIN` is then read directly:
-                // `-1` lies inside a divisor range and no endpoint walk reaches
-                // it. Every read is keyed on the operand asked about.
-                let int_min = i64::from(i32::MIN);
-                let full_range = (int_min, i64::from(i32::MAX));
-                let (dividend_lower, dividend_upper) = self
-                    .signed_interval_past_exclusions(left)
-                    .unwrap_or(full_range);
-                let (divisor_lower, divisor_upper) = self
-                    .signed_interval_past_exclusions(right)
-                    .unwrap_or(full_range);
-                if dividend_lower > int_min || divisor_lower > -1 || divisor_upper < -1 {
-                    return Some(false);
-                }
-                if dividend_lower == dividend_upper && divisor_lower == divisor_upper {
-                    // Both operands are the one overflowing pair.
-                    return Some(true);
-                }
-                let dividend_excluded = self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(
-                        left.as_ref().clone(),
-                        OldMachineTerm::constant(i32::MIN as u32),
-                    ),
-                    false,
-                );
-                let divisor_excluded = self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(
-                        right.as_ref().clone(),
-                        OldMachineTerm::constant((-1i32) as u32),
-                    ),
-                    false,
-                );
-                (dividend_excluded
-                    || divisor_excluded
-                    || self.divide_overflow_excluded_by_disjunction(left, right))
-                .then_some(false)
-            }
             OldConditionTerm::Overflows {
                 format: MachineIntegerType::Int32,
                 op: OverflowOperation::ShiftLeft,
@@ -287,6 +189,82 @@ impl PureFactContext {
             }
             _ => None,
         }
+    }
+
+    fn decide_division_overflow(
+        &self,
+        format: MachineIntegerType,
+        [left, right]: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        if format == MachineIntegerType::Int64 {
+            // The 64-bit guard also includes division by zero.
+            let (a, _) = self
+                .int64_interval_view(left)
+                .unwrap_or((i64::MIN, i64::MAX));
+            let (c, d) = self
+                .int64_interval_view(right)
+                .unwrap_or((i64::MIN, i64::MAX));
+            return ((c > 0 || d < 0) && (a > i64::MIN || c > -1 || d < -1)).then_some(false);
+        }
+        if format != MachineIntegerType::Int32 {
+            return None;
+        }
+        // The 32-bit guard tests only MIN / -1. Zero is checked separately.
+        let min = OldMachineTerm::constant(i32::MIN as u32);
+        let minus_one = OldMachineTerm::constant(u32::MAX);
+        let dividend = left.literal();
+        let divisor = right.literal();
+        if divisor.as_ref() == Some(&minus_one) {
+            return self.decide_written_operand_comparison(
+                format,
+                CompareRelation::Equal,
+                left,
+                MachineOperandView::Old(&min),
+            );
+        }
+        if dividend.as_ref() == Some(&min) {
+            return self.decide_written_operand_comparison(
+                format,
+                CompareRelation::Equal,
+                right,
+                MachineOperandView::Old(&minus_one),
+            );
+        }
+        if [dividend, divisor]
+            .iter()
+            .flatten()
+            .any(|literal| literal.constant32().is_some())
+        {
+            return Some(false);
+        }
+        let full_range = (i64::from(i32::MIN), i64::from(i32::MAX));
+        let (a, b) = self
+            .signed_interval_past_exclusions_view(left)
+            .unwrap_or(full_range);
+        let (c, d) = self
+            .signed_interval_past_exclusions_view(right)
+            .unwrap_or(full_range);
+        if a > full_range.0 || c > -1 || d < -1 {
+            return Some(false);
+        }
+        if a == b && c == d {
+            return Some(true);
+        }
+        // A disequality can exclude -1 even in the middle of the divisor range.
+        let excluded = self.has_written_operand_comparison(
+            format,
+            CompareRelation::Equal,
+            left,
+            MachineOperandView::Old(&min),
+            false,
+        ) || self.has_written_operand_comparison(
+            format,
+            CompareRelation::Equal,
+            right,
+            MachineOperandView::Old(&minus_one),
+            false,
+        ) || self.divide_overflow_excluded_by_disjunction([left, right]);
+        excluded.then_some(false)
     }
 
     /// The original legacy premise for this shared query, selected by its
@@ -618,23 +596,23 @@ impl PureFactContext {
     /// keyed lookups in the proposition-fact set; no case split and no scan.
     pub(in crate::kernel) fn divide_overflow_excluded_by_disjunction(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> bool {
-        let dividend_differs = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                left.clone(),
-                OldMachineTerm::constant(i32::MIN as u32),
-            ),
-            false,
-        );
-        let divisor_differs = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                right.clone(),
-                OldMachineTerm::constant((-1i32) as u32),
-            ),
-            false,
-        );
+        let differs = |term, value| {
+            Proposition::condition_is(
+                crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [
+                        term,
+                        MachineOperandView::Old(&OldMachineTerm::constant(value)),
+                    ],
+                ),
+                false,
+            )
+        };
+        let dividend_differs = differs(left, i32::MIN as u32);
+        let divisor_differs = differs(right, u32::MAX);
         crate::instrumentation::record_deterministic_work(2);
         self.contains_proposition_fact(&Proposition::Or(
             Box::new(dividend_differs.clone()),
@@ -898,6 +876,7 @@ impl PureFactContext {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn int64_interval(&self, term: &OldMachineTerm) -> Option<(i64, i64)> {
         self.int64_interval_view(MachineOperandView::Old(term))
     }
@@ -1111,6 +1090,7 @@ impl PureFactContext {
     /// and `x != 3` is `[0, 0]`. Maintained contiguous runs skip any number
     /// of written exclusions in one lookup; inferred endpoint exclusions get
     /// one fixed inference per end, without following another chain.
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_interval_past_exclusions(
         &self,
         term: &OldMachineTerm,
@@ -1485,6 +1465,16 @@ mod tests {
             either.decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
+        let (format, OverflowOperation::Divide, operands) =
+            divide.operand_view().overflow().unwrap()
+        else {
+            panic!("expected a stored division guard");
+        };
+        assert_eq!(
+            either.decide_division_overflow(format, operands),
+            Some(false)
+        );
+        assert_eq!(nonzero.decide_division_overflow(format, operands), None);
         let either_reversed = nonzero.clone().assume_proposition(Proposition::Or(
             Box::new(divisor_differs),
             Box::new(dividend_differs),
