@@ -3796,23 +3796,6 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
-/// The one state a pure-function pointer argument is anchored to when the
-/// callee provably reads no memory.
-///
-/// Such a function is a function of its argument values, so the ambient
-/// state in the argument term is dead weight — and live weight would be
-/// worse than dead: it makes the same proposition a different term on either
-/// side of any C write, which is what stopped a `fold` from discharging a
-/// body fact applying a pure predicate to a pointer. The state is empty, so
-/// nothing can be read through it by construction, and it is cached per thread
-/// so repeated uses share one storage root.
-pub fn value_independent_click_memory() -> SymbolicMemory {
-    thread_local! {
-        static CANONICAL: SymbolicMemory = SymbolicMemory::new();
-    }
-    CANONICAL.with(Clone::clone)
-}
-
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()

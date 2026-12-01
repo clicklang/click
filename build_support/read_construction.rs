@@ -169,19 +169,9 @@ const BASELINE: &[(&str, Form, usize)] = &[
         1,
     ),
     (
-        "src/kernel/primitives/kernel_term/pointers.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
-    (
         "src/kernel/primitives/memory_state.rs",
         Form::UnplacedPoint,
         1,
-    ),
-    (
-        "src/surface/lowering/annotations.rs",
-        Form::UnplacedPoint,
-        2,
     ),
     ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 7),
     ("src/kernel/memory_history.rs", Form::UnplacedPoint, 2),

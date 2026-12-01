@@ -2983,7 +2983,10 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
                         element_type,
                     } => {
                         2u8.hash(&mut hasher);
-                        memory.read_key().hash(&mut hasher);
+                        memory
+                            .as_ref()
+                            .map(ProgramPoint::read_key)
+                            .hash(&mut hasher);
                         pointer.hash(&mut hasher);
                         element_type.hash(&mut hasher);
                     }

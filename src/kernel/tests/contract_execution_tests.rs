@@ -4314,7 +4314,7 @@ fn path_exists_at_program_point(
                     name: "walk".into(),
                     arguments: vec![
                         PureFunctionArgument::ArrayRef {
-                            point: crate::kernel::ProgramPoint::of_memory(&memory),
+                            point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                             pointer: ProgramValue::pointer(Address::new(
                                 "graph".into(),
                                 AddressOffset::constant(0),

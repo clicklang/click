@@ -23,7 +23,9 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         PureFunctionArgument::Value(ProgramValue::Parameter(Box::new(algebraic))),
         PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
         PureFunctionArgument::ArrayRef {
-            point: crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
+            point: Some(crate::kernel::ProgramPoint::of_memory(
+                &SymbolicMemory::new(),
+            )),
             pointer: ProgramValue::Pointer(pointer),
             element_type: ProgramType::Int32,
         },
@@ -308,7 +310,7 @@ fn a_null_array_argument_is_formed_at_no_state() {
         )
     };
     let array = |point: &crate::kernel::ProgramPoint, pointer: &KernelTerm| {
-        KernelTerm::shared_array_reference(point.clone(), pointer.clone(), ProgramType::Int32)
+        KernelTerm::shared_array_reference(Some(point.clone()), pointer.clone(), ProgramType::Int32)
     };
     let null = pointer(Address::null());
     assert_eq!(array(&empty, &null), array(&other, &null));

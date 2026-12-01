@@ -382,7 +382,7 @@ impl KernelTerm {
     }
 
     pub(crate) fn shared_array_reference(
-        point: ProgramPoint,
+        point: Option<ProgramPoint>,
         pointer: KernelTerm,
         element_type: ProgramType,
     ) -> Self {
@@ -394,11 +394,7 @@ impl KernelTerm {
             matches!(address.atom(), AddressBase::Concrete(name) if name == "null")
                 && matches!(address.offset().node(), KernelAddressOffset::Constant(0))
         });
-        let point = if null {
-            ProgramPoint::of_memory(&crate::kernel::SymbolicMemory::new())
-        } else {
-            point
-        };
+        let point = point.filter(|_| !null);
         Self::intern(
             KernelType::ArrayRef(element_type),
             KernelTermNode::ArrayReference {
