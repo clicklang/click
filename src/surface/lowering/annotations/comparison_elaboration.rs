@@ -1424,12 +1424,14 @@ impl Elaborator<'_> {
             left: Box::new(self.integer_surface_term(*left, typing)),
             right: Box::new(self.integer_surface_term(*right, typing)),
         };
-        // A `let` lowering reduces first, of a lambda or a `Prop` value,
-        // stays `Untyped`, so lowering substitutes it as before.
-        if matches!(term, SyntaxTerm::Let { .. })
-            && !matches!(lambdas::reduce_head(&term), Ok(None))
-        {
-            return SurfaceTerm::Untyped(term);
+        // A lambda application, or a `let` of a lambda or a `Prop` value,
+        // is reduced first, as lowering reduces it, and its reduction
+        // elaborated here. One whose reduction fails stays `Untyped`, so
+        // lowering refuses it as before.
+        match lambdas::reduce_head(&term) {
+            Ok(Some(reduced)) => return self.integer_surface_term(reduced, typing),
+            Ok(None) => {}
+            Err(_) => return SurfaceTerm::Untyped(term),
         }
         // An application lowering inlines, because it passes a callback or
         // returns a proposition, is its specialized body, elaborated here
@@ -1644,6 +1646,13 @@ impl Elaborator<'_> {
     /// is elaborated by `native_addition`.
     fn native_surface_term(&self, term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
         use ArithmeticOperator as Op;
+        // A lambda application, or a `let` of a lambda or a `Prop` value,
+        // is reduced first, as lowering reduces it.
+        match lambdas::reduce_head(&term) {
+            Ok(Some(reduced)) => return self.native_surface_term(reduced, typing),
+            Ok(None) => {}
+            Err(_) => return SurfaceTerm::Untyped(term),
+        }
         if matches!(term, SyntaxTerm::Subtract(..))
             && self.refuse_untyped_pointer_access(&term, typing).is_err()
         {
@@ -2523,6 +2532,13 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        // A lambda application, or a `let` of a lambda or a `Prop` value,
+        // is reduced first, as lowering reduces it.
+        match lambdas::reduce_head(&term) {
+            Ok(Some(reduced)) => return self.algebraic_surface_term(reduced, typing),
+            Ok(None) => {}
+            Err(_) => return SurfaceTerm::Untyped(term),
+        }
         // A program value of an enum type is read as the algebraic value it
         // holds, as lowering decides before reading any other form.
         if let Some(enum_type) = self.enum_program_value_type(&term, typing) {
