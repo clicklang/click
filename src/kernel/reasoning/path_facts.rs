@@ -2947,8 +2947,10 @@ mod native_observation_guard_tests {
         let left_named = named(&memory, &left);
         let right_named = named(&memory, &right);
         let later_named = named(&later, &right);
-        let alias =
-            OldConditionTerm::AddressOffsetEqual(Box::new(left.offset), Box::new(right.offset));
+        let alias = OldConditionTerm::AddressOffsetEqual(
+            Box::new(left.offset.clone()),
+            Box::new(right.offset.clone()),
+        );
         let empty = PureFactContext::new();
         let context = empty.clone().assume_condition(alias.clone(), true);
         let guard =
