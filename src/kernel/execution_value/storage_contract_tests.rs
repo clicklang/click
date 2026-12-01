@@ -108,6 +108,31 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
 }
 
 #[test]
+fn selecting_a_shared_read_key_leaves_the_exact_read_output_cold() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998893));
+    for kind in [LoadKind::Int32, LoadKind::UInt32, LoadKind::Bits64] {
+        let native =
+            OldMachineTerm::read_named(point.clone().for_exact_read(), address.clone(), kind);
+        let root = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::UInt64,
+            &point.clone().for_indexed_cell_read(),
+            address.shared(),
+            kind,
+        );
+        assert!(!root.has_cached_machine_leaf());
+        let key = root.scalar_storage_key();
+        let supplied = storage_keys::ScalarStorageKey::native(&native);
+        assert_eq!(key.cmp(&supplied), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&key), hash(&supplied));
+        assert!(!root.has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
