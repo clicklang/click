@@ -393,10 +393,18 @@ impl Elaborator<'_> {
             }
         };
         if has_algebraic {
-            return equality_only(
-                ComparisonKind::Algebraic,
-                "algebraic values support only `==` and `!=` comparisons",
-            );
+            if !matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            ) {
+                return Err("algebraic values support only `==` and `!=` comparisons".to_string());
+            }
+            return Ok(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Algebraic,
+                left: self.algebraic_surface_term(left.clone(), typing),
+                operator,
+                right: self.algebraic_surface_term(right.clone(), typing),
+            });
         }
         if contract_expression_is_sequence(left) || contract_expression_is_sequence(right) {
             return equality_only(
@@ -605,7 +613,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Apply { .. }
             | SurfaceTerm::Specialized { .. }
             | SurfaceTerm::IntegerIf { .. }
-            | SurfaceTerm::IntegerLet { .. } => {
+            | SurfaceTerm::IntegerLet { .. }
+            | SurfaceTerm::AlgebraicConstructor { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
                 )
@@ -933,6 +942,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::Program { .. }
+            | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
@@ -996,6 +1006,53 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// Lower an algebraic Surface term: a typed constructor as the Syntax
+    /// lowering builds one, its fields at their kinds, and an `Untyped` term
+    /// by the Syntax lowering.
+    pub(super) fn lower_surface_algebraic(
+        &mut self,
+        term: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        let SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        } = term
+        else {
+            return self.lower_contract_algebraic_to_spec(term.untyped_syntax(), environment);
+        };
+        let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
+        let field_types = algebraic_type
+            .variants
+            .iter()
+            .find(|schema| schema.name == *variant)
+            .map(|schema| schema.fields.clone())
+            .expect("elaborated from the type's variant");
+        let fields = fields
+            .iter()
+            .zip(&field_types)
+            .map(|(field, field_type)| match field {
+                crate::surface::SurfaceField::Integer(value) => self
+                    .lower_surface_integer(value, environment)
+                    .map(SpecAlgebraicValue::Integer),
+                crate::surface::SurfaceField::Algebraic(value) => self
+                    .lower_surface_algebraic(value, environment)
+                    .map(SpecAlgebraicValue::Algebraic),
+                crate::surface::SurfaceField::Program(argument) => {
+                    self.lower_algebraic_program_field(argument, field_type, variant, environment)
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(SpecAlgebraicExpression {
+            algebraic_type,
+            node: SpecAlgebraicExpressionNode::Constructor {
+                variant: variant.clone(),
+                fields,
+            },
+        })
+    }
+
     /// Lower an elaborated comparison. Each operand is lowered as its
     /// comparison's kind says; nothing here looks at the operands to decide.
     fn lower_surface_comparison(
@@ -1020,15 +1077,18 @@ impl AnnotationLowerer<'_> {
                 right: self.lower_surface_integer(right, environment)?,
             });
         }
-        let (left, right) = (left.untyped_syntax(), right.untyped_syntax());
         let equal = operator == ComparisonOperator::Equal;
+        if kind == ComparisonKind::Algebraic {
+            return Ok(SpecProposition::AlgebraicComparison {
+                left: self.lower_surface_algebraic(left, environment)?,
+                equal,
+                right: self.lower_surface_algebraic(right, environment)?,
+            });
+        }
+        let (left, right) = (left.untyped_syntax(), right.untyped_syntax());
         match kind {
             ComparisonKind::Integer => unreachable!("lowered above"),
-            ComparisonKind::Algebraic => Ok(SpecProposition::AlgebraicComparison {
-                left: self.lower_contract_algebraic_to_spec(left, environment)?,
-                equal,
-                right: self.lower_contract_algebraic_to_spec(right, environment)?,
-            }),
+            ComparisonKind::Algebraic => unreachable!("lowered above"),
             ComparisonKind::Sequence if operator == ComparisonOperator::In => {
                 Ok(SpecProposition::SequenceMembership {
                     element: self.lower_contract_expression_to_spec(left, environment)?,
@@ -1869,6 +1929,79 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// The algebraic Surface form of an operand of an algebraic comparison:
+    /// a constructor whose type and variant lowering resolves, each field
+    /// at the kind the type's definition gives it, and every other
+    /// construct `Untyped`, which lowering reads as before. A constructor of
+    /// a generic type left unapplied, of an unknown variant, or with the
+    /// wrong number of fields stays `Untyped`, so lowering refuses it.
+    pub(super) fn algebraic_surface_term(
+        &self,
+        term: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments,
+        } = &term
+        else {
+            return SurfaceTerm::Untyped(term);
+        };
+        let unapplied = algebraic_type.arguments.is_empty()
+            && !algebraic_type.rigid
+            && self
+                .definitions
+                .functions
+                .algebraic_type_definitions
+                .get(&algebraic_type.name)
+                .is_some_and(|definition| !definition.type_parameters().is_empty());
+        let schema = (!unapplied && !algebraic_type.rigid)
+            .then(|| super::algebraic_kernel_type(self.definitions.functions, algebraic_type).ok())
+            .flatten()
+            .and_then(|kernel| {
+                kernel
+                    .variants
+                    .iter()
+                    .find(|schema| schema.name == *variant)
+                    .map(|schema| schema.fields.clone())
+            })
+            .filter(|fields| fields.len() == arguments.len());
+        let Some(field_types) = schema else {
+            return SurfaceTerm::Untyped(term);
+        };
+        let SyntaxTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            arguments,
+        } = term
+        else {
+            unreachable!("matched above");
+        };
+        let fields = arguments
+            .into_iter()
+            .zip(&field_types)
+            .map(|(argument, field_type)| match field_type {
+                AlgebraicValueType::Integer => crate::surface::SurfaceField::Integer(
+                    self.integer_surface_term(argument, typing),
+                ),
+                AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
+                    crate::surface::SurfaceField::Algebraic(
+                        self.algebraic_surface_term(argument, typing),
+                    )
+                }
+                AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
+                    crate::surface::SurfaceField::Program(argument)
+                }
+            })
+            .collect();
+        SurfaceTerm::AlgebraicConstructor {
+            algebraic_type,
+            variant,
+            fields,
+        }
     }
 
     /// The native Surface form of an operand on its own, as a native
