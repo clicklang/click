@@ -4514,8 +4514,8 @@ impl PureFactContext {
         else {
             return;
         };
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        self.equality_graph.add_uint64_equality(&left, &right);
+        let [left, right] = operands;
+        self.equality_graph.add_uint64_equality_views(left, right);
     }
 
     pub(in crate::kernel) fn uint64_values_known_equal(
@@ -8398,19 +8398,8 @@ impl PureFactContext {
         // payload. File that bound for overflow checks when admitting the
         // specialized premise, keeping the written comparison as a fact.
         let match_order = if known.is_none()
-            && matches!(
-                view.comparison(),
-                Some((
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan
-                        | CompareRelation::LessEqual
-                        | CompareRelation::GreaterThan
-                        | CompareRelation::GreaterEqual,
-                    _,
-                ))
-            )
-            && let Some(Proposition::ConditionIs(stored, _)) = source.as_deref()
-            && let Some((_, relation, operands)) = stored.written_comparison_operands()
+            && let Some((MachineIntegerType::Int32, relation, operands)) = view.comparison()
+            && relation != CompareRelation::Equal
         {
             crate::kernel::proof::fact_reasoning::reduce_known_int32_match_comparison(
                 relation, operands,

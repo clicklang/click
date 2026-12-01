@@ -1,8 +1,8 @@
 use super::*;
-use crate::kernel::CompareRelation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::unary_term;
+use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
 use num_traits::ToPrimitive;
@@ -32,10 +32,19 @@ trait VariableSubstitution {
     fn term(&self, term: &Term) -> Term;
     fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm;
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm>;
+    fn written_pointer_equality(&self, pair: WrittenPointerEquality<'_>) -> StoredConditionTerm;
     fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm>;
     fn stored_condition(&self, condition: &StoredConditionTerm) -> StoredConditionTerm {
-        if let Some(root) = condition.root().and_then(|root| self.condition_root(root)) {
-            return StoredConditionTerm::from_root(root).expect("logical condition substitution");
+        if let Some(root) = condition.root() {
+            if let Some(mapped) = self.condition_root(root) {
+                return StoredConditionTerm::from_root(mapped)
+                    .expect("logical condition substitution");
+            }
+            // Some machine payloads need the written substitution. Recover
+            // the exact operands of this producer even after a refused walk.
+            if let Some(pair) = condition.pointer_equality() {
+                return pair.with_written(|pair| self.written_pointer_equality(pair));
+            }
         }
         if condition.producer_view().variable().is_some()
             && let Some(mapped) = self.condition_root(&condition.kernel_operand())
@@ -242,6 +251,32 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
         substitute_bitvector_variable_in_common_condition(condition, self.from, self.to)
     }
+    fn written_pointer_equality(&self, pair: WrittenPointerEquality<'_>) -> StoredConditionTerm {
+        match pair {
+            WrittenPointerEquality::Offset(offsets) => {
+                let [left, right] = offsets.map(|offset| {
+                    substitute_bitvector_variable_in_pointer_offset(offset, self.from, self.to)
+                });
+                if crate::kernel::proof::term_rewrite::renaming() {
+                    WrittenPointerEquality::Offset([&left, &right]).stored()
+                } else {
+                    StoredConditionTerm::address_offset_equal(&left, &right)
+                }
+            }
+            WrittenPointerEquality::Pointer(pointers) => {
+                let values = pointers.map(|pointer| {
+                    pointer.map_pointers(
+                        |address| self.pointer(address),
+                        |count| self.bitvector(count),
+                    )
+                });
+                WrittenPointerEquality::Pointer(values.each_ref()).stored()
+            }
+            WrittenPointerEquality::Address([left, right]) => {
+                substitute_written_address_equality(left, right, self)
+            }
+        }
+    }
     fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
         let (format, operation, operands) = condition.producer_view().overflow()?;
         let written = operands.map(MachineOperandView::written_predicate_operand);
@@ -329,6 +364,25 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
         substitute_pointer_variable_in_common_condition(condition, self.from, self.to)
+    }
+    fn written_pointer_equality(&self, pair: WrittenPointerEquality<'_>) -> StoredConditionTerm {
+        match pair {
+            WrittenPointerEquality::Offset(_) => pair.stored(),
+            WrittenPointerEquality::Address([left, right]) => {
+                substitute_written_address_equality(left, right, self)
+            }
+            WrittenPointerEquality::Pointer([left, right]) => {
+                // The native rewriter reserves carriers across both operands
+                // and owns the refusal result of a full-pointer rewrite.
+                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+                    self.from, self.to,
+                )
+                .condition(&OldConditionTerm::PointerEqual(
+                    left.clone().into(),
+                    right.clone().into(),
+                ))
+            }
+        }
     }
     fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
         condition
@@ -1952,6 +2006,348 @@ fn walk_memory_range<S: VariableSubstitution + ?Sized>(range: &MemoryRange, s: &
 #[cfg(test)]
 mod resource_frame_substitution_tests {
     use super::*;
+
+    #[test]
+    fn thin_pointer_domain_binder_rename_keeps_written_pair() {
+        let declarations = [("a", ProgramType::Int32), ("b", ProgramType::Int64)];
+        for order in [declarations, [declarations[1], declarations[0]]] {
+            for written_input in [false, true] {
+                let _session = crate::kernel::VerificationSession::enter();
+                let offset = AddressOffset::raw_add(
+                    AddressOffset::constant(0),
+                    AddressOffset::scaled_int32_node(OldMachineTerm::constant(0), 4),
+                );
+                let from = Variable(991116);
+                let local = |name: &str, ty| {
+                    let id = LocalBindingId::new(
+                        LocalFunctionId::new(None, "thin_domain_binder".into()),
+                        false,
+                        0,
+                        Some(name.into()),
+                    );
+                    id.initialize_program_type(ty);
+                    Pointer::new(
+                        Address::new(
+                            AddressBase::AutomaticLocal {
+                                binding: id,
+                                instance: LocalStorageInstance::Implicit,
+                            },
+                            offset.clone(),
+                        ),
+                        ProgramType::Int32Pointer,
+                    )
+                    .with_provenance(Address::symbolic(from))
+                };
+                let [left, right] = order.map(|(name, ty)| local(name, ty));
+                assert_eq!(left.address(), right.address());
+                let condition = if written_input {
+                    StoredConditionTerm::from(OldConditionTerm::PointerEqual(
+                        left.into(),
+                        right.into(),
+                    ))
+                } else {
+                    WrittenPointerEquality::Pointer([&left, &right]).stored()
+                };
+                assert_eq!(condition.available_written().is_some(), written_input);
+                let body = Proposition::condition_is(condition, true);
+
+                let target = Address::symbolic(Variable(991117));
+                let mut rewrite =
+                    crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
+                        from, &target,
+                    );
+                let ordinary = rewrite.substitute_proposition(&body);
+                assert!(rewrite.refusal().is_none());
+                assert_eq!(ordinary.literal_condition(), Some((true, true)));
+                let renamed = crate::kernel::quantifiers::close_forall(
+                    BinderName::written("p"),
+                    from,
+                    Sort::ProgramPointer(ProgramType::Int32Pointer),
+                    &body,
+                )
+                .unwrap();
+                let Proposition::ForAll { var, body, .. } = renamed else {
+                    panic!("expected binder")
+                };
+                let Proposition::ConditionIs(condition, true) = body.as_ref() else {
+                    panic!("expected condition")
+                };
+                let Some(crate::kernel::PointerEquality::Pointer(pair)) =
+                    condition.pointer_equality()
+                else {
+                    panic!("pointer-base pass reduced the written pair: {condition:?}");
+                };
+                for (value, (name, ty)) in pair.iter().zip(order) {
+                    let pointer = value.export().unwrap();
+                    assert_eq!(&pointer.address().offset, &offset);
+                    assert_eq!(pointer.provenance(), &Address::symbolic(*var));
+                    let AddressBase::AutomaticLocal { binding, .. } = &pointer.address().base
+                    else {
+                        panic!("expected local")
+                    };
+                    assert_eq!(
+                        (binding.spelling(), binding.program_type()),
+                        (Some(name), Some(ty))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pointer_and_offset_substitution_keep_the_written_producer_under_a_binder() {
+        let declarations = [
+            ("first", ProgramType::Int32),
+            ("second", ProgramType::Int64),
+        ];
+        let index = Variable(991101);
+        let end = Variable(991102);
+        let provenance = Variable(991103);
+        let item = Variable(991104);
+        let count = Variable(991106);
+        let scaled = |start, end| {
+            // Closing the quantifier preserves even the written zero addend.
+            AddressOffset::raw_add(
+                AddressOffset::constant(0),
+                AddressOffset::scaled_int32_node(
+                    OldMachineTerm::RangeFold {
+                        start: Box::new(OldMachineTerm::Variable(start)),
+                        end: Box::new(end),
+                        initial: Box::new(OldMachineTerm::constant(0)),
+                        accumulator: Variable(991105),
+                        item,
+                        body: Box::new(OldMachineTerm::Variable(item)),
+                    },
+                    4,
+                ),
+            )
+        };
+        for order in [declarations, [declarations[1], declarations[0]]] {
+            for cached in [false, true] {
+                let _session = crate::kernel::VerificationSession::enter();
+                let offset = scaled(index, OldMachineTerm::Variable(end));
+                let pointers = order.map(|(name, ty)| {
+                    let owner = LocalFunctionId::new(None, "pointer_equality_binder".into());
+                    let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
+                    binding.initialize_program_type(ty);
+                    let address = Address::new(
+                        AddressBase::AutomaticLocal {
+                            binding,
+                            instance: LocalStorageInstance::Implicit,
+                        },
+                        offset.clone(),
+                    );
+                    Pointer::new(address, ProgramType::Int32Pointer)
+                        .with_provenance(Address::symbolic(provenance))
+                        .with_bounds(Some(SubobjectBounds::new(
+                            Address::symbolic(provenance),
+                            OldMachineTerm::Variable(end),
+                        )))
+                        .with_element_count(OldMachineTerm::Variable(count))
+                });
+                assert_eq!(pointers[0].address(), pointers[1].address());
+                let [a, b] = &pointers;
+                let pointer_test = WrittenPointerEquality::Pointer([a, b]).stored();
+                let three = AddressOffset::constant(3);
+                let offset_test = WrittenPointerEquality::Offset([&offset, &three]).stored();
+                for predicate in [&pointer_test, &offset_test] {
+                    if cached {
+                        predicate.old_form();
+                    }
+                    assert_eq!(predicate.available_written().is_some(), cached);
+                }
+                let body = Proposition::And(
+                    Proposition::condition_is(pointer_test.clone(), true).into(),
+                    Proposition::condition_is(offset_test.clone(), true).into(),
+                );
+                let quantified = crate::kernel::quantifiers::close_forall(
+                    BinderName::written("i"),
+                    index,
+                    Sort::ProgramInt32,
+                    &body,
+                )
+                .unwrap();
+                let Proposition::ForAll { var, body, .. } = &quantified else {
+                    panic!("expected binder")
+                };
+                let Proposition::And(p, o) = body.as_ref() else {
+                    panic!("expected both predicates")
+                };
+                let check_pointers = |proposition: &Proposition,
+                                      expected: &AddressOffset,
+                                      count: &OldMachineTerm| {
+                    let Proposition::ConditionIs(field, true) = proposition else {
+                        panic!("expected pointer predicate")
+                    };
+                    let Some(crate::kernel::PointerEquality::Pointer(pair)) =
+                        field.pointer_equality()
+                    else {
+                        panic!("lost written pointer pair")
+                    };
+                    for (value, (name, ty)) in pair.iter().zip(order) {
+                        let pointer = value.export().unwrap();
+                        let AddressBase::AutomaticLocal { binding, .. } = &pointer.address().base
+                        else {
+                            panic!("expected local")
+                        };
+                        assert_eq!(
+                            (binding.spelling(), binding.program_type()),
+                            (Some(name), Some(ty))
+                        );
+                        assert_eq!(&pointer.address().offset, expected);
+                        assert_eq!(pointer.len(), Some(count));
+                        assert_eq!(pointer.provenance(), &Address::symbolic(provenance));
+                        let bounds = pointer.array_object().bounds().unwrap();
+                        assert_eq!(bounds.start(), &Address::symbolic(provenance));
+                        assert_eq!(bounds.width(), &OldMachineTerm::Variable(end));
+                    }
+                };
+                let expected = scaled(**var, OldMachineTerm::Variable(end));
+                check_pointers(p, &expected, &OldMachineTerm::Variable(count));
+                let Proposition::ConditionIs(field, true) = o.as_ref() else {
+                    panic!("expected offset predicate")
+                };
+                let Some(crate::kernel::PointerEquality::Offset([a, b])) = field.pointer_equality()
+                else {
+                    panic!("renaming folded the written offset equality")
+                };
+                assert_eq!([a, b], [expected.shared(), three.shared()]);
+                assert_eq!(
+                    substitute_bitvector_variable_in_proposition(
+                        &quantified,
+                        **var,
+                        &OldMachineTerm::constant(5)
+                    ),
+                    quantified
+                );
+
+                let replacement = OldMachineTerm::constant(7);
+                let instance =
+                    substitute_bitvector_variable_in_proposition(&quantified, end, &replacement);
+                let length = OldMachineTerm::uint64_constant(11);
+                let instance =
+                    substitute_bitvector_variable_in_proposition(&instance, count, &length);
+                let Proposition::ForAll { body, .. } = &instance else {
+                    panic!("expected binder")
+                };
+                let Proposition::And(p, o) = body.as_ref() else {
+                    panic!("expected both predicates")
+                };
+                let written_offset =
+                    substitute_bitvector_variable_in_pointer_offset(&expected, end, &replacement);
+                check_pointers(p, &written_offset, &length);
+                assert_eq!(o.literal_condition(), Some((false, true)));
+                assert_eq!(pointer_test.available_written().is_some(), cached);
+                assert_eq!(offset_test.available_written().is_some(), cached);
+            }
+        }
+    }
+
+    #[test]
+    fn address_equality_renaming_under_a_binder_preserves_both_declarations() {
+        let declarations = [
+            ("first", ProgramType::Int32),
+            ("second", ProgramType::Int64),
+        ];
+        let index = Variable(10998572);
+        let free = Variable(10998573);
+        let renamed = Variable(10998574);
+        let offset = |a, b| {
+            AddressOffset::raw_add(
+                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(a), 4),
+                AddressOffset::scaled_int32_node(OldMachineTerm::Variable(b), 8),
+            )
+        };
+        for order in [declarations, [declarations[1], declarations[0]]] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let [left, right] = order.map(|(name, ty)| {
+                let owner = LocalFunctionId::new(None, "address_equality_binder".into());
+                let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
+                binding.initialize_program_type(ty);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    offset(index, free),
+                )
+            });
+            assert_eq!(left, right);
+            let written = |a, b| {
+                Proposition::condition_is(StoredConditionTerm::written_address_equal(a, b), true)
+            };
+            let zero = AddressOffset::constant(0);
+            let body = Proposition::And(
+                Box::new(written(&left, &right)),
+                Box::new(written(
+                    &left.with_offset(zero.clone()),
+                    &right.with_offset(zero.clone()),
+                )),
+            );
+            let quantified = crate::kernel::quantifiers::close_forall(
+                BinderName::written("index"),
+                index,
+                Sort::ProgramInt32,
+                &body,
+            )
+            .unwrap();
+            let mapped = crate::kernel::quantifiers::rename_quantified_variable(
+                &quantified,
+                free,
+                renamed,
+                &Sort::ProgramInt32,
+            )
+            .unwrap();
+            let Proposition::ForAll { var, body, .. } = &mapped else {
+                panic!("expected forall")
+            };
+            let Proposition::And(indexed, constant) = body.as_ref() else {
+                panic!("expected both address premises");
+            };
+            let check_addresses = |premise: &Proposition, expected_offset: AddressOffset| {
+                let Proposition::ConditionIs(condition, true) = premise else {
+                    panic!("expected condition")
+                };
+                let Some(crate::kernel::PointerEquality::Address(arguments)) =
+                    condition.pointer_equality()
+                else {
+                    panic!("renaming folded the written address equality");
+                };
+                for (address, (name, ty)) in arguments.iter().zip(order) {
+                    let AddressBase::AutomaticLocal { binding, .. } = address.atom() else {
+                        panic!("expected automatic local");
+                    };
+                    assert_eq!(
+                        (binding.spelling(), binding.program_type()),
+                        (Some(name), Some(ty))
+                    );
+                    assert_eq!(address.offset(), expected_offset.shared());
+                }
+            };
+            check_addresses(constant, zero);
+            check_addresses(indexed, offset(**var, renamed));
+            let shadowed = substitute_bitvector_variable_in_proposition(
+                &mapped,
+                **var,
+                &OldMachineTerm::constant(3),
+            );
+            assert_eq!(shadowed, mapped);
+
+            let instance = substitute_bitvector_variable_in_proposition(
+                &mapped,
+                renamed,
+                &OldMachineTerm::Variable(free),
+            );
+            let Proposition::ForAll { body, .. } = &instance else {
+                panic!("expected forall")
+            };
+            let Proposition::And(indexed, constant) = body.as_ref() else {
+                panic!("expected both address premises")
+            };
+            check_addresses(indexed, offset(**var, free));
+            assert_eq!(constant.literal_condition(), Some((true, true)));
+        }
+    }
 
     #[test]
     fn pointer_substitution_in_condition_terms_preserves_each_declaration() {
@@ -3694,7 +4090,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             then_term,
             else_term,
         } => {
-            collect_condition_view_bound_variables(condition.producer_view(), variables);
+            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
             collect_bitvector_bound_variables(then_term, variables);
             collect_bitvector_bound_variables(else_term, variables);
         }
@@ -3850,7 +4246,7 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
             then_term,
             else_term,
         } => {
-            collect_condition_view_bound_variables(condition.producer_view(), variables);
+            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
             collect_algebraic_bound_variables(then_term, variables);
             collect_algebraic_bound_variables(else_term, variables);
         }
@@ -3887,6 +4283,7 @@ fn collect_condition_view_bound_variables(
                 collect_bitvector_bound_variables(&operand.written_predicate_operand(), variables);
             }
         }
+        ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
         ConditionInput::Predicate(predicate) => {
             collect_predicate_bound_variables(predicate, variables)
         }
@@ -4192,7 +4589,7 @@ fn collect_integer_bound_variables_seen(
             then_term,
             else_term,
         } => {
-            collect_condition_view_bound_variables(condition.producer_view(), variables);
+            collect_condition_view_bound_variables(condition.variable_collection_view(), variables);
             if seen.insert(then_term.id()) {
                 collect_integer_bound_variables_seen(then_term, variables, seen);
             }
@@ -5086,7 +5483,7 @@ fn integer_item_operand(
     }
 }
 
-fn substitute_bitvector_variable_in_algebraic_term(
+pub(in crate::kernel) fn substitute_bitvector_variable_in_algebraic_term(
     term: &AlgebraicTerm,
     from: Variable,
     to: &OldMachineTerm,
@@ -5793,6 +6190,8 @@ fn map_common_substitution_offsets(
                 return Ok::<_, ()>(
                     if matches!(original.node(), O::Add(old) if old == &[a.clone(), b.clone()]) {
                         original.clone()
+                    } else if crate::kernel::proof::term_rewrite::renaming() {
+                        S::raw_add(a, b)
                     } else {
                         S::add(a, b)
                     },
@@ -5813,11 +6212,59 @@ fn map_common_substitution_offsets(
         if crate::kernel::memory_history::pointer_index_syntax_equal(&index, &mapped) {
             return Ok(original.clone());
         }
+        if crate::kernel::proof::term_rewrite::renaming() {
+            return Ok(match wide {
+                None => S::int32_scaled(mapped, width),
+                Some(unsigned) => S::int64_scaled(mapped, width, unsigned),
+            });
+        }
         Ok(
             crate::kernel::memory_history::rebuild_scaled_pointer_index(mapped, width, wide)
                 .into_shared(),
         )
     })
+}
+
+fn map_bit_substitution_address(
+    address: &SharedAddress,
+    from: Variable,
+    to: &OldMachineTerm,
+    map_machine: &mut impl FnMut(&KernelTerm, MachineIntegerType) -> Option<SharedMachineIntegerTerm>,
+) -> Result<SharedAddress, ()> {
+    if matches!(address.atom(), AddressBase::PureFunctionApplication(_)) {
+        return crate::kernel::proof::term_rewrite::substitute_application_address_bits(
+            address, from, to,
+        )
+        .ok_or(());
+    }
+    let offset = address.offset();
+    let [mapped, _] =
+        map_common_substitution_offsets(&[offset.clone(), offset.clone()], map_machine)?;
+    Ok(SharedAddress::new(address.block(), mapped))
+}
+
+// Renaming a binder must keep even a decidable written equality: the two
+// operands can name different declarations at the same numeric address.
+fn substituted_address_equality(addresses: [SharedAddress; 2]) -> KernelTerm {
+    if crate::kernel::proof::term_rewrite::renaming() {
+        KernelTerm::address_equal_raw(addresses)
+    } else {
+        KernelTerm::address_equal(addresses)
+    }
+}
+
+fn substitute_written_address_equality(
+    left: &Address,
+    right: &Address,
+    substitution: &impl VariableSubstitution,
+) -> StoredConditionTerm {
+    let left = substitution.pointer(left);
+    let right = substitution.pointer(right);
+    if crate::kernel::proof::term_rewrite::renaming() {
+        StoredConditionTerm::written_address_equal(&left, &right)
+    } else {
+        StoredConditionTerm::address_equal(&left, &right)
+    }
 }
 
 // Traverse shared Boolean calls and connectives together. Other argument sorts
@@ -5924,64 +6371,35 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
                     ],
                 ));
             }
-            if let crate::kernel::KernelTermNode::AddressOffsetEqual { arguments } = leaf.node() {
-                let offsets = map_common_substitution_offsets(arguments, &mut map_machine)?;
-                return Ok(KernelTerm::address_offset_equal(offsets));
-            }
-            // A wide pointer's element count is substituted as any machine
-            // operand is, before the address map below borrows the cache.
-            let counts = match leaf.node() {
-                crate::kernel::KernelTermNode::PointerEqual(pair) => {
-                    let mut counts = [None, None];
-                    for (slot, pointer) in counts.iter_mut().zip(pair.arguments()) {
-                        if let Some(count) = pointer.len() {
-                            *slot = Some(
-                                map_machine(count, MachineIntegerType::UInt64)
-                                    .and_then(|value| value.shared_operand().cloned())
-                                    .ok_or(())?,
-                            );
-                        }
-                    }
-                    counts
-                }
-                _ => [None, None],
-            };
-            let mut map_address = |address: &crate::kernel::SharedAddress| {
-                if matches!(
-                    address.atom(),
-                    AddressBase::PureFunctionApplication(_)
-                ) {
-                    crate::kernel::proof::term_rewrite::substitute_application_address_bits(
-                        address, from, to,
-                    )
-                    .ok_or(())
-                } else {
-                    let offset = address.offset();
-                    let offsets = map_common_substitution_offsets(
-                        &[offset.clone(), offset.clone()],
-                        &mut map_machine,
-                    )?;
-                    Ok(crate::kernel::SharedAddress::new(
-                        address.block(),
-                        offsets[0].clone(),
-                    ))
-                }
-            };
-            if let crate::kernel::KernelTermNode::PointerEqual(pair) = leaf.node() {
-                let [a, b] = pair.arguments();
-                let [a_count, b_count] = counts;
-                return Ok(KernelTerm::pointer_equal_raw([
-                    a.map_condition_addresses(&mut map_address, a_count)?,
-                    b.map_condition_addresses(&mut map_address, b_count)?,
-                ]));
-            }
-            if let crate::kernel::KernelTermNode::AddressEqual { arguments, .. } = leaf.node() {
-                return Ok(KernelTerm::address_equal([
-                    map_address(&arguments[0])?,
-                    map_address(&arguments[1])?,
-                ]));
-            }
             let view = crate::kernel::BooleanOperandView::Shared(leaf);
+            if let Some(offsets) = view.pointer_offsets() {
+                let offsets = map_common_substitution_offsets(&offsets, &mut map_machine)?;
+                return Ok(if crate::kernel::proof::term_rewrite::renaming() {
+                    KernelTerm::address_offset_equal_raw(offsets)
+                } else {
+                    KernelTerm::address_offset_equal(offsets)
+                });
+            }
+            if let Some([left, right]) = view.pointer_values() {
+                // Check both wide counts before rewriting any address or registering a load.
+                let mut map_count = |pointer: &crate::kernel::SharedPointer| {
+                    pointer.len().map(|count| {
+                        map_machine(count, MachineIntegerType::UInt64)
+                            .and_then(|mapped| mapped.shared_operand().cloned())
+                            .ok_or(())
+                    }).transpose()
+                };
+                let [left_count, right_count] = [map_count(&left)?, map_count(&right)?];
+                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, from, to, &mut map_machine);
+                return Ok(KernelTerm::pointer_equal_raw([
+                    left.map_condition_addresses(&mut map, left_count)?,
+                    right.map_condition_addresses(&mut map, right_count)?,
+                ]));
+            }
+            if let Some([left, right]) = view.pointer_addresses() {
+                let mut map = |address: &SharedAddress| map_bit_substitution_address(address, from, to, &mut map_machine);
+                return Ok(substituted_address_equality([map(&left)?, map(&right)?]));
+            }
             if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
                 return Ok(rewritten.kernel_operand());
             }
@@ -6022,45 +6440,33 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
             condition, from, to,
         );
     }
-    if let crate::kernel::KernelTermNode::AddressEqual { arguments, .. } = condition.node() {
-        use crate::kernel::{SharedAddress as A, SharedAddressOffset as S};
-        let mut mapped = Vec::with_capacity(2);
-        for address in arguments {
-            let block = address.atom();
-            if matches!(block, AddressBase::PureFunctionApplication(_)) {
-                mapped.push(
-                    crate::kernel::proof::term_rewrite::substitute_application_address_pointer(
-                        address, from, to,
-                    )?,
-                );
-                continue;
-            }
-            let replacement = match block {
+    if let KernelTermNode::AddressEqual {
+        arguments: [left, right],
+        ..
+    } = condition.node()
+    {
+        let map = |address: &SharedAddress| {
+            let replacement = match address.atom() {
+                AddressBase::PureFunctionApplication(_) => {
+                    return crate::kernel::proof::term_rewrite::substitute_application_address_pointer(address, from, to);
+                }
                 AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable)
                     if *variable == from =>
                 {
-                    Some(to.clone())
+                    to.clone()
                 }
-                AddressBase::ExternalObject(variable) if *variable == from => {
-                    Some(to.object_identity())
-                }
-                _ => None,
+                AddressBase::ExternalObject(variable) if *variable == from => to.object_identity(),
+                _ => return Some(address.clone()),
             };
-            mapped.push(match replacement {
-                Some(replacement) => A::new(
-                    replacement.block(),
-                    S::add(
-                        replacement.offset.shared().clone(),
-                        address.offset().clone(),
-                    ),
+            Some(SharedAddress::new(
+                replacement.block(),
+                SharedAddressOffset::add(
+                    replacement.offset.shared().clone(),
+                    address.offset().clone(),
                 ),
-                None => address.clone(),
-            });
-        }
-        return Some(KernelTerm::address_equal([
-            mapped[0].clone(),
-            mapped[1].clone(),
-        ]));
+            ))
+        };
+        return Some(substituted_address_equality([map(left)?, map(right)?]));
     }
     if matches!(
         condition.node(),
@@ -6100,6 +6506,16 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     from: Variable,
     to: &OldMachineTerm,
 ) -> StoredConditionTerm {
+    if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
+        let substitution = BitvectorSubstitution::new(from, to);
+        if crate::kernel::proof::term_rewrite::renaming()
+            && !matches!(pair, WrittenPointerEquality::Address(_))
+            && let Some(mapped) = substitution.condition_root(&pair.stored().kernel_operand())
+        {
+            return StoredConditionTerm::from_root(mapped).expect("renamed pointer equality");
+        }
+        return substitution.written_pointer_equality(pair);
+    }
     if let Some(rewritten) = substitute_bitvector_in_integer_comparison(
         crate::kernel::BooleanOperandView::Native(condition),
         from,
@@ -6122,13 +6538,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             relation: CompareRelation::Equal,
             left,
             right,
-        } => OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(substitute_bitvector_variable(left, from, to)),
-            right: Box::new(substitute_bitvector_variable(right, from, to)),
-        }
-        .into(),
+        } => StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [
+                &substitute_bitvector_variable(left, from, to),
+                &substitute_bitvector_variable(right, from, to),
+            ],
+        ),
         OldConditionTerm::Float32(FloatCondition::Comparison {
             operator,
             left,
@@ -6160,27 +6577,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
         }) => OldConditionTerm::float64_classification(
             substitute_bitvector_variable(value, from, to),
             *classification,
-        ),
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            OldConditionTerm::address_offset_equal(
-                substitute_bitvector_variable_in_pointer_offset(left, from, to),
-                substitute_bitvector_variable_in_pointer_offset(right, from, to),
-            )
-        }
-        OldConditionTerm::PointerEqual(left, right) => OldConditionTerm::PointerEqual(
-            Box::new(left.map_pointers(
-                |p| substitute_bitvector_variable_in_pointer(p, from, to),
-                |count| substitute_bitvector_variable(count, from, to),
-            )),
-            Box::new(right.map_pointers(
-                |p| substitute_bitvector_variable_in_pointer(p, from, to),
-                |count| substitute_bitvector_variable(count, from, to),
-            )),
-        )
-        .into(),
-        OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::address_equal(
-            substitute_bitvector_variable_in_pointer(left, from, to),
-            substitute_bitvector_variable_in_pointer(right, from, to),
         ),
         OldConditionTerm::Compare {
             format,
@@ -6380,26 +6776,11 @@ pub(crate) fn substitute_bitvector_variable(
                 to,
             ))
         }
-        OldMachineTerm::AlgebraicMatch { scrutinee, arms } => OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(substitute_bitvector_variable_in_algebraic_term(
-                scrutinee, from, to,
-            )),
-            arms: arms
-                .iter()
-                .map(|arm| AlgebraicBitvectorMatchArm {
-                    binding_names: arm.binding_names.clone(),
-                    variant: arm.variant.clone(),
-                    bindings: arm
-                        .bindings
-                        .iter()
-                        .map(|binding| {
-                            substitute_bitvector_variable_in_algebraic_value(binding, from, to)
-                        })
-                        .collect(),
-                    body: substitute_bitvector_variable(&arm.body, from, to),
-                })
-                .collect(),
-        },
+        OldMachineTerm::AlgebraicMatch { .. } => {
+            crate::kernel::proof::term_rewrite::TermRewrite::substitute_written_machine_match(
+                term, from, to,
+            )
+        }
         OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
             let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
             // A certified exact read fixes its program point. Substitute in
@@ -7371,6 +7752,15 @@ fn substitute_pointer_variable_in_condition(
     from: Variable,
     to: &Address,
 ) -> StoredConditionTerm {
+    if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
+        let substitution = PointerSubstitution { from, to };
+        if let WrittenPointerEquality::Pointer(_) = pair {
+            // Native inputs reserve the complete pair, including count carriers.
+            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+                .condition(condition);
+        }
+        return substitution.written_pointer_equality(pair);
+    }
     match condition {
         OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
             Box::new(substitute_pointer_variable_in_algebraic_term(
@@ -7380,16 +7770,6 @@ fn substitute_pointer_variable_in_condition(
                 right, from, to,
             )),
         ),
-        OldConditionTerm::PointerEqual(..) => {
-            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition);
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            return OldConditionTerm::address_equal(
-                substitute_pointer_variable_in_pointer(left, from, to),
-                substitute_pointer_variable_in_pointer(right, from, to),
-            );
-        }
         condition => condition.clone(),
     }
     .into()
@@ -9072,6 +9452,54 @@ mod integer_match_substitution_scope_tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn machine_match_variable_substitution_shadows_and_freshens_each_arm() {
+        let x = Variable(31);
+        let y = Variable(32);
+        let free = Variable(33);
+        let matched = |variable| OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32),
+            ])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                binding_names: BindingNames::written(&["payload".into()]),
+                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    OldMachineTerm::Variable(variable),
+                ))],
+                body: OldMachineTerm::add(
+                    OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
+                    OldMachineTerm::Variable(free),
+                ),
+            }],
+        };
+        let replace = |term: &OldMachineTerm| {
+            substitute_bitvector_variable(term, x, &OldMachineTerm::Variable(y))
+        };
+        assert_eq!(replace(&matched(x)), matched(x));
+        let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
+            panic!("symbolic match");
+        };
+        let arm = &arms[0];
+        let [AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::Variable(fresh)))] =
+            arm.bindings.as_slice()
+        else {
+            panic!("machine declaration");
+        };
+        assert!(![x, y, free].contains(fresh));
+        assert_eq!(
+            arm.body,
+            OldMachineTerm::add(
+                OldMachineTerm::add(
+                    OldMachineTerm::Variable(y),
+                    OldMachineTerm::Variable(*fresh)
+                ),
+                OldMachineTerm::Variable(free)
+            )
+        );
+        assert_eq!(arm.binding_names.get(0), Some("payload"));
     }
 
     #[test]

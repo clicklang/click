@@ -44,6 +44,46 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
 }
 
 impl TermRewrite<'_> {
+    pub(in crate::kernel::proof) fn reduce_known_int32_match(
+        operand: MachineOperandView<'_>,
+    ) -> Option<KernelTerm> {
+        let imported;
+        let matched = match operand {
+            MachineOperandView::Old(value @ OldMachineTerm::AlgebraicMatch { scrutinee, .. })
+                if matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
+                    && is_simple_int32_match(value) =>
+            {
+                imported = KernelMatch::import_machine(
+                    &mut KernelTermImport::default(),
+                    MachineIntegerType::Int32,
+                    value,
+                )?;
+                &imported
+            }
+            MachineOperandView::Shared(root) => {
+                let KernelTermNode::Match(matched) = root.node() else {
+                    return None;
+                };
+                if !matches!(matched.arguments[0].node(), KernelTermNode::Constructor(_))
+                    || !matched
+                        .arms
+                        .iter()
+                        .zip(&matched.arguments[1..])
+                        .all(|(arm, body)| {
+                            MachineOperandView::Shared(body).word32_constant().is_some()
+                                || matches!(body.node(), KernelTermNode::Variable(_))
+                                    && arm.bindings.contains(body)
+                        })
+                {
+                    return None;
+                }
+                matched
+            }
+            _ => return None,
+        };
+        Self::empty().reduce_retained_match(matched).ok()?
+    }
+
     pub(crate) fn reduce_known_integer_match(
         term: &SharedIntegerTerm,
     ) -> Option<SharedIntegerTerm> {
@@ -123,12 +163,26 @@ impl TermRewrite<'_> {
         let bindings = matched.arms[index]
             .export_bindings(&mut self.fold_integer_bridge)
             .ok()?;
+        self.substitute_match_fields(&bindings, fields, &schema.fields, |rewrite| {
+            rewrite.rewrite_retained_match_child(&matched.arguments[index + 1])
+        })
+    }
+
+    /// The selected arm sees all constructor fields simultaneously. Propagate
+    /// refusals before exposing a result to either machine representation.
+    pub(super) fn substitute_match_fields<T>(
+        &mut self,
+        bindings: &[AlgebraicValue],
+        fields: &[AlgebraicValue],
+        types: &[AlgebraicValueType],
+        body: impl FnOnce(&mut TermRewrite<'_>) -> Option<T>,
+    ) -> Option<T> {
         if bindings.len() != fields.len() {
             return None;
         }
-        let (c, integer, algebraic) = match_field_replacements(&bindings, fields, &schema.fields)?;
+        let (c, integer, algebraic) = match_field_replacements(bindings, fields, types)?;
         let mut rewrite = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-        let value = rewrite.rewrite_retained_match_child(&matched.arguments[index + 1]);
+        let value = body(&mut rewrite);
         self.changed |= rewrite.changed;
         rewrite.refusal_observed.set(true);
         self.unsupported_integer_scope |= rewrite.unsupported_integer_scope;
@@ -160,8 +214,9 @@ impl TermRewrite<'_> {
                 return None;
             }
         };
-        if (self.preserves_algebraic_matches()
-            && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
+        if (renaming() && matches!(matched.result_type, KernelType::Program(_)))
+            || (self.preserves_algebraic_matches()
+                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
             || (retain_integer_match && matched.retains_known_integer_comparison())
         {
             return Some(matched.into_term());
@@ -312,32 +367,23 @@ impl TermRewrite<'_> {
         let mut arms = Vec::with_capacity(matched.arms.len());
         let mut import = KernelTermImport::default();
         for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
-            let saved_scope_id = self.scope_id;
-            let saved_shadowed = self.integer_shadowed;
-            let mut changes = Vec::new();
-            let result = (|| {
-                let original = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
-                let mut bindings = original.clone();
-                if !self.rewrite_match_bindings(&mut bindings, &mut changes) {
-                    return None;
-                }
-                let body = if self.conditions.is_some() {
-                    body.clone()
+            let original = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
+            let (bindings, body) = self.in_match_arm(&original, |rewrite| {
+                if rewrite.conditions.is_some() {
+                    Some(body.clone())
                 } else {
-                    self.rewrite_retained_match_child(body)?
-                };
-                let mut retained = arm.clone();
-                for ((child, before), after) in
-                    retained.bindings.iter_mut().zip(&original).zip(&bindings)
-                {
-                    if before != after {
-                        *child = import.match_field(after);
-                    }
+                    rewrite.rewrite_retained_match_child(body)
                 }
-                Some((retained, body))
-            })();
-            self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-            arms.push(result?);
+            })?;
+            let mut retained = arm.clone();
+            for ((child, before), after) in
+                retained.bindings.iter_mut().zip(&original).zip(&bindings)
+            {
+                if before != after {
+                    *child = import.match_field(after);
+                }
+            }
+            arms.push((retained, body));
             if self.checked_work_exhausted() {
                 return None;
             }
@@ -349,6 +395,59 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let word = |n| KernelTermImport::default().machine(format, &OldMachineTerm::constant(n));
+        let binding = KernelTerm::variable(ty.clone(), Variable(7));
+        let field = KernelTerm::variable(ty.clone(), Variable(8));
+        let symbol =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let known = KernelConstructor {
+            algebraic_type: symbol.algebraic_type.clone(),
+            variant: "Arm".into(),
+            fields: vec![field.clone()],
+        }
+        .into_term();
+        let unknown = KernelTermImport::default().algebraic(&symbol);
+        for (scrutinee, expected) in [(known, Some(field)), (unknown, None)] {
+            let matched = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![binding.clone()],
+                        binding_names: BindingNames::written(&["payload".into()]),
+                    },
+                    binding.clone(),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let other = word(9);
+            let exports = KernelTermExport::machine_export_count();
+            let reduced = crate::kernel::proof::fact_reasoning::reduce_known_int32_match_comparison(
+                CompareRelation::LessThan,
+                [&matched, &other].map(MachineOperandView::Shared),
+            );
+
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let actual = reduced.as_ref().map(|condition| {
+                let KernelTermNode::BoolCompare { arguments, .. } =
+                    condition.root().unwrap().node()
+                else {
+                    panic!("comparison");
+                };
+                assert_eq!(arguments[1], other);
+                arguments[0].clone()
+            });
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn retained_algebraic_children_keep_exact_replacement_and_iota_opacity() {
@@ -407,22 +506,21 @@ mod tests {
 
     #[test]
     fn common_numeric_match_reduction_agrees_with_native_checked_fields() {
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
             let ty = format.program_type();
-            let binding = AlgebraicValue::Program(if format == MachineIntegerType::Int32 {
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(7)))
-            } else {
-                ProgramValue::UInt64(OldMachineTerm::Variable(Variable(7)))
-            });
+            let binding = AlgebraicValue::Program(
+                format.value_from_term(OldMachineTerm::Variable(Variable(7))),
+            );
             let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(
-                    if format == MachineIntegerType::Int32 {
-                        ProgramValue::Int32(OldMachineTerm::Variable(Variable(8)))
-                    } else {
-                        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(8)))
-                    },
+                    format.value_from_term(OldMachineTerm::Variable(Variable(8))),
                 )],
             };
             let native = OldMachineTerm::AlgebraicMatch {

@@ -8,9 +8,9 @@ operands readable was refused with "requires exactly one statement successor,
 got 2" even though every path was sound.
 
 The loop rule now certifies all of them at once. Every guard-false path reaches
-the same exit state, so the rule exports their join: the facts they all state,
-which includes every invariant, followed by the disjunction of what each states
-alone. `mdtests/loop_conjunctive_guard_exit_join.md` uses that disjunction and
+the same exit state, so the rule exports the facts they all state, including
+the invariants. `mdtests/loop_conjunctive_guard_exit_join.md` proves the guard
+failure disjunction in `otherwise`, and
 `mdtests/loop_conjunctive_guard_keeps_every_exit.md` is the negative that shows
 the first conjunct's negation alone is not assumed.
 

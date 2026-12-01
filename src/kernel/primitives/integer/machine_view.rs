@@ -420,6 +420,15 @@ pub(super) fn shared_value_reading(
     })
 }
 
+/// A written scalar leaf. Its literal format belongs to the spelling, even
+/// when a parent observes it at a different machine type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) enum WrittenMachineLeaf {
+    Literal(MachineIntegerType, u128),
+    Variable(Variable),
+    ThreadHandle(ThreadHandleId),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum MachineOperandView<'a> {
     Shared(&'a KernelTerm),
@@ -485,7 +494,10 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
             MachineIntegerOperand::Shared { term, .. }
-                if matches!(term.node(), KernelTermNode::Call { .. }) =>
+                if matches!(
+                    term.node(),
+                    KernelTermNode::Call { .. } | KernelTermNode::ThreadHandle(_)
+                ) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -510,6 +522,35 @@ pub(crate) struct MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineOperandView<'a> {
+    pub(crate) fn written_leaf(self) -> Option<WrittenMachineLeaf> {
+        use WrittenMachineLeaf as Leaf;
+        let written = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
+                KernelTermNode::Variable(var) => return Some(Leaf::Variable(*var)),
+                KernelTermNode::MachineLiteral(literal) => {
+                    let (format, bits) = literal.written_bits();
+                    return Some(Leaf::Literal(format, bits));
+                }
+                _ => root.retained_machine_input()?,
+            },
+            Self::Old(written) => written,
+        };
+        Some(match written {
+            OldMachineTerm::ThreadHandle(id) => Leaf::ThreadHandle(*id),
+            OldMachineTerm::Variable(var) => Leaf::Variable(*var),
+            OldMachineTerm::Constant { format, bits } => Leaf::Literal(*format, *bits),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn thread_handle(self) -> Option<ThreadHandleId> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::ThreadHandle(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// The exact address supplied by a numeric pointer observation.
     pub(crate) fn integer_address(self) -> Option<&'a SharedAddress> {
         let native = match self {
@@ -682,20 +723,30 @@ impl<'a> MachineOperandView<'a> {
         root.retained_machine_input()
     }
 
-    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::IntegerToMachine { destination, .. } = root.node()
-        {
-            return Some(*destination);
-        }
-        let value = match self {
-            Self::Old(value) => value,
-            Self::Shared(_) => self.retained_native_input()?,
+    /// Read the written Integer handle, including an explicitly retained argument.
+    pub(crate) fn integer_conversion(self) -> Option<(MachineIntegerType, &'a KernelTerm)> {
+        let (destination, operand) = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => (*destination, operand),
+                _ => return Self::Old(self.retained_native_input()?).integer_conversion(),
+            },
+            Self::Old(OldMachineTerm::IntegerToMachine { destination, value }) => {
+                (*destination, value.root())
+            }
+            Self::Old(_) => return None,
         };
-        match value {
-            OldMachineTerm::IntegerToMachine { destination, .. } => Some(*destination),
-            _ => None,
-        }
+        Some((
+            destination,
+            crate::kernel::machine_integer::comparison::written_integer_operand_root(operand),
+        ))
+    }
+
+    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
+        self.integer_conversion()
+            .map(|(destination, _)| destination)
     }
 
     /// Read an in-range literal conversion for checking, without exporting
@@ -703,30 +754,9 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn checked_literal_integer_conversion(
         self,
     ) -> Option<(MachineIntegerType, MachineIntegerConstant)> {
-        let (destination, literal) = match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::IntegerToMachine {
-                    destination,
-                    operand,
-                } => {
-                    let literal = match operand.node() {
-                        KernelTermNode::IntegerLiteral(literal) => literal,
-                        _ => match operand.written_argument()? {
-                            PureFunctionArgument::Integer(value) => value.as_const()?,
-                            _ => return None,
-                        },
-                    };
-                    (*destination, literal)
-                }
-                _ => {
-                    return Self::Old(self.retained_native_input()?)
-                        .checked_literal_integer_conversion();
-                }
-            },
-            Self::Old(OldMachineTerm::IntegerToMachine { value, destination }) => {
-                (*destination, value.as_const()?)
-            }
-            Self::Old(_) => return None,
+        let (destination, operand) = self.integer_conversion()?;
+        let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
+            return None;
         };
         Some((
             destination,

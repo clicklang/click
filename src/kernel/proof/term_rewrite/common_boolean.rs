@@ -37,6 +37,8 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             for operand in operands {
                 collect_machine_operand_carriers(operand, &mut variables);
             }
+        } else if leaf.float_predicate().is_some() {
+            collect_condition_view_carriers(leaf, &mut variables);
         } else if let Some(values) = leaf.pointer_values() {
             for value in values {
                 for address in value.addresses() {
@@ -85,7 +87,8 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         }
         if let KernelTermNode::PointerEqual(pair) = leaf.node() {
             let [a,b] = pair.arguments();
-            return Ok(KernelTerm::pointer_equal([rewrite.boolean_pointer_value(a).ok_or(())?,rewrite.boolean_pointer_value(b).ok_or(())?]));
+            let pair = [rewrite.boolean_pointer_value(a).ok_or(())?, rewrite.boolean_pointer_value(b).ok_or(())?];
+            return Ok(if renaming() { KernelTerm::pointer_equal_raw(pair) } else { KernelTerm::pointer_equal(pair) });
         }
         if let KernelTermNode::AddressEqual { arguments, .. } = leaf.node() {
             return Ok(KernelTerm::address_equal_raw([
@@ -115,6 +118,9 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
             let result = rewrite.rewrite_boolean_literal(&B::Shared(leaf).stored_field());
             if rewrite.refusal().is_some() { return Err(()); }
+            return Ok(result.kernel_operand());
+        }
+        if let Some(result) = rewrite.rewrite_float_predicate(B::Shared(leaf)) {
             return Ok(result.kernel_operand());
         }
         let native = B::Shared(leaf).native();

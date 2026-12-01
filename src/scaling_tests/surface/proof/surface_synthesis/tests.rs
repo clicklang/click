@@ -3,6 +3,7 @@
 // tests" in `docs/internals/testing.md`.
 
 use super::*;
+use crate::surface::tests::raw_machine_comparison;
 
 #[test]
 fn read_origin_raising_ignores_other_points_with_equal_memory() {
@@ -942,12 +943,7 @@ fn narrow_literal_comparison_spelling_ignores_unrelated_locals() {
                 crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap()
             };
             let proposition = Proposition::condition_is(
-                OldConditionTerm::Compare {
-                    format,
-                    relation: R::LessEqual,
-                    left: Box::new(word(9)),
-                    right: Box::new(word(100)),
-                },
+                raw_machine_comparison(format, R::LessEqual, &word(9), &word(100)),
                 true,
             );
             let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -974,12 +970,7 @@ fn narrow_comparison_spelling_scales_with_the_selected_proposition() {
             crate::kernel::machine_integer::range::constant_word(T::UInt8, &n.into()).unwrap()
         };
         let atom = Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: T::UInt8,
-                relation: R::GreaterEqual,
-                left: Box::new(word(9)),
-                right: Box::new(word(5)),
-            },
+            raw_machine_comparison(T::UInt8, R::GreaterEqual, &word(9), &word(5)),
             true,
         );
         // Grow explicit input without hitting the independent spelling-depth
@@ -1029,7 +1020,7 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         }
         let native = OldMachineTerm::ThreadHandle(ThreadHandleId(999002));
         let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
-        state = state.with_local("h", ProgramValue::UInt64(native));
+        state = state.with_retained_local("h", root.clone().into());
         points.insert(ProgramPointSelector::Mark("created".into()), state.clone());
         let now = state.clone().with_local(
             "h",

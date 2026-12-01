@@ -132,11 +132,11 @@ pub use integer::{
 };
 pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWidth};
 pub(crate) use integer::{
-    MachineOperandView, PureApplicationIdentity, clear_shared_machine_variable_cache,
-    machine_operand_syntax_cmp, shared_condition_operand_leaf_pairs,
-    shared_machine_conversion_leaves, shared_machine_read_leaves, shared_machine_read_uses,
-    shared_machine_syntax_equal, shared_machine_syntax_variables, shared_operand_leaf_pairs,
-    shared_state_read_pairs,
+    MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
+    clear_shared_machine_variable_cache, machine_operand_syntax_cmp,
+    shared_condition_operand_leaf_pairs, shared_machine_conversion_leaves,
+    shared_machine_read_leaves, shared_machine_read_uses, shared_machine_syntax_equal,
+    shared_machine_syntax_variables, shared_operand_leaf_pairs, shared_state_read_pairs,
 };
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
@@ -3946,8 +3946,8 @@ impl ExceptionalSignature {
         self == Self::None
     }
 
-    pub(crate) fn permits(self, value: &ProgramValue) -> bool {
-        self.payload_type() == Some(value.program_type())
+    pub(crate) fn permits(self, payload_type: ProgramType) -> bool {
+        self.payload_type() == Some(payload_type)
     }
 
     pub(crate) fn payload_type(self) -> Option<ProgramType> {
@@ -4312,30 +4312,6 @@ impl FloatCondition {
         mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
         self.map_operands(|operand| Box::new(map(operand)))
-    }
-
-    pub(crate) fn try_map_bitvector_terms(
-        &self,
-        mut map: impl FnMut(&OldMachineTerm) -> Option<OldMachineTerm>,
-    ) -> Option<Self> {
-        Some(match self {
-            Self::Comparison {
-                operator,
-                left,
-                right,
-            } => Self::Comparison {
-                operator: *operator,
-                left: Box::new(map(left)?),
-                right: Box::new(map(right)?),
-            },
-            Self::Classification {
-                classification,
-                value,
-            } => Self::Classification {
-                classification: *classification,
-                value: Box::new(map(value)?),
-            },
-        })
     }
 }
 

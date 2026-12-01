@@ -4,7 +4,7 @@
 //! later admitted inputs. It never imports a sibling's query-local node IDs or
 //! class unions, and never scans the proof context to recover those inputs.
 use super::*;
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, StoredMachineTerm};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -13,18 +13,84 @@ pub(super) enum Input {
     PointerReadValue(Address, Address),
     Address(Address, Address),
     Offset(AddressOffset, AddressOffset),
-    Int32(OldMachineTerm, OldMachineTerm),
-    Int32Operands(
-        crate::kernel::SharedMachineIntegerTerm,
-        crate::kernel::SharedMachineIntegerTerm,
-    ),
+    Machine(MachineEquality),
     Algebraic(AlgebraicTerm, AlgebraicTerm),
-    UInt64(OldMachineTerm, OldMachineTerm),
     Integer(
         crate::kernel::SharedIntegerTerm,
         crate::kernel::SharedIntegerTerm,
     ),
     CheckedRead(Address, Address),
+}
+
+/// The selected operands and the written comparison format. Wide scalar
+/// classes use 64 bits but their admitted equality premise is spelled Int64.
+#[derive(Clone)]
+pub(super) struct MachineEquality {
+    pub(super) format: MachineIntegerType,
+    operands: [StoredMachineTerm; 2],
+    pub(super) may_have_pointer: bool,
+}
+
+impl MachineEquality {
+    pub(super) fn prepare(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        // Selecting a read may consult its graph. Do this before locking, and
+        // replay the selected inputs directly in a derived checkpoint.
+        let mut may_have_pointer = false;
+        let operands = operands.map(|view| match view {
+            MachineOperandView::Old(term) => StoredMachineTerm::new(
+                format,
+                prepare_machine_equality_input(term, &mut may_have_pointer),
+            ),
+            MachineOperandView::Shared(root) => {
+                if is_scalar_read(view)
+                    && let Some(term) = view.read_source()
+                {
+                    return StoredMachineTerm::new(
+                        format,
+                        prepare_machine_equality_input(&term, &mut may_have_pointer),
+                    );
+                }
+                may_have_pointer = true;
+                StoredMachineTerm::from_value(root.clone().into()).expect("machine graph operand")
+            }
+        });
+        Self {
+            format,
+            operands,
+            may_have_pointer,
+        }
+    }
+
+    pub(super) fn views(&self) -> [MachineOperandView<'_>; 2] {
+        self.operands
+            .each_ref()
+            .map(StoredMachineTerm::operand_view)
+    }
+
+    fn read_condition(&self) -> Option<StoredConditionTerm> {
+        let operands = self.views();
+        if !operands.into_iter().any(is_scalar_read) {
+            return None;
+        }
+        Some(match operands {
+            [
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            ] => StoredConditionTerm::from_written_machine_comparison(
+                self.format,
+                CompareRelation::Equal,
+                [left, right],
+            ),
+            _ => StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                self.format,
+                CompareRelation::Equal,
+                operands,
+            ),
+        })
+    }
 }
 
 pub(super) struct History {
@@ -186,20 +252,14 @@ impl EqualityGraph {
                 Input::Offset(left, right) => {
                     self.add_offset_equality(left, right);
                 }
-                Input::UInt64(left, right) => {
-                    self.add_uint64_equality(left, right);
+                Input::Machine(equality) => {
+                    self.apply_machine_equality(equality);
                 }
                 Input::Integer(left, right) => {
                     self.add_integer_equality(left, right);
                 }
                 Input::Algebraic(left, right) => {
                     self.add_algebraic_equality(left, right);
-                }
-                Input::Int32(left, right) => {
-                    self.add_int32_equality(left, right);
-                }
-                Input::Int32Operands(left, right) => {
-                    self.add_int32_equality_views(left.operand_view(), right.operand_view());
                 }
                 Input::CheckedRead(left, right) => self.add_checked_read_equality(left, right),
             }
@@ -223,14 +283,11 @@ pub(crate) struct ReadEqualityDelta {
     pub(crate) equalities: Vec<crate::kernel::Proposition>,
 }
 
-fn is_scalar_read(term: &OldMachineTerm) -> bool {
-    match term {
-        OldMachineTerm::MemoryLoad(..) => true,
-        OldMachineTerm::Variable(variable) => {
-            crate::kernel::registered_load_term_for_variable(variable).is_some()
-        }
-        _ => false,
-    }
+fn is_scalar_read(view: MachineOperandView<'_>) -> bool {
+    view.written_read_point().is_some()
+        || view
+            .variable()
+            .is_some_and(|v| crate::kernel::registered_load_kind_for_variable(v).is_some())
 }
 
 fn is_read_offset(offset: &AddressOffset) -> bool {
@@ -243,10 +300,7 @@ fn is_read_offset(offset: &AddressOffset) -> bool {
             }
             OffsetView::Int32Scaled { index: value, .. }
             | OffsetView::Int64Scaled { index: value, .. }
-                if value.operand_view().read().is_some()
-                    || value.operand_view().variable().is_some_and(|v| {
-                        crate::kernel::registered_load_term_for_variable(v).is_some()
-                    }) =>
+                if is_scalar_read(value.operand_view()) =>
             {
                 return true;
             }
@@ -329,46 +383,9 @@ impl EqualityGraph {
                     true,
                 ));
             }
-            let scalar_condition = match &node.input {
-                Input::Int32Operands(left, right)
-                    if [left, right].iter().any(|term| {
-                        term.operand_view().read().is_some()
-                            || term.operand_view().variable().is_some_and(|v| {
-                                crate::kernel::registered_load_term_for_variable(v).is_some()
-                            })
-                    }) =>
-                {
-                    Some(
-                        crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                            MachineIntegerType::Int32,
-                            CompareRelation::Equal,
-                            [left.operand_view(), right.operand_view()],
-                        ),
-                    )
-                }
-                Input::Int32(left, right) if is_scalar_read(left) || is_scalar_read(right) => Some(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(left.clone()),
-                        right: Box::new(right.clone()),
-                    }
-                    .into(),
-                ),
-                Input::UInt64(left, right) if is_scalar_read(left) || is_scalar_read(right) => {
-                    Some(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            left: Box::new(left.clone()),
-                            right: Box::new(right.clone()),
-                        }
-                        .into(),
-                    )
-                }
-                _ => None,
-            };
-            if let Some(condition) = scalar_condition {
+            if let Input::Machine(equality) = &node.input
+                && let Some(condition) = equality.read_condition()
+            {
                 equalities.push(crate::kernel::Proposition::condition_is(condition, true));
             }
             current = node.parent.clone();
@@ -486,6 +503,83 @@ mod read_trace_tests {
         assert!(replay.append_inputs_from(&graph));
         assert!(replay.are_int32_equal_views(read.operand_view(), V::Shared(&sum)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn machine_history_replays_the_selected_read_at_its_own_width() {
+        use crate::kernel::{KernelTermExport, KernelTermImport, MachineOperandView as V};
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let cell = pointer(305_010);
+        let value = OldMachineTerm::Variable(Variable(305_011));
+        for (format, kind) in [
+            (MachineIntegerType::Int32, LoadKind::Int32),
+            (MachineIntegerType::Int64, LoadKind::Bits64),
+        ] {
+            let read =
+                OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(cell.clone()), kind);
+            let selected = exact_read_comparison_input(&read);
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, &read);
+            let other = KernelTermImport::default().machine(format, &value);
+            let wide = format == MachineIntegerType::Int64;
+            for operands in [
+                [V::Old(&value), V::Old(&read)],
+                [V::Shared(&other), V::Shared(&root)],
+            ] {
+                let mut graph = EqualityGraph::default();
+                let sibling = graph.clone();
+                let mut replay = graph.input_root();
+                let checkpoint = graph.read_equality_checkpoint();
+                let exports = KernelTermExport::machine_export_count();
+                let [a, b] = operands;
+                assert!(if wide {
+                    graph.add_uint64_equality_views(a, b)
+                } else {
+                    graph.add_int32_equality_views(a, b)
+                });
+                assert!(replay.append_inputs_from(&graph));
+                for branch in [&graph, &graph.clone(), &replay] {
+                    assert_eq!(branch.are_uint64_equal(&read, &value), wide);
+                    assert_eq!(branch.are_int32_equal(&read, &value), !wide);
+                }
+                assert!(!sibling.are_int32_equal(&read, &value));
+                assert!(!sibling.are_uint64_equal(&read, &value));
+                let delta = replay.read_equalities_since(&checkpoint);
+                let [Proposition::ConditionIs(premise, true)] = delta.equalities.as_slice() else {
+                    panic!("one read premise")
+                };
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(
+                    premise.written_comparison_operands(),
+                    Some((format, CompareRelation::Equal, [&value, &selected]))
+                );
+                assert!(premise.root().unwrap().cached_condition_output().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn query_local_machine_union_is_absent_from_replayed_history() {
+        use crate::kernel::{
+            KernelTerm, KernelTermImport, MachineBinaryOp, MachineOperandView as V,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let [x, y, z] = [305_020, 305_021, 305_022].map(|id| {
+            KernelTermImport::default().machine(format, &OldMachineTerm::Variable(Variable(id)))
+        });
+        let sum =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y.clone()]);
+        let difference =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [sum, z.clone()]);
+        let mut graph = EqualityGraph::default();
+        let mut sibling = graph.input_root();
+        assert!(graph.add_int32_equality_views(V::Shared(&y), V::Shared(&z)));
+        assert_eq!(graph.checking_word32_root(&difference, |_| None), x);
+        assert!(graph.are_int32_equal_views(V::Shared(&difference), V::Shared(&x)));
+        assert!(sibling.append_inputs_from(&graph));
+        assert!(sibling.are_int32_equal_views(V::Shared(&y), V::Shared(&z)));
+        assert!(!sibling.are_int32_equal_views(V::Shared(&difference), V::Shared(&x)));
     }
 
     #[test]

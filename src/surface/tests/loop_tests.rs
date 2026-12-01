@@ -46,49 +46,43 @@ void walk(int32 n) {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: checks the opt-in loop join through the proof driver"]
+#[ignore = "nightly: checks the loop join through the proof driver"]
 fn scoped_loop_facts_keep_the_proof_both_exits_established() {
     let c = "void walk(int n) { while (n > 0) { break; } }";
-    super::super::proof::test_with_scoped_loop_exit_facts(|| {
-        verify_c_sources(SCOPED_LOOP_MODEL_CLICK, &[("program.c", c)]).unwrap();
-    });
+    verify_c_sources(SCOPED_LOOP_MODEL_CLICK, &[("program.c", c)]).unwrap();
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: compares the proof diagnostics of both loop join modes"]
+#[ignore = "nightly: checks the scope of loop exit premises"]
 fn scoped_loop_facts_hide_an_intermediate_model_on_a_single_exit() {
     let c = "void walk(int n) { while (1) { break; } }";
     let source = SCOPED_LOOP_MODEL_CLICK.replace(
         "    step();\n    have n <= 0 or pending(state.model) == 0 by close();",
         "    step();\n    have pending(state.model) == 1 by close();",
     );
-    let failed = || {
-        with_proof_trace("walk", || {
-            verify_c_sources(&source, &[("program.c", c)])
-                .expect_err("the reachable break has no pending work")
-                .trace_context_report()
-                .expect("the proof refusal retains an exact premise list")
-                .split_once("premises in scope")
-                .expect("the failure records the loop's exported premises")
-                .1
-                .split("checks observed")
-                .next()
-                .unwrap()
-                .to_owned()
-        })
-    };
-    let legacy = failed();
-    let scoped = super::super::proof::test_with_scoped_loop_exit_facts(failed);
-    assert!(legacy.contains("pending(value "), "{legacy}");
-    assert!(!scoped.contains("pending(value "), "{scoped}");
-    assert!(scoped.contains("pending(state.model:Walk), 0"), "{scoped}");
+    let premises = with_proof_trace("walk", || {
+        verify_c_sources(&source, &[("program.c", c)])
+            .expect_err("the reachable break has no pending work")
+            .trace_context_report()
+            .expect("the proof refusal retains an exact premise list")
+            .split_once("premises in scope")
+            .expect("the failure records the loop's exported premises")
+            .1
+            .split("checks observed")
+            .next()
+            .unwrap()
+            .to_owned()
+    });
+    assert!(!premises.contains("pending(value "), "{premises}");
+    assert!(
+        premises.contains("pending(state.model:Walk), 0"),
+        "{premises}"
+    );
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: compares short-circuit proofs with and without an otherwise export"]
-fn scoped_loop_facts_keep_a_guard_disjunction_only_when_proved() {
+fn loop_facts_keep_a_guard_disjunction_only_when_proved() {
     let c = "void walk(int n, int m) { while (n > 0 && m > 0) { n = 0; } }";
     let source = r#"verifying "program.c";
         void walk(int32 n, int32 m) {
@@ -104,17 +98,15 @@ fn scoped_loop_facts_keep_a_guard_disjunction_only_when_proved() {
         }
     "#;
     let without_export = source.replace("otherwise { have n <= 0 or m <= 0 by close(); }", "");
-    super::super::proof::test_with_scoped_loop_exit_facts(|| {
-        verify_c_sources(source, &[("program.c", c)]).unwrap();
-        let error = verify_c_sources(&without_export, &[("program.c", c)]).unwrap_err();
-        assert!(
-            error
-                .message()
-                .contains("missing exact fact: n <= 0 or m <= 0"),
-            "{}",
-            error.message()
-        );
-    });
+    verify_c_sources(source, &[("program.c", c)]).unwrap();
+    let error = verify_c_sources(&without_export, &[("program.c", c)]).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("missing exact fact: n <= 0 or m <= 0"),
+        "{}",
+        error.message()
+    );
 }
 
 #[test]
