@@ -2661,7 +2661,7 @@ impl<'a> TermRewrite<'a> {
             }
         } else {
             let rewritten = self
-                .rewrite_stored_overflow(condition)
+                .rewrite_stored_overflow(condition.producer_view())
                 .unwrap_or_else(|| self.condition(condition.old_form()));
             if preserve {
                 rewritten
@@ -6744,15 +6744,14 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         field: &StoredConditionTerm,
     ) -> StoredConditionTerm {
-        self.rewrite_stored_overflow(field)
+        self.rewrite_stored_overflow(field.producer_view())
             .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
     }
 
     fn rewrite_stored_overflow(
         &mut self,
-        field: &StoredConditionTerm,
+        view: BooleanOperandView<'_>,
     ) -> Option<StoredConditionTerm> {
-        let view = field.producer_view();
         let (format, operation, operands) = view.overflow()?;
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
@@ -6761,7 +6760,8 @@ impl<'a> TermRewrite<'a> {
         let written = [left.as_ref(), right.as_ref()];
         let cited = self
             .logical_conditions
-            .and_then(|conditions| conditions.get(field))
+            .filter(|conditions| !conditions.is_empty())
+            .and_then(|conditions| conditions.get(&view.stored_field()))
             .copied()
             .or_else(|| {
                 self.conditions.and_then(|conditions| {
@@ -8051,7 +8051,7 @@ impl<'a> TermRewrite<'a> {
                     conditions.push(value.clone());
                 }
                 let value = self
-                    .rewrite_stored_overflow(value)
+                    .rewrite_stored_overflow(value.producer_view())
                     .unwrap_or_else(|| self.condition(value.old_form()));
                 if self.integer_exact.is_some() {
                     OldMachineTerm::BoolCast { to: *to, value }
