@@ -173,6 +173,8 @@ pub enum KernelTermNode {
     MemoryLoad {
         point: ProgramPoint,
         address: SharedAddress,
+        /// The written block payload. Numeric observations omit the declaration.
+        block_payload: Option<std::num::NonZeroUsize>,
         kind: LoadKind,
     },
     /// Complete formed pointer value with prepared address and metadata children.
@@ -631,17 +633,19 @@ impl PartialEq for NodeKey {
                             point: a,
                             address: p,
                             kind: k,
+                            block_payload: x,
                         },
                         KernelTermNode::MemoryLoad {
                             point: b,
                             address: q,
                             kind: l,
+                            block_payload: y,
                         },
                     ) => {
                         // The interner is process-wide; states belong to arenas.
                         // Comparing their contents across arenas would walk unrelated
                         // memory while registering one selected read.
-                        a.read_key() == b.read_key() && p == q && k == l
+                        a.read_key() == b.read_key() && p == q && k == l && x == y
                     }
                     (
                         KernelTermNode::PointerRead {

@@ -114,6 +114,15 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
         };
         return format!("{kind}({} {})", op.format().name(), op.program_symbol());
     }
+    if let Some(predicate) = view.float_predicate() {
+        return format!(
+            "{:?}",
+            predicate.operands().next().expect("float operand").format()
+        );
+    }
+    if view.algebraic_equality().is_some() {
+        return "AlgebraicEqual".into();
+    }
     let debug = format!("{:?}", field.old_form());
     debug
         .split(|c: char| !c.is_alphanumeric())

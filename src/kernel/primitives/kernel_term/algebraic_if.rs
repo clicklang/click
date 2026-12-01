@@ -145,7 +145,7 @@ mod tests {
             assert!(matches!(root.node(), KernelTermNode::AlgebraicIf { .. }));
             assert_eq!(KernelTermExport::default().algebraic(&root).unwrap(), raw);
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                OldConditionTerm::AlgebraicEqual(Box::new(raw.clone()), Box::new(left.clone())),
+                crate::kernel::StoredConditionTerm::algebraic_equal(&raw, &left),
                 crate::kernel::StoredConditionTerm::constant(false),
             );
             let stored_root = nested
@@ -221,7 +221,7 @@ mod tests {
         ]);
         let format = MachineIntegerType::Int32;
         let native_condition =
-            OldConditionTerm::AlgebraicEqual(Box::new(native), Box::new(variable));
+            crate::kernel::StoredConditionTerm::algebraic_equal(&native, &variable);
         let a = OldMachineTerm::constant(1);
         let b = OldMachineTerm::constant(2);
         let common = KernelTerm::machine_if_shared(
@@ -238,7 +238,7 @@ mod tests {
         let expected = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(native_condition),
+                condition: native_condition,
                 then_term: Box::new(a),
                 else_term: Box::new(b),
             },

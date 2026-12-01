@@ -49,7 +49,7 @@ fn eq(a: &AlgebraicTerm, b: &AlgebraicTerm) -> Proposition {
 }
 fn condition(a: &AlgebraicTerm, b: &AlgebraicTerm, truth: bool) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::AlgebraicEqual(Box::new(a.clone()), Box::new(b.clone())),
+        crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b),
         truth,
     )
 }

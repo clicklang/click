@@ -220,12 +220,12 @@ mod tests {
         let exports = KernelTermExport::machine_export_count();
         assert!(ar.algebraic_syntax_equal(&br));
         let conditions = [
-            OldConditionTerm::AlgebraicEqual(Box::new(a.clone()), Box::new(b.clone())),
-            OldConditionTerm::AlgebraicEqual(Box::new(b.clone()), Box::new(a.clone())),
+            crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b),
+            crate::kernel::StoredConditionTerm::algebraic_equal(&b, &a),
         ];
         let roots = conditions
             .each_ref()
-            .map(|c| KernelTermImport::default().condition(c));
+            .map(StoredConditionTerm::kernel_operand);
         assert!(matches!(
             roots[0].node(),
             KernelTermNode::AlgebraicEqual { .. }
@@ -234,14 +234,11 @@ mod tests {
             BooleanOperandView::Shared(&roots[0])
                 .syntax_equal(BooleanOperandView::Shared(&roots[1]))
         );
-        assert!(
-            BooleanOperandView::Shared(&roots[0])
-                .syntax_equal(BooleanOperandView::Native(&conditions[1]))
-        );
+        assert!(BooleanOperandView::Shared(&roots[0]).syntax_equal(conditions[1].operand_view()));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         for (root, condition) in roots.iter().zip(&conditions) {
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(root).unwrap()),
+                format!("{:?}", KernelTermExport::stored_condition(root).unwrap()),
                 format!("{condition:?}")
             );
         }
@@ -282,19 +279,15 @@ mod tests {
             StoredConditionTerm::algebraic_equal(&model, &variable)
         });
         assert_eq!(conditions[0], conditions[1]);
-        let written = KernelTermExport::condition(conditions[0].root().unwrap()).unwrap();
-        let facts = [(written, false)]
-            .into_iter()
-            .collect::<crate::kernel::ConditionFacts>();
+        let facts =
+            crate::kernel::ConditionFacts::default().with_inserted(conditions[0].clone(), false);
         for (condition, shared) in conditions.iter().zip([false, true]) {
             let root = condition.root().expect("shared constructor equality");
             assert_eq!(facts.stored_value(condition), Some(false));
             assert!(root.cached_condition_output().is_none());
-            let exported = KernelTermExport::condition(root).unwrap();
-            for written in [condition.old_form(), &exported] {
-                let OldConditionTerm::AlgebraicEqual(left, _) = written else {
-                    panic!("expected equality")
-                };
+            let exported = KernelTermExport::stored_condition(root).unwrap();
+            for written in [condition, &exported] {
+                let [left, _] = written.operand_view().written_algebraic_equality().unwrap();
                 let AlgebraicTermNode::Constructor { fields, .. } = &left.node else {
                     panic!("expected constructor")
                 };
@@ -354,9 +347,9 @@ mod tests {
                 algebraic_type: model.algebraic_type.clone(),
             };
             let written = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                OldConditionTerm::AlgebraicEqual(
-                    Box::new(operand(&variable)),
-                    Box::new(operand(&other)),
+                crate::kernel::StoredConditionTerm::algebraic_equal(
+                    &operand(&variable),
+                    &operand(&other),
                 ),
                 crate::kernel::StoredConditionTerm::constant(false),
             );
@@ -365,10 +358,9 @@ mod tests {
             let KernelTermNode::BoolEqual { arguments } = root.node() else {
                 panic!("expected Boolean equality")
             };
-            let condition = KernelTermExport::condition(&arguments[0]).unwrap();
-            let OldConditionTerm::AlgebraicEqual(left, right) = condition else {
-                panic!("expected algebraic equality");
-            };
+            let [left, right] = BooleanOperandView::Shared(&arguments[0])
+                .written_algebraic_equality()
+                .unwrap();
             if let AlgebraicTermNode::Constructor { fields, .. } = &left.node
                 && let [AlgebraicValue::Algebraic(call)] = fields.as_slice()
             {
@@ -426,14 +418,13 @@ mod tests {
         });
         for left in &operands {
             for right in &operands {
-                let written = OldConditionTerm::AlgebraicEqual(
-                    Box::new(left.clone()),
-                    Box::new(right.clone()),
-                );
-                let stored = StoredConditionTerm::from(written.clone());
+                let stored = StoredConditionTerm::algebraic_equal(left, right);
                 let root = stored.root().expect("shared equality");
-                assert_eq!(stored.old_form(), &written);
-                assert_eq!(KernelTermExport::condition(root).unwrap(), written);
+                assert_eq!(
+                    stored.operand_view().written_algebraic_equality(),
+                    Some([left, right])
+                );
+                assert_eq!(KernelTermExport::stored_condition(root).unwrap(), stored);
             }
         }
     }
@@ -443,15 +434,15 @@ mod tests {
         let a = KernelMatch::test_scrutinee(vec![]);
         let mut b = a.clone();
         b.node = AlgebraicTermNode::Variable(Variable(999673));
-        let condition = OldConditionTerm::AlgebraicEqual(Box::new(a.clone()), Box::new(b.clone()));
-        let reversed = OldConditionTerm::AlgebraicEqual(Box::new(b), Box::new(a));
+        let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b);
+        let reversed = crate::kernel::StoredConditionTerm::algebraic_equal(&b, &a);
         assert_ne!(condition, reversed);
-        let root = KernelTermImport::default().condition(&condition);
-        let reverse = KernelTermImport::default().condition(&reversed);
+        let root = condition.kernel_operand();
+        let reverse = reversed.kernel_operand();
         assert!(
             !BooleanOperandView::Shared(&root).syntax_equal(BooleanOperandView::Shared(&reverse))
         );
-        let native = BooleanOperandView::Native(&condition);
+        let native = condition.operand_view();
         let retained = BooleanOperandView::Shared(&root);
         assert!(retained.syntax_equal(native));
         assert!(native.syntax_equal(retained));
@@ -464,11 +455,11 @@ mod tests {
             Address::symbolic(Variable(999672)),
             ProgramType::Int32Pointer,
         );
-        let native = OldConditionTerm::AlgebraicEqual(
-            Box::new(constructor(pointer.clone())),
-            Box::new(constructor(pointer)),
+        let native = crate::kernel::StoredConditionTerm::algebraic_equal(
+            &constructor(pointer.clone()),
+            &constructor(pointer),
         );
-        let condition = KernelTermImport::default().condition(&native);
+        let condition = native.kernel_operand();
         let format = MachineIntegerType::Int32;
         let branches = [OldMachineTerm::constant(1), OldMachineTerm::constant(2)];
         let common = KernelTerm::machine_if_shared(
@@ -484,7 +475,7 @@ mod tests {
         let native = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::from_native_input(native),
+                condition: native,
                 then_term: Box::new(branches[0].clone()),
                 else_term: Box::new(branches[1].clone()),
             },

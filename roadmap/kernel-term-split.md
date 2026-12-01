@@ -937,6 +937,34 @@ Surface certificates, proof search, and memory transport read stored
 comparison operands and preserve the written relation, truth, and read point.
 [PR 4896](https://github.com/clicklang/click/pull/4896)
 
+Step 13's Surface cast normalizer preserves the source format, destination,
+and generic or legacy spelling. The Integer cast-identity rule reads the
+written Integer directly. [PR 4934](https://github.com/clicklang/click/pull/4934)
+
+Integer conversion lowering and its range obligations retain the same Integer
+operand. Boolean conversion lowering, index raising, and diagnostic readers
+preserve the written cast. [PR 4943](https://github.com/clicklang/click/pull/4943)
+
+C modular and result conversions and Boolean range certification now carry
+the producing cast. Exact lookup reads its Boolean or Integer operand.
+[PR 4953](https://github.com/clicklang/click/pull/4953)
+
+For Step 14, specification evaluation builds the machine conditional over
+its stored guard and both written arms. Normalization selects a decided arm
+and memoizes both arms of an undecided choice. Raising, diagnostics, index
+certification and source-rewrite replay read those operands directly.
+
+Machine consumers can retain an exact result through
+`StoredMachineTerm::from_root` and `into_value`.
+[PR 4944](https://github.com/clicklang/click/pull/4944)
+
+Steps 13 and 14 still depend on the native machine export boundary.
+`ExecutionValue::into_native` requires a `PureFunctionArgument::Value` from
+`KernelTermExport::argument`. Its machine arm calls `KernelTermExport::machine`
+to return a native `ProgramValue`. That output contract requires the exporter to
+rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
+`OldMachineTerm` variants. The last arm recursively exports both branches.
+The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
@@ -950,7 +978,7 @@ comparison operands and preserve the written relation, truth, and read point.
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. All six legacy variants were deleted in [PR 4797](https://github.com/clicklang/click/pull/4797). Tests cover complement, reversal and reflexivity. |
 | 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
 | 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. |
-| 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Proof search and replay use typed predicate or equality operands. Remove old dispatch for these three forms. Check float unordered cases and algebraic constructor equality. |
+| 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Completed. Construction, substitution, proof search and replay use stored float predicates and algebraic equality operands. All three old variants are deleted. Coverage includes unordered comparisons, both read-site insertion orders, exact cited rewrites and constructor equality. |
 | 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Proposition storage, machine conditionals and Boolean arguments keep root-backed handles. Remove native condition input storage. Surface lowering, raising and diagnostics pass round-trip tests for all 19 forms. |
 | 10 | Delete `OldConditionTerm`. | Delete the enum, old Boolean output caches and compatibility accessors. Production and test targets compile without the type. If a machine owner still embeds it, record that dependency under step 9. |
 | 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots for these leaves. Delete their old construction paths. Preserve literal bits, format and thread identity. |

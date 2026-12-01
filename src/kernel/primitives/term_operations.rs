@@ -2758,14 +2758,7 @@ impl OldConditionTerm {
             )),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            _ => None,
         }
-    }
-
-    pub(crate) fn literal_float_comparison_value(&self) -> Option<bool> {
-        let (format, operator, [left, right]) =
-            BooleanOperandView::Native(self).float_comparison()?;
-        Some(format.compare_bits(left.literal_bits()?, right.literal_bits()?, operator))
     }
 }
 
@@ -5258,11 +5251,16 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             if operand.overflow().is_some() {
                 return false;
             }
-            condition.try_old_form().and_then(|native| {
-                native
-                    .reflexive_value()
-                    .or_else(|| native.literal_float_comparison_value())
-            }) == Some(*value)
+            if let Some((format, op, [left, right])) = operand.float_comparison() {
+                return left
+                    .literal_bits()
+                    .zip(right.literal_bits())
+                    .is_some_and(|(a, b)| format.compare_bits(a, b, op) == *value);
+            }
+            condition
+                .try_old_form()
+                .and_then(OldConditionTerm::reflexive_value)
+                == Some(*value)
         }
         _ => false,
     }
@@ -5384,8 +5382,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
 impl StoredConditionTerm {
     /// Reverse an exact shared equality without normalizing its written format.
     pub(in crate::kernel) fn mirrored_shared_equality(&self) -> Option<Self> {
-        if let Some(pair) = self.pointer_equality() {
-            return Some(pair.mirrored());
+        if let Some(reversed) = self.mirrored_pointer_equality() {
+            return Some(reversed);
         }
         let root = self.root()?;
         let KernelTermNode::BoolCompare {
