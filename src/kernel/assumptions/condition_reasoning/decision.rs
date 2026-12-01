@@ -1821,7 +1821,19 @@ impl PureFactContext {
         )
     }
 
-    pub(in crate::kernel::assumptions) fn exact_overflow_value(
+    pub(in crate::kernel) fn exact_overflow_as_written(
+        &self,
+        field: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let (crate::kernel::BitvectorComparisonOp::Overflows(format, op), [left, right]) =
+            field.written_machine_predicate_operands()?
+        else {
+            return None;
+        };
+        self.exact_overflow_value(format, op, left, right)
+    }
+
+    fn exact_overflow_value(
         &self,
         format: MachineIntegerType,
         op: OverflowOperation,

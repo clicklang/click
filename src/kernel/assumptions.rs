@@ -7337,6 +7337,17 @@ impl PureFactContext {
         })
     }
 
+    pub(in crate::kernel) fn stored_difference_decision(
+        &self,
+        condition: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let view = condition.producer_view();
+        if view.overflow().is_some() {
+            return self.fast_overflow_decision(view);
+        }
+        self.difference_decision(condition.try_old_form()?, &[])
+    }
+
     /// The fast decisions with no search: the difference graph, asked the
     /// question and its canonical form, and the keyed pointer and division
     /// rules.
@@ -8843,9 +8854,8 @@ impl PureFactContext {
         for guard in
             crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(proposition)
         {
-            if let Some((format, op, operands)) = guard.producer_view().overflow() {
-                let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-                if let Some(value) = self.exact_overflow_value(format, op, &left, &right) {
+            if guard.producer_view().overflow().is_some() {
+                if let Some(value) = self.exact_overflow_as_written(&guard) {
                     logical.insert(guard, value);
                 }
             } else if let Some(written) = guard.try_old_form() {

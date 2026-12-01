@@ -1886,12 +1886,19 @@ pub(super) fn stored_condition_is_decided(
     assumptions: &PureFactContext,
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
+    let view = condition.producer_view();
+    if view.overflow().is_some() {
+        return assumptions
+            .exact_overflow_as_written(condition)
+            .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+            .or_else(|| assumptions.fast_overflow_decision(view));
+    }
     if let Some(native) = condition.try_old_form() {
         return condition_is_decided(assumptions, native);
     }
     assumptions
         .exact_stored_condition_value(condition)
-        .or_else(|| PureFactContext::decide_intrinsic_operand(condition.producer_view()))
+        .or_else(|| PureFactContext::decide_intrinsic_operand(view))
 }
 
 fn condition_is_decided_true(
@@ -1908,6 +1915,7 @@ fn condition_value_is_proven(
 ) -> bool {
     stored_condition_is_decided(assumptions, condition) == Some(value)
         || (!value
+            && condition.producer_view().overflow().is_none()
             && condition
                 .try_old_form()
                 .and_then(condition_complement)

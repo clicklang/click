@@ -1392,14 +1392,7 @@ fn add_condition_path_fact_with_visibility(
     }
     // Only the fast decisions settle a path fact; one they leave open is
     // added (`docs/internals/verification-efficiency.md`).
-    let view = condition.producer_view();
-    let known = if view.overflow().is_some() {
-        assumptions.fast_overflow_decision(view)
-    } else {
-        condition
-            .try_old_form()
-            .and_then(|written| assumptions.difference_decision(written, &[]))
-    };
+    let known = assumptions.stored_difference_decision(&condition);
     if let Some(known) = known {
         if known == value && !certified_after_effect {
             return Some(());
@@ -2869,6 +2862,10 @@ mod native_observation_guard_tests {
         assert_eq!(
             base.condition_difference_graph().decide_stored(&guard),
             None
+        );
+        assert_eq!(
+            crate::kernel::loops::stored_condition_is_decided(&base, &guard),
+            Some(false)
         );
 
         let mut facts = ExecutionFacts::new();
