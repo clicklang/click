@@ -485,7 +485,11 @@ branches algebraic terms, which lowering requires to have one type.
 An algebraic body's `let`, one lowering does not reduce first, elaborates to
 `SurfaceTerm::AlgebraicLet`: its value an Integer, algebraic or native
 `SurfaceLetValue` as lowering classifies it, bound as a proposition's `let`
-binds it (`let_body_environment`), for an algebraic body.
+binds it (`let_body_environment`), for an algebraic body. An algebraic
+`old(e)` and `at(p, e)` elaborate to `SurfaceTerm::Old` and `SurfaceTerm::At`,
+their operand an algebraic term typed in that state's scope; lowering reads
+it at the entry, or at the recorded state `p` names, refusing an unresolved
+point as before.
 Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a

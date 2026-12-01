@@ -1074,6 +1074,21 @@ impl AnnotationLowerer<'_> {
                 },
             });
         }
+        // As the Syntax lowering reads an algebraic value at the function's
+        // entry, or at a recorded state.
+        if let SurfaceTerm::Old { operand } = term {
+            let entry = self.entry_scope(environment)?;
+            return self.lower_surface_algebraic(operand, &entry);
+        }
+        if let SurfaceTerm::At { selector, operand } = term {
+            let retained_state = self.point_environment(selector, environment)?.ok_or_else(
+                || {
+                    "algebraic values at unresolved program points are not supported in this slice"
+                        .to_string()
+                },
+            )?;
+            return self.lower_surface_algebraic(operand, &retained_state);
+        }
         // As the Syntax lowering reaches an algebraic `let`: the value
         // bound for the body.
         if let SurfaceTerm::AlgebraicLet { name, value, body } = term {
@@ -2337,6 +2352,42 @@ impl Elaborator<'_> {
                     value,
                     body,
                 }),
+            };
+        }
+        // A state reference's operand is typed where it is read, in that
+        // point's scope, or in this one where the point has none here.
+        if let SyntaxTerm::Old(_) = &term {
+            let SyntaxTerm::Old(operand) = term else {
+                unreachable!("matched above");
+            };
+            let entry = typing.at_entry(&self.point_inputs()).ok();
+            let operand = match &entry {
+                Some(entry) => self.algebraic_surface_term(*operand, &typing.over(&**entry)),
+                None => self.algebraic_surface_term(*operand, typing),
+            };
+            return SurfaceTerm::Old {
+                operand: Box::new(operand),
+            };
+        }
+        if let SyntaxTerm::At { .. } = &term {
+            let SyntaxTerm::At {
+                selector,
+                expression,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            let scope = typing
+                .at_point(&selector, &self.point_inputs())
+                .ok()
+                .flatten();
+            let operand = match &scope {
+                Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
+                None => self.algebraic_surface_term(*expression, typing),
+            };
+            return SurfaceTerm::At {
+                selector,
+                operand: Box::new(operand),
             };
         }
         // An algebraic conditional: its condition a clause, its branches
