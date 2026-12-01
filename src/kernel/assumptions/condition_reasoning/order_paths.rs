@@ -1140,7 +1140,8 @@ impl PureFactContext {
             let Proposition::ConditionIs(condition, value) = &step.premise else {
                 return None;
             };
-            let (lower, upper, strict) = condition_as_order_fact(condition.old_form(), *value)?;
+            let (lower, upper, strict) =
+                condition_as_order_fact(&condition.written_for_condition_match(), *value)?;
             Some(SignedOrderDerivationStep::from_views(
                 MachineOperandView::Old(&lower),
                 MachineOperandView::Old(&upper),
