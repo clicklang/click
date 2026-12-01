@@ -6714,17 +6714,11 @@ fn checked_int32_reassociated_add_domain_as_written(
             .operands
             .each_ref()
             .map(|operand| operand.operand_view())
-    } else if let Some((
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left,
-            right,
-        },
-        false,
-    )) = (goal).old_condition()
+    } else if let Proposition::ConditionIs(condition, false) = goal
+        && let Some((MachineIntegerType::Int32, OverflowOperation::Add, operands)) =
+            condition.producer_view().overflow()
     {
-        [View::Old(left), View::Old(right)]
+        operands
     } else {
         return false;
     };

@@ -2489,6 +2489,10 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             for operand in &operands {
                 collect_integer_variables(operand, variables);
             }
+        } else if let Some((_, _, operands)) = leaf.overflow() {
+            for operand in operands {
+                collect_machine_term_variables(operand, false, variables);
+            }
         } else if let Some(predicate) = leaf.written_predicate_field() {
             collect_predicate_bitvector_variables(&predicate, variables);
         }

@@ -5052,9 +5052,27 @@ pub(crate) fn canonical_condition_fact(fact: &Proposition) -> Proposition {
     if keeps_written_condition(condition.operand_view()) {
         return fact.clone();
     }
+    use crate::kernel::{PointerEquality, StoredConditionTerm};
+    if let Some((format, operation, operands)) = condition.producer_view().overflow() {
+        use crate::kernel::{KernelTermExport, MachineOperandView};
+        let operands = operands.map(|operand| match operand {
+            MachineOperandView::Old(value) => canonical_term(value),
+            MachineOperandView::Shared(root) => canonical_term(
+                &KernelTermExport::condition_machine_operand(root)
+                    .expect("written overflow operand"),
+            ),
+        });
+        return Proposition::condition_is(
+            StoredConditionTerm::written_overflow(
+                format,
+                operation,
+                operands.each_ref().map(MachineOperandView::Old),
+            ),
+            *value,
+        );
+    }
     // Canonicalize the written displacements, keeping the producer's block
     // payload and the raw equality even when both operands become identical.
-    use crate::kernel::{PointerEquality, StoredConditionTerm};
     let root = match condition.pointer_equality() {
         Some(PointerEquality::Address(pair)) => {
             KernelTerm::address_equal_raw(pair.each_ref().map(|address| {
@@ -5378,9 +5396,17 @@ fn select_scalar_reads_impl(
             Task::RebuildConditionBinary(op) => {
                 let right = term_results.pop().expect("visited right condition operand");
                 let left = term_results.pop().expect("visited left condition operand");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    op.build_raw(left, right),
-                ));
+                let condition = match op {
+                    BitvectorComparisonOp::Overflows(format, operation) => {
+                        StoredConditionTerm::written_overflow(
+                            format,
+                            operation,
+                            [&left, &right].map(crate::kernel::MachineOperandView::Old),
+                        )
+                    }
+                    _ => StoredConditionTerm::from_native_input(op.build_raw(left, right)),
+                };
+                condition_results.push(condition);
             }
             Task::RebuildFloatCondition {
                 is_float64,
@@ -11223,6 +11249,34 @@ mod structural_read_connective_tests {
                 assert!(!root.has_cached_native_argument());
             }
         }
+    }
+
+    #[test]
+    fn canonical_overflow_fact_keeps_outer_predicate_when_a_cell_read_is_resolved() {
+        use crate::kernel::{MachineOperandView, OverflowOperation};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let address = Address::symbolic(Variable(989_038));
+        let memory = intern_memory(
+            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
+        );
+        let read = OldMachineTerm::read_named(ProgramPoint::at(&memory), address, LoadKind::Int32);
+        let right = OldMachineTerm::constant(3);
+        let source = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Subtract,
+            [&read, &right].map(MachineOperandView::Old),
+        );
+        let result = canonical_condition_fact(&Proposition::condition_is(source.clone(), false));
+        let Proposition::ConditionIs(result, false) = result else {
+            panic!("expected a canonical nonoverflow fact");
+        };
+        let (width, op, [left, right]) = result.producer_view().overflow().unwrap();
+        assert_eq!(width, format);
+        assert_eq!(op, OverflowOperation::Subtract);
+        assert_eq!(left.word32_constant(), Some(37));
+        assert_eq!(right.word32_constant(), Some(3));
+        assert!(!source.root().unwrap().has_cached_native_argument());
     }
 
     #[test]

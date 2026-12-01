@@ -152,10 +152,12 @@ mod tests {
         assert!(!root.has_cached_native_argument());
         assert!(!result.has_cached_native_argument());
         let actual = KernelTermExport::condition(result).unwrap();
-        let expected = expected.old_form();
-        assert_eq!(&actual, expected);
+        // The baseline and the rewrite can intern the same stored predicate.
+        // Reading the oracle must leave its native output cache cold.
+        let expected = expected.producer_view().native();
+        assert_eq!(&actual, expected.as_ref());
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-        let expected_root = KernelTermImport::for_exact_field_inputs().condition(expected);
+        let expected_root = KernelTermImport::for_exact_field_inputs().condition(expected.as_ref());
         assert_eq!(
             result.condition_storage_key(),
             expected_root.condition_storage_key()

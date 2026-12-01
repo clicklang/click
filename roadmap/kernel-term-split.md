@@ -703,6 +703,12 @@ an element offset. A no-overflow fact about multiplication by one leaves a
 possibly wrapping inner product unproved.
 [PR 4842](https://github.com/clicklang/click/pull/4842)
 
+The congruence graph now admits comparisons and signed-add overflow through
+stored operands. The difference graph and the unsigned-bound reader share
+their order direction and polarity rules. Narrow promotions keep the
+underlying stored operand and distinguish signed and unsigned literals.
+[PR 4843](https://github.com/clicklang/click/pull/4843)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
