@@ -181,6 +181,7 @@ impl KernelFold {
                 MachineOperandView::Shared(binder),
                 MachineOperandView::Shared(value),
             );
+            rewrite.enable_registered_load_resolution();
             let result = rewrite.shared_machine_operand(body);
             let refusal = rewrite.refusal();
             result.filter(|_| refusal.is_none())
@@ -295,22 +296,29 @@ impl KernelFold {
         else {
             return None;
         };
-        let mut read = |term| {
+        Some(Self::from_machine_parts(
+            import,
+            *accumulator,
+            *item,
+            [start, end, initial, body],
+        ))
+    }
+
+    pub(crate) fn from_machine_parts(
+        import: &mut KernelTermImport,
+        accumulator: Variable,
+        item: Variable,
+        arguments: [&OldMachineTerm; 4],
+    ) -> Self {
+        let arguments = arguments.map(|term| {
             KernelTerm::retained_machine_operand_in(
                 import,
                 MachineIntegerType::Int32,
                 MachineOperandView::Old(term),
             )
-        };
-        Some(
-            Self::new(
-                KernelFoldIndex::Int32,
-                *accumulator,
-                *item,
-                [read(start), read(end), read(initial), read(body)],
-            )
-            .expect("native machine fold types"),
-        )
+        });
+        Self::new(KernelFoldIndex::Int32, accumulator, item, arguments)
+            .expect("native machine fold types")
     }
 
     /// Explicit compatibility boundary for the remaining Integer consumers.
@@ -633,14 +641,9 @@ mod producer_tests {
             let before = KernelTermExport::machine_export_count();
             let result = fold.simplify_machine().unwrap();
             assert_eq!(KernelTermExport::machine_export_count(), before);
-            let expected = OldMachineTerm::range_fold(
-                OldMachineTerm::constant(start),
-                OldMachineTerm::constant(end),
-                OldMachineTerm::constant(7),
-                accumulator,
-                item,
-                body.clone(),
-            );
+            let sum =
+                (start as i32..end as i32).fold(7u32, |acc, item| acc.wrapping_add(item as u32));
+            let expected = OldMachineTerm::constant(sum);
             assert_eq!(KernelTermExport::machine(&result).unwrap(), expected);
         }
     }

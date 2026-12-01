@@ -560,6 +560,7 @@ pub(crate) fn signed_i64_bitvector_constant(value: i64) -> OldMachineTerm {
     OldMachineTerm::constant(value as i32 as u32)
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn instantiate_range_fold_step(
     body: &OldMachineTerm,
     accumulator: Variable,

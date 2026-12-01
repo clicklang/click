@@ -1550,7 +1550,7 @@ impl KernelTerm {
         Self::retained_machine_operand_in(&mut KernelTermImport::default(), format, operand)
     }
 
-    fn retained_machine_operand_in(
+    pub(in crate::kernel) fn retained_machine_operand_in(
         import: &mut KernelTermImport,
         format: MachineIntegerType,
         operand: MachineOperandView<'_>,
