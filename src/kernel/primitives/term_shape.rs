@@ -326,8 +326,7 @@ impl BitvectorUnaryOp {
 }
 
 /// A comparison or overflow test of two machine-integer operands, at the
-/// format that reads them: the shape of [`OldConditionTerm::Compare`] and
-/// [`OldConditionTerm::Overflows`]. Equality, hashing and order read a 32-bit
+/// format that reads them. Equality, hashing and order read a 32-bit
 /// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
 /// as [`OldConditionTerm`]'s do; the format itself is kept for presentation.
 #[derive(Clone, Copy, Debug)]
@@ -380,8 +379,7 @@ impl Ord for BitvectorComparisonOp {
 }
 
 impl OldConditionTerm {
-    /// The operator and operands of a machine comparison or overflow test,
-    /// or `None` for every other condition.
+    /// The operator and operands of a machine comparison.
     pub(crate) fn as_bitvector_comparison(
         &self,
     ) -> Option<(BitvectorComparisonOp, &OldMachineTerm, &OldMachineTerm)> {
@@ -396,12 +394,6 @@ impl OldConditionTerm {
                 left,
                 right,
             )),
-            Self::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => Some((BitvectorComparisonOp::Overflows(*format, *op), left, right)),
             _ => None,
         }
     }

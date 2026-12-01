@@ -790,6 +790,16 @@ Selected comparison replay, checked rewrite presentation, and receipt matching
 read the original machine operands and preserve the authorized memory read.
 [PR 4869](https://github.com/clicklang/click/pull/4869)
 
+Execution guard checks, proof search, substitution, guard fingerprints and
+Surface Boolean synthesis read the stored overflow predicate. All Markdown
+cases and example projects passed a local check with both legacy overflow
+output paths disabled.
+[PR 4870](https://github.com/clicklang/click/pull/4870)
+
+The native overflow variant, its importer and exporter, and its native guard
+lookups are removed. Test fixtures check the stored predicate's written
+operands and preserve the same behavior in graph decisions and replay.
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

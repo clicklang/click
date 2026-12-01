@@ -2282,7 +2282,7 @@ impl Renderer<'_> {
         // Definedness of a partial machine operation is the condition a
         // capture or evaluation refusal most often names, so print the
         // operation instead of a placeholder.
-        if let Some((format, operation, operands)) = view.written_overflow() {
+        if let Some((format, operation, operands)) = view.overflow() {
             let [a, b] = operands.map(MachineOperandView::written_predicate_operand);
             self.overflow_condition_bv(&a, &b, format.name(), operation.program_symbol());
             return;
@@ -3228,13 +3228,6 @@ mod tests {
             [KernelTerm::int32_literal(7), KernelTerm::int32_literal(2)],
         );
         let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
-        let old = OldConditionTerm::Overflows {
-            format,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::constant(7)),
-            right: Box::new(OldMachineTerm::constant(2)),
-        };
-        assert_eq!(format!("{stored:#?}"), format!("{old:#?}"));
         let proposition = Proposition::condition_is(stored.clone(), false);
         let shown =
             render_internal_proposition_labeled(&proposition, &mut MemoryStateLabels::ambient());

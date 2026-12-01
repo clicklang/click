@@ -555,16 +555,6 @@ fn written_predicate_root(
     import: &mut KernelTermImport,
 ) -> Option<KernelTerm> {
     match value {
-        OldConditionTerm::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } => Some(StoredConditionTerm::written_overflow_root(
-            *format,
-            *op,
-            [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-        )),
         OldConditionTerm::Compare {
             format,
             relation,
@@ -661,21 +651,6 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
     fn borrow(&self) -> &(dyn BorrowedConditionKey + 'a) {
         self
     }
-}
-
-pub(in crate::kernel) fn written_overflow_map_value(
-    conditions: &std::collections::HashMap<OldConditionTerm, bool>,
-    format: MachineIntegerType,
-    op: OverflowOperation,
-    [left, right]: [&OldMachineTerm; 2],
-) -> Option<bool> {
-    let key = ConditionIdentity::Overflows {
-        format,
-        op,
-        left,
-        right,
-    };
-    conditions.get(&key as &dyn BorrowedConditionKey).copied()
 }
 
 impl ConditionFacts {
@@ -1413,7 +1388,10 @@ impl StoredConditionTerm {
                 if matches!(root.node(), KernelTermNode::IntegerCompare { .. }) {
                     return root.cached_condition_output();
                 }
-                if matches!(root.node(), KernelTermNode::BoolLiteral(_)) {
+                if matches!(
+                    root.node(),
+                    KernelTermNode::BoolLiteral(_) | KernelTermNode::BoolOverflow { .. }
+                ) {
                     return None;
                 }
                 let ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) =
@@ -2104,16 +2082,20 @@ mod protocol_value_tests {
             op: MachineUnaryOp::BitwiseNot,
             operand: Box::new(word.clone()),
         };
-        let written = OldConditionTerm::Overflows {
+        let written = StoredConditionTerm::written_overflow(
             format,
             op,
-            left: Box::new(mask.clone()),
-            right: Box::new(word.clone()),
-        };
-        let facts = [(written.clone(), false)]
-            .into_iter()
-            .collect::<ConditionFacts>();
-        let root = KernelTermImport::for_exact_field_inputs().condition(&written);
+            [&mask, &word].map(MachineOperandView::Old),
+        );
+        let facts = ConditionFacts::default().with_inserted(written, false);
+        let root = KernelTerm::boolean_overflow_raw(
+            format,
+            op,
+            [
+                KernelTerm::written_machine_operand(format, &mask),
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982870)),
+            ],
+        );
         let stored = StoredConditionTerm::from_root(root).unwrap();
         for (condition, expected) in [
             (stored, Some(false)),
@@ -2247,7 +2229,6 @@ mod protocol_value_tests {
 
     #[test]
     fn nested_overflow_keys_follow_the_written_format_operation_and_operands() {
-        use crate::kernel::execution_value::storage_keys::ConditionStorageKey;
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b] = [Variable(10994010), Variable(10994011)].map(OldMachineTerm::Variable);
         let fields = [
@@ -2260,15 +2241,17 @@ mod protocol_value_tests {
                 &b,
             ),
             (MachineIntegerType::Int64, OverflowOperation::Add, &a, &b),
-        ]
-        .map(|(format, op, left, right)| OldConditionTerm::Overflows {
-            format,
-            op,
-            left: Box::new(left.clone()),
-            right: Box::new(right.clone()),
+        ];
+        let guards = fields.map(|(format, op, left, right)| {
+            StoredConditionTerm::written_overflow(
+                format,
+                op,
+                [left, right].map(MachineOperandView::Old),
+            )
+            .root()
+            .unwrap()
+            .clone()
         });
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let guards = fields.each_ref().map(|field| import.condition(field));
         let nested = guards.each_ref().map(|guard| {
             KernelTerm::boolean_if_raw([
                 guard.clone(),
@@ -2278,10 +2261,11 @@ mod protocol_value_tests {
         });
         for (i, field) in fields.iter().enumerate() {
             let key = guards[i].condition_storage_key();
-            let expected = ConditionStorageKey::native(field);
-            assert_eq!(key, expected);
-            assert_eq!(hash(&key), hash(&expected));
             for (j, other) in fields.iter().enumerate() {
+                assert_eq!(
+                    key.cmp(&guards[j].condition_storage_key()),
+                    field.cmp(other)
+                );
                 assert_eq!(
                     BooleanOperandView::Shared(&nested[i])
                         .cmp_written(BooleanOperandView::Shared(&nested[j])),

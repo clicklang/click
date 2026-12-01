@@ -102,12 +102,11 @@ mod tests {
                 right.clone(),
             ),
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Subtract,
-                    left: Box::new(inverted),
-                    right: Box::new(shifted),
-                }),
+                StoredConditionTerm::written_overflow(
+                    MachineIntegerType::Int32,
+                    OverflowOperation::Subtract,
+                    [&inverted, &shifted].map(MachineOperandView::Old),
+                ),
                 right.clone(),
             ),
             (
@@ -120,12 +119,11 @@ mod tests {
                 right.clone(),
             ),
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Subtract,
-                    left: Box::new(limit),
-                    right: Box::new(word),
-                }),
+                StoredConditionTerm::written_overflow(
+                    MachineIntegerType::Int32,
+                    OverflowOperation::Subtract,
+                    [&limit, &word].map(MachineOperandView::Old),
+                ),
                 right.clone(),
             ),
             (guard.clone(), right),

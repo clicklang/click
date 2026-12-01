@@ -374,23 +374,26 @@ fn boolean_variable_guards_in_integer_folds_select_retained_arms() {
 #[test]
 fn literal_machine_guards_in_integer_folds_keep_retained_arms() {
     let guards = [
-        OldConditionTerm::Compare {
+        StoredConditionTerm::from(OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
             relation: CompareRelation::LessThan,
             left: Box::new(OldMachineTerm::constant(u32::MAX)),
             right: Box::new(OldMachineTerm::constant(0)),
-        },
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::constant(i32::MAX as u32)),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+        }),
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [
+                &OldMachineTerm::constant(i32::MAX as u32),
+                &OldMachineTerm::constant(1),
+            ]
+            .map(MachineOperandView::Old),
+        ),
     ];
     for depth in [16, 64, 256] {
-        for native_guard in &guards {
+        for guard in &guards {
             let _session = crate::kernel::VerificationSession::enter();
-            let guard = KernelTermImport::default().condition(native_guard);
+            let guard = guard.kernel_operand();
             let source = Variable(101_000);
             let value = KernelTerm::variable(KernelType::Integer, source);
             let zero = KernelTerm::integer_literal(0.into());

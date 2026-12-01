@@ -2588,7 +2588,7 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
-    if let Some((format, operation, operands)) = view.written_overflow() {
+    if let Some((format, operation, operands)) = view.overflow() {
         return synthesize_written_overflow_bool(
             format,
             operation,
@@ -2661,14 +2661,7 @@ fn synthesize_surface_atomic_proposition(
         } else {
             ComparisonOperator::NotEqual
         };
-        // Native producers may already have supplied the written carriers.
-        // A signed overflow test can, for example, contain a uint32 literal.
-        let written = condition
-            .root()
-            .and_then(|root| root.cached_condition_output())
-            .map(crate::kernel::BooleanOperandView::Native)
-            .unwrap_or(operand);
-        if let Some((format, operation, arguments)) = written.overflow() {
+        if let Some((format, operation, arguments)) = operand.overflow() {
             return synthesize_overflow_proposition(
                 format,
                 operation,
@@ -4288,8 +4281,18 @@ fn synthesize_overflow_proposition(
         OverflowOperation::Multiply => SyntaxTerm::Multiply,
         _ => return None,
     };
-    let raise = |operand| match operand {
+    let raise = |operand: crate::kernel::MachineOperandView<'_>| match operand {
         crate::kernel::MachineOperandView::Shared(root) => {
+            // The predicate can read a literal at a different format than it
+            // was written, such as an unsigned word in a signed guard.
+            if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
+                && let written @ OldMachineTerm::Constant { format, .. } = literal.old_term()
+                && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
+            {
+                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    format.value_from_term(written),
+                )));
+            }
             raise_kernel_term(root, parameter_binding, state, bound_variables)
         }
         crate::kernel::MachineOperandView::Old(term) => {

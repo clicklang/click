@@ -840,7 +840,7 @@ fn nested_shared_constructors_and_named_leaf_do_not_export() {
 
 #[test]
 fn shared_overflow_spelling_does_not_export_growing_operands() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, OverflowOperation};
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, OverflowOperation};
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(999987);
@@ -853,12 +853,14 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
                 OldMachineTerm::constant(1),
             );
         }
-        let root = KernelTermImport::default().condition(&OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(operand),
-            right: Box::new(OldMachineTerm::Variable(variable)),
-        });
+        let format = MachineIntegerType::Int32;
+        let mut import = KernelTermImport::default();
+        let root = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [&operand, &OldMachineTerm::Variable(variable)]
+                .map(|word| import.machine(format, word)),
+        );
         let names = (BTreeMap::<_, String>::from([(variable, "x".into())]))
             .into_iter()
             .map(|(var, name)| (var, SurfaceBinder::from(name)))

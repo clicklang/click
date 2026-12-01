@@ -598,23 +598,16 @@ pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<W
             .and_then(|left| unify("load equation", left, term_width(right)?))
             .err();
     }
-    let (format, shift, left, right) = match condition {
-        C::Compare {
-            format,
-            left,
-            right,
-            ..
-        } => (*format, false, left, right),
-        C::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } => (*format, *op == OverflowOperation::ShiftLeft, left, right),
-        // A `Bool` conditional or equality is as well-formed as its parts.
-        _ => return None,
+    let C::Compare {
+        format,
+        left,
+        right,
+        ..
+    } = condition
+    else {
+        return None;
     };
-    predicate_operand_width_mismatch(format, shift, left, right)
+    predicate_operand_width_mismatch(*format, false, left, right)
 }
 
 fn predicate_operand_width_mismatch(

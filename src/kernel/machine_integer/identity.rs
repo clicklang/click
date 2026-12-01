@@ -15,7 +15,7 @@
 use super::{Operation, definedness, range, representation};
 use crate::kernel::{IntegerTerm, MachineIntegerType, Proposition, SharedMachineIntegerTerm};
 #[cfg(test)]
-use crate::kernel::{OldConditionTerm, OldMachineTerm};
+use crate::kernel::{MachineOperandView, OldMachineTerm};
 use num_bigint::BigInt;
 
 /// The format of the machine `+`, `-` or `*` that `observed` reads, and
@@ -461,9 +461,10 @@ fn inverse_operation_mapping_preserves_constant_operation_structure() {
 }
 
 #[test]
-fn shared_operation_bounds_keep_legacy_overflow_authority_without_export() {
+fn shared_operation_bounds_keep_written_overflow_authority_without_export() {
     use crate::kernel::{
-        KernelTermImport, MachineBinaryOp, OverflowOperation, PureFactContext, Variable,
+        KernelTermImport, MachineBinaryOp, OverflowOperation, PureFactContext, StoredConditionTerm,
+        Variable,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
@@ -489,12 +490,11 @@ fn shared_operation_bounds_keep_legacy_overflow_authority_without_export() {
         lower: false,
     };
     let source = Proposition::condition_is(
-        OldConditionTerm::Overflows {
+        StoredConditionTerm::written_overflow(
             format,
-            op: OverflowOperation::Add,
-            left: Box::new(written),
-            right: Box::new(OldMachineTerm::constant(2)),
-        },
+            OverflowOperation::Add,
+            [&written, &OldMachineTerm::constant(2)].map(MachineOperandView::Old),
+        ),
         false,
     );
     let parent = PureFactContext::new();

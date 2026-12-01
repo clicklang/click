@@ -184,9 +184,7 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
-pub(in crate::kernel) use descriptor_values::{
-    ConditionFacts, WrittenConditionKey, written_overflow_map_value,
-};
+pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
@@ -1424,8 +1422,7 @@ pub enum CompareRelation {
     Equal,
 }
 
-/// The operation a machine overflow test ([`OldConditionTerm::Overflows`])
-/// guards.
+/// The operation guarded by a machine overflow test.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum OverflowOperation {
     Add,
@@ -1456,16 +1453,6 @@ pub enum OldConditionTerm {
     Compare {
         format: MachineIntegerType,
         relation: CompareRelation,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
-    },
-    /// Whether the exact result of `left op right`, the operands read at
-    /// `format`, lies outside `format`: a signed overflow test is C's
-    /// undefined behavior and Rust's panic, an unsigned one is wrapping, which
-    /// is defined in C (`design/machine-integers.md`, "Decisions").
-    Overflows {
-        format: MachineIntegerType,
-        op: OverflowOperation,
         left: Box<OldMachineTerm>,
         right: Box<OldMachineTerm>,
     },
@@ -1698,17 +1685,6 @@ impl OldConditionTerm {
                 left,
                 right,
             } => I::comparison(*format, *relation, left, right),
-            Self::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => I::Overflows {
-                format: *format,
-                op: *op,
-                left,
-                right,
-            },
             Self::Float32(condition) => I::Float32(condition.map_operands(Box::as_ref)),
             Self::Float64(condition) => I::Float64(condition.map_operands(Box::as_ref)),
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
@@ -1802,14 +1778,10 @@ impl Ord for OldConditionTerm {
     }
 }
 
-/// Matches every machine comparison and overflow test, at any format.
+/// Matches an old machine comparison at any format.
 macro_rules! binary_bitvector_condition {
     ($left:pat, $right:pat) => {
         $crate::kernel::OldConditionTerm::Compare {
-            left: $left,
-            right: $right,
-            ..
-        } | $crate::kernel::OldConditionTerm::Overflows {
             left: $left,
             right: $right,
             ..

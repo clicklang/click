@@ -1416,17 +1416,40 @@ mod tests {
             ),
         );
         let read_atom = read.operand_view().conditional().unwrap()[0].stored_field();
+        let format = MachineIntegerType::Int32;
+        let integer = IntegerTerm::Variable(Variable(970_020));
+        let left = OldMachineTerm::IntegerToMachine {
+            value: integer.clone().into(),
+            destination: format,
+        };
+        let right = OldMachineTerm::Variable(Variable(970_021));
+        let overflow = crate::kernel::StoredConditionTerm::written_overflow(
+            format,
+            crate::kernel::OverflowOperation::Add,
+            [&left, &right].map(MachineOperandView::Old),
+        );
+        for mode in [
+            FoldVariableRead::IntegerFree,
+            FoldVariableRead::ExpressionFree,
+            FoldVariableRead::MachineCapture,
+            FoldVariableRead::IntegerBinders,
+            FoldVariableRead::MachineBinders,
+        ] {
+            let mut expected = BTreeSet::new();
+            // This Boolean boundary excludes machine predicates from Integer-free
+            // collection. The other modes read both original operands.
+            if mode != FoldVariableRead::IntegerFree {
+                let mut seen = SeenTerms::default();
+                for word in [&left, &right] {
+                    collect_machine_leaf(word, mode, &mut expected, &mut seen);
+                }
+            }
+            let mut actual = BTreeSet::new();
+            collect_boolean_variables(overflow.producer_view(), mode, &mut actual);
+            assert_eq!(actual, expected, "{mode:?}");
+        }
         for source in [
             read_atom.old_form().clone(),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: crate::kernel::OverflowOperation::Add,
-                left: Box::new(OldMachineTerm::IntegerToMachine {
-                    value: IntegerTerm::Variable(Variable(970_020)).into(),
-                    destination: MachineIntegerType::Int32,
-                }),
-                right: Box::new(OldMachineTerm::Variable(Variable(970_021))),
-            },
             OldConditionTerm::PointerEqual(
                 Box::new(
                     Pointer::new(

@@ -5,7 +5,9 @@ use crate::kernel::binary_term;
 use crate::kernel::proof::fact_reasoning::{
     ForallInstantiationError, InstanceArgument, check_forall_instantiation, instantiate_universal,
 };
-use crate::kernel::{CompareRelation, IntegerComparisonOperator, OverflowOperation};
+use crate::kernel::{
+    CompareRelation, IntegerComparisonOperator, MachineOperandView, OverflowOperation,
+};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -1519,12 +1521,11 @@ fn increment_definedness_derivation_retains_its_exact_max_bound() {
         true,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(value.clone()),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [&value, &OldMachineTerm::constant(1)].map(MachineOperandView::Old),
+        ),
         false,
     );
     let assumptions = PureFactContext::new().assume_proposition(premise.clone());
@@ -1554,12 +1555,11 @@ fn one_plus_rules_retain_their_exact_max_bound_and_operand_order() {
         Box::new(value.clone()),
     );
     let defined_goal = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::constant(1)),
-            right: Box::new(value.clone()),
-        },
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [&OldMachineTerm::constant(1), &value].map(MachineOperandView::Old),
+        ),
         false,
     );
     let strict_goal = Proposition::condition_is(
@@ -1609,12 +1609,11 @@ fn symbolic_add_definedness_retains_both_exact_named_theorem_bounds() {
         true,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(value.clone()),
-            right: Box::new(amount.clone()),
-        },
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [&value, &amount].map(MachineOperandView::Old),
+        ),
         false,
     );
     let assumptions = PureFactContext::new()
@@ -1646,12 +1645,11 @@ fn symbolic_subtract_definedness_retains_both_exact_named_theorem_bounds() {
         true,
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: Box::new(value.clone()),
-            right: Box::new(amount.clone()),
-        },
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            [&value, &amount].map(MachineOperandView::Old),
+        ),
         false,
     );
     let assumptions = PureFactContext::new()
@@ -5935,13 +5933,13 @@ fn signed_intervals_range_sums_of_any_depth() {
         for _ in 0..depth {
             sum = binary_node!(Int32, Add, Box::new(sum), Box::new(x.clone()));
         }
+        let condition = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            [&sum, &x].map(MachineOperandView::Old),
+        );
         assert_eq!(
-            assumptions.decide_from_overflow_facts(&OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(sum),
-                right: Box::new(x.clone())
-            }),
+            assumptions.decide_boolean_operand(condition.producer_view()),
             Some(false),
             "a {depth}-deep sum of a variable in [0, 1] cannot overflow"
         );
@@ -7507,7 +7505,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         let right = AddressOffset::scale_int32(OldMachineTerm::add(i.clone(), j.clone()), width);
         let condition = OldConditionTerm::address_offset_equal(left.clone(), right.clone());
         let reversed = OldConditionTerm::address_offset_equal(right, left.clone());
-        let no_wrap = HashMap::from([(overflow.old_form().clone(), false)]);
+        let no_wrap = HashMap::from([(overflow.clone(), false)]);
         let base = AddressOffset::variable(Variable(198103));
         let based_left = AddressOffset::raw_add(
             AddressOffset::raw_add(base.clone(), AddressOffset::scale_int32(i.clone(), width)),
@@ -7526,7 +7524,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
             ),
         );
         assert_ne!(
-            TermRewrite::for_conditions(&no_wrap)
+            TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
                 .condition(different_base.old_form())
                 .operand_view()
                 .constant(),
@@ -7534,7 +7532,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         );
         for goal in [&condition, &reversed, &based] {
             assert_eq!(
-                TermRewrite::for_conditions(&no_wrap)
+                TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
                     .condition(goal.old_form())
                     .operand_view()
                     .constant(),
@@ -7548,10 +7546,13 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
                 Some(true)
             );
             assert_ne!(
-                TermRewrite::for_conditions(&HashMap::from([(overflow.old_form().clone(), true)]))
-                    .condition(goal.old_form())
-                    .operand_view()
-                    .constant(),
+                TermRewrite::for_decided_guards(
+                    &HashMap::new(),
+                    &HashMap::from([(overflow.clone(), true)])
+                )
+                .condition(goal.old_form())
+                .operand_view()
+                .constant(),
                 Some(true)
             );
         }
@@ -7568,7 +7569,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         );
         for goal in [wrong_stride, wrong_index] {
             assert_ne!(
-                TermRewrite::for_conditions(&no_wrap)
+                TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
                     .condition(goal.old_form())
                     .operand_view()
                     .constant(),

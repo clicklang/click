@@ -1,6 +1,6 @@
 use super::*;
+use crate::kernel::CompareRelation;
 use crate::kernel::binary_term;
-use crate::kernel::{BooleanOperandView, CompareRelation};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
 };
@@ -2433,10 +2433,6 @@ pub(in crate::kernel) fn decide_with_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
     condition: &OldConditionTerm,
 ) -> Option<bool> {
-    if BooleanOperandView::Native(condition).overflow().is_some() {
-        let field = StoredConditionTerm::from_native_input(condition.clone());
-        return decide_overflow_with_facts(assumptions, facts, &field);
-    }
     [true, false]
         .into_iter()
         .find(|value| {
@@ -3139,16 +3135,10 @@ mod native_observation_guard_tests {
             context.fast_overflow_decision(changed.producer_view()),
             None
         );
-        let written = OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: Box::new(left_named),
-            right: Box::new(right_named),
-        };
-        assert_eq!(
-            empty.fast_leaf_decision(&written, &[(alias, true)]),
-            Some(false)
-        );
+        let path = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
+            alias, true,
+        ))]);
+        assert_eq!(decide_stored_with_facts(&empty, &path, &guard), Some(false));
         assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
         assert!(guard.root().unwrap().cached_condition_output().is_none());
     }

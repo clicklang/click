@@ -694,17 +694,19 @@ mod tests {
     #[test]
     fn normalize_undecided_scalar_conditions_without_export() {
         use crate::kernel::{
-            ComparisonOperator, FloatClassification, FloatCondition, KernelTermImport,
-            OverflowOperation,
+            ComparisonOperator, FloatClassification, FloatCondition, KernelTerm, KernelTermImport,
+            KernelType, OverflowOperation,
         };
         let word = || Box::new(OldMachineTerm::Variable(Variable(982813)));
+        let format = MachineIntegerType::Int32;
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982813));
+        let overflow = KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [variable.clone(), variable],
+        );
         for root in [
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: word(),
-                right: word(),
-            },
             OldConditionTerm::Float32(FloatCondition::Comparison {
                 operator: ComparisonOperator::Equal,
                 left: word(),
@@ -717,8 +719,10 @@ mod tests {
         ]
         .iter()
         .map(|condition| KernelTermImport::default().condition(condition))
-        .chain([crate::kernel::StoredConditionTerm::variable(Variable(982814)).kernel_operand()])
-        {
+        .chain([
+            overflow,
+            StoredConditionTerm::variable(Variable(982814)).kernel_operand(),
+        ]) {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());

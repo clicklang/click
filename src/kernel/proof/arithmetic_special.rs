@@ -5077,31 +5077,32 @@ mod tests {
         }
     }
 
-    fn legacy_signed_definedness_operands(
+    fn adapted_signed_definedness_operands(
         proposition: &Proposition,
-    ) -> Option<(SignedDefinedWidth, &OldMachineTerm, &OldMachineTerm, bool)> {
+    ) -> Option<(
+        SignedDefinedWidth,
+        [std::borrow::Cow<'_, OldMachineTerm>; 2],
+        bool,
+    )> {
         let Proposition::ConditionIs(condition, false) = proposition else {
             return None;
         };
-        let OldConditionTerm::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } = condition.try_old_form()?
-        else {
-            return None;
-        };
+        let (format, op, operands) = condition.producer_view().overflow()?;
         let width = match format {
             MachineIntegerType::Int32 => SignedDefinedWidth::Int32,
             MachineIntegerType::Int64 => SignedDefinedWidth::Int64,
             _ => return None,
         };
-        match op {
-            OverflowOperation::Add => Some((width, left, right, false)),
-            OverflowOperation::Subtract => Some((width, left, right, true)),
-            _ => None,
-        }
+        let subtract = match op {
+            OverflowOperation::Add => false,
+            OverflowOperation::Subtract => true,
+            _ => return None,
+        };
+        Some((
+            width,
+            operands.map(|operand| operand.written_predicate_operand()),
+            subtract,
+        ))
     }
 
     #[test]
@@ -5141,7 +5142,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_domain_query_views_match_legacy_interval_shapes() {
+    fn signed_domain_query_views_match_interval_shapes() {
         use crate::kernel::machine_integer::definedness::{
             integer_bounds_of_definedness, interval_query_form,
         };
@@ -5159,25 +5160,24 @@ mod tests {
                 OverflowOperation::Multiply,
                 OverflowOperation::Divide,
             ] {
-                let legacy = Proposition::condition_is(
-                    OldConditionTerm::Overflows {
+                use crate::kernel::{MachineOperandView, StoredConditionTerm};
+                let left = OldMachineTerm::Variable(crate::kernel::Variable(986302));
+                let right = match format {
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64 => {
+                        OldMachineTerm::int64_constant(1)
+                    }
+                    _ => OldMachineTerm::constant(1),
+                };
+                let written = Proposition::condition_is(
+                    StoredConditionTerm::written_overflow(
                         format,
                         op,
-                        left: Box::new(OldMachineTerm::Variable(crate::kernel::Variable(986302))),
-                        right: Box::new(
-                            if format == MachineIntegerType::Int64
-                                || format == MachineIntegerType::UInt64
-                            {
-                                OldMachineTerm::int64_constant(1)
-                            } else {
-                                OldMachineTerm::constant(1)
-                            },
-                        ),
-                    },
+                        [&left, &right].map(MachineOperandView::Old),
+                    ),
                     false,
                 );
-                let mut forms = vec![legacy.clone()];
-                let bounds = integer_bounds_of_definedness(&legacy);
+                let mut forms = vec![written.clone()];
+                let bounds = integer_bounds_of_definedness(&written);
                 if let [a, b] = bounds.as_slice() {
                     forms.extend([
                         a.clone(),
@@ -5186,19 +5186,19 @@ mod tests {
                     ]);
                     forms.push(Proposition::And(
                         Box::new(Proposition::And(Box::new(a.clone()), Box::new(b.clone()))),
-                        Box::new(legacy.clone()),
+                        Box::new(written.clone()),
                     ));
                 }
                 for proposition in forms {
                     let adapted = interval_query_form(&proposition);
-                    let expected = legacy_signed_definedness_operands(
+                    let expected = adapted_signed_definedness_operands(
                         adapted.as_ref().unwrap_or(&proposition),
                     );
                     let query = signed_definedness_query(&proposition);
                     assert_eq!(query.is_some(), expected.is_some());
                     if let (
                         Some((width, operands, subtract)),
-                        Some((expected_width, left, right, expected_subtract)),
+                        Some((expected_width, expected_operands, expected_subtract)),
                     ) = (query, expected)
                     {
                         assert_eq!(width, expected_width);
@@ -5207,12 +5207,12 @@ mod tests {
                             SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
                             SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
                         };
-                        for (operand, expected) in operands.iter().zip([left, right]) {
+                        for (operand, expected) in operands.iter().zip(expected_operands) {
                             assert!(
                                 operand.operand_view().retain(ty)
                                     == crate::kernel::SharedMachineIntegerTerm::intern(
                                         ty,
-                                        expected.clone()
+                                        expected.into_owned()
                                     )
                             );
                         }

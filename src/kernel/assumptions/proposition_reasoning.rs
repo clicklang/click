@@ -4112,13 +4112,6 @@ impl PureFactContext {
                             && self.bitvector_terms_equal_for_transport(fact_right, target_left)
                 }
                 (
-                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
-                    Op::Overflows(MachineIntegerType::Int32, OverflowOperation::Add),
-                ) => self.signed_add_overflow_operands_match(
-                    [fact_left, fact_right],
-                    [target_left, target_right],
-                ),
-                (
                     Op::Compare(format, fact_relation),
                     Op::Compare(target_format, target_relation),
                 ) if format == target_format && format.format().bits() == 32 => {

@@ -447,10 +447,27 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
         boxed(&constant(-3))
     ));
     let constants = [i32::MIN, -1, 0, 1, i32::MAX].map(constant);
+    use crate::kernel::MachineOperandView as V;
+    fn overflows(operation: OverflowOperation, a: i32, b: i32) -> bool {
+        match operation {
+            OverflowOperation::Add => a.overflowing_add(b).1,
+            OverflowOperation::Subtract => a.overflowing_sub(b).1,
+            OverflowOperation::Divide => a == i32::MIN && b == -1,
+            OverflowOperation::Multiply => a.overflowing_mul(b).1,
+            OverflowOperation::ShiftLeft => {
+                (0..32).contains(&b) && a >= 0 && (i64::from(a) << b) > i64::from(i32::MAX)
+            }
+        }
+    }
     let holds = |condition: &crate::kernel::StoredConditionTerm, model: &[i32]| -> bool {
         let v = |term: &OldMachineTerm| value(term, &variables, model);
         if let Some(value) = condition.producer_view().constant() {
             return value;
+        }
+        if let Some((format, operation, operands)) = condition.producer_view().overflow() {
+            assert_eq!(format, MachineIntegerType::Int32);
+            let [a, b] = operands.map(|operand| v(operand.written_predicate_operand().as_ref()));
+            return overflows(operation, a, b);
         }
         match condition.old_form() {
             OldConditionTerm::Compare {
@@ -483,43 +500,6 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                 left: a,
                 right: b,
             } => (v(a) as u32) <= (v(b) as u32),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: a,
-                right: b,
-            } => v(a).overflowing_add(v(b)).1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left: a,
-                right: b,
-            } => v(a).overflowing_sub(v(b)).1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left: a,
-                right: b,
-            } => v(a) == i32::MIN && v(b) == -1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left: a,
-                right: b,
-            } => v(a).overflowing_mul(v(b)).1,
-            // As `StoredConditionTerm::signed_shift_left_overflows` folds
-            // constants; the graph answers only counts in `0..32`.
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left: a,
-                right: b,
-            } => {
-                let count = v(b);
-                (0..32).contains(&count)
-                    && v(a) >= 0
-                    && (i64::from(v(a)) << count) > i64::from(i32::MAX)
-            }
             other => unreachable!("{other:?}"),
         }
     };
@@ -542,31 +522,6 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                 relation: CompareRelation::LessThan,
                 ..
             } => (a as u32) < (b as u32),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                ..
-            } => a.overflowing_add(b).1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                ..
-            } => a.overflowing_sub(b).1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                ..
-            } => a == i32::MIN && b == -1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                ..
-            } => a.overflowing_mul(b).1,
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                ..
-            } => (0..32).contains(&b) && a >= 0 && (i64::from(a) << b) > i64::from(i32::MAX),
             other => unreachable!("{other:?}"),
         }
     };
@@ -605,13 +560,11 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
                     constants[next(constants.len())].clone(),
                     a.clone(),
                 ),
-                _ => OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: boxed(a),
-                    right: boxed(&pool[next(pool.len())]),
-                }
-                .into(),
+                _ => StoredConditionTerm::written_overflow(
+                    MachineIntegerType::Int32,
+                    OverflowOperation::Add,
+                    [V::Old(a), V::Old(&pool[next(pool.len())])],
+                ),
             };
             facts.push((fact, next(3) != 0));
         }
@@ -646,38 +599,32 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
             .collect::<Vec<_>>();
         for (a_index, a) in operands.iter().enumerate() {
             for (b_index, b) in operands.iter().enumerate() {
+                for operation in [
+                    OverflowOperation::Add,
+                    OverflowOperation::Subtract,
+                    OverflowOperation::Divide,
+                    OverflowOperation::Multiply,
+                    OverflowOperation::ShiftLeft,
+                ] {
+                    let Some(answer) = graph.decide_overflow_operands(
+                        MachineIntegerType::Int32,
+                        operation,
+                        [V::Old(a), V::Old(b)],
+                    ) else {
+                        continue;
+                    };
+                    decided += 1;
+                    assert!(
+                        operand_values.iter().all(|values| overflows(
+                            operation,
+                            values[a_index],
+                            values[b_index],
+                        ) == answer),
+                        "{operation:?} on {a:?}, {b:?} decided {answer} but a model disagrees under {facts:?}",
+                    );
+                }
                 let (a, b) = (boxed(a), boxed(b));
                 for query in [
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: a.clone(),
-                        right: b.clone(),
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Subtract,
-                        left: a.clone(),
-                        right: b.clone(),
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Divide,
-                        left: a.clone(),
-                        right: b.clone(),
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Multiply,
-                        left: a.clone(),
-                        right: b.clone(),
-                    },
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::ShiftLeft,
-                        left: a.clone(),
-                        right: b.clone(),
-                    },
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::Int32,
                         relation: CompareRelation::Equal,

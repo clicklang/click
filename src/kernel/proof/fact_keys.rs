@@ -656,8 +656,7 @@ fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedCond
             memory_erased_address_key(left),
             memory_erased_address_key(right),
         ),
-        crate::kernel::OldConditionTerm::Compare { .. }
-        | crate::kernel::OldConditionTerm::Overflows { .. } => {
+        crate::kernel::OldConditionTerm::Compare { .. } => {
             unreachable!("bitvector comparisons are keyed above")
         }
     }
@@ -5811,31 +5810,27 @@ mod machine_condition_tests {
                 crate::kernel::OverflowOperation::Divide,
                 crate::kernel::OverflowOperation::ShiftLeft,
             ] {
-                let source = OldConditionTerm::Overflows {
+                use crate::kernel::{MachineOperandView, StoredConditionTerm};
+                let words = [998630, 998631].map(|id| OldMachineTerm::Variable(Variable(id)));
+                let stored = StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    left: Box::new(OldMachineTerm::Variable(Variable(998630))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(998631))),
-                };
-                let root = crate::kernel::KernelTermImport::default().condition(&source);
-                let actual = memory_erased_boolean_operand_key(
-                    crate::kernel::BooleanOperandView::Shared(&root),
+                    words.each_ref().map(MachineOperandView::Old),
                 );
-                assert_eq!(actual, memory_erased_condition_key(&source));
-                assert_stored_proposition_keys(&root, &actual);
-                let stored = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
-                let written = crate::kernel::StoredConditionTerm::from_native_input(source);
-                for truth in [true, false] {
-                    let expected = proposition_identity_key(&Proposition::condition_is(
-                        written.clone(),
-                        truth,
-                    ))
-                    .expect("written overflow identity");
-                    assert_eq!(
-                        proposition_identity_key(&Proposition::condition_is(stored.clone(), truth)),
-                        Some(expected),
-                    );
-                }
+                let [left, right] = words.each_ref().map(memory_erased_bitvector_key);
+                let expected = MemoryErasedConditionKey::Comparison(
+                    BitvectorComparisonOp::Overflows(format, op),
+                    left,
+                    right,
+                );
+                let actual = memory_erased_boolean_operand_key(stored.producer_view());
+                assert_eq!(actual, expected);
+                assert_stored_proposition_keys(stored.root().unwrap(), &expected);
+                let [positive, negative] = [true, false].map(|truth| {
+                    proposition_identity_key(&Proposition::condition_is(stored.clone(), truth))
+                        .expect("written overflow identity")
+                });
+                assert_ne!(positive, negative);
                 assert!(!keys.contains(&actual));
                 keys.push(actual);
             }
