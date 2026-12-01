@@ -4931,30 +4931,14 @@ fn charon_struct_local_drop_needs_the_resource_its_glue_consumes() {
     );
 }
 
-/// A reference to an option of a box is refused at import; a reference to
-/// a box is a `struct S**` (`charon_borrowed_boxes_read_and_write_through_the_box`).
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 1.3s in the parallel gate"]
-fn charon_references_to_options_of_boxes_are_refused() {
-    let p = Project::new(
-        "pub struct Cell { value: u32 }\npub fn clear(o: &mut Option<Box<Cell>>) { *o = None; }\n",
-    );
-    let error = p
-        .refresh()
-        .expect_err("a reference to an option of a box must be refused");
-    assert!(
-        error.contains("reference to an option of a box parameter or result"),
-        "{error}"
-    );
-}
-
 const BORROWED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
 
 // A reference to a box points at the box's address: a sidecar reads the
 // struct the box holds as `b.value`, a callee reads and writes it through
-// `&Box<R>` and `&mut Box<R>`, and a caller lends its own box.
+// `&Box<R>` and `&mut Box<R>`, and a caller lends its own box. A reference
+// to an option of a box is the box's address or null: storing `None` or a
+// new box through it drops the box it held.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust box borrow fixture"]
@@ -4980,6 +4964,16 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
             "    ensures result == x;",
             "borrowed_boxes::owner.ensures_0",
         ),
+        (
+            "    ensures *o == Option<Box<borrowed_boxes::Cell>>::None;",
+            "    ensures *o != 0;",
+            "borrowed_boxes::clear.ensures_0",
+        ),
+        (
+            "    ensures o.value == x;",
+            "    ensures o.value == x + 1u32;",
+            "borrowed_boxes::set.ensures_1",
+        ),
     ] {
         assert!(BORROWED_BOX_SIDECAR.contains(before), "{before}");
         let invalid = BORROWED_BOX_SIDECAR.replacen(before, after, 1);
@@ -4990,6 +4984,17 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(expected), "{rendered}");
     }
+    // `clear` frees the box it held: it must consume the option's resource.
+    let kept = BORROWED_BOX_SIDECAR.replacen(
+        "    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ensures *o == Option",
+        "    owns *o;\n    ensures *o == Option",
+        1,
+    );
+    assert_ne!(kept, BORROWED_BOX_SIDECAR);
+    assert!(
+        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
+        "a free of a box the callee does not own must be refused"
+    );
     // `bump` writes the field: viewing it is not enough.
     let viewed = BORROWED_BOX_SIDECAR.replacen("    owns b.value;", "    views b.value;", 1);
     assert!(
