@@ -2074,8 +2074,14 @@ holds, as Rust's auto-dereference does. A caller lends its own box with
 verifies a `read` through `&Box<Cell>`, a `bump` through `&mut Box<Cell>`
 that owns `b.value`, and an `owner` that lends its box to both.
 
-Import refuses a reference to an option of a box ("reference to an option of
-a box parameter or result"), a box of a record with a `Drop` implementation
+A reference to an option of a box, `&mut Option<Box<R>>`, points at the box's
+address or null. Storing through it, `*o = None` or `*o = Some(b)`, drops the
+box it held, so the callee consumes the option's type resource,
+`consumes Option<Box<R>>(*o);`, and produces it again for what it stores.
+The same fixture's `clear` and `set` verify with no proof; its `cleared`
+folds `Box<Cell>(o)` and then `Option<Box<Cell>>(o)` before lending `&mut o`.
+
+Import refuses a box of a record with a `Drop` implementation
 ("box of a record with a destructor"), and a struct with both a `Drop`
 implementation and a box field ("destructor of a struct holding a box").
 
