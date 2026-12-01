@@ -215,14 +215,12 @@ impl ProofCaseCondition {
                 then_proof: Box::new(then_proof),
                 else_proof: Box::new(else_proof),
             },
-            Self::Cases(disjunction) => {
-                debug_assert!(ensuring.is_none(), "`cases` has no join interface");
-                ProofStep::Cases {
-                    disjunction: disjunction.clone(),
-                    left_proof: Box::new(then_proof),
-                    right_proof: Box::new(else_proof),
-                }
-            }
+            Self::Cases(disjunction) => ProofStep::Cases {
+                disjunction: disjunction.clone(),
+                ensuring,
+                left_proof: Box::new(then_proof),
+                right_proof: Box::new(else_proof),
+            },
         }
     }
 

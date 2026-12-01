@@ -17,6 +17,7 @@ pub(super) struct BranchInterfaceJoinInputs<'a, 'proof> {
 
 /// Checks the assertions on one concrete arm, including a returned state.
 pub(super) fn check_concrete_branch_interface(
+    interface_name: &str,
     assertions: &[ProofAssertion],
     written_assertions: &[ProofAssertion],
     execution: &mut ExecutionProofState,
@@ -53,7 +54,7 @@ pub(super) fn check_concrete_branch_interface(
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
-                            "`{claim_label}` tactic {tactic_index}: could not lower `branch ensuring` fact: {message}"
+                            "`{claim_label}` tactic {tactic_index}: could not lower `{interface_name}` fact: {message}"
                         ))
                 })?;
                 execution
@@ -62,7 +63,7 @@ pub(super) fn check_concrete_branch_interface(
                     .record_lowering(written_fact, &fact)?;
                 if !crate::kernel::proof::checked_branch_fact_is_available(&concrete_facts, &fact) {
                     return Err(ClickError::new(format!(
-                        "`{claim_label}` tactic {tactic_index}: `branch ensuring` did not establish fact `{}`: {}",
+                        "`{claim_label}` tactic {tactic_index}: `{interface_name}` did not establish fact `{}`: {}",
                         describe_click_proposition(written_fact),
                         describe_missing_pure_fact(
                             &fact,
@@ -74,7 +75,7 @@ pub(super) fn check_concrete_branch_interface(
                     )).with_spelled_requirement(
                         fact,
                         written_fact.clone(),
-                        "`branch ensuring` fact".into(),
+                        format!("`{interface_name}` fact"),
                     ));
                 }
                 if !concrete_facts.contains_top_level(&fact) {
@@ -102,7 +103,7 @@ pub(super) fn check_concrete_branch_interface(
                         .satisfies_fact(&expected, concrete_facts.assumptions())
                 {
                     return Err(ClickError::new(format!(
-                        "`{claim_label}` tactic {tactic_index}: `branch ensuring` did not establish resource fact: {}",
+                        "`{claim_label}` tactic {tactic_index}: `{interface_name}` did not establish resource fact: {}",
                         describe_missing_resource_fact(
                             &expected,
                             &concrete_facts,
@@ -123,6 +124,7 @@ pub(super) fn check_concrete_branch_interface(
 /// persistent proof facts, without cloning or re-indexing unrelated facts.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_branch_interface_with_proof_facts(
+    interface_name: &str,
     target: &ProgramPointRef,
     assertions: &[ProofAssertion],
     written_assertions: &[ProofAssertion],
@@ -137,6 +139,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     join_next_kernel_variable: u64,
 ) -> Result<(), ClickError> {
     let concrete_facts = check_concrete_branch_interface(
+        interface_name,
         assertions,
         written_assertions,
         execution,
@@ -333,7 +336,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                 )
                 .map_err(|message| {
                     ClickError::new(format!(
-                        "`{claim_label}` tactic {tactic_index}: could not abstract `branch ensuring` fact: {message}"
+                        "`{claim_label}` tactic {tactic_index}: could not abstract `{interface_name}` fact: {message}"
                     ))
                 })?;
             execution

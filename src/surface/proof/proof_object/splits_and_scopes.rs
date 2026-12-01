@@ -902,6 +902,7 @@ impl<'a> Proof<'a> {
     ) -> Result<Self, ClickError> {
         self.join_focused_branch(marker, split, ids, |left, right| ProofStep::Cases {
             disjunction,
+            ensuring: None,
             left_proof: Box::new(left),
             right_proof: Box::new(right),
         })

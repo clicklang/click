@@ -897,6 +897,8 @@ A C `branch` has labeled arms in a block:
 `branch { true => { ... } false => { ... } }`.
 Its optional join interface precedes that block:
 `branch ensuring { ... } { true => { ... } false => { ... } }`.
+An execution proof can join the arms of a `cases` with the same interface
+placement, `cases ensuring { ... } { A => { ... } B => { ... } }`.
 
 A proof is omitted, written as a single tactic call such as `by close();`, or
 written as a `by { ... }` block of tactic statements. Tactic

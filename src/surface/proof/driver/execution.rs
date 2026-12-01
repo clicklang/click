@@ -229,6 +229,52 @@ fn return_if_fact_join(
     }))
 }
 
+fn return_cases_fact_arm(body: &InternalProofNode) -> Option<Vec<ProofTactic>> {
+    if let InternalProofNode::Cases {
+        disjunction,
+        source_index,
+        then_branch,
+        else_branch,
+        continuation,
+        ..
+    } = body
+        && *source_index >= crate::surface::proof::SYNTHETIC_CASES_SOURCE_INDEX_BASE
+        && linear_execution_tactics(continuation).is_some_and(|tactics| tactics.is_empty())
+    {
+        return Some(vec![ProofTactic::Cases(ProofCases::from_binary(
+            disjunction,
+            return_cases_fact_arm(then_branch)?,
+            return_cases_fact_arm(else_branch)?,
+        ))]);
+    }
+    return_fact_interface_arm(body)
+}
+
+fn cases_ensuring_after_exit_error() -> ClickError {
+    ClickError::new(
+        "after function exit, the arms of `cases ensuring` must prove facts over the shared returned state",
+    )
+    .with_failed_tactic("cases")
+    .with_proof_refusal(ProofRefusal::Tactic)
+}
+
+fn return_cases_fact_join(
+    disjunction: &SyntaxProposition,
+    ensuring: &[ProofAssertion],
+    then_branch: &InternalProofNode,
+    else_branch: &InternalProofNode,
+) -> Option<PostExecutionTactic> {
+    let split = ProofCases::from_binary(
+        disjunction,
+        return_cases_fact_arm(then_branch)?,
+        return_cases_fact_arm(else_branch)?,
+    );
+    Some(PostExecutionTactic::Have(ProofHave {
+        proposition: return_interface_facts(ensuring),
+        proof: SourceProof::Script(vec![ProofTactic::Cases(split)]),
+    }))
+}
+
 fn return_match_fact_join(
     source: &ProofMatch,
     arms: &[InternalProofNode],
@@ -264,6 +310,18 @@ fn defer_post_execution_case_split<'a>(
 ) -> Driven<Proof<'a>> {
     if !disjunction {
         check_if_continuation(&proof, source_index, ensuring, continuation)?;
+    }
+    if disjunction && let Some(assertions) = ensuring {
+        let join = return_cases_fact_join(condition, assertions, then_branch, else_branch)
+            .ok_or_else(cases_ensuring_after_exit_error)?;
+        return Ok(Ok(defer_return_interface_join(
+            &proof,
+            index,
+            source_index,
+            join,
+            assertions,
+            expansion_capture,
+        )?));
     }
     let mut proof = proof;
     let bindings = &proof
@@ -1257,10 +1315,26 @@ fn deferred_region_with_bindings(
                 index,
                 source_index,
                 disjunction,
+                ensuring,
                 then_branch,
                 else_branch,
                 continuation,
             } => {
+                if let Some(assertions) = ensuring.as_deref() {
+                    let join =
+                        return_cases_fact_join(disjunction, assertions, then_branch, else_branch)
+                            .ok_or(Decline::Shape)?;
+                    push_deferred_return_interface(
+                        &mut deferred,
+                        *index,
+                        *source_index,
+                        join,
+                        assertions,
+                        &bindings,
+                    );
+                    node = continuation;
+                    continue;
+                }
                 deferred.push(DeferredPostExecutionTactic {
                     lexical_bindings: None,
                     reads_deferred_binding: false,
@@ -2068,7 +2142,13 @@ fn advance_case_split_arms<'a>(
             return Ok(Ok((joined, false)));
         }
         if must_rejoin {
-            return Err(if_ensuring_arm_did_not_end());
+            return Err(if record.is_cases() {
+                ClickError::new("an arm of `cases ensuring` reached function exit before the join")
+                    .with_failed_tactic("cases")
+                    .with_proof_refusal(ProofRefusal::Tactic)
+            } else {
+                if_ensuring_arm_did_not_end()
+            });
         }
         let mut consumed_continuation = false;
         if live != [false, false] {
@@ -2243,6 +2323,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 index,
                 source_index,
                 disjunction,
+                ensuring,
                 then_branch,
                 else_branch,
                 continuation,
@@ -2254,7 +2335,7 @@ fn try_check_structural_function_proof_inner<'a>(
                         *source_index,
                         disjunction,
                         true,
-                        None,
+                        ensuring.as_deref(),
                         then_branch,
                         else_branch,
                         continuation,
@@ -2265,7 +2346,7 @@ fn try_check_structural_function_proof_inner<'a>(
                     continue;
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
-                if !matches!(continuation.as_ref(), InternalProofNode::Done) {
+                if ensuring.is_some() || !matches!(continuation.as_ref(), InternalProofNode::Done) {
                     proof = proof.prepare_entry_interface()?;
                 }
                 proof = proof.driver().prove_cases_disjunction(disjunction)?;
@@ -2274,7 +2355,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 let (joined, consumed_continuation) = driven!(advance_case_split_arms(
                     split,
                     &record,
-                    &None,
+                    ensuring,
                     then_branch,
                     else_branch,
                     continuation,
@@ -3451,6 +3532,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 index,
                 source_index,
                 disjunction,
+                ensuring,
                 then_branch,
                 else_branch,
                 continuation,
@@ -3461,6 +3543,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     index: *index,
                     source_index: *source_index,
                     disjunction: disjunction.clone(),
+                    ensuring: ensuring.clone(),
                     then_branch: then_branch.clone(),
                     else_branch: else_branch.clone(),
                     continuation: Box::new(rejoin_here()),
@@ -4590,6 +4673,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 index,
                 source_index,
                 disjunction,
+                ensuring,
                 then_branch,
                 else_branch,
                 continuation,
@@ -4601,7 +4685,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         *source_index,
                         disjunction,
                         true,
-                        None,
+                        ensuring.as_deref(),
                         then_branch,
                         else_branch,
                         continuation,
@@ -4613,7 +4697,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 }
                 let owner = proof.clone();
                 let mut proof_at_cases = proof.with_execution_tactic_index(*index)?;
-                if !matches!(continuation.as_ref(), InternalProofNode::Done) {
+                if ensuring.is_some() || !matches!(continuation.as_ref(), InternalProofNode::Done) {
                     proof_at_cases = proof_at_cases.prepare_entry_interface()?;
                 }
                 proof_at_cases = proof_at_cases
@@ -4624,7 +4708,7 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 let (joined, consumed_continuation) = driven!(advance_case_split_arms(
                     split,
                     &record,
-                    &None,
+                    ensuring,
                     then_branch,
                     else_branch,
                     continuation,
@@ -5533,6 +5617,60 @@ fn advance_checked_open_scope<'a>(
                 )
             }
         ));
+        return advance_checked_open_scope(
+            scope,
+            continuation,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+        );
+    }
+    if let InternalProofNode::Cases {
+        index,
+        source_index,
+        disjunction,
+        ensuring: Some(assertions),
+        then_branch,
+        else_branch,
+        continuation,
+    } = body
+    {
+        let scope = if scope.is_at_function_exit() {
+            let join = return_cases_fact_join(disjunction, assertions, then_branch, else_branch)
+                .ok_or_else(cases_ensuring_after_exit_error)?;
+            let scope = scope.defer_post_execution_source_tactic(
+                *index,
+                *source_index,
+                join,
+                expansion_capture.as_deref_mut(),
+            )?;
+            if let Some(check) = return_interface_resource_check(assertions) {
+                scope.defer_post_execution_source_tactic(*index, usize::MAX, check, None)?
+            } else {
+                scope
+            }
+        } else {
+            let alone = InternalProofNode::Cases {
+                index: *index,
+                source_index: *source_index,
+                disjunction: disjunction.clone(),
+                ensuring: Some(assertions.clone()),
+                then_branch: then_branch.clone(),
+                else_branch: else_branch.clone(),
+                continuation: Box::new(InternalProofNode::Done),
+            };
+            driven!(scope.try_execution_cases_join(|proof| {
+                advance_focused_execution_region(
+                    proof,
+                    None,
+                    &alone,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    0,
+                )
+            }))
+        };
         return advance_checked_open_scope(
             scope,
             continuation,
