@@ -2573,7 +2573,7 @@ impl EqualityGraph {
                 if format.format().bits() < 32
                     && let Some(widened) =
                         crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-                            field.old_form(),
+                            field.producer_view(),
                         )
                 {
                     self.add_condition(&widened, value);

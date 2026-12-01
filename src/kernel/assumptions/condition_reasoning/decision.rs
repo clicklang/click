@@ -609,7 +609,7 @@ impl PureFactContext {
         // `int32` comparison of its operands' widenings, which the 32-bit
         // reasoning below decides (`narrow_comparison_as_int32`).
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
             && let Some(value) = self.decide_boolean_operand(widened.producer_view())
         {
             return Some(value);

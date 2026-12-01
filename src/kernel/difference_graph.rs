@@ -301,7 +301,7 @@ impl DifferenceGraph {
 
     pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
         {
             self.assume_stored_condition(&widened, value);
             return;
@@ -1323,7 +1323,7 @@ impl DifferenceGraph {
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         use OldConditionTerm as C;
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
         {
             return self.decide_stored(&widened);
         }

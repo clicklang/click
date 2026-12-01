@@ -713,7 +713,7 @@ pub(in crate::kernel) fn condition_match_key(
     // of its operands' widenings: the two are one fact (rule K8), so both
     // spellings share a bucket.
     if let Some(widened) =
-        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
     {
         return match widened.try_old_form()? {
             written @ OldConditionTerm::Compare { .. } => condition_match_key(written),
@@ -12612,7 +12612,7 @@ mod integer_observation_tests {
             let (native, truth) =
                 native_comparison_of_integer_observation(source.producer_view(), true).unwrap();
             let promoted = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-                native.old_form(),
+                native.producer_view(),
             )
             .unwrap();
             let source = Proposition::condition_is(source, true);

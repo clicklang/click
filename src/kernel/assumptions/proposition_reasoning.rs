@@ -3945,10 +3945,8 @@ impl PureFactContext {
                 .comparison()
                 .is_some_and(|(format, _, _)| format.format().bits() < 32)
         {
-            return crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-                &other.native(),
-            )
-            .and_then(|field| field.producer_view().constant())
+            return crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(other)
+                .and_then(|field| field.producer_view().constant())
                 == Some(literal);
         }
         if view.is_integer_comparison() || target.is_integer_comparison() {
@@ -3967,9 +3965,7 @@ impl PureFactContext {
                     .comparison()
                     .is_some_and(|(ty, _, _)| ty.format().bits() < 32)
                     && let Some(widened) =
-                        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
-                            &side.native(),
-                        )
+                        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(side)
                 {
                     return self.stored_condition_matches(&widened, other);
                 }
