@@ -6718,9 +6718,13 @@ impl<'a> TermRewrite<'a> {
     }
 
     fn begin_stored_condition_visit(&mut self, condition: &StoredConditionTerm) -> bool {
+        self.begin_condition_view_visit(condition.operand_view())
+    }
+
+    fn begin_condition_view_visit(&mut self, view: BooleanOperandView<'_>) -> bool {
         if !self.source_variables_reserved {
             let mut variables = self.new_carrier_variables();
-            collect_stored_condition_carriers(condition, &mut variables);
+            collect_condition_view_carriers(view, &mut variables);
             self.reserve_source_variables(variables);
         }
         self.begin_condition_visit()
@@ -6738,7 +6742,52 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         field: &StoredConditionTerm,
     ) -> StoredConditionTerm {
-        self.condition(&field.written_for_condition_match())
+        self.rewrite_stored_overflow(field.producer_view())
+            .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
+    }
+
+    fn rewrite_stored_overflow(
+        &mut self,
+        view: BooleanOperandView<'_>,
+    ) -> Option<StoredConditionTerm> {
+        let (format, operation, operands) = view.overflow()?;
+        if !self.begin_condition_view_visit(view) {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        let written = [left.as_ref(), right.as_ref()];
+        let cited = self
+            .conditions
+            .and_then(|conditions| {
+                written_overflow_map_value(conditions, format, operation, written)
+            })
+            .or_else(|| {
+                let graph = self.cited_conditions?;
+                if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
+                    return None;
+                }
+                [true, false].into_iter().find(|truth| {
+                    graph.knows_int32_add_overflow_views(
+                        written.map(MachineOperandView::Old),
+                        *truth,
+                    )
+                })
+            });
+        if let Some(truth) = cited {
+            return Some(StoredConditionTerm::constant(truth));
+        }
+        if let Some((from, to)) = self.condition_exact
+            && view.syntax_equal(from)
+        {
+            self.changed = true;
+            return Some(to.stored_field());
+        }
+        let operands = written.map(|operand| self.bits(operand));
+        Some(self.finish_condition(StoredConditionTerm::written_overflow(
+            format,
+            operation,
+            operands.each_ref().map(MachineOperandView::Old),
+        )))
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {

@@ -663,6 +663,21 @@ impl<'a> std::borrow::Borrow<dyn BorrowedConditionKey + 'a> for OldConditionTerm
     }
 }
 
+pub(in crate::kernel) fn written_overflow_map_value(
+    conditions: &std::collections::HashMap<OldConditionTerm, bool>,
+    format: MachineIntegerType,
+    op: OverflowOperation,
+    [left, right]: [&OldMachineTerm; 2],
+) -> Option<bool> {
+    let key = ConditionIdentity::Overflows {
+        format,
+        op,
+        left,
+        right,
+    };
+    conditions.get(&key as &dyn BorrowedConditionKey).copied()
+}
+
 impl ConditionFacts {
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
