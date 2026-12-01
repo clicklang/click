@@ -806,6 +806,11 @@ now read or construct stored comparisons. The range lookup builds bound
 candidates only as needed.
 [PR 4872](https://github.com/clicklang/click/pull/4872)
 
+Special arithmetic checks, signed range planning, and theorem comparison
+orientation now read stored operands, preserving the written format, relation,
+and premise.
+[PR 4873](https://github.com/clicklang/click/pull/4873)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
