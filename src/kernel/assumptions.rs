@@ -929,11 +929,10 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
 /// joins equal terms by construction rather than by per-query bridging.
 /// The memory state and cell a load term reads, for a raw load or a
 /// registered load variable.
-pub(in crate::kernel) fn load_state_and_pointer(
-    term: &OldMachineTerm,
+pub(in crate::kernel) fn load_state_and_pointer<'a>(
+    term: impl Into<MachineOperandView<'a>>,
 ) -> Option<(SymbolicMemory, Address, LoadKind)> {
-    let read =
-        crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))?;
+    let read = crate::kernel::eval::scalar_read_observation(term.into())?;
     // Checking follows the recorded observation, even when structural version
     // selection retained an earlier representative state in the term.
     Some((
@@ -4562,41 +4561,19 @@ impl PureFactContext {
         if let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            operands,
+            [left, right],
         )) = condition.comparison()
         {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-            self.file_int32_graph_equality(
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-            );
+            self.equality_graph.add_int32_equality_views(left, right);
         } else if let Some((left, right)) = condition
             .native_leaf()
             .and_then(OldConditionTerm::true_pointer_offset_sides)
             && let Some((left, right)) = shared_element_index_from_offset(left, 4)
                 .zip(shared_element_index_from_offset(right, 4))
         {
-            self.file_int32_graph_equality([left.operand_view(), right.operand_view()]);
+            self.equality_graph
+                .add_int32_equality_views(left.operand_view(), right.operand_view());
         }
-    }
-
-    fn file_int32_graph_equality(&mut self, [left, right]: [MachineOperandView<'_>; 2]) {
-        // File exact premises under the canonical edge rather than interning
-        // raw MemoryLoad payloads. Raw interning can compare whole states
-        // across verification arenas.
-        let atom = |view: MachineOperandView<'_>| match view {
-            MachineOperandView::Old(term) => {
-                super::equality_graph::MachineAtom::int32(crate::kernel::canonical_term(term))
-            }
-            MachineOperandView::Shared(_) => {
-                super::equality_graph::MachineAtom::from_operand(MachineIntegerType::Int32, view)
-            }
-        };
-        let edge = (atom(left), atom(right));
-        self.equality_graph
-            .admitted
-            .int32_graph_equalities
-            .insert(edge, ());
-        self.equality_graph.add_int32_equality_views(left, right);
     }
 
     /// Diagnostic-only access to already admitted read equalities.
@@ -5246,8 +5223,6 @@ impl PureFactContext {
         self.equality_graph.clear_condition_pointer_facts();
         self.equality_graph.reset_closure();
         self.equality_graph.admitted.algebraic_graph_equalities = Default::default();
-        self.equality_graph.admitted.int32_graph_equalities =
-            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.typed_pointer_read_definitions =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.pointer_offset_aliases =
@@ -5645,7 +5620,7 @@ impl PureFactContext {
             return;
         };
         let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
-            stored.written_comparison_operands()
+            stored.producer_view().comparison()
         else {
             return;
         };
@@ -5679,6 +5654,12 @@ impl PureFactContext {
             }
         }
 
+        // These source indexes still store the original native neighbour for citation.
+        let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
+            stored.written_comparison_operands()
+        else {
+            return;
+        };
         let admitted = &mut *self.equality_graph.admitted;
         let pointer_alias_endpoints = &admitted.pointer_alias_endpoints_by_object;
         admitted
@@ -5741,16 +5722,9 @@ impl PureFactContext {
     /// premise. This indexed query never searches unrelated state facts.
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
-        term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
-        self.equality_graph.exact_uint64_equalities(term)
-    }
-
-    pub(in crate::kernel) fn exact_uint64_equalities_view(
-        &self,
         term: MachineOperandView<'_>,
     ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
-        self.equality_graph.exact_uint64_equalities_view(term)
+        self.equality_graph.exact_uint64_equalities(term)
     }
 
     /// A full-width observer result can name the same unchanged cell at a
@@ -5774,11 +5748,8 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> bool {
         let same_load = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
-            let (Some(a), Some(b)) = (a.read_source(), b.read_source()) else {
-                return false;
-            };
             let (Some((am, ap, ak)), Some((bm, bp, bk))) =
-                (load_state_and_pointer(&a), load_state_and_pointer(&b))
+                (load_state_and_pointer(a), load_state_and_pointer(b))
             else {
                 return false;
             };
@@ -5795,12 +5766,12 @@ impl PureFactContext {
                 wide_index_comparison(CompareRelation::Equal, left, right).producer_view(),
             ) == Some(true)
             || same_load(left, right)
-            || self.exact_uint64_equalities_view(left).any(|(other, _)| {
+            || self.exact_uint64_equalities(left).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
                 let other = MachineOperandView::Old(other);
                 equal(other, right) || same_load(other, right)
             })
-            || self.exact_uint64_equalities_view(right).any(|(other, _)| {
+            || self.exact_uint64_equalities(right).any(|(other, _)| {
                 crate::instrumentation::record_deterministic_work(1);
                 let other = MachineOperandView::Old(other);
                 equal(other, left) || same_load(other, left)
@@ -5812,11 +5783,11 @@ impl PureFactContext {
     /// also match the same pointer in a state whose differing cells are
     /// structurally irrelevant to that pointer; this is an assumption-free
     /// state check, not contextual frame reconstruction.
-    pub(in crate::kernel) fn recorded_uint64_equals(
+    pub(in crate::kernel) fn recorded_uint64_equals<'a>(
         &self,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
-        self.equality_graph.recorded_uint64_equals(term)
+        self.equality_graph.recorded_uint64_equals(term.into())
     }
 
     /// File the original evidence and, for a narrow comparison, its widened
@@ -7578,7 +7549,10 @@ impl PureFactContext {
             && left.address_pointer().is_some()
             && right.address_pointer().is_some()
         {
-            if self.equality_graph.are_uint64_equal(left, right) {
+            if self
+                .equality_graph
+                .are_uint64_equal(left.as_ref(), right.as_ref())
+            {
                 return Some(true);
             }
             if self.equality_graph.knows_condition(condition, false) {
@@ -7970,11 +7944,8 @@ impl PureFactContext {
         if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
             return false;
         }
-        // The old graph query registers reads and pointer dependencies in
-        // the written operands before looking up the ordered application.
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
         self.equality_graph
-            .knows_int32_add_overflow_views([&*left, &*right].map(MachineOperandView::Old), value)
+            .knows_int32_add_overflow_views(operands, value)
     }
 
     fn knows_condition_or_stated_separation(
@@ -9940,17 +9911,41 @@ impl PropositionDerivation {
 
 /// Whether `term`'s arithmetic names a pointer address, the shape the
 /// integer-to-pointer cast recovers a pointer from.
-fn mentions_pointer_address(term: &OldMachineTerm) -> bool {
+fn mentions_pointer_address(term: MachineOperandView<'_>) -> bool {
     let mut pending = vec![term];
+    let mut seen = std::collections::HashSet::new();
     while let Some(term) = pending.pop() {
-        if matches!(term, OldMachineTerm::IntegerAddress(..)) {
-            return true;
-        }
-        if let Some((_, left, right)) = term.as_binary() {
-            pending.push(left);
-            pending.push(right);
-        } else if let Some((_, value)) = term.as_unary() {
-            pending.push(value);
+        match term {
+            MachineOperandView::Old(term) => {
+                if matches!(term, OldMachineTerm::IntegerAddress(..)) {
+                    return true;
+                }
+                if let Some((_, left, right)) = term.as_binary() {
+                    pending.extend([left, right].map(MachineOperandView::Old));
+                } else if let Some((_, value)) = term.as_unary() {
+                    pending.push(MachineOperandView::Old(value));
+                }
+            }
+            MachineOperandView::Shared(root) => {
+                if !seen.insert(root.id()) {
+                    continue;
+                }
+                match root.node() {
+                    KernelTermNode::IntegerAddress { .. } => return true,
+                    KernelTermNode::MachineBinary { arguments, .. } => {
+                        pending.extend(arguments.each_ref().map(MachineOperandView::Shared));
+                    }
+                    KernelTermNode::MachineUnary { operand, .. }
+                    | KernelTermNode::MachineCast { operand, .. } => {
+                        pending.push(MachineOperandView::Shared(operand))
+                    }
+                    _ => {
+                        if let Some(term) = root.retained_machine_input() {
+                            pending.push(MachineOperandView::Old(term));
+                        }
+                    }
+                }
+            }
         }
     }
     false
@@ -10729,7 +10724,7 @@ pub(in crate::kernel) fn exact_signed_constant_view(
     crate::instrumentation::record_deterministic_work(1);
     let (_, constant) = assumptions
         .equality_graph
-        .exact_literal_sources_view(term)?
+        .exact_literal_sources(term)?
         .iter()
         .next()?;
     #[cfg(test)]

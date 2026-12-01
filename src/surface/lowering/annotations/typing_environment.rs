@@ -141,9 +141,7 @@ impl TypeScope for SpecElaborationContext {
             return state.locals().get(name)?.pointer().map(PointerElement::of);
         }
         match name.named_in(&self.values) {
-            Some(SpecExpression::Value(ProgramValue::Pointer(pointer))) => {
-                Some(PointerElement::of(pointer))
-            }
+            Some(SpecExpression::Value(value)) => value.value().pointer().map(PointerElement::of),
             _ => None,
         }
     }

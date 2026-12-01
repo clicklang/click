@@ -9,7 +9,7 @@ fn specification_execution_adapter_retains_growing_machine_results() {
         for _ in 1..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
-                Box::new(SpecExpression::Value(ProgramValue::UInt32(
+                Box::new(SpecExpression::value(ProgramValue::UInt32(
                     OldMachineTerm::Variable(Variable(998253)),
                 ))),
             );
@@ -193,7 +193,7 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
             );
         }
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::Value(ProgramValue::Float32(value))),
+            Box::new(SpecExpression::value(ProgramValue::Float32(value))),
             ProgramType::Float64,
         );
         let exports = KernelTermExport::float_export_count();
@@ -236,10 +236,10 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
             let expression = SpecExpression::PureFunctionApplication {
                 name: "mixed_float_prefix".into(),
                 arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Float32(
+                    SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
                         value,
                     ))),
-                    SpecPureFunctionArgument::Value(SpecExpression::Value(int32(1))),
+                    SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),
                 ],
                 result_type,
                 pointer_result: None,

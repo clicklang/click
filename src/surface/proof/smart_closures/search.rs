@@ -10531,15 +10531,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("named_returned_pointer_surface_fact");
         let view = search_input.premise_fixed_state_view()?;
-        let native_result = view.fixed_state.native_result();
-        let Some(result @ ProgramValue::Pointer(_)) = native_result.as_deref() else {
-            return None;
-        };
+        let result = view.fixed_state.result?.pointer()?;
         // Resource witnesses may have no written name but coincide with the
         // checked return value. Name that exact value, then re-lower the
         // candidate so presentation cannot change the cited premise.
         let equality = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(result.clone())),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
+                result.clone(),
+            ))),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::Binding("result".to_string()),
         };

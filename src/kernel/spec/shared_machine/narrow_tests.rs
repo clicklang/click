@@ -83,7 +83,9 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             .into();
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
-        let different = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(995463))));
+        let different = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+            995463,
+        ))));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }
@@ -93,7 +95,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
 fn annotated_narrow_evaluator_retains_nested_results() {
     for format in FORMATS {
         for op in OPS {
-            let leaf = SpecExpression::Value(
+            let leaf = SpecExpression::value(
                 format.value_from_term(OldMachineTerm::Variable(Variable(995464))),
             );
             let inner = SpecExpression::NarrowArithmetic(

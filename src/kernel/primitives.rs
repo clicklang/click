@@ -4383,7 +4383,7 @@ pub struct PurePointerResult {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecExpression {
-    Value(ProgramValue),
+    Value(StoredProgramValue),
     /// Convert a mathematical Integer expression back to a machine integer.
     /// The initial kernel stage accepts only exact constant values; symbolic
     /// range-checked conversion is added once its ordinary proof obligations
@@ -4581,6 +4581,10 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub fn value(value: impl Into<StoredProgramValue>) -> Self {
+        Self::Value(value.into())
+    }
+
     /// `self` at the position of a value of machine type `target`
     /// (decision G2, the type-directed arithmetic rule): at an 8- or 16-bit
     /// `target`, each `+ - * & | ^ ~` of its arithmetic spine, through the

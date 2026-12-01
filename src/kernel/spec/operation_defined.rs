@@ -1008,11 +1008,11 @@ fn operand_reference(
     values: &mut crate::persistent::PersistentMap<BindingName, KernelTerm>,
 ) -> SpecExpression {
     match value {
-        SpecValue::Native(value) => SpecExpression::Value(value),
+        SpecValue::Native(value) => SpecExpression::value(value),
         // A pointer's arithmetic reads its element width from its type, which
         // its retained native pointer keeps and a generated name does not.
         SpecValue::Shared(root) if root.old_pointer_value().is_some() => {
-            SpecExpression::Value(SpecValue::Shared(root).into_native())
+            SpecExpression::value(SpecValue::Shared(root).into_native())
         }
         value => {
             let name = crate::kernel::GeneratedBinderId::fresh().binding_name();

@@ -663,7 +663,7 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
             // Modular calls can name an unchanged native index through a
             // checked scalar-result equality. Transport the bound through
             // that full-width equality, never through equality of low words.
-            for (alias, fact) in assumptions.exact_uint64_equalities_view(value.operand_view()) {
+            for (alias, fact) in assumptions.exact_uint64_equalities(value.operand_view()) {
                 crate::instrumentation::record_deterministic_work(1);
                 if bounded(V::Old(alias)) {
                     crate::kernel::assumptions::record_implicit_consulted_premises(
@@ -680,7 +680,7 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
                 value.operand_view().binary()
                 && right.uint64_constant().is_some()
             {
-                for (alias, fact) in assumptions.exact_uint64_equalities_view(left) {
+                for (alias, fact) in assumptions.exact_uint64_equalities(left) {
                     crate::instrumentation::record_deterministic_work(1);
                     let candidate =
                         crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
@@ -1631,10 +1631,9 @@ fn bare_condition_is_decided(assumptions: &PureFactContext, proposition: &Propos
         return false;
     };
     if *value
-        && let Some((MachineIntegerType::Int64, CompareRelation::Equal, _)) =
+        && let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
             condition.producer_view().comparison()
-        && let Some((_, [left, right])) = condition.written_machine_predicate_operands()
-        && assumptions.uint64_values_known_equal(left, right)
+        && assumptions.equality_graph.are_uint64_equal(left, right)
     {
         crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, proposition);
         return true;

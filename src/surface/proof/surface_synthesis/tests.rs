@@ -6009,7 +6009,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
 
     let read = crate::kernel::SpecExpression::MemoryLoad {
         point: crate::kernel::SpecPoint::Current,
-        pointer: Box::new(crate::kernel::SpecExpression::Value(
+        pointer: Box::new(crate::kernel::SpecExpression::value(
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         )),
         value_type: ProgramType::Bool,
@@ -6122,7 +6122,7 @@ fn evaluate_float_cell_read(
     let ty = format.program_type();
     let expression = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ty.pointer_to().unwrap(),
         ))),
@@ -6458,8 +6458,8 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
     ] {
-        let zero = SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0)));
-        let operand = SpecExpression::Value(value.clone());
+        let zero = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0)));
+        let operand = SpecExpression::value(value.clone());
         let expressions = [
             SpecExpression::Negate(Box::new(operand.clone())),
             SpecExpression::ProgramExpression(ProgramExpression::Negate(Box::new(
@@ -9657,10 +9657,10 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
             BTreeMap::new(),
         )
     };
-    assert_eq!(lower(&historical).unwrap(), SpecExpression::Value(value));
+    assert_eq!(lower(&historical).unwrap(), SpecExpression::value(value));
     assert_eq!(
         lower(&expected).unwrap(),
-        SpecExpression::Value(newer_value)
+        SpecExpression::value(newer_value)
     );
     let missing = SyntaxTerm::At {
         selector: before,

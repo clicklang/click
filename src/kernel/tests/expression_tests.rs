@@ -1811,7 +1811,7 @@ fn pointer_cast_retags_the_view_but_pointer_type_mismatch_is_not_implicit() {
     let (spec_value, _) = program_evaluate_speprogram_expression_at_state(
         &state,
         &SpecExpression::Cast(
-            Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+            Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
                 ProgramType::Int32Pointer,
             ))),
@@ -4743,7 +4743,7 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
     let (value, _) = program_evaluate_speprogram_expression_at_state(
         &ExecutionState::new(),
         &SpecExpression::PointerCoercion(
-            Box::new(SpecExpression::Value(ProgramValue::Pointer(
+            Box::new(SpecExpression::value(ProgramValue::Pointer(
                 pointer.clone(),
             ))),
             ProgramType::UInt8Pointer,
@@ -4764,7 +4764,7 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
             let (value, _) = program_evaluate_speprogram_expression_at_state(
                 &ExecutionState::new(),
                 &SpecExpression::Cast(
-                    Box::new(SpecExpression::Value(ProgramValue::Pointer(
+                    Box::new(SpecExpression::value(ProgramValue::Pointer(
                         pointer.clone().with_type(source),
                     ))),
                     target,
@@ -4793,7 +4793,7 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
         let (value, _) = program_evaluate_speprogram_expression_at_state(
             &ExecutionState::new(),
             &SpecExpression::Cast(
-                Box::new(SpecExpression::Value(ProgramValue::Pointer(
+                Box::new(SpecExpression::value(ProgramValue::Pointer(
                     pointer.clone().with_type(source),
                 ))),
                 target,

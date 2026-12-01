@@ -706,7 +706,7 @@ pub(super) struct TermClasses {
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
     // A merge moves the smaller set.
-    wide_equation_endpoints: PersistentMap<u64, PersistentSet<crate::kernel::OldMachineTerm>>,
+    wide_equation_endpoints: PersistentMap<u64, PersistentSet<MachineAtom>>,
     pending_pointer_calls: Vec<(u64, crate::kernel::SharedPureApplication)>,
     pending_pointer_identities: Vec<(u64, crate::kernel::SharedPureApplication)>,
     registering_dependencies: bool,
@@ -2043,35 +2043,21 @@ impl TermClasses {
         self.registering_dependencies = false;
     }
 
-    pub(super) fn record_wide_equation_endpoint(&mut self, term: &crate::kernel::OldMachineTerm) {
-        let id = self.intern_uint64(term);
-        self.register_pending_loads();
+    pub(super) fn record_wide_equation_endpoint(&mut self, id: u64, term: MachineAtom) {
         let root = self.root(id);
         let endpoints = self
             .wide_equation_endpoints
             .get(&root)
             .cloned()
             .unwrap_or_default();
-        if !endpoints.contains(term) {
+        if !endpoints.contains(&term) {
             self.wide_equation_endpoints
-                .insert(root, endpoints.with_value(term.clone()));
+                .insert(root, endpoints.with_value(term));
         }
     }
 
     /// The recorded equality endpoints in `term`'s class.
-    pub(super) fn wide_equation_endpoints_equal_to(
-        &mut self,
-        term: &crate::kernel::OldMachineTerm,
-    ) -> PersistentSet<crate::kernel::OldMachineTerm> {
-        let id = self.intern_uint64(term);
-        self.register_pending_loads();
-        self.wide_equation_endpoints_of_class(id)
-    }
-
-    pub(super) fn wide_equation_endpoints_of_class(
-        &self,
-        id: u64,
-    ) -> PersistentSet<crate::kernel::OldMachineTerm> {
+    pub(super) fn wide_equation_endpoints_of_class(&self, id: u64) -> PersistentSet<MachineAtom> {
         self.wide_equation_endpoints
             .get(&self.root(id))
             .cloned()
@@ -2104,12 +2090,7 @@ impl TermClasses {
         self.intern_machine(term, true)
     }
 
-    pub(super) fn thread_handle(
-        &mut self,
-        term: &crate::kernel::OldMachineTerm,
-    ) -> Option<crate::kernel::ThreadHandleId> {
-        let id = self.intern_uint64(term);
-        self.register_pending_loads();
+    pub(super) fn thread_handle_of_class(&self, id: u64) -> Option<crate::kernel::ThreadHandleId> {
         let root = self.root(id);
         if self.scalar_conflicts.contains(&root) {
             return None;
@@ -2117,20 +2098,19 @@ impl TermClasses {
         self.thread_handles.get(&root).copied().flatten()
     }
 
-    pub(super) fn uint64_constant(&mut self, term: &crate::kernel::OldMachineTerm) -> Option<u64> {
-        let id = self.intern_uint64(term);
+    pub(super) fn machine_classes<const N: usize>(
+        &mut self,
+        width: crate::kernel::CarrierWidth,
+        operands: [crate::kernel::MachineOperandView<'_>; N],
+    ) -> [u64; N] {
+        let ids = operands.map(|operand| match operand {
+            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
+            crate::kernel::MachineOperandView::Shared(root) => {
+                self.intern_shared_machine(root, width)
+            }
+        });
         self.register_pending_loads();
-        let root = self.root(id);
-        if self.scalar_conflicts.contains(&root) {
-            return None;
-        }
-        self.uint64_constants.get(&root).copied()
-    }
-
-    pub(super) fn shared_uint64_class(&mut self, term: &crate::kernel::KernelTerm) -> u64 {
-        let id = self.intern_shared_machine(term, crate::kernel::CarrierWidth::Bits64);
-        self.register_pending_loads();
-        id
+        ids
     }
 
     pub(super) fn uint64_constant_of_class(&self, id: u64) -> Option<u64> {
@@ -2141,29 +2121,12 @@ impl TermClasses {
         self.uint64_constants.get(&root).copied()
     }
 
-    pub(super) fn are_uint64_equal(
-        &mut self,
-        left: &crate::kernel::OldMachineTerm,
-        right: &crate::kernel::OldMachineTerm,
-    ) -> bool {
-        let left = self.intern_uint64(left);
-        let right = self.intern_uint64(right);
-        self.register_pending_loads();
-        self.root(left) == self.root(right)
-    }
-
     pub(super) fn add_machine_equality(
         &mut self,
         width: crate::kernel::CarrierWidth,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> bool {
-        let [left, right] = operands.map(|view| match view {
-            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
-            crate::kernel::MachineOperandView::Shared(root) => {
-                self.intern_shared_machine(root, width)
-            }
-        });
-        self.register_pending_loads();
+        let [left, right] = self.machine_classes(width, operands);
         left != right && self.close(vec![(left, right)])
     }
 
@@ -2289,66 +2252,54 @@ impl TermClasses {
         None
     }
 
-    pub(super) fn are_int32_equal(
-        &mut self,
-        left: &crate::kernel::OldMachineTerm,
-        right: &crate::kernel::OldMachineTerm,
-    ) -> bool {
-        use crate::kernel::OldMachineTerm;
+    pub(super) fn existing_int32_atom_equality(
+        &self,
+        [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        use crate::kernel::{MachineOperandView, OldMachineTerm};
+        let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) else {
+            return None;
+        };
         if left == right {
-            return true;
+            return Some(true);
         }
         // Opaque atoms cannot acquire equality by query registration. Consult
         // their existing nodes directly, avoiding registration of unrelated
         // order endpoints and unsupported expressions. Loads and addition
         // still need registration because their definitions can join classes.
         let opaque = |term: &OldMachineTerm| {
-            if has_machine_operands(term) {
-                return None;
-            }
-            let term = term.clone();
-            (!has_machine_operands(&term)).then(|| Node::Int32(MachineAtom::int32(term)))
+            (!has_machine_operands(term)).then(|| Node::Int32(MachineAtom::int32(term.clone())))
         };
-        let left_atom = opaque(left);
-        let right_atom = opaque(right);
-        if left_atom.is_some() && left_atom == right_atom {
-            return true;
+        let left = opaque(left)?;
+        let right = opaque(right)?;
+        if left == right {
+            return Some(true);
         }
         // Two opaque endpoints cannot introduce one another. An application
         // can, however, introduce an operand and prove itself equal to it
         // (for example, a wide cast round trip). Do not reject its missing
         // opaque endpoint before registering that explicit expression.
-        if left_atom.is_some() && right_atom.is_some() {
-            for atom in [&left_atom, &right_atom].into_iter().flatten() {
-                if let Node::Int32(value) = atom
-                    && !matches!(value.operand_view().literal(), Some(bits32_constant!(_)))
-                    && !self.nodes.contains_key(atom)
-                {
-                    return false;
-                }
+        for atom in [&left, &right] {
+            if let Node::Int32(value) = atom
+                && !matches!(value.operand_view().literal(), Some(bits32_constant!(_)))
+                && !self.nodes.contains_key(atom)
+            {
+                return Some(false);
             }
         }
-        if let (Some(left), Some(right)) = (left_atom, right_atom) {
-            // Predicate signatures may register operands without equating any
-            // values. Distinct opaque atoms cannot meet in that graph.
-            if !self.has_equivalences() {
-                return false;
-            }
-            return match (self.nodes.get(&left), self.nodes.get(&right)) {
-                (Some(left), Some(right)) => {
-                    left == right
-                        || ((self.class_links.parent(*left).is_some()
-                            || self.class_links.parent(*right).is_some())
-                            && self.root(*left) == self.root(*right))
-                }
-                _ => false,
-            };
+        // Predicate signatures can register distinct atoms without joining them.
+        if !self.has_equivalences() {
+            return Some(false);
         }
-        let left = self.intern_int32(left);
-        let right = self.intern_int32(right);
-        self.register_pending_loads();
-        // Reflexivity needs no class traversal, even when this node was merged.
-        left == right || self.root(left) == self.root(right)
+        Some(match (self.nodes.get(&left), self.nodes.get(&right)) {
+            (Some(left), Some(right)) => {
+                left == right
+                    || ((self.class_links.parent(*left).is_some()
+                        || self.class_links.parent(*right).is_some())
+                        && self.root(*left) == self.root(*right))
+            }
+            _ => false,
+        })
     }
 
     #[cfg(test)]
