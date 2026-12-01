@@ -72,7 +72,7 @@ fn call_argument_paths_retain_shared_prefixes_without_exporting() {
         let null = ProgramValue::Pointer(Pointer::new(Address::null(), ProgramType::Int32Pointer));
         let arguments = [
             argument,
-            SpecPureFunctionArgument::Value(SpecExpression::Value(null.clone())),
+            SpecPureFunctionArgument::Value(SpecExpression::value(null.clone())),
         ];
         let origins = PurePointerResult {
             classes: BTreeSet::new(),
@@ -109,10 +109,10 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let state = ExecutionState::new();
     let scope = SpecScope::unbound(&state, None);
     let argument = SpecPureFunctionArgument::Value(SpecExpression::Subtract(
-        Box::new(SpecExpression::Value(ProgramValue::Int32(
+        Box::new(SpecExpression::value(ProgramValue::Int32(
             OldMachineTerm::constant(2),
         ))),
-        Box::new(SpecExpression::Value(ProgramValue::Int32(
+        Box::new(SpecExpression::value(ProgramValue::Int32(
             OldMachineTerm::constant(1),
         ))),
     ));

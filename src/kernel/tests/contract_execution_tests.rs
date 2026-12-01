@@ -1971,14 +1971,14 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
             CONTRACT_RESULT,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(5)),
+        right: SpecExpression::value(int32(5)),
     };
     let exceptional_ensure = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
             CONTRACT_EXCEPTION,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(7)),
+        right: SpecExpression::value(int32(7)),
     };
     let function = program_function(
         ProgramType::Int32,
@@ -2217,7 +2217,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
             CONTRACT_EXCEPTION,
         )),
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(int32(7)),
+        right: SpecExpression::value(int32(7)),
     }])
     .with_contract(
         Vec::new(),
@@ -2226,7 +2226,7 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
                 CONTRACT_RESULT,
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(99)),
+            right: SpecExpression::value(int32(99)),
         }],
         Vec::new(),
         vec![

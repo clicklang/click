@@ -732,7 +732,7 @@ mod tests {
                         ))],
                     },
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(int32(1)),
+                    right: SpecExpression::value(int32(1)),
                 };
                 names.proposition(&mut proposition);
             }
@@ -763,7 +763,7 @@ mod tests {
                         program_type: ProgramType::Int32,
                     },
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 }],
                 vec![],
                 vec![],

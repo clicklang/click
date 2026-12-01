@@ -671,6 +671,54 @@ mod pointer_observation_tests {
 mod condition_output_tests {
     use super::*;
     #[test]
+    fn specification_capture_keeps_selected_read_and_written_variable_distinct() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let variable = crate::kernel::eval::load_variable_for_exact_cell(
+            &point,
+            &Address::null(),
+            LoadKind::Int32,
+            4,
+        );
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::Variable(variable);
+        let selected = KernelTermImport::default().machine(format, &word);
+        let declared = KernelTerm::from_written_machine_leaf(format, &word).unwrap();
+        assert_ne!(selected, declared);
+
+        for (input, expected) in [
+            (ExecutionValue::Shared(selected.clone()), selected),
+            (ExecutionValue::Native(ProgramValue::Int32(word)), declared),
+        ] {
+            let expression = SpecExpression::Value(input.clone().into());
+            for disabled in [false, true] {
+                let mut budget = ExecutionBudget::new();
+                let mut evaluation = SpecEvaluation::logical(&mut budget);
+                evaluation.machine_result_production_disabled = disabled;
+                let mut paths = evaluate_spec_expression_paths_with_loop_entry_in(
+                    &state,
+                    &expression,
+                    None,
+                    &PureFactContext::new(),
+                    &mut evaluation,
+                )
+                .unwrap();
+                assert_eq!(paths.len(), 1);
+                let result = paths.pop().unwrap().value;
+                if disabled {
+                    assert!(matches!(result, ExecutionValue::Native(_)));
+                    assert_eq!(result.into_native(), input.clone().into_native());
+                } else {
+                    assert_eq!(result.shared(), Some(&expected));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn evaluated_written_machine_leaves_keep_bits_and_variable_in_predicate_arguments() {
         use MachineIntegerType::*;
         let _session = crate::kernel::VerificationSession::enter();
@@ -693,7 +741,7 @@ mod condition_output_tests {
                 let expression = SpecProposition::Predicate {
                     name: "written_argument".into(),
                     arguments: vec![SpecPredicateArgument::Value(SpecExpression::Value(
-                        crate::kernel::wrap_exact_machine_value(carrier, word),
+                        crate::kernel::wrap_exact_machine_value(carrier, word).into(),
                     ))],
                     resource_state_dependent: false,
                 };

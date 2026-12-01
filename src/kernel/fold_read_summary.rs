@@ -381,9 +381,11 @@ impl BodyChecker<'_> {
                 .and_then(|name| self.scalar_parameter(name))
                 .map(FoldEndpointTemplate::Parameter)
                 .ok_or(FoldReadDecline::UnsupportedEndpoint),
-            SpecExpression::Value(ProgramValue::Int32(bits32_constant!(value))) => {
-                Ok(FoldEndpointTemplate::Literal(constant_u32(*value)))
-            }
+            SpecExpression::Value(value) => value
+                .int32_word()
+                .and_then(|word| word.written_input_view().written_word32())
+                .map(FoldEndpointTemplate::Literal)
+                .ok_or(FoldReadDecline::UnsupportedEndpoint),
             _ => Err(FoldReadDecline::UnsupportedEndpoint),
         }
     }
@@ -510,15 +512,27 @@ impl BodyChecker<'_> {
             )
             && matches!(
                 elements.as_ref(),
-                SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(variable)))
-                    if *variable == self.item
+                SpecExpression::Value(value) if value.int32_word().and_then(|word| word.variable()) == Some(&self.item)
             )
     }
 
     fn machine(&self, expression: &SpecExpression, scope: Scope) -> Result<(), FoldReadDecline> {
         crate::instrumentation::record_deterministic_work(1);
         match expression {
-            SpecExpression::Value(ProgramValue::Int32(term) | ProgramValue::Bool(term)) => {
+            SpecExpression::Value(value) if value.int32_word().is_some() => {
+                let word = value.int32_word().unwrap();
+                if word.written_input_view().written_word32().is_some()
+                    || (scope == Scope::Body && word.variable() == Some(&self.item))
+                {
+                    Ok(())
+                } else {
+                    Err(Self::unsupported("an evaluated machine term"))
+                }
+            }
+            SpecExpression::Value(value) if value.program_type() == ProgramType::Bool => {
+                let ProgramValue::Bool(term) = value.old_form() else {
+                    unreachable!()
+                };
                 self.bitvector(term, scope)
             }
             SpecExpression::Value(_) => Err(Self::unsupported("a non-int32 value")),

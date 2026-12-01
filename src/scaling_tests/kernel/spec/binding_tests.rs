@@ -20,7 +20,7 @@ fn let_binding_chains_retain_shared_prefixes_beside_unrelated_locals() {
                     for index in 0..unrelated {
                         state.locals.set(format!("other_{index}"), int32(index));
                     }
-                    let one = || SpecExpression::Value(wrap(OldMachineTerm::int64_constant(1)));
+                    let one = || SpecExpression::value(wrap(OldMachineTerm::int64_constant(1)));
                     let expression = if nested_values {
                         let mut value = name("x");
                         for _ in 0..size {
@@ -128,8 +128,8 @@ fn fold_binding_handoffs_keep_growing_accumulator_roots_without_exports() {
         values.insert("v".into(), atom.clone());
         values.insert("i".into(), atom);
         let expression = SpecExpression::RangeFold {
-            start: Box::new(SpecExpression::Value(int32(0))),
-            end: Box::new(SpecExpression::Value(int32(2))),
+            start: Box::new(SpecExpression::value(int32(0))),
+            end: Box::new(SpecExpression::value(int32(2))),
             initial: Box::new(name("seed")),
             accumulator: "v".into(),
             item: "i".into(),

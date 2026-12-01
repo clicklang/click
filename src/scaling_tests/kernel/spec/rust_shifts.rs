@@ -24,11 +24,11 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
         let impossible = defined.clone().assume_condition_field(bound, false);
         let written = SpecProposition::Comparison {
             left: SpecExpression::RustShiftLeft(
-                Box::new(SpecExpression::Value(ProgramValue::Int8(x))),
-                Box::new(SpecExpression::Value(ProgramValue::UInt32(n))),
+                Box::new(SpecExpression::value(ProgramValue::Int8(x))),
+                Box::new(SpecExpression::value(ProgramValue::UInt32(n))),
             ),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(crate::kernel::int8(0u32)),
+            right: SpecExpression::value(crate::kernel::int8(0u32)),
         };
         let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
             [&base, &defined, &undefined, &impossible].map(|context| {

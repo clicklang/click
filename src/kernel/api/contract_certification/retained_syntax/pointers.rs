@@ -182,7 +182,7 @@ impl<'a> Value<'a> {
             Self::Shared(value) => value.node().array.bounds().map(|bounds| {
                 (
                     BorrowedAddress::Shared(&bounds.start),
-                    Operand::Shared(bounds.width()),
+                    bounds.written_width(),
                 )
             }),
         }
@@ -281,9 +281,14 @@ impl Comparison {
                 if !self.addresses(ap, bp) {
                     return false;
                 }
-                // Bounds widths have an existing native-syntax admission rule.
-                // Export only this selected width, never the complete pointer;
-                // a shared identity shortcut would admit additional widths.
+                // A written width keeps the original certificate admission
+                // rules, including refusal of an identical Integer conversion.
+                if let (Operand::Old(a), Operand::Old(b)) = (aw, bw) {
+                    return self.machine(Operand::Old(a), Operand::Old(b));
+                }
+                // Rewritten bounds may have only a kernel width. Its exported
+                // call arguments and conditional guards have stricter admission
+                // than ordinary shared machine comparison.
                 let native = |value| match value {
                     Operand::Old(value) => Cow::Borrowed(value),
                     Operand::Shared(root) => Cow::Owned(

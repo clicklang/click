@@ -25,7 +25,9 @@ fn old_collect_spec_expression_bitvector_variables(
         SpecExpression::IntegerToMachine { value, .. } => {
             old_collect_spec_integer_variables(value, variables);
         }
-        SpecExpression::Value(value) => collect_program_value_bitvector_variables(value, variables),
+        SpecExpression::Value(value) => {
+            collect_program_value_bitvector_variables(value.old_form(), variables)
+        }
         SpecExpression::AlgebraicMatch { scrutinee, arms } => {
             old_collect_spec_algebraic_expression_bitvector_variables(scrutinee, variables);
             for arm in arms {
@@ -421,7 +423,7 @@ fn old_collect_spec_integer_bound_expression(
             old_collect_spec_integer_bound_expression(&address.base, variables, integer_seen)
         }
         SpecExpression::Value(value) => {
-            collect_program_value_bound_identities(value, variables, integer_seen);
+            collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
         }
         SpecExpression::IntegerToMachine { value, .. } => {
             old_collect_spec_integer_bound_variables_inner(value, variables, integer_seen);

@@ -201,7 +201,7 @@ fn conditional_owner(name: &str) -> (ProgramFunction, ExecutionEnvironment) {
                 "item",
             )),
             operator: ComparisonOperator::NotEqual,
-            right: SpecExpression::Value(ProgramValue::pointer(Address::null())),
+            right: SpecExpression::value(ProgramValue::pointer(Address::null())),
         }),
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
@@ -450,7 +450,7 @@ fn fact_bearing_cell_definition() -> CompositeResourceDefinition {
         None,
         false,
         vec![ResourceSpec::owned_memory(segment)],
-        vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+        vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
     )
 }
 
@@ -517,7 +517,7 @@ fn candidate_composite_with_unstable_facts_is_refused() {
             vec![program_parameter("p", ProgramType::Int32Pointer)],
             None,
             vec![ResourceSpec::owned_memory(segment)],
-            vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+            vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
         ),
     );
     assert!(plan_composite_lend(&counted).is_err());
@@ -754,7 +754,7 @@ fn candidate_composite_view_with_an_unestablished_fact_is_refused() {
         "candidate_established_fact_adapter_reader",
         cell_definition(
             1,
-            vec![SpecProposition::Defined(SpecExpression::Value(int32(0)))],
+            vec![SpecProposition::Defined(SpecExpression::value(int32(0)))],
         ),
         wide_definition(2),
     );

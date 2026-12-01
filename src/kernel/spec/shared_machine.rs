@@ -203,7 +203,7 @@ pub(super) fn prepare(
         Binary(MachineBinaryOp),
     }
     enum Prepared<'a> {
-        Value(MachineIntegerType, &'a OldMachineTerm),
+        Value(MachineIntegerType, MachineOperandView<'a>),
         Binary(MachineIntegerType, MachineBinaryOp),
     }
     // Select the fragment once before importing any legacy payload. A rejected
@@ -219,21 +219,21 @@ pub(super) fn prepare(
                     return Err(ExecutionLimit::Deadline);
                 }
                 match expression {
-                    SpecExpression::Value(ProgramValue::Int32(value)) => {
-                        formats.push(MachineIntegerType::Int32);
-                        prepared.push(Prepared::Value(MachineIntegerType::Int32, value));
-                    }
-                    SpecExpression::Value(ProgramValue::Int64(value)) => {
-                        formats.push(MachineIntegerType::Int64);
-                        prepared.push(Prepared::Value(MachineIntegerType::Int64, value));
-                    }
-                    SpecExpression::Value(ProgramValue::UInt32(value)) => {
-                        formats.push(MachineIntegerType::UInt32);
-                        prepared.push(Prepared::Value(MachineIntegerType::UInt32, value));
-                    }
-                    SpecExpression::Value(ProgramValue::UInt64(value)) => {
-                        formats.push(MachineIntegerType::UInt64);
-                        prepared.push(Prepared::Value(MachineIntegerType::UInt64, value));
+                    SpecExpression::Value(value) => {
+                        let Some((format, operand)) = value.value().machine() else {
+                            return Ok(None);
+                        };
+                        if !matches!(
+                            format,
+                            MachineIntegerType::Int32
+                                | MachineIntegerType::Int64
+                                | MachineIntegerType::UInt32
+                                | MachineIntegerType::UInt64
+                        ) {
+                            return Ok(None);
+                        }
+                        formats.push(format);
+                        prepared.push(Prepared::Value(format, operand));
                     }
                     SpecExpression::Add(a, b)
                     | SpecExpression::Subtract(a, b)
@@ -275,7 +275,7 @@ pub(super) fn prepare(
         budget.consume_expression_step()?;
         match step {
             Prepared::Value(format, value) => {
-                values.push(retained_operand(format, MachineOperandView::Old(value)));
+                values.push(retained_operand(format, value));
             }
             Prepared::Binary(format, op) => {
                 let right = values.pop().unwrap();
@@ -512,8 +512,8 @@ mod tests {
                 (constant(3), constant(0)),
             ] {
                 for remainder in [false, true] {
-                    let a = Box::new(SpecExpression::Value(wrap(format, a.clone())));
-                    let b = Box::new(SpecExpression::Value(wrap(format, b.clone())));
+                    let a = Box::new(SpecExpression::value(wrap(format, a.clone())));
+                    let b = Box::new(SpecExpression::value(wrap(format, b.clone())));
                     let inner = if remainder {
                         SpecExpression::Remainder(a, b)
                     } else {
@@ -521,7 +521,7 @@ mod tests {
                     };
                     let expression = SpecExpression::Multiply(
                         Box::new(inner),
-                        Box::new(SpecExpression::Value(wrap(format, constant(0)))),
+                        Box::new(SpecExpression::value(wrap(format, constant(0)))),
                     );
                     for defined in [false, true] {
                         let run = |disabled| {
@@ -586,8 +586,8 @@ mod tests {
                         OldMachineTerm::Variable(Variable(991903)),
                     ),
                 ] {
-                    let left = Box::new(SpecExpression::Value(wrap(format, left)));
-                    let right = Box::new(SpecExpression::Value(wrap(format, count)));
+                    let left = Box::new(SpecExpression::value(wrap(format, left)));
+                    let right = Box::new(SpecExpression::value(wrap(format, count)));
                     let expression = if shift_right {
                         SpecExpression::ShiftRight(left, right)
                     } else {
@@ -640,8 +640,8 @@ mod tests {
                     MachineBinaryOp::Subtract,
                     MachineBinaryOp::Multiply,
                 ] {
-                    let a = Box::new(SpecExpression::Value(wrap(left.clone())));
-                    let b = Box::new(SpecExpression::Value(wrap(right.clone())));
+                    let a = Box::new(SpecExpression::value(wrap(left.clone())));
+                    let b = Box::new(SpecExpression::value(wrap(right.clone())));
                     let expression = match operator {
                         MachineBinaryOp::Add => SpecExpression::Add(a, b),
                         MachineBinaryOp::Subtract => SpecExpression::Subtract(a, b),
@@ -676,7 +676,7 @@ mod tests {
     fn nested_signed_operations_preserve_obligations_in_evaluation_order() {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let leaf = |n| {
-                Box::new(SpecExpression::Value(wrap(
+                Box::new(SpecExpression::value(wrap(
                     format,
                     OldMachineTerm::Variable(Variable(n)),
                 )))
@@ -710,10 +710,10 @@ mod tests {
             };
             let expression = SpecExpression::Multiply(
                 Box::new(SpecExpression::Add(
-                    Box::new(SpecExpression::Value(wrap(format, maximum))),
-                    Box::new(SpecExpression::Value(wrap(format, one))),
+                    Box::new(SpecExpression::value(wrap(format, maximum))),
+                    Box::new(SpecExpression::value(wrap(format, one))),
                 )),
-                Box::new(SpecExpression::Value(wrap(format, zero))),
+                Box::new(SpecExpression::value(wrap(format, zero))),
             );
             let paths = evaluate(&expression, false);
             assert_eq!(paths, evaluate(&expression, true));
@@ -777,7 +777,7 @@ mod tests {
                     OldMachineTerm::constant(0),
                 ),
             );
-            let leaf = || Box::new(SpecExpression::Value(wrap(format, opaque.clone())));
+            let leaf = || Box::new(SpecExpression::value(wrap(format, opaque.clone())));
             let expression =
                 SpecExpression::Multiply(Box::new(SpecExpression::Add(leaf(), leaf())), leaf());
             let exports = KernelTermExport::machine_export_count();
@@ -804,7 +804,7 @@ mod tests {
     #[test]
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
-            Box::new(SpecExpression::Value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::Variable(Variable(990005)),
             )))
         };
@@ -853,8 +853,8 @@ mod tests {
                     MachineBinaryOp::Subtract,
                     MachineBinaryOp::Multiply,
                 ] {
-                    let a = Box::new(SpecExpression::Value(wrap(left.clone())));
-                    let b = Box::new(SpecExpression::Value(wrap(one.clone())));
+                    let a = Box::new(SpecExpression::value(wrap(left.clone())));
+                    let b = Box::new(SpecExpression::value(wrap(one.clone())));
                     let expression = match operator {
                         MachineBinaryOp::Add => SpecExpression::Add(a, b),
                         MachineBinaryOp::Subtract => SpecExpression::Subtract(a, b),
@@ -875,8 +875,8 @@ mod tests {
                 OldMachineTerm::Variable(Variable(992220)),
             );
             let expression = SpecExpression::Subtract(
-                Box::new(SpecExpression::Value(wrap(format, leaf))),
-                Box::new(SpecExpression::Value(wrap(
+                Box::new(SpecExpression::value(wrap(format, leaf))),
+                Box::new(SpecExpression::value(wrap(
                     format,
                     crate::kernel::machine_integer::range::constant_word(format, &1.into())
                         .unwrap(),
@@ -932,18 +932,18 @@ mod tests {
             let operand = |id| {
                 Box::new(SpecExpression::Requires {
                     requirement: Box::new(SpecProposition::Comparison {
-                        left: SpecExpression::Value(wrap(
+                        left: SpecExpression::value(wrap(
                             format,
                             OldMachineTerm::Variable(Variable(id)),
                         )),
                         operator: ComparisonOperator::NotEqual,
-                        right: SpecExpression::Value(wrap(
+                        right: SpecExpression::value(wrap(
                             format,
                             crate::kernel::machine_integer::range::constant_word(format, &0.into())
                                 .unwrap(),
                         )),
                     }),
-                    value: Box::new(SpecExpression::Value(wrap(
+                    value: Box::new(SpecExpression::value(wrap(
                         format,
                         OldMachineTerm::Variable(Variable(id)),
                     ))),
@@ -1010,12 +1010,12 @@ mod tests {
     #[test]
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
-            Box::new(SpecExpression::Value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(ProgramValue::Int32(
                 OldMachineTerm::Variable(Variable(990002)),
             )))
         };
         let unsigned = || {
-            Box::new(SpecExpression::Value(ProgramValue::UInt64(
+            Box::new(SpecExpression::value(ProgramValue::UInt64(
                 OldMachineTerm::Variable(Variable(990003)),
             )))
         };
@@ -1031,7 +1031,7 @@ mod tests {
         let signed_sum = SpecExpression::Add(signed(), signed());
         assert!(!evaluate(&signed_sum, false)[0].obligations.is_empty());
         let zero = || {
-            Box::new(SpecExpression::Value(ProgramValue::UInt64(
+            Box::new(SpecExpression::value(ProgramValue::UInt64(
                 OldMachineTerm::uint64_constant(0),
             )))
         };

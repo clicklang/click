@@ -5,7 +5,7 @@ fn name(name: &str) -> SpecExpression {
     SpecExpression::ProgramExpression(ProgramExpression::Variable(name.into()))
 }
 fn word(value: u64) -> SpecExpression {
-    SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(value)))
+    SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(value)))
 }
 fn add(left: SpecExpression, right: SpecExpression) -> SpecExpression {
     SpecExpression::Add(Box::new(left), Box::new(right))
@@ -127,14 +127,14 @@ fn native_fold_binders_shadow_shared_let_bindings() {
     let state =
         ExecutionState::new().with_local("x", int32(OldMachineTerm::Variable(Variable(992403))));
     let fold = SpecExpression::RangeFold {
-        start: Box::new(SpecExpression::Value(int32(0))),
-        end: Box::new(SpecExpression::Value(int32(2))),
-        initial: Box::new(SpecExpression::Value(int32(0))),
+        start: Box::new(SpecExpression::value(int32(0))),
+        end: Box::new(SpecExpression::value(int32(2))),
+        initial: Box::new(SpecExpression::value(int32(0))),
         accumulator: "v".into(),
         item: "i".into(),
-        body: Box::new(add(name("v"), SpecExpression::Value(int32(1)))),
+        body: Box::new(add(name("v"), SpecExpression::value(int32(1)))),
     };
-    let value = add(name("x"), SpecExpression::Value(int32(1)));
+    let value = add(name("x"), SpecExpression::value(int32(1)));
     let result = evaluate(SpecScope::unbound(&state, None), &bind("v", value, fold));
     let Some(KernelTermNode::Fold(fold)) = result.value.shared().map(KernelTerm::node) else {
         panic!("expected a retained fold");
@@ -152,9 +152,9 @@ fn fold_binding_scope_preserves_old_state_and_restores_outer_values() {
     let state = ExecutionState::new().with_local("v", int32(7));
     let old = ExecutionState::new().with_local("v", int32(99));
     let fold = SpecExpression::RangeFold {
-        start: Box::new(SpecExpression::Value(int32(0))),
-        end: Box::new(SpecExpression::Value(int32(2))),
-        initial: Box::new(SpecExpression::Value(int32(0))),
+        start: Box::new(SpecExpression::value(int32(0))),
+        end: Box::new(SpecExpression::value(int32(2))),
+        initial: Box::new(SpecExpression::value(int32(0))),
         accumulator: "v".into(),
         item: "i".into(),
         body: Box::new(SpecExpression::LoopEntryState(Box::new(name("v")))),

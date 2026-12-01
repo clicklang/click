@@ -127,7 +127,7 @@ fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts()
                             crate::kernel::program_expression::variable("i"),
                         ),
                         operator: ComparisonOperator::LessEqual,
-                        right: SpecExpression::Value(int32(1000 + index as u32)),
+                        right: SpecExpression::value(int32(1000 + index as u32)),
                     },
                     None,
                     Some(format!("member {index}")),

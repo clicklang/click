@@ -302,8 +302,24 @@ fn direct_result(value: &SpecExpression) -> bool {
 }
 fn zero(value: &SpecExpression) -> bool {
     match value {
-        SpecExpression::Value(value)
-        | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => match value {
+        SpecExpression::Value(value) => {
+            if let Some(pointer) = value.value().pointer() {
+                return pointer.is_null();
+            }
+            value
+                .value()
+                .written_machine()
+                .is_some_and(|(format, word)| match format {
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                        word.written_input_view().written_word32() == Some(0)
+                    }
+                    MachineIntegerType::UInt64 => {
+                        matches!(word.literal(), Some(uint64_constant!(0)))
+                    }
+                    _ => false,
+                })
+        }
+        SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => match value {
             ProgramValue::Pointer(p) => p.is_null(),
             ProgramValue::Int32(bits32_constant!(0))
             | ProgramValue::UInt32(bits32_constant!(0))
@@ -503,7 +519,7 @@ mod tests {
         SpecProposition::Comparison {
             left: variable(CONTRACT_RESULT),
             operator,
-            right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+            right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
         }
     }
     #[test]

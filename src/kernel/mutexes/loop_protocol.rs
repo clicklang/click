@@ -395,7 +395,7 @@ mod loop_rule_tests {
                     crate::kernel::program_expression::variable("parity"),
                 ),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(int32(1)),
+                right: SpecExpression::value(int32(1)),
             }),
             false,
             vec![guard],
@@ -574,9 +574,9 @@ mod loop_rule_tests {
         invalid.push(candidate);
         let mut candidate = definition.clone();
         candidate.facts.push(SpecProposition::Comparison {
-            left: SpecExpression::Value(int32(0)),
+            left: SpecExpression::value(int32(0)),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(1)),
+            right: SpecExpression::value(int32(1)),
         });
         invalid.push(candidate);
         for (role, retained_state, term_state) in [
