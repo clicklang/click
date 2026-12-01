@@ -1968,88 +1968,26 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 })?
             }
             Proposition::ConditionIs(condition, expected)
-                if let Some(native) = condition.try_old_form() =>
+                if let Some((format, relation, operands)) =
+                    condition.producer_view().comparison()
+                    && (format == MachineIntegerType::Int32
+                        || (relation == CompareRelation::Equal
+                            && matches!(
+                                format,
+                                MachineIntegerType::UInt32 | MachineIntegerType::Int64
+                            ))) =>
             {
-                let rewrite_term = |term: &OldMachineTerm| rewrite_term_offset(term, left, right);
-                let rewritten = match native {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: *format,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left,
-                        right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(rewrite_term(left)),
-                        right: Box::new(rewrite_term(right)),
-                    },
-                    _ => {
-                        return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(
-                            || {
-                                AtomicRewriteRefusal::Absent(
-                                    "`rewrite` pointer-offset equality does not occur in this goal"
-                                        .to_string(),
-                                )
-                            },
-                        );
-                    }
-                };
-                Proposition::condition_is(rewritten, *expected)
+                let rewritten = operands.map(|operand| {
+                    rewrite_term_offset(&operand.written_predicate_operand(), left, right)
+                });
+                Proposition::condition_is(
+                    StoredConditionTerm::from_written_machine_comparison(
+                        format,
+                        relation,
+                        rewritten.each_ref(),
+                    ),
+                    *expected,
+                )
             }
             Proposition::ResourceSeparate {
                 left: goal_left,
@@ -2341,88 +2279,34 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 goal.clone()
             }
             Proposition::ConditionIs(condition, expected)
-                if let Some(native) = condition.try_old_form() =>
+                if let Some((format, relation, operands)) =
+                    condition.producer_view().comparison()
+                    && (format == MachineIntegerType::Int32
+                        || (format == MachineIntegerType::UInt32
+                            && relation == CompareRelation::Equal)
+                        || format.format().bits() < 32) =>
             {
-                let rewrite_term =
-                    |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
-                let rewritten = match native {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: goal_left,
-                        right: goal_right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessThan,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: goal_left,
-                        right: goal_right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::LessEqual,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: goal_left,
-                        right: goal_right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterThan,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: goal_left,
-                        right: goal_right,
-                    } => OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::GreaterEqual,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    OldConditionTerm::Compare {
-                        format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                        relation: CompareRelation::Equal,
-                        left: goal_left,
-                        right: goal_right,
-                    } => OldConditionTerm::Compare {
-                        format: *format,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    // A native 8- or 16-bit comparison keeps its format.
-                    OldConditionTerm::Compare {
+                let rewritten = operands.map(|operand| {
+                    rewrite_load_pointers(&operand.written_predicate_operand(), &rewrite_pointer)
+                });
+                Proposition::condition_is(
+                    StoredConditionTerm::from_written_machine_comparison(
                         format,
                         relation,
-                        left: goal_left,
-                        right: goal_right,
-                    } if format.format().bits() < 32 => OldConditionTerm::Compare {
-                        format: *format,
-                        relation: *relation,
-                        left: Box::new(rewrite_term(goal_left)),
-                        right: Box::new(rewrite_term(goal_right)),
-                    },
-                    _ => {
-                        return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
-                            AtomicRewriteRefusal::Absent(
-                                "`rewrite` pointer equality does not occur in this goal"
-                                    .to_string(),
-                            )
-                        });
-                    }
-                };
-                Proposition::condition_is(rewritten, *expected)
+                        rewritten.each_ref(),
+                    ),
+                    *expected,
+                )
+            }
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().comparison().is_some()
+                    || condition.try_old_form().is_some() =>
+            {
+                return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                    AtomicRewriteRefusal::Absent(
+                        "`rewrite` pointer equality does not occur in this goal".to_string(),
+                    )
+                });
             }
             Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
                 let rewrite_term =
@@ -2470,21 +2354,20 @@ fn rewrite_atomic_proposition_by_exact_equality(
         }
         Ok(rewritten)
     }
-    let (left, right) = match equality {
-        condition_source_0 @ Proposition::ConditionIs(_, true) if let Some((OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, left, right }, _)) = condition_source_0.old_condition() => {
-            (left, right)
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true) if let Some((OldConditionTerm::Compare { format: MachineIntegerType::Int64, relation: CompareRelation::Equal, left, right }, _)) = condition_source_0.old_condition() => {
-            (left, right)
-        }
-        // A native 8- or 16-bit equality equates two values of its width.
-        condition_source_0 @ Proposition::ConditionIs(_, true) if let Some((OldConditionTerm::Compare { format, relation: CompareRelation::Equal, left, right }, _)) = condition_source_0.old_condition() && (format.format().bits() < 32) =>
-        {
-            (left, right)
-        }
-        _ => return Err("`rewrite` expects a mathematical Integer, native 32-bit/64-bit, pointer, or algebraic equality".into()),
-
+    let comparison = match equality {
+        Proposition::ConditionIs(condition, true) => condition.producer_view().comparison(),
+        _ => None,
     };
+    let Some((format, CompareRelation::Equal, operands)) = comparison.filter(|(format, _, _)| {
+        matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+        ) || format.format().bits() < 32
+    }) else {
+        return Err("`rewrite` expects a mathematical Integer, native 32-bit/64-bit, pointer, or algebraic equality".into());
+    };
+    let written = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
+    let [left, right] = written.each_ref().map(|operand| operand.as_ref());
     fn rewrite_offset_term(
         offset: &AddressOffset,
         from: &OldMachineTerm,
@@ -2656,15 +2539,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
         }
     }
 
-    let full_width_equality = matches!(&equality, condition_source_0 @ Proposition::ConditionIs(
-            _,
-            true
-        ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: _,
-                right: _
-            }, _))));
+    let full_width_equality = format == MachineIntegerType::Int64;
     let rewrite_range_bound = |range: &MemoryRange, bound: &OldMachineTerm| {
         // A narrow equality cannot replace the complete value of a native
         // bound, even when both are represented by the same term variant.
@@ -2859,6 +2734,86 @@ fn rewrite_atomic_proposition_by_exact_equality(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointer_rewrites_keep_written_comparison_and_selected_read() {
+        use crate::kernel::MachineOperandView;
+
+        let _session = VerificationSession::enter();
+        let from = Address::symbolic(Variable(998_950));
+        let other_base = Address::symbolic(Variable(998_951));
+        let other_offset = from.offset_by_bytes(16);
+        for (to, format, relation, kind, bytes) in [
+            (
+                &other_base,
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                LoadKind::Int32,
+                4,
+            ),
+            (
+                &other_base,
+                MachineIntegerType::UInt8,
+                CompareRelation::LessThan,
+                LoadKind::UInt8,
+                1,
+            ),
+            (
+                &other_offset,
+                MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                LoadKind::Int32,
+                4,
+            ),
+            (
+                &other_offset,
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                LoadKind::Bits64,
+                8,
+            ),
+        ] {
+            let memory = intern_memory(
+                SymbolicMemory::new().store(to.clone(), ProgramValue::Int32(7u32.into())),
+            );
+            let point = ProgramPoint::at(&memory).for_exact_read();
+            let load =
+                crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, kind, bytes);
+            let bound = OldMachineTerm::Variable(Variable(998_952));
+            let goal = Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format,
+                    relation,
+                    [&load, &bound].map(MachineOperandView::Old),
+                ),
+                false,
+            );
+            let cited = Proposition::condition_is(
+                OldConditionTerm::address_equal(from.clone(), to.clone()),
+                true,
+            );
+            let Proposition::ConditionIs(rewritten, false) =
+                rewrite_atomic_proposition_by_exact_equality(&goal, &cited).unwrap()
+            else {
+                panic!("expected the rewritten comparison to retain false polarity");
+            };
+            let (written_format, written_relation, [read, written_bound]) =
+                rewritten.producer_view().comparison().unwrap();
+            assert_eq!((written_format, written_relation), (format, relation));
+            assert_eq!(written_bound.written_predicate_operand().as_ref(), &bound);
+            let selected = crate::kernel::eval::scalar_read_observation(read).unwrap();
+            assert_eq!(selected.point, point);
+            assert_eq!(&selected.pointer, to);
+            assert_eq!((selected.kind, selected.bytes), (kind, bytes));
+            assert!(
+                rewritten
+                    .root()
+                    .unwrap()
+                    .cached_condition_output()
+                    .is_none()
+            );
+        }
+    }
 
     #[test]
     fn rebuilt_overflow_goal_keeps_its_operands_and_operation() {

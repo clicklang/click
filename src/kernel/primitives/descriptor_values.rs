@@ -1067,6 +1067,31 @@ impl StoredConditionTerm {
         )))
     }
 
+    /// Store an exact comparison without folding, retaining structure when the
+    /// arithmetic importer can round-trip both operands.
+    pub(in crate::kernel) fn from_written_machine_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Self {
+        written_machine_comparison(
+            format,
+            relation,
+            operands,
+            &mut KernelTermImport::for_exact_field_inputs(),
+        )
+        .map_or_else(
+            || {
+                Self::written_machine_comparison_with_raw_reads(
+                    format,
+                    relation,
+                    operands.map(MachineOperandView::Old),
+                )
+            },
+            |root| Self(StoredCondition::Shared(root)),
+        )
+    }
+
     /// Keep raw load descriptors with their producer's written address and state.
     pub(in crate::kernel) fn written_machine_comparison_with_raw_reads(
         format: MachineIntegerType,
