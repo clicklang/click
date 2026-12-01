@@ -3443,6 +3443,33 @@ mod tests {
     use super::*;
     use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue, SharedMemory};
 
+    #[test]
+    fn stored_conditionals_print_both_narrow_literal_arms_in_their_written_format() {
+        use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerType as M};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, high, expected) in [
+            (M::Int8, 0x80, "if true { -128 } else { 7 }"),
+            (M::UInt8, 0x80, "if true { 128 } else { 7 }"),
+            (M::Int16, 0xffff, "if true { -1 } else { 7 }"),
+            (M::UInt16, 0xffff, "if true { 65535 } else { 7 }"),
+        ] {
+            let literal = |bits| {
+                KernelTermImport::for_exact_field_inputs()
+                    .machine(format, &OldMachineTerm::Constant { format, bits })
+            };
+            let root = KernelTerm::machine_if_shared(
+                format,
+                [KernelTerm::boolean_literal(true), literal(high), literal(7)],
+            );
+            let mut labels = MemoryStateLabels::default();
+            let text = printer(&mut labels, Mode::Source)
+                .bitvector_operand(MachineOperandView::Shared(&root), None, 0)
+                .expect("source conditional")
+                .text;
+            assert_eq!(text, expected);
+        }
+    }
+
     fn equality(value: OldMachineTerm) -> Proposition {
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
