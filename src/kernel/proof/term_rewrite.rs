@@ -804,7 +804,14 @@ fn collect_stored_program_carriers(value: &StoredProgramValue, variables: &mut C
 }
 
 fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut CarrierVariables) {
-    if let Some(root) = stored_numeric_root(value.value()) {
+    if let Some(root) = value.root()
+        && matches!(
+            root.node(),
+            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+        )
+    {
+        collect_machine_operand_carriers(MachineOperandView::Shared(root), variables);
+    } else if let Some(root) = stored_numeric_root(value.value()) {
         collect_numeric_carriers(std::slice::from_ref(root), variables);
     } else {
         // Other stored roots retain their producer's reading. In particular a
@@ -4458,6 +4465,27 @@ impl<'a> TermRewrite<'a> {
         }
         let result = match term {
             Term::Algebraic(v) => Term::Algebraic(self.algebraic(v.old_form()).into()),
+            Term::Bitvector32(v)
+                if v.root().is_some_and(|root| {
+                    root.is_shared_machine_operand()
+                        && matches!(
+                            root.node(),
+                            KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
+                        )
+                }) =>
+            {
+                let root = v.root().expect("stored machine operand");
+                let Some(result) = self.shared_machine_operand(root) else {
+                    if self.refusal_status().is_none() {
+                        self.unsupported_integer_scope = true;
+                    }
+                    return exhausted_term(term);
+                };
+                Term::Bitvector32(
+                    StoredMachineTerm::from_value(ExecutionValue::Shared(result))
+                        .expect("rewritten machine result"),
+                )
+            }
             Term::Bitvector32(v) => Term::Bitvector32(v.map_native(|word| self.bits(word))),
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
             Term::ProgramValue(v) => Term::ProgramValue(self.value(v.old_form()).into()),

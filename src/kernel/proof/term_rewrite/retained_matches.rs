@@ -446,6 +446,18 @@ mod tests {
                 arguments[0].clone()
             });
             assert_eq!(actual, expected);
+
+            let term = Term::Bitvector32(
+                StoredMachineTerm::from_value(ExecutionValue::Shared(matched.clone())).unwrap(),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let mut rewrite = TermRewrite::empty();
+            let Term::Bitvector32(output) = rewrite.term(&term) else {
+                panic!("machine result")
+            };
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(output.root(), Some(expected.as_ref().unwrap_or(&matched)));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
