@@ -119,8 +119,9 @@ pub(crate) struct PureApplicationIdentity {
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
     name: String,
-    slots: Vec<ApplicationSlot>,
-    output: OnceLock<OldMachineTerm>,
+    slots: Option<Vec<ApplicationSlot>>,
+    arguments: OnceLock<Vec<PureFunctionArgument>>,
+    native_output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
 }
 
@@ -297,11 +298,28 @@ impl SharedPureApplication {
         // Semantic identity is interned separately from the exact payload.
         // A caller never receives a previous producer's native/shared reading,
         // and repeated readings do not accumulate a bucket of payload versions.
+        // A descriptor-only application can borrow the supplied argument vector
+        // as its complete written call. Only native machine slots need splitting
+        // into a lookup key and a replayable producer.
+        let native_output = OnceLock::new();
+        let slots = if arguments
+            .iter()
+            .any(|argument| matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
+        {
+            Some(arguments.into_iter().map(ApplicationSlot::new).collect())
+        } else {
+            native_output.get_or_init(|| OldMachineTerm::ClickFunctionApplication {
+                name: name.clone(),
+                arguments,
+            });
+            None
+        };
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
             name,
-            slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
-            output: OnceLock::new(),
+            slots,
+            arguments: OnceLock::new(),
+            native_output,
             common_arguments: Mutex::new(None),
         }))
     }
@@ -431,39 +449,52 @@ impl SharedPureApplication {
         &self.0.name
     }
     pub(crate) fn arity(&self) -> usize {
-        self.0.slots.len()
+        match &self.0.slots {
+            Some(slots) => slots.len(),
+            None => self.supplied_arguments().len(),
+        }
     }
     pub(in crate::kernel) fn written_machine_argument(
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
-        match &self.0.slots[index] {
+        match &self.0.slots.as_ref()?[index] {
             ApplicationSlot::Machine { producer, .. } => Some(producer),
             ApplicationSlot::Input(_) => None,
         }
     }
 
     pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
-        self.0.slots[index].written()
+        match &self.0.slots {
+            Some(slots) => slots[index].written(),
+            None => &self.supplied_arguments()[index],
+        }
+    }
+    fn supplied_arguments(&self) -> &[PureFunctionArgument] {
+        match self.0.native_output.get() {
+            Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) => arguments,
+            _ => unreachable!("descriptor-only application owns its supplied call"),
+        }
     }
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = self.native_call() else {
-            unreachable!("application payload")
+        let Some(slots) = &self.0.slots else {
+            return self.supplied_arguments();
         };
-        arguments
+        self.0.arguments.get_or_init(|| {
+            crate::instrumentation::record_deterministic_work(slots.len());
+            slots.iter().map(|slot| slot.written().clone()).collect()
+        })
     }
+    /// Compatibility output for callers that still borrow a complete machine
+    /// word. Reading the name, slots, or identity does not construct this output.
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
-        self.0
-            .output
-            .get_or_init(|| OldMachineTerm::ClickFunctionApplication {
+        self.0.native_output.get_or_init(|| {
+            crate::instrumentation::record_deterministic_work(self.arity() + 1);
+            OldMachineTerm::ClickFunctionApplication {
                 name: self.0.name.clone(),
-                arguments: self
-                    .0
-                    .slots
-                    .iter()
-                    .map(|slot| slot.written().clone())
-                    .collect(),
-            })
+                arguments: self.arguments().to_vec(),
+            }
+        })
     }
 }
 
