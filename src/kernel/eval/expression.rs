@@ -293,10 +293,20 @@ pub(in crate::kernel) fn add_narrow_integer_range_execution_pure_facts(
     assumptions: &PureFactContext,
     value: &ProgramValue,
 ) {
+    add_bool_cast_range_facts(facts, assumptions, || {
+        crate::kernel::program_bool_cast_range_facts(value)
+    });
+}
+
+fn add_bool_cast_range_facts(
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    range: impl FnOnce() -> Option<Vec<Proposition>>,
+) {
     if SPECIFICATION_READS.with(|depth| depth.get() > 0) {
         return;
     }
-    let Some(range_facts) = crate::kernel::program_bool_cast_range_facts(value) else {
+    let Some(range_facts) = range() else {
         return;
     };
     for proposition in range_facts {
@@ -2048,16 +2058,49 @@ fn evaluate_program_cast_paths(
             budget,
         );
     }
+    Ok(evaluate_cast_value_paths(
+        state,
+        expression,
+        target_type,
+        integer_mode,
+        pointee_struct_size,
+        explicit_qualification,
+        assumptions,
+        budget,
+    )?
+    .into_iter()
+    .map(ExpressionPath::into_native)
+    .collect())
+}
+
+pub(super) fn evaluate_cast_value_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    target_type: ProgramType,
+    integer_mode: IntegerCastMode,
+    pointee_struct_size: Option<u32>,
+    explicit_qualification: bool,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath<ExecutionValue>>> {
     let _word_representation = target_type
         .is_pointer()
         .then(|| WordRepresentationScope::enter(true));
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
+    let destination = MachineIntegerType::from_program_type(target_type);
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
+        if let (Some(destination), ExpressionOutcome::Value(value)) = (destination, &path.outcome)
+            && let Some(result) =
+                crate::kernel::spec::execution_machine_cast(value, destination, integer_mode)
+        {
+            paths.push(path.map_value(|_| ExecutionValue::Shared(result)));
+            continue;
+        }
         let ExpressionPath {
             outcome,
             mut facts,
             mut obligations,
-        } = path;
+        } = path.into_native();
         // Converting a freed pointer to an integer (or to `_Bool`) uses its
         // indeterminate value; a pointer-to-pointer cast only retags it, like
         // a store. See `freed_pointer_use`.
@@ -2362,7 +2405,7 @@ fn evaluate_program_cast_paths(
             ExpressionOutcome::RuntimeError(error) => ExpressionOutcome::RuntimeError(error),
         };
         paths.push(ExpressionPath {
-            outcome,
+            outcome: outcome.map_value(ExecutionValue::Native),
             facts,
             obligations,
         });
@@ -3428,26 +3471,27 @@ fn add_retained_local_range_facts(
     assumptions: &PureFactContext,
     value: &ExecutionValue,
 ) {
-    if let Some(root) = value.shared()
-        && root.requires_stored_boolean()
-    {
-        let word = root.boolean_value().expect("logical Boolean");
-        return add_narrow_integer_range_execution_pure_facts(facts, assumptions, &word);
-    }
-    if let Some(native) = value.native_payload() {
-        return add_narrow_integer_range_execution_pure_facts(facts, assumptions, native);
-    }
-    if let Some(root) = value.shared()
-        && matches!(root.node(), KernelTermNode::BoolCast { .. })
-        && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
-    {
-        let native = format.value_from_term(
-            root.machine_conversion_leaf()
-                .expect("Boolean cast")
-                .clone(),
-        );
-        add_narrow_integer_range_execution_pure_facts(facts, assumptions, &native);
-    }
+    add_bool_cast_range_facts(facts, assumptions, || {
+        if let Some(root) = value.shared()
+            && root.requires_stored_boolean()
+        {
+            if root.cached_condition_output().is_some() {
+                return crate::kernel::program_bool_cast_range_facts(&root.boolean_value()?);
+            }
+            return crate::kernel::bool_cast_range_facts(&KernelTerm::boolean_cast(
+                MachineIntegerType::Int32,
+                root.clone(),
+            ));
+        }
+        if let Some(native) = value.native_payload() {
+            return crate::kernel::program_bool_cast_range_facts(native);
+        }
+        let format = MachineIntegerType::from_program_type(value.program_type())?;
+        if format.format().bits() > 64 {
+            return None;
+        }
+        crate::kernel::bool_cast_range_facts(value.shared()?)
+    });
 }
 
 /// A successful C access supplies the value. The call output receipt

@@ -158,6 +158,45 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         budget.check_path_width(paths.len())?;
         return Ok(paths);
     }
+    if let ProgramExpression::Cast {
+        expression: operand,
+        target_type,
+        integer_mode,
+        pointee_struct_size,
+        explicit_qualification,
+        ..
+    } = expression
+        && MachineIntegerType::from_program_type(*target_type)
+            .is_some_and(|format| format.format().bits() <= 64)
+        && matches!(
+            integer_mode,
+            IntegerCastMode::Modulo
+                | IntegerCastMode::Standard
+                | IntegerCastMode::CConversion
+                | IntegerCastMode::ResultConversion
+        )
+    {
+        budget.consume_expression_step()?;
+        let paths = super::expression::evaluate_cast_value_paths(
+            state,
+            operand,
+            *target_type,
+            *integer_mode,
+            *pointee_struct_size,
+            *explicit_qualification,
+            assumptions,
+            budget,
+        )?;
+        return Ok(paths
+            .into_iter()
+            .map(|path| {
+                path.map_value(|value| match value {
+                    ExecutionValue::Native(native) => ExecutionValue::retain_formed_pointer(native),
+                    shared => shared,
+                })
+            })
+            .collect());
+    }
     let narrow = if let ProgramExpression::Cast {
         expression,
         target_type,
@@ -1806,26 +1845,169 @@ mod tests {
     }
 
     #[test]
+    fn execution_modulo_casts_keep_the_conversion_table_spelling_and_bool_guard() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let evaluate = |value, destination: MachineIntegerType, integer_mode| {
+            let expression = ProgramExpression::Cast {
+                expression: Box::new(ProgramExpression::Value(value)),
+                target_type: destination.program_type(),
+                integer_mode,
+                pointee_struct: None,
+                pointee_struct_size: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            };
+            evaluate_expression_value_paths(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let formats = [
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
+        ];
+        for source in formats {
+            let sign_bit = 1u128 << (source.format().bits() - 1);
+            for word in [
+                OldMachineTerm::Variable(Variable(998328)),
+                source
+                    .constant_term(crate::kernel::MachineIntegerConstant::from_term_bits(
+                        source.format(),
+                        sign_bit,
+                    ))
+                    .unwrap(),
+            ] {
+                let input = source.value_from_term(word);
+                for destination in formats {
+                    for mode in [
+                        IntegerCastMode::Modulo,
+                        IntegerCastMode::CConversion,
+                        IntegerCastMode::ResultConversion,
+                    ] {
+                        let expected = if mode == IntegerCastMode::Modulo {
+                            crate::kernel::machine_integer::conversion::convert_value(
+                                input.clone(),
+                                destination,
+                            )
+                            .unwrap()
+                        } else {
+                            super::super::expression::cast_program_value_to_type(
+                                input.clone(),
+                                destination.program_type(),
+                                super::super::expression::IntegerConversion::Modular,
+                                &mut Vec::new(),
+                                &PureFactContext::new(),
+                            )
+                            .unwrap()
+                        };
+                        let exports = KernelTermExport::machine_export_count();
+                        let path = evaluate(input.clone(), destination, mode);
+                        assert!(path.facts.is_empty() && path.obligations.is_empty());
+                        let ExpressionOutcome::Value(result) = path.outcome else {
+                            panic!("conversion refused");
+                        };
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
+                        if source != destination {
+                            assert!(result.shared().is_some());
+                        }
+                        assert_eq!(
+                            result.into_native(),
+                            expected,
+                            "{source:?} to {destination:?} in {mode:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let guard =
+            KernelTerm::checked_call(KernelType::Bool, "execution_cast_guard".into(), vec![]);
+        let input =
+            ProgramValue::of_stored_bool(StoredConditionTerm::from_root(guard.clone()).unwrap());
+        for mode in [
+            IntegerCastMode::Standard,
+            IntegerCastMode::CConversion,
+            IntegerCastMode::ResultConversion,
+            IntegerCastMode::Modulo,
+        ] {
+            let path = evaluate(input.clone(), T::Int16, mode);
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = path.outcome else {
+                panic!("expected typed Boolean cast");
+            };
+            assert!(
+                matches!(result.node(), KernelTermNode::BoolCast { destination: T::Int16, operand } if operand == &guard)
+            );
+        }
+    }
+
+    #[test]
     fn retained_local_bool_cast_keeps_its_original_range_facts() {
         let _session = crate::kernel::VerificationSession::enter();
+        use crate::kernel::{CompareRelation as R, MachineIntegerConstant, StoredConditionTerm};
+        use MachineIntegerType as T;
         for format in [
-            MachineIntegerType::UInt8,
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt32,
-            MachineIntegerType::Int64,
+            T::Int8,
+            T::UInt8,
+            T::Int16,
+            T::UInt16,
+            T::Int32,
+            T::UInt32,
+            T::Int64,
+            T::UInt64,
         ] {
-            let term = OldMachineTerm::bool_cast_stored(
-                format,
-                crate::kernel::StoredConditionTerm::variable(Variable(998325)),
-            );
-            let expected =
-                crate::kernel::program_bool_cast_range_facts(&format.value_from_term(term.clone()))
+            let guard = StoredConditionTerm::variable(Variable(998325));
+            let root = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
+            let word = OldMachineTerm::bool_cast_stored(format, guard);
+            let width = format.format().bits();
+            let literal_format = if width == 32 { T::Int32 } else { format };
+            let comparison_format = if width == 64 {
+                T::Int64
+            } else {
+                literal_format
+            };
+            let compare = |relation, bits| {
+                let endpoint = literal_format
+                    .constant_term(MachineIntegerConstant::from_term_bits(
+                        literal_format.format(),
+                        bits,
+                    ))
                     .unwrap();
-            let root = KernelTermImport::default().machine(format, &term);
+                Proposition::condition_is(
+                    StoredConditionTerm::machine_compare(
+                        comparison_format,
+                        relation,
+                        word.clone(),
+                        endpoint,
+                    ),
+                    true,
+                )
+            };
+            let mut expected = Vec::new();
+            if width < 64 {
+                expected.extend([compare(R::GreaterEqual, 0), compare(R::LessEqual, 1)]);
+            }
+            expected.push(Proposition::Or(
+                Box::new(compare(R::Equal, 0)),
+                Box::new(compare(R::Equal, 1)),
+            ));
             let mut state = ExecutionState::new();
             state.locals.set_retained_typed_with_all_qualifiers(
                 "flag",
-                ExecutionValue::from(root),
+                ExecutionValue::from(root.clone()),
                 format.program_type(),
                 false,
                 false,
@@ -1840,6 +2022,10 @@ mod tests {
                 &mut ExecutionBudget::new(),
             )
             .unwrap();
+            assert!(
+                !root.has_cached_machine_leaf(),
+                "{format:?} reboxed the cast"
+            );
             let actual = paths[0]
                 .facts
                 .iter()
