@@ -422,6 +422,13 @@ the type-evidence predicate as before.
 A native application lowering inlines, because it passes a callback or
 returns a proposition, and is no slice operation, elaborates to
 `SurfaceTerm::Specialized`, its body a native term.
+A slice operation lowering reads before any other call elaborates to its
+slice form at the definition lowering instantiates: a string or slice's
+length or data pointer (`SurfaceTerm::SliceLength`, `SliceData`), a slice
+retyped between `Str` and `Slice<uint8>` (`SliceCast`), a slice from raw
+parts (`SliceFromRawParts`), and a subslice, or a subslice's component,
+under the bounds it owes (`Requires`). A call lowering refuses stays
+`Untyped`.
 A chain `b + 1 + 2 + ...` of literal addends on a base with no pointer
 element elaborates to `SurfaceTerm::AddChain`, the base and its addends in
 source order, which lowering builds iteratively as native additions, as the

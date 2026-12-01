@@ -188,6 +188,27 @@ pub(crate) enum SurfaceTerm {
         base: Box<SurfaceTerm>,
         addends: Vec<SurfaceTerm>,
     },
+    /// A slice's element count, `s.len()`.
+    SliceLength { slice: Box<SurfaceTerm> },
+    /// A slice's data pointer, `s.as_ptr()`.
+    SliceData { slice: Box<SurfaceTerm> },
+    /// A slice retyped between `Str` and `Slice<uint8>`, keeping its data
+    /// pointer and count.
+    SliceCast {
+        slice: Box<SurfaceTerm>,
+        element: crate::kernel::SliceElement,
+    },
+    /// The slice of `count` elements at `data`.
+    SliceFromRawParts {
+        data: Box<SurfaceTerm>,
+        count: Box<SurfaceTerm>,
+    },
+    /// `value`, defined where `requirement` holds: a subslice's component
+    /// owes its bounds.
+    Requires {
+        requirement: Box<SurfaceProposition<'static>>,
+        value: Box<SurfaceTerm>,
+    },
     /// `[elements]`: a sequence literal of native elements.
     SequenceLiteral { elements: Vec<SurfaceTerm> },
     /// `left ++ right` of two sequences.
@@ -1380,6 +1401,45 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::SliceLength { slice },
+            T::SliceLength {
+                slice: context_slice,
+            },
+        )
+        | (
+            T::SliceData { slice },
+            T::SliceData {
+                slice: context_slice,
+            },
+        ) => pair(slice, context_slice),
+        (
+            T::SliceCast { slice, element },
+            T::SliceCast {
+                slice: context_slice,
+                element: context_element,
+            },
+        ) if element == context_element => pair(slice, context_slice),
+        (
+            T::SliceFromRawParts { data, count },
+            T::SliceFromRawParts {
+                data: context_data,
+                count: context_count,
+            },
+        ) => {
+            pair(data, context_data);
+            pair(count, context_count);
+        }
+        (
+            T::Requires { requirement, value },
+            T::Requires {
+                requirement: context_requirement,
+                value: context_value,
+            },
+        ) => {
+            pair(value, context_value);
+            propositions.push((requirement, context_requirement));
+        }
         (
             T::AddChain { base, addends },
             T::AddChain {
