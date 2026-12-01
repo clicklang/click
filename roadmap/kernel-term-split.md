@@ -709,6 +709,11 @@ their order direction and polarity rules. Narrow promotions keep the
 underlying stored operand and distinguish signed and unsigned literals.
 [PR 4843](https://github.com/clicklang/click/pull/4843)
 
+Exact overflow lookup, signed-add guards, proof replay, contradiction
+indexing and width validation now read the stored overflow predicate.
+Read canonicalization keeps the outer overflow operation and polarity.
+[PR 4848](https://github.com/clicklang/click/pull/4848)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

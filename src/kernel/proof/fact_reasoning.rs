@@ -549,35 +549,19 @@ fn normalize_condition_selection(
     {
         return Ok(());
     }
-    // Only the recorded-value rules below require a written machine comparison.
-    let goal_condition = stored_goal.as_ref().and_then(|(field, truth)| {
-        (*truth && field.producer_view().comparison().is_some()).then(|| field.old_form())
-    });
-    if let Some(OldConditionTerm::Compare {
-        format: MachineIntegerType::Int64,
-        relation: CompareRelation::Equal,
-        left,
-        right,
-    }) = goal_condition
-        && crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
+    if let Some((field, true)) = &stored_goal
+        && let Some((format, CompareRelation::Equal, operands)) = field.producer_view().comparison()
+        && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
     {
-        return Ok(());
-    }
-    if let Some(OldConditionTerm::Compare {
-        format:
-            MachineIntegerType::Int8
-            | MachineIntegerType::UInt8
-            | MachineIntegerType::Int16
-            | MachineIntegerType::UInt16
-            | MachineIntegerType::Int32
-            | MachineIntegerType::UInt32,
-        relation: CompareRelation::Equal,
-        left,
-        right,
-    }) = goal_condition
-        && crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
-    {
-        return Ok(());
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        let recorded = if format == MachineIntegerType::Int64 {
+            crate::kernel::memory_history::wide_read_has_recorded_value(&left, &right, &selected)
+        } else {
+            crate::kernel::memory_history::narrow_read_has_recorded_value(&left, &right, &selected)
+        };
+        if recorded {
+            return Ok(());
+        }
     }
     if let Proposition::MemoryReadDefined {
         memory,
