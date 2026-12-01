@@ -4,7 +4,7 @@ use crate::kernel::assumptions::load_state_and_pointer;
 use crate::kernel::assumptions::{parameter_alias_bucket, parameter_partition_variable};
 use crate::kernel::reasoning::memories_match_for_pointer_load;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{OldConditionTerm, Proposition};
+use crate::kernel::{Proposition, StoredConditionTerm};
 use std::collections::BTreeSet;
 
 impl EqualityGraph {
@@ -81,14 +81,14 @@ impl EqualityGraph {
     pub(in crate::kernel) fn exact_uint64_equalities(
         &self,
         term: &OldMachineTerm,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &OldConditionTerm)> {
+    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
         self.exact_uint64_equalities_view(crate::kernel::MachineOperandView::Old(term))
     }
 
     pub(in crate::kernel) fn exact_uint64_equalities_view(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
-    ) -> impl Iterator<Item = (&OldMachineTerm, &OldConditionTerm)> {
+    ) -> impl Iterator<Item = (&OldMachineTerm, &StoredConditionTerm)> {
         self.admitted
             .bitvector64_equality_facts
             .get(
@@ -117,7 +117,7 @@ impl EqualityGraph {
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
         term: &OldMachineTerm,
-    ) -> Vec<(OldMachineTerm, OldConditionTerm)> {
+    ) -> Vec<(OldMachineTerm, StoredConditionTerm)> {
         let exact = self
             .admitted
             .bitvector64_equality_facts
@@ -147,12 +147,8 @@ impl EqualityGraph {
             .get(&(pointer.clone(), kind));
         for condition in candidates.into_iter().flat_map(|sources| sources.iter()) {
             crate::instrumentation::record_deterministic_work(1);
-            let OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } = condition
+            let Some((MachineIntegerType::Int64, CompareRelation::Equal, [left, right])) =
+                condition.written_comparison_operands()
             else {
                 continue;
             };
@@ -167,7 +163,7 @@ impl EqualityGraph {
                 {
                     continue;
                 }
-                transported.push((other.as_ref().clone(), condition.clone()));
+                transported.push((other.clone(), condition.clone()));
             }
         }
         transported

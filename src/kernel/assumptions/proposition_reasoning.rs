@@ -1039,98 +1039,44 @@ impl PureFactContext {
             (
                 Proposition::ConditionIs(left_condition, left_value),
                 Proposition::ConditionIs(right_condition, right_value),
-            ) if left_value == right_value => self.conditions_equal_modulo_proven_terms(
-                left_condition.old_form(),
-                right_condition.old_form(),
-            ),
+            ) if left_value == right_value => {
+                self.conditions_equal_modulo_proven_terms(left_condition, right_condition)
+            }
             _ => false,
         }
     }
 
     fn conditions_equal_modulo_proven_terms(
         &self,
-        left: &OldConditionTerm,
-        right: &OldConditionTerm,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
     ) -> bool {
-        if left == right {
+        if left.matches_written_field(right) {
             return true;
         }
-        let operands = match (left, right) {
-            (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: a,
-                    right: b,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: c,
-                    right: d,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: a,
-                    right: b,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left: c,
-                    right: d,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: a,
-                    right: b,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left: c,
-                    right: d,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: a,
-                    right: b,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left: c,
-                    right: d,
-                },
-            )
-            | (
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: a,
-                    right: b,
-                },
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: c,
-                    right: d,
-                },
-            ) => Some((a, b, c, d)),
-            _ => None,
-        };
-        let Some((a, b, c, d)) = operands else {
+        let (
+            Some((left_format, left_relation, [a, b])),
+            Some((right_format, right_relation, [c, d])),
+        ) = (
+            left.written_comparison_operands(),
+            right.written_comparison_operands(),
+        )
+        else {
             return false;
         };
+        let matching_format = if left_relation == CompareRelation::Equal {
+            [left_format, right_format].into_iter().all(|format| {
+                matches!(
+                    format,
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                )
+            })
+        } else {
+            left_format == MachineIntegerType::Int32 && right_format == MachineIntegerType::Int32
+        };
+        if !matching_format || left_relation != right_relation {
+            return false;
+        }
         let le_holds = |x: &OldMachineTerm, y: &OldMachineTerm| {
             let condition = StoredConditionTerm::signed_less_equal(x.clone(), y.clone());
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
@@ -3243,22 +3189,15 @@ impl PureFactContext {
         let Proposition::Implies(antecedent, consequent) = body.as_ref() else {
             return;
         };
-        let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            truth,
-        )) = consequent.as_ref().old_condition()
+        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], truth)) =
+            consequent.written_machine_comparison()
         else {
             return;
         };
         let source = std::sync::Arc::new(proposition.clone());
         for (selected, other, reversed) in [(left, right, false), (right, left, true)] {
             for (antecedent, other, truth) in [
-                (antecedent.as_ref().clone(), other, *truth),
+                (antecedent.as_ref().clone(), other, truth),
                 (antecedent.as_ref().clone(), selected, true),
                 (
                     Proposition::condition_is(
@@ -3269,13 +3208,9 @@ impl PureFactContext {
                     true,
                 ),
             ] {
-                let Some(query) = Self::universal_equality_query(
-                    **var,
-                    antecedent,
-                    selected.as_ref().clone(),
-                    other.as_ref().clone(),
-                    truth,
-                ) else {
+                let Some(query) =
+                    Self::universal_equality_query(**var, antecedent, selected, other, truth)
+                else {
                     continue;
                 };
                 if let Some(key) = crate::kernel::proof::proposition_identity_key(&query)
@@ -3292,8 +3227,8 @@ impl PureFactContext {
     fn universal_equality_query(
         var: Variable,
         antecedent: Proposition,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
         truth: bool,
     ) -> Option<Proposition> {
         crate::kernel::quantifiers::forall_over(
@@ -3303,12 +3238,11 @@ impl PureFactContext {
             &Proposition::Implies(
                 Box::new(antecedent),
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    },
+                    StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [left, right],
+                    ),
                     truth,
                 )),
             ),
@@ -3338,8 +3272,7 @@ impl PureFactContext {
                 false,
             ),
         ] {
-            let Some(query) =
-                Self::universal_equality_query(var, antecedent, cell.clone(), right.clone(), truth)
+            let Some(query) = Self::universal_equality_query(var, antecedent, cell, right, truth)
             else {
                 continue;
             };
@@ -3374,8 +3307,8 @@ impl PureFactContext {
             {
                 continue;
             }
-            let Some((OldConditionTerm::Compare { left, right, .. }, truth)) =
-                consequent.as_ref().old_condition()
+            let Some((MachineIntegerType::Int32, CompareRelation::Equal, [left, right], truth)) =
+                consequent.written_machine_comparison()
             else {
                 unreachable!()
             };
@@ -3383,7 +3316,7 @@ impl PureFactContext {
             let value = if *reversed { left } else { right };
             return Some((
                 substitute_bitvector_variable(value, **source_var, &OldMachineTerm::Variable(var)),
-                *truth,
+                truth,
             ));
         }
         None

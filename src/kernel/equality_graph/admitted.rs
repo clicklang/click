@@ -31,14 +31,14 @@ pub(in crate::kernel) struct InputData {
     /// transport checks only this bucket; it never scans ambient conditions.
     pub(in crate::kernel) wide_load_sources: crate::persistent::PersistentMap<
         (Address, LoadKind),
-        crate::persistent::PersistentSet<OldConditionTerm>,
+        crate::persistent::PersistentSet<crate::kernel::StoredConditionTerm>,
     >,
     /// True 64-bit equalities as an undirected adjacency map, derived
     /// incrementally from `condition_facts`. Unchanged branches share it;
     /// inserting an equality updates only its two endpoints.
     pub(in crate::kernel) bitvector64_equality_facts: crate::persistent::PersistentMap<
         crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
-        crate::persistent::PersistentMap<OldMachineTerm, OldConditionTerm>,
+        crate::persistent::PersistentMap<OldMachineTerm, crate::kernel::StoredConditionTerm>,
     >,
     /// Exact literal-pinning source premises, in deterministic source order.
     pub(in crate::kernel) exact_constant_equalities: crate::persistent::PersistentMap<
