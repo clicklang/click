@@ -84,19 +84,8 @@ impl PureFactContext {
             return Some(value);
         }
         let view = BooleanOperandView::Native(condition);
-        if let Some((format, operation, operands)) =
-            crate::kernel::machine_integer::representation::overflow_operation(view)
-        {
-            return self.decide_ring_overflow(format, operation, operands);
-        }
         if let Some((format, operation, operands)) = view.overflow() {
-            return match (format, operation) {
-                (_, OverflowOperation::Divide) => self.decide_division_overflow(format, operands),
-                (MachineIntegerType::Int32, OverflowOperation::ShiftLeft) => {
-                    self.decide_left_shift_overflow(operands)
-                }
-                _ => None,
-            };
+            return self.decide_overflow_operands(format, operation, operands);
         }
         let base = crate::kernel::machine_integer::comparison::positive_decrement_base(view)?;
         let zero = OldMachineTerm::constant(0);
@@ -109,6 +98,27 @@ impl PureFactContext {
             true,
         ) || self.has_lower_bound_above_views(base, zero))
         .then_some(true)
+    }
+
+    pub(super) fn decide_overflow_operands(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Operation, representation};
+        if let Some(operation) = Operation::from_overflow(operation)
+            && representation::has_overflow_test(format)
+        {
+            return self.decide_ring_overflow(format, operation, operands);
+        }
+        match (format, operation) {
+            (_, OverflowOperation::Divide) => self.decide_division_overflow(format, operands),
+            (MachineIntegerType::Int32, OverflowOperation::ShiftLeft) => {
+                self.decide_left_shift_overflow(operands)
+            }
+            _ => None,
+        }
     }
 
     fn decide_left_shift_overflow(

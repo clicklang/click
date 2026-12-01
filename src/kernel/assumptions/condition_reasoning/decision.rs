@@ -342,6 +342,41 @@ impl PureFactContext {
         {
             return Some(value);
         }
+        if let Some((format, op, operands)) = condition.overflow() {
+            let (format, op, written) = match condition {
+                BooleanOperandView::Shared(root) => root
+                    .cached_condition_output()
+                    .and_then(|value| BooleanOperandView::Native(value).overflow())
+                    .unwrap_or((format, op, operands)),
+                BooleanOperandView::Native(_) => (format, op, operands),
+            };
+            // Use the written operands for both input representations so
+            // re-entry through a different representation hits the same key.
+            let operands = std::sync::Arc::new(
+                written.map(|operand| operand.written_predicate_operand().into_owned()),
+            );
+            return self.memoized_condition_decision(
+                ConditionDecisionKey::Overflow(format, op, operands.clone()),
+                || {
+                    let input = match condition {
+                        BooleanOperandView::Shared(_) => condition.stored_field(),
+                        BooleanOperandView::Native(_) => StoredConditionTerm::written_overflow(
+                            format,
+                            op,
+                            operands.each_ref().map(MachineOperandView::Old),
+                        ),
+                    };
+                    self.decide_overflow_as_written(&input, format, op, operands.each_ref())
+                        .or_else(|| {
+                            let resolved = condition_after_read(&input)?;
+                            if resolved.matches_written_field(&input) {
+                                return None;
+                            }
+                            self.decide_after_read(&resolved)
+                        })
+                },
+            );
+        }
         let written = condition.native();
         self.memoized_condition_decision(
             ConditionDecisionKey::Written(written.as_ref().clone()),
@@ -394,13 +429,80 @@ impl PureFactContext {
         // value stored there (`eval::read_over_write_value`). Consulted only
         // when the condition is undecided as written.
         self.decide_as_written(condition).or_else(|| {
-            read_over_write_condition(condition).and_then(|resolved| {
-                resolved
-                    .producer_view()
-                    .constant()
-                    .or_else(|| self.decide_as_written(resolved.try_old_form()?))
-            })
+            let resolved = condition_after_read(&condition.clone().into())?;
+            // A resolved literal has no written form.
+            let view = resolved.producer_view();
+            (view.constant().is_some()
+                || view.overflow().is_some()
+                || resolved.try_old_form() != Some(condition))
+            .then(|| self.decide_after_read(&resolved))
+            .flatten()
         })
+    }
+
+    fn decide_after_read(&self, field: &StoredConditionTerm) -> Option<bool> {
+        let view = field.producer_view();
+        if let Some(value) = view.constant() {
+            return Some(value);
+        }
+        if let Some((format, op, operands)) = view.overflow() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            return self.decide_overflow_as_written(
+                field,
+                format,
+                op,
+                written.each_ref().map(|operand| operand.as_ref()),
+            );
+        }
+        self.decide_as_written(field.try_old_form()?)
+    }
+
+    fn decide_overflow_as_written(
+        &self,
+        field: &StoredConditionTerm,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if let Some(value) = self.exact_overflow_value(format, op, left, right) {
+            return Some(value);
+        }
+        let operands = [left, right].map(MachineOperandView::Old);
+        if let Some(value) = [true, false]
+            .into_iter()
+            .find(|&value| self.knows_overflow_in_equality_graph(format, op, operands, value))
+        {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(field.clone(), value),
+            );
+            return Some(value);
+        }
+        let [a, b] = [left, right].map(|value| self.simplify_bitvector_under_assumptions(value));
+        let simplified = StoredConditionTerm::machine_overflows(format, op, a, b);
+        if let Some(value) = simplified.producer_view().constant() {
+            return Some(value);
+        }
+        if !simplified.matches_written_field(field) {
+            if let Some(value) = self
+                .condition_facts
+                .written_overflow_value(format, op, left, right)
+                .or_else(|| self.condition_facts.stored_value(&simplified))
+            {
+                return Some(value);
+            }
+            let (format, op, reduced) = simplified.producer_view().overflow()?;
+            let [a, b] = reduced.map(MachineOperandView::written_predicate_operand);
+            return self.exact_overflow_value(format, op, &a, &b).or_else(|| {
+                self.decide_overflow_operands(
+                    format,
+                    op,
+                    [a.as_ref(), b.as_ref()].map(MachineOperandView::Old),
+                )
+            });
+        }
+        self.exact_overflow_value(format, op, left, right)
+            .or_else(|| self.decide_overflow_operands(format, op, operands))
     }
 
     fn decide_as_written(&self, condition: &OldConditionTerm) -> Option<bool> {
@@ -2843,26 +2945,59 @@ impl PureFactContext {
 
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
-fn read_over_write_condition(condition: &OldConditionTerm) -> Option<StoredConditionTerm> {
-    let overflow = BooleanOperandView::Native(condition).overflow().is_some();
-    let input = if overflow {
-        // The fallback checks a temporary spelling of a stored predicate.
-        // Keep that spelling on this input instead of caching it on its root.
-        StoredConditionTerm::from_native_input(condition.clone())
-    } else {
-        condition.clone().into()
-    };
+fn condition_after_read(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
     let Proposition::ConditionIs(resolved, true) =
-        crate::kernel::eval::comparison_form(&Proposition::condition_is(input, true))?
+        crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
     else {
         return None;
     };
-    let changed = if overflow {
-        !resolved.matches_written_condition(condition)
-    } else {
-        resolved.try_old_form() != Some(condition)
+    Some(resolved)
+}
+
+#[test]
+fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
+    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, ProgramValue, VerificationSession};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let operation = OverflowOperation::Add;
+    let cell = Address::new("overflow-source".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let store = |state: &ExecutionState, bits| {
+        state.clone().with_memory(state.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(bits)),
+        ))
     };
-    changed.then_some(resolved)
+    let first = store(&state, i32::MAX as u32);
+    let second = store(&first, 9);
+    let context = PureFactContext::new();
+    for (state, expected) in [(&first, true), (&second, false)] {
+        let read = crate::kernel::eval::scalar_read_for_exact_cell_at(
+            &state.program_point().for_exact_read(),
+            &cell,
+            LoadKind::Int32,
+            4,
+        );
+        let one = OldMachineTerm::constant(1);
+        let guard = StoredConditionTerm::written_overflow(
+            format,
+            operation,
+            [&read, &one].map(MachineOperandView::Old),
+        );
+        let root: &KernelTerm = guard.root().unwrap();
+        assert_eq!(
+            context.decide_boolean_operand(guard.operand_view()),
+            Some(expected)
+        );
+        assert!(root.cached_condition_output().is_none());
+        let old = OldConditionTerm::Overflows {
+            format,
+            op: operation,
+            left: Box::new(read),
+            right: Box::new(one),
+        };
+        assert_eq!(context.decide(&old), Some(expected));
+    }
 }
 
 #[test]
