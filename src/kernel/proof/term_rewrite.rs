@@ -319,6 +319,8 @@ fn program_value_variable(value: &ProgramValue) -> Option<Variable> {
         | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
         | ProgramValue::Int64(OldMachineTerm::Variable(variable))
         | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
+        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
         | ProgramValue::Float32(OldMachineTerm::Variable(variable))
         | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
         ProgramValue::Pointer(pointer) => match &pointer.base {
@@ -508,6 +510,8 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
         | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
         | ProgramValue::Int64(OldMachineTerm::Variable(variable))
         | ProgramValue::UInt64(OldMachineTerm::Variable(variable))
+        | ProgramValue::Int128(OldMachineTerm::Variable(variable))
+        | ProgramValue::UInt128(OldMachineTerm::Variable(variable))
         | ProgramValue::Float32(OldMachineTerm::Variable(variable))
         | ProgramValue::Float64(OldMachineTerm::Variable(variable)) => Some(*variable),
         ProgramValue::Pointer(pointer)
@@ -5688,20 +5692,6 @@ impl<'a> TermRewrite<'a> {
         replacement
     }
 
-    pub(super) fn reduce_known_int32_match(value: &OldMachineTerm) -> Option<OldMachineTerm> {
-        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
-            return None;
-        };
-        if !matches!(scrutinee.node, AlgebraicTermNode::Constructor { .. })
-            || !is_simple_int32_match(value)
-        {
-            return None;
-        }
-        let mut rewrite = Self::empty();
-        let reduced = rewrite.rewrite_bitvector_match_iota(scrutinee, arms);
-        rewrite.refusal().is_none().then_some(reduced).flatten()
-    }
-
     fn rewrite_bitvector_match_iota(
         &mut self,
         scrutinee: &AlgebraicTerm,
@@ -5717,30 +5707,9 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.bits(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
-        {
-            self.visits += field_rewrite.visits;
-        }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
-        }
-        self.changed = true;
-        Some(value)
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.bits(&arm.body))
+        })
     }
 
     fn rewrite_algebraic_match_iota(
@@ -5758,30 +5727,110 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.algebraic(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.algebraic(&arm.body))
+        })
+    }
+
+    fn in_match_arm<T>(
+        &mut self,
+        declarations: &[AlgebraicValue],
+        body: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Option<(Vec<AlgebraicValue>, T)> {
+        let saved_scope_id = self.scope_id;
+        let saved_shadowed = self.integer_shadowed;
+        let mut changes = Vec::new();
+        let mut bindings = declarations.to_vec();
+        let result = self
+            .rewrite_match_bindings(&mut bindings, &mut changes)
+            .then(|| body(self))
+            .flatten();
+        self.restore_scope(&changes, saved_scope_id, saved_shadowed);
+        result.map(|body| (bindings, body))
+    }
+
+    /// Compatibility traversal for untyped bitvector outputs. Both kinds of
+    /// substitution enter the same lexical scope as retained match arms.
+    fn written_machine_arms(
+        &mut self,
+        arms: &[AlgebraicBitvectorMatchArm],
+        mut body: impl FnMut(&mut Self, &OldMachineTerm) -> OldMachineTerm,
+    ) -> Option<Vec<AlgebraicBitvectorMatchArm>> {
+        arms.iter()
+            .map(|arm| {
+                let (bindings, body) =
+                    self.in_match_arm(&arm.bindings, |rewrite| Some(body(rewrite, &arm.body)))?;
+                if self.checked_work_exhausted() {
+                    return None;
+                }
+                Some(AlgebraicBitvectorMatchArm {
+                    variant: arm.variant.clone(),
+                    binding_names: arm.binding_names.clone(),
+                    bindings,
+                    body,
+                })
+            })
+            .collect()
+    }
+
+    pub(in crate::kernel) fn substitute_written_machine_match(
+        term: &OldMachineTerm,
+        from: Variable,
+        to: &OldMachineTerm,
+    ) -> OldMachineTerm {
+        use crate::kernel::reasoning::substitute_bitvector_variable;
+        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {
+            unreachable!("written match");
+        };
+        let source = OldMachineTerm::Variable(from);
+        let mut rewrite = TermRewrite::for_bits(&source, to);
+        rewrite.ensure_replacement_carriers();
+        if arms
+            .iter()
+            .flat_map(|arm| &arm.bindings)
+            .filter_map(binding_variable)
+            .any(|(carrier, variable)| {
+                rewrite
+                    .replacement_carriers
+                    .as_ref()
+                    .is_some_and(|replacement| replacement.contains(carrier, variable))
+            })
         {
-            self.visits += field_rewrite.visits;
+            rewrite.reserve_bitvector_scope_variables(term);
         }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
+        let arms = rewrite.written_machine_arms(arms, |scope, body| {
+            // First rename declarations that would capture the incoming value.
+            // The actual substitution below retains the ordinary state and
+            // load-variable rules, including reads inside a captured state.
+            let renamed;
+            let body = if scope.scope.program_values.iter().any(|(a, b)| a != b)
+                || scope.scope.integer.iter().any(|(a, b)| a != b)
+                || scope.scope.algebraic.iter().any(|(a, b)| a != b)
+            {
+                scope.source_disabled = true;
+                renamed = without_match_reduction(|| scope.bits(body));
+                scope.source_disabled = false;
+                &renamed
+            } else {
+                body
+            };
+            if scope.scope.program_values.contains_key(&from) {
+                body.clone()
+            } else {
+                substitute_bitvector_variable(body, from, to)
+            }
+        });
+        if let Some(refusal) = rewrite.refusal() {
+            panic!("machine match variable substitution refused: {refusal:?}");
         }
-        self.changed = true;
-        Some(value)
+        OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(
+                crate::kernel::reasoning::substitute_bitvector_variable_in_algebraic_term(
+                    scrutinee, from, to,
+                ),
+            ),
+            arms: arms.expect("variable substitution in a match arm"),
+        }
     }
 
     fn rewrite_match_bindings(
@@ -7976,32 +8025,15 @@ impl<'a> TermRewrite<'a> {
                 if self.checked_work_exhausted() {
                     return OldMachineTerm::constant(0);
                 }
-                let mut rewritten_arms = Vec::with_capacity(arms.len());
-                for arm in arms {
-                    let saved_scope_id = self.scope_id;
-                    let saved_shadowed = self.integer_shadowed;
-                    let mut changes = Vec::new();
-                    let mut bindings = arm.bindings.clone();
-                    if !self.rewrite_match_bindings(&mut bindings, &mut changes) {
-                        self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                        return OldMachineTerm::constant(0);
-                    }
-                    let body = if self.conditions.is_some() {
-                        arm.body.clone()
+                let Some(rewritten_arms) = self.written_machine_arms(arms, |rewrite, body| {
+                    if rewrite.conditions.is_some() {
+                        body.clone()
                     } else {
-                        self.bits(&arm.body)
-                    };
-                    self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-                    if self.checked_work_exhausted() {
-                        return OldMachineTerm::constant(0);
+                        rewrite.bits(body)
                     }
-                    rewritten_arms.push(AlgebraicBitvectorMatchArm {
-                        binding_names: arm.binding_names.clone(),
-                        variant: arm.variant.clone(),
-                        bindings,
-                        body,
-                    });
-                }
+                }) else {
+                    return OldMachineTerm::constant(0);
+                };
                 if reduce_match
                     && let Some(value) =
                         self.rewrite_bitvector_match_iota(&scrutinee, &rewritten_arms)
