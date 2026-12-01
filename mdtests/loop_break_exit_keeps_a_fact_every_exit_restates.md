@@ -7,13 +7,8 @@ it, read its cell, and folded it back at a constructor that carries the arm's
 binding. The binder's model is therefore a different *term* at each exit,
 although each exit proved it is the entry model.
 
-The join gives a component the exits disagree about one fresh name, and each
-exit contributes, as its own disjunct, the equation pinning that name to what
-the exit held. Reading the common claim off that disjunction with `cases`
-needs every disjunct spelled, and two of them name a constructor whose field
-is an arm binding no proof after the loop can write.
-
-So the join also restates. For each exit, every fact that mentions the exit's
+The join gives a component the exits disagree about one fresh name.
+For each exit, every fact that mentions the exit's
 value for a renamed binder is restated with that value replaced by the
 successor's name, as a term: `Cell::Missing == old(x.model)` at one exit and
 `Cell::Red(identity) == old(x.model)` at another both become `x.model ==

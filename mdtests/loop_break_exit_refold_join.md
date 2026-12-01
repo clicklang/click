@@ -8,16 +8,14 @@ binder's model and two of the cells it owns differ between the loop's exits.
 A23 refused the loop here, because its exits reached different states. They are
 now joined through the binder: `t` is rebound at each exit by family and
 argument equality, its model becomes one fresh name, the two link cells become
-fresh values, and each exit contributes the equations pinning them as its own
-disjunct. What *every* exit states — that the root is a real node — survives
-the join as an ordinary fact, which is what this postcondition reads.
+fresh values. Every exit states that the root is a real node, so this
+postcondition can use that fact after the join.
 
 Both ways out of the body are `break`s, so the back edge is unreachable and the
 constant `decreases 0;` ranks the loop with nothing to prove beyond its own
 nonnegativity.
 
-A claim that has to distinguish the exits reads the exported disjunction with
-`cases`; see
+For an example where both exits establish a disjunctive claim, see
 [`loop_break_exit_binder_model_join.md`](loop_break_exit_binder_model_join.md).
 
 ```c filename=maybe_swap.c
