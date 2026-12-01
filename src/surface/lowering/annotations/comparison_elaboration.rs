@@ -597,6 +597,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -970,6 +971,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
+            | SurfaceTerm::ToNat { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -1071,6 +1073,34 @@ impl AnnotationLowerer<'_> {
                     condition: Box::new(condition),
                     then_branch: Box::new(then_branch),
                     else_branch: Box::new(else_branch),
+                },
+            });
+        }
+        // As the Syntax lowering reads an algebraic value at the function's
+        // entry, or at a recorded state.
+        if let SurfaceTerm::Old { operand } = term {
+            let entry = self.entry_scope(environment)?;
+            return self.lower_surface_algebraic(operand, &entry);
+        }
+        if let SurfaceTerm::At { selector, operand } = term {
+            let retained_state = self.point_environment(selector, environment)?.ok_or_else(
+                || {
+                    "algebraic values at unresolved program points are not supported in this slice"
+                        .to_string()
+                },
+            )?;
+            return self.lower_surface_algebraic(operand, &retained_state);
+        }
+        // As the Syntax lowering converts an Integer to a natural number.
+        if let SurfaceTerm::ToNat { operand } = term {
+            let value = self.lower_surface_integer(operand, environment)?;
+            let algebraic_type =
+                self.cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type,
+                node: SpecAlgebraicExpressionNode::PureFunctionApplication {
+                    name: "to_nat".to_string(),
+                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Integer(value)],
                 },
             });
         }
@@ -2337,6 +2367,56 @@ impl Elaborator<'_> {
                     value,
                     body,
                 }),
+            };
+        }
+        // A state reference's operand is typed where it is read, in that
+        // point's scope, or in this one where the point has none here.
+        if let SyntaxTerm::Old(_) = &term {
+            let SyntaxTerm::Old(operand) = term else {
+                unreachable!("matched above");
+            };
+            let entry = typing.at_entry(&self.point_inputs()).ok();
+            let operand = match &entry {
+                Some(entry) => self.algebraic_surface_term(*operand, &typing.over(&**entry)),
+                None => self.algebraic_surface_term(*operand, typing),
+            };
+            return SurfaceTerm::Old {
+                operand: Box::new(operand),
+            };
+        }
+        if let SyntaxTerm::At { .. } = &term {
+            let SyntaxTerm::At {
+                selector,
+                expression,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            let scope = typing
+                .at_point(&selector, &self.point_inputs())
+                .ok()
+                .flatten();
+            let operand = match &scope {
+                Some(scope) => self.algebraic_surface_term(*expression, &typing.over(&**scope)),
+                None => self.algebraic_surface_term(*expression, typing),
+            };
+            return SurfaceTerm::At {
+                selector,
+                operand: Box::new(operand),
+            };
+        }
+        // `to_nat` of one operand converts an Integer; with any other
+        // number of operands it stays `Untyped`, so lowering refuses it.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && name == "to_nat"
+            && arguments.len() == 1
+        {
+            let SyntaxTerm::Call { arguments, .. } = term else {
+                unreachable!("matched above");
+            };
+            let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
+            return SurfaceTerm::ToNat {
+                operand: Box::new(self.integer_surface_term(operand, typing)),
             };
         }
         // An algebraic conditional: its condition a clause, its branches
