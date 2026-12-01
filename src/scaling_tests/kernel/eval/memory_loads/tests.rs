@@ -1101,7 +1101,7 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
                 &context,
                 None,
                 LoadPurpose::Program,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
             )
             .expect("selected pointer cache")
         };
@@ -1126,7 +1126,7 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
                 &context,
                 None,
                 LoadPurpose::Program,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
             )
             .is_none(),
             "an arbitrary scalar must not gain pointer identity"

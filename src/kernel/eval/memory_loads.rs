@@ -212,7 +212,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             // The read is named by its version point, as the source place
             // lowers, so the equation states what a written read of it means.
             let read =
-                Address::canonical_read(observed.0.shared_memory(), Some(&observed.0), &observed.1);
+                Address::canonical_read(observed.0.shared_memory(), &observed.0, &observed.1);
             path.facts.push(
                 if matches!(value.program_type(), ProgramType::FunctionPointer(_)) {
                     ExecutionPureFact::checked_pointer_read_equation(value.clone(), read)
@@ -753,7 +753,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                         assumptions,
                         None,
                         LoadPurpose::Logical,
-                        Some(read.site),
+                        read.site,
                     )
                     .or_else(|| value_type.read_cell(&stored))
                     .inspect(|value| {
@@ -761,7 +761,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                             record_pointer_read_observation(value.address(), memory, &pointer);
                             let current = Address::canonical_read(
                                 &crate::kernel::intern_memory_ref(memory),
-                                Some(read.site),
+                                read.site,
                                 &pointer,
                             );
                             if complete_pointer {
@@ -1465,7 +1465,7 @@ fn evaluate_retained_memory_load_case(
             assumptions,
             source,
             purpose,
-            Some(site),
+            site,
         ) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -1559,7 +1559,7 @@ fn evaluate_retained_memory_load_case(
             assumptions,
             source,
             purpose,
-            Some(site),
+            site,
         ) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -1874,7 +1874,7 @@ fn evaluate_retained_memory_load_case(
                 assumptions,
                 source,
                 purpose,
-                Some(site),
+                site,
             ) {
                 ExpressionOutcome::Value(value.into())
             } else if let Some(value) = value_type.read_cell(&stored_value.native()) {
@@ -2312,7 +2312,7 @@ fn cell_value_recorded_on_path(
         assumptions,
         source,
         purpose,
-        origin,
+        read.site,
     ) {
         return Some(value.into());
     }
@@ -2351,7 +2351,7 @@ fn canonicalized_pointer_value_from_int_cell(
     assumptions: &PureFactContext,
     source: Option<&LoadSourceId>,
     purpose: LoadPurpose,
-    site: Option<&ProgramPoint>,
+    site: &ProgramPoint,
 ) -> Option<ProgramValue> {
     value_type.pointee_type()?;
     // `prefix_read`: the state and cell the cached prefix reads. A pointer
@@ -2408,7 +2408,7 @@ fn canonicalized_pointer_value_from_int_cell(
     } else if copied_prefix {
         Address::loaded_value_read_at(
             &crate::kernel::intern_memory_ref(memory).unchanged_bytes_source(),
-            site,
+            Some(site),
             pointer,
         )
     } else if let Some((state, _)) = prefix_read.as_ref().filter(|(_, cell)| cell == pointer) {
@@ -2424,7 +2424,7 @@ fn canonicalized_pointer_value_from_int_cell(
         loaded.clone(),
         value_type,
         &crate::kernel::intern_memory_ref(memory),
-        site,
+        Some(site),
         pointer,
     );
     if purpose == LoadPurpose::Program
@@ -6823,8 +6823,16 @@ mod tests {
         let before = intern_memory_ref(&memory);
         let after = crate::kernel::intern_memory(memory.store(other.clone(), int32(9)));
         assert_eq!(
-            Address::canonical_read(&before, None, &cell),
-            Address::canonical_read(&after, None, &cell),
+            Address::canonical_read(
+                &before,
+                &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+                &cell
+            ),
+            Address::canonical_read(
+                &after,
+                &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+                &cell
+            ),
             "a store to another object leaves the cell's version point"
         );
         assert_ne!(
@@ -6838,8 +6846,16 @@ mod tests {
             ProgramValue::Pointer(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
         ));
         assert_ne!(
-            Address::canonical_read(&after, None, &cell),
-            Address::canonical_read(&rewritten, None, &cell),
+            Address::canonical_read(
+                &after,
+                &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+                &cell
+            ),
+            Address::canonical_read(
+                &rewritten,
+                &crate::kernel::ProgramPoint::starting_at((&rewritten).memory()),
+                &cell
+            ),
         );
     }
 
@@ -6866,7 +6882,13 @@ mod tests {
                     LoadKind::Bits64,
                 ))
             };
-            let pointer = || Address::canonical_read(&after, None, &cell);
+            let pointer = || {
+                Address::canonical_read(
+                    &after,
+                    &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+                    &cell,
+                )
+            };
             let (integer_read, pointer_read) = if pointer_first {
                 let pointer_read = pointer();
                 (integer(), pointer_read)
@@ -6884,7 +6906,11 @@ mod tests {
             );
             assert_eq!(
                 pointer_read,
-                Address::canonical_read(&before, None, &cell),
+                Address::canonical_read(
+                    &before,
+                    &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+                    &cell
+                ),
                 "the store to another object leaves the version"
             );
             let observation =
@@ -6913,7 +6939,7 @@ mod tests {
             ProgramValue::UInt32(0u32.into()),
         );
         let canonical_read = |at: &ProgramPoint, cell: &Address| {
-            Address::canonical_read(at.shared_memory(), Some(at), cell)
+            Address::canonical_read(at.shared_memory(), at, cell)
         };
         for read in [
             &canonical_read as &dyn Fn(&ProgramPoint, &Address) -> Address,
@@ -8174,6 +8200,28 @@ mod tests {
         assert!(!loaded.proven_distinct(&storage));
     }
 
+    /// Two new allocations hold disjoint bytes, but one that may be zero
+    /// bytes, a Rust box of a zero-sized type, may share its address with
+    /// another: its blocks are distinct, its addresses not known to differ.
+    #[test]
+    fn a_possibly_empty_allocation_may_share_its_address() {
+        let address = |base| Address::new(base, AddressOffset::constant(0));
+        let empty = address(AddressBase::Heap(
+            AddressBase::possibly_empty_heap_identity(8720),
+        ));
+        let other_empty = address(AddressBase::Heap(
+            AddressBase::possibly_empty_heap_identity(8721),
+        ));
+        let nonempty = address(AddressBase::Heap(8722));
+        let other_nonempty = address(AddressBase::Heap(8723));
+        assert!(empty.base.is_possibly_empty_heap());
+        assert!(!nonempty.base.is_possibly_empty_heap());
+        assert!(empty.blocks_proven_distinct(&other_empty));
+        assert!(!empty.addresses_proven_distinct(&other_empty));
+        assert!(!empty.addresses_proven_distinct(&nonempty));
+        assert!(nonempty.addresses_proven_distinct(&other_nonempty));
+    }
+
     #[test]
     fn unknown_pointer_in_fresh_storage_does_not_inherit_storage_provenance() {
         for block in [AddressBase::Heap(8700), AddressBase::Temporary(8701)] {
@@ -8256,7 +8304,7 @@ mod tests {
                     &assumptions,
                     None,
                     LoadPurpose::Validity,
-                    None,
+                    &crate::kernel::ProgramPoint::starting_at(&memory),
                 )
                 .unwrap();
                 let ProgramValue::Pointer(cached) = cached else {
@@ -8399,7 +8447,7 @@ mod tests {
                 &assumptions,
                 None,
                 LoadPurpose::Validity,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
             )
             .unwrap();
             let ProgramValue::Pointer(cached) = cached else {
@@ -8655,6 +8703,26 @@ mod tests {
             OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32)
         });
         assert_eq!(reads[0], reads[1]);
+        let zero = OldMachineTerm::constant(0);
+        let comparisons = reads.each_ref().map(|read| {
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [read, &zero].map(crate::kernel::MachineOperandView::Old),
+            )
+        });
+        for (comparison, (name, ty)) in comparisons.iter().zip(declarations) {
+            let Some((_, _, [OldMachineTerm::MemoryLoad(_, cell, _), _])) =
+                comparison.written_comparison_operands()
+            else {
+                panic!("expected the written comparison's read");
+            };
+            let AddressBase::AutomaticLocal { binding, .. } = &cell.base else {
+                panic!("expected the written local");
+            };
+            assert_eq!(binding.spelling(), Some(name));
+            assert_eq!(binding.program_type(), Some(ty));
+        }
         let (variable, _) = load_variable_for_term(&reads[0]).unwrap();
         let facts = reads.map(|read| {
             let mut facts = ExecutionFacts::new();
@@ -9766,7 +9834,7 @@ mod tests {
                 &context,
                 None,
                 LoadPurpose::Program,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(memory),
             )
             .unwrap() else {
                 panic!("pointer read")
@@ -9809,7 +9877,7 @@ mod tests {
                 &context,
                 None,
                 LoadPurpose::Program,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(memory),
             )
             .unwrap() else {
                 panic!("pointer read")
@@ -10095,7 +10163,7 @@ mod tests {
                 facts,
                 None,
                 purpose,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
             )
             .expect("typed cached read")
         };
@@ -10163,7 +10231,7 @@ mod tests {
                     context,
                     None,
                     purpose,
-                    None,
+                    &crate::kernel::ProgramPoint::starting_at(&memory),
                 )
                 .unwrap()
             };
@@ -10415,7 +10483,7 @@ mod tests {
                 &context,
                 None,
                 LoadPurpose::Program,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(&memory),
             )
             .expect("typed cached read") else {
                 panic!("pointer read")
@@ -10518,7 +10586,7 @@ mod tests {
             &context,
             Some(&source),
             LoadPurpose::Program,
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&retained_state),
         )
         .expect("cached typed pointer") else {
             panic!("expected pointer");
@@ -10581,7 +10649,7 @@ mod tests {
                 context,
                 None,
                 LoadPurpose::Logical,
-                None,
+                &crate::kernel::ProgramPoint::starting_at(memory),
             )
             .unwrap() else {
                 panic!("pointer read")
@@ -10654,7 +10722,7 @@ mod tests {
             &context,
             None,
             LoadPurpose::VolatileProgram,
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&retained_state),
         )
         .expect("cached volatile pointer") else {
             panic!("expected pointer");

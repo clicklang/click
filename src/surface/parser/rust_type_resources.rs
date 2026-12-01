@@ -40,6 +40,19 @@ fn resource_name(record: &str, optional: bool) -> String {
     }
 }
 
+/// Whether a boxed type's name is a type parameter, `T`: one segment, not a
+/// crate struct or scalar, written as Rust writes type parameters.
+fn abstract_box_argument(name: &str, struct_layouts: &BTreeMap<String, RecordLayout>) -> bool {
+    !name.contains("::")
+        && !struct_layouts.contains_key(name)
+        && super::rust_syntax::rust_scalar_type(name).is_none()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// A written type resource at the cursor, `Box<R>(` or `Option<Box<R>>(`:
 /// the struct `R`, whether it is an option, and the index of its `(`.
 fn written_type_resource(
@@ -67,9 +80,12 @@ fn written_type_resource(
         .iter()
         .map(|(token, _)| token.clone())
         .collect::<Vec<_>>();
-    // A box of a crate struct, or of a scalar, `Box<u64>`.
+    // A box of a crate struct, of a scalar, `Box<u64>`, or of a type
+    // parameter, `Box<T>`.
     let record = path_type_name(&path).filter(|name| {
-        struct_layouts.contains_key(name) || super::rust_syntax::rust_scalar_type(name).is_some()
+        struct_layouts.contains_key(name)
+            || super::rust_syntax::rust_scalar_type(name).is_some()
+            || (!optional && abstract_box_argument(name, struct_layouts))
     })?;
     // `>` once for a box, twice (or one `>>`) for an option of one.
     match (optional, token(at)) {
@@ -298,7 +314,17 @@ pub(super) fn write_type_resources(
         )
         .ok_or_else(|| ClickError::new("the Click library declares no `type Box<T>`"))?;
         let boxed = resource_name(&record, false);
-        let mut definition = text(format!("resource {boxed}(p: *mut {spelled}) {{"))?;
+        let mut definition = vec![Token::Ident("resource".into()), Token::Ident(boxed.clone())];
+        // A resource names its type parameters; a box of a type parameter's
+        // resource binds it, `resource Box<T><T>(p: *mut T)`.
+        if abstract_box_argument(&record, struct_layouts) {
+            definition.extend([
+                Token::LessThan,
+                Token::Ident(record.clone()),
+                Token::GreaterThan,
+            ]);
+        }
+        definition.extend(text(format!("(p: *mut {spelled}) {{"))?);
         for clause in clauses {
             let block = clause.last() == Some(&Token::RBrace);
             definition.extend(clause);

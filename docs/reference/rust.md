@@ -1908,26 +1908,40 @@ A `Box<R>` of a crate struct `R` is the address of an allocation it owns:
 its contents, `*b`, are an `R`, and `b.field` reads and writes through it.
 `Box::new` and the box's drop are calls of the library's
 [`Box<T>` contracts](library/index.md#boxt), instantiated at `R`:
-`Box::new` states `if sizeof(T) != 0 { allocates(result, sizeof(T)); }
-produces *result;` and `ensures *result == x;`, and `Box::drop` consumes
-`allocation(b, sizeof(T))` when `sizeof(T) != 0` and `uninitialized(*b)`.
-At an instance the condition is decided where the contract is read: a
-contract `if` whose condition compares numbers alone, or compares with 0 the
-size of a symbolic layout that has a field of known nonzero bytes
-(`sizeof(Node<T>) != 0` of a node with a pointer field), keeps its clauses
-unconditionally when it holds and drops them when it does not, in a function
-contract (where `allocates` and `consumes` may then appear) and in a resource
-body.
+`Box::new` states `allocates(result, sizeof(T)); produces *result;` and
+`ensures *result == x;`, and `Box::drop` consumes `allocation(b, sizeof(T))`
+and `uninitialized(*b)`.
 
-At an abstract `T` the condition stays a guard. Under it, `allocates` makes
-the result a new block only where the guard holds, and `consumes` takes its
-resource only there; a call whose facts leave the guard open is split on it,
-one path where `T` takes bytes and one where it takes none. Every type's size
-is at most `isize::MAX`, so `sizeof(T)` fits an allocation wherever it is not
-0. A verified function's own guarded `consumes` is not held at its entry.
+Every box owns an allocation of `sizeof(T)` bytes, which may be 0. For a
+zero-sized type Rust calls no allocator and returns a dangling, aligned,
+non-null pointer; Click models that as a zero-byte allocation, which holds no
+block and whose free frees nothing, and `*b` is the empty range. So a box is
+handled the same way at every type, an abstract `T` included, with no case
+on its size. A type's own size, `sizeof(T)` or a symbolic layout's, is an
+allocation size up to `isize::MAX`. A zero-byte allocation's address may be
+another's, as Rust's dangling boxes share theirs: a new allocation whose size
+is not known to be positive holds bytes disjoint from every other block, but
+a comparison of its address with another pointer is decided only by the
+facts.
+
+A box of a type parameter has a type resource too, `Box<T>(b)`, the
+library's `type Box<T>` at `T`; at a concrete instance `Box<u32>(b)` is the
+box resource it always was. A call at a concrete type, a scalar or a crate
+struct such as `boxed::<Marker>(m)`, reads the generic contract at that type.
 [`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.click)
-verifies `fn boxed<T: Copy>(x: T) -> Box<T>` once, and refuses a generic claim
-that it always allocates, never allocates, or that `sizeof(T) > 0`.
+verifies `fn boxed<T: Copy>(x: T) -> Box<T>` and `fn unboxed<T: Copy>(b:
+Box<T>) -> T` once, with no written proof, `unboxed(boxed(x)) == x` at `u32`,
+and the same round trip at the zero-sized `Marker`. It refuses a generic claim
+that `sizeof(T) > 0`, and a free of a box the callee does not own.
+
+A function contract may also state clauses under a condition, `if c {
+produces ...; allocates(result, n); consumes ...; }`. A condition that
+compares numbers alone, or compares with 0 the size of a symbolic layout with
+a field of known nonzero bytes, is decided where the contract is read. Any
+other condition is a guard: a call whose facts decide it selects the clauses,
+and one whose facts leave it open is split on it; `allocates` makes the result
+a new block only where its guard holds. A verified function's own guarded
+`consumes` is not held at its entry.
 
 `Box::new(r)` moves the record `r` into a new allocation and returns its
 address; `Box::new(R { a, b })` builds the record in a local first.
@@ -1968,14 +1982,13 @@ verifies making, reading and writing one, passing and returning a
 reference to a box of a scalar, `&mut Box<u32>`, is a `uint32**`, whose `*b`
 is the box's address and `**b` the value, `owns **b;`.
 
-A box of a zero-sized type, a crate struct with no fields, allocates
-nothing, as Rust's does: `Box::new` returns a non-null, aligned pointer that
-owns no allocation, `*b` is the empty range `b[0..0]`, and its drop frees
-nothing. A zero-sized local holds the empty range too, so copying one moves
-no byte.
+A box of a zero-sized type, a crate struct with no fields, owns a zero-byte
+allocation, as above: `Box::new` returns a non-null, aligned pointer, `*b` is
+the empty range `b[0..0]`, and its drop frees no block. A zero-sized local
+holds the empty range too, so copying one moves no byte.
 [`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.click)
 verifies making, dropping and passing a `Box<Marker>` of `struct Marker;`,
-and refuses a claim that the box is null or owns an allocation.
+and refuses a claim that the box is null or owns a one-byte allocation.
 
 An `Option<Box<R>>` is the box's address, or null for `None`. `Some(b)` and
 `None` make one, a `match` tests it for null and moves the box out of `Some`,

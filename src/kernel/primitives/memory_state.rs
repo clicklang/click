@@ -4673,10 +4673,13 @@ impl SymbolicMemory {
         base: Address,
         bytes: AllocationSize,
     ) -> Option<Self> {
-        if bytes.bytes().as_const() == Some(0)
-            || self.heap.deallocated_allocations.contains_key(&base)
-        {
+        if self.heap.deallocated_allocations.contains_key(&base) {
             return None;
+        }
+        // A zero-byte allocation, a Rust `Box` of a zero-sized type, holds no
+        // byte: there is no block to track, and its token is the whole claim.
+        if bytes.bytes().as_const() == Some(0) {
+            return Some(self);
         }
         match self.heap.live_allocations.get(&base) {
             Some(existing) if existing != &bytes => None,

@@ -433,11 +433,11 @@ pub(crate) fn read_operands(point: ProgramPoint, address: Box<Address>) -> (Read
 /// the read records it (`ProgramPoint::at_read_site`) and is the same term.
 pub(crate) fn legacy_pointer_word_read(
     memory: &crate::kernel::SharedMemory,
-    site: Option<&ProgramPoint>,
+    site: &ProgramPoint,
     cell: &Address,
 ) -> crate::kernel::OldMachineTerm {
     crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::read_at_optional(memory, site),
+        ProgramPoint::read_at(memory, site),
         cell.clone(),
         crate::kernel::LoadKind::Bits64,
     )

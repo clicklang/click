@@ -5033,13 +5033,13 @@ fn charon_scalar_boxes_hold_their_value() {
 const ZERO_SIZED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/zero-sized-boxes/marker.click");
 
-// A box of a zero-sized type allocates nothing: `Box::new(Marker)` returns a
-// non-null pointer that owns no allocation, its drop frees none, and `*b` is
-// the empty range.
+// A box of a zero-sized type owns a zero-byte allocation: `Box::new(Marker)`
+// returns a non-null pointer whose allocation and `*b` are empty ranges,
+// and its drop frees no block.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust zero-sized box fixture"]
-fn charon_zero_sized_boxes_allocate_nothing() {
+fn charon_zero_sized_boxes_own_a_zero_byte_allocation() {
     let p = Project::from_fixture("design/charon-trial/zero-sized-boxes");
     fs::write(p.root.join("borrow.click"), ZERO_SIZED_BOX_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
@@ -5069,40 +5069,33 @@ fn charon_zero_sized_boxes_allocate_nothing() {
 
 const GENERIC_BOX_SIDECAR: &str = include_str!("../design/charon-trial/generic-boxes/boxes.click");
 
-// `Box::new` at an abstract `T` allocates exactly when `T` takes bytes:
-// `boxed<T>` is verified once, the call splitting on `sizeof(T) != 0`, and
-// its caller at `u32` reads the contract at its own type. A generic claim
+// A box of an abstract `T` holds its type resource, `Box<T>(b)`: its
+// allocation, `sizeof(T)` bytes, possibly 0, and its value. `boxed<T>` and
+// `unboxed<T>` are verified once with no case split, and `unboxed(boxed(x))`
+// returns `x` at `u32` and runs at the zero-sized `Marker`. A generic claim
 // true only for some `T` is refused.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: Rust generic box fixture"]
-fn charon_generic_boxes_allocate_when_their_type_takes_bytes() {
+fn charon_generic_boxes_verify_once_for_every_type() {
     let p = Project::from_fixture("design/charon-trial/generic-boxes");
     fs::write(p.root.join("borrow.click"), GENERIC_BOX_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
-    let allocates = "    if sizeof(T) != 0 { produces allocation(result, sizeof(T)); }\n";
-    let nonzero = "    ensures result != 0;\n";
     for (before, after, expected) in [
-        // A zero-sized `T` allocates nothing.
-        (
-            allocates,
-            "    produces allocation(result, sizeof(T));\n",
-            "generic_boxes::boxed.produces_0",
-        ),
-        // A `T` that takes bytes allocates, and the allocation is the box's.
-        (allocates, "", "neither returned nor freed"),
         // `sizeof(T)` may be 0.
         (
-            nonzero,
+            "    ensures result != 0;\n",
             "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
             "generic_boxes::boxed.ensures_1",
         ),
+        // A box the callee does not own is not its to free.
+        ("    consumes Box<T>(b);\n", "", "generic_boxes::unboxed"),
         (
-            "    ensures result == x;\n",
-            "    ensures result == x + 1u32;\n",
-            "generic_boxes::boxed_word.ensures_0",
+            "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
+            "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x + 1u32;",
+            "generic_boxes::round_trip.ensures_0",
         ),
     ] {
         assert!(GENERIC_BOX_SIDECAR.contains(before), "{before}");
