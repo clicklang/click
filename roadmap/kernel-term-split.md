@@ -624,6 +624,13 @@ share the mask and endpoint rules. The general constructor on
 `OldConditionTerm` and all its callers have been retired.
 [PR 4816](https://github.com/clicklang/click/pull/4816)
 
+All four symbolic unsigned 32-bit orders now use `KernelTermNode::BoolCompare`.
+The endpoint rules read the stored order after simplifying bitwise operations.
+Local verification passed all 8,706 unit and API tests, 5,155 Markdown cases,
+and 59 example projects. Both written 32-bit equality formats and the 64-bit
+symbolic comparisons still used native predicates at this milestone.
+[PR 4820](https://github.com/clicklang/click/pull/4820)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
