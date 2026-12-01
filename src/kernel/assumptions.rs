@@ -11667,10 +11667,10 @@ impl ExecutionPureFact {
                 Some(memory),
                 address,
             );
-            if let Some((observed_memory, observed_address)) = observed_pointer_read {
+            if let Some((observed_point, observed_address)) = observed_pointer_read {
                 context.equality_graph.add_checked_read_equality(
                     value,
-                    &Address::loaded_value(observed_memory, observed_address),
+                    &Address::loaded_value_at(observed_point, observed_address),
                 );
             }
         }

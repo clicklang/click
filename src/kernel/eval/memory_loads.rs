@@ -158,7 +158,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     let observed = (!volatile
         && (assumptions.should_require_owned_expression_loads()
             || matches!(value_type, ProgramType::FunctionPointer(_))))
-    .then(|| (crate::kernel::intern_memory_ref(memory), pointer.clone()));
+    .then(|| (point.clone(), pointer.clone()));
     let word_storage = (!volatile
         && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64))
     .then(|| pointer.clone());
@@ -211,7 +211,8 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             // equation. Ordinary observations do not publish this evidence.
             // The read is named by its version point, as the source place
             // lowers, so the equation states what a written read of it means.
-            let read = Address::canonical_read(&observed.0, Some(point), &observed.1);
+            let read =
+                Address::canonical_read(observed.0.shared_memory(), Some(&observed.0), &observed.1);
             path.facts.push(
                 if matches!(value.program_type(), ProgramType::FunctionPointer(_)) {
                     ExecutionPureFact::checked_pointer_read_equation(value.clone(), read)
