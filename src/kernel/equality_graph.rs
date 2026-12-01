@@ -1777,15 +1777,15 @@ impl EqualityGraph {
         }
         with_selected_graph_operands(operands, |views| {
             let mut state = self.state.lock().expect("equality graph");
-            match views {
-                [MachineOperandView::Old(a), MachineOperandView::Old(b)] => {
-                    if a == b {
-                        return true;
-                    }
-                    self.register_int32_operands(&mut state, a, b);
-                }
-                _ => self.register_expression_operands(&mut state, views, [], []),
+            if let [
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            ] = views
+                && left == right
+            {
+                return true;
             }
+            self.register_int32_operands(&mut state, views);
             if let Some(equal) = state.terms.existing_int32_atom_equality(views) {
                 state.close(Vec::new());
                 return equal;
@@ -1798,32 +1798,23 @@ impl EqualityGraph {
         })
     }
 
+    /// Register the addresses used by these selected expressions. Plain written
+    /// scalar atoms need no read or pointer-class registration.
     fn register_int32_operands(
         &self,
         state: &mut EqualityGraphState,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) {
-        if terms::has_machine_operands(left) || terms::has_machine_operands(right) {
-            self.register_machine_operands(state, left, right);
+        if let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+            && !terms::has_machine_operands(left)
+            && !terms::has_machine_operands(right)
+        {
+            return;
         }
-    }
-
-    /// Prepare only the addresses used by the selected machine expressions.
-    /// Logical read definitions and affine aliases use the same address classes
-    /// as pointer queries; no history search or ambient-fact scan is needed.
-    fn register_machine_operands(
-        &self,
-        state: &mut EqualityGraphState,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) {
-        self.register_expression_operands(
-            state,
-            [left, right].map(MachineOperandView::Old),
-            [],
-            [],
-        );
+        self.register_expression_operands(state, operands, [], []);
     }
 
     fn expression_pointer_operands<'a>(
@@ -2190,7 +2181,6 @@ impl EqualityGraph {
         )
     }
 
-    #[cfg(test)]
     pub(in crate::kernel) fn add_uint64_equality<'a>(
         &mut self,
         left: impl Into<MachineOperandView<'a>>,
@@ -2259,11 +2249,10 @@ impl EqualityGraph {
         let mut state = self.state.lock().expect("equality graph");
         let scalar = equality.format == MachineIntegerType::Int32;
         if equality.may_have_pointer {
-            match operands {
-                [MachineOperandView::Old(a), MachineOperandView::Old(b)] if scalar => {
-                    self.register_int32_operands(&mut state, a, b);
-                }
-                _ => self.register_expression_operands(&mut state, operands, [], []),
+            if scalar {
+                self.register_int32_operands(&mut state, operands);
+            } else {
+                self.register_expression_operands(&mut state, operands, [], []);
             }
         }
         state.has_scalar_inputs |= scalar;
@@ -2384,10 +2373,10 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.prepare_pointer_equation(state, pair);
         }
-        if let Some((format, relation, [left, right])) = condition.written_comparison_operands()
+        if let Some((format, relation, operands)) = condition.written_comparison_operands()
             && BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands()
         {
-            self.register_machine_operands(state, left, right);
+            self.register_expression_operands(state, operands.map(MachineOperandView::Old), [], []);
         }
     }
 

@@ -100,19 +100,18 @@ impl EqualityGraph {
         if state.separation_sources.is_empty() {
             return None;
         }
-        let (format, relation, [left, right]) = numeric.written_comparison_operands()?;
+        let (format, relation, written) = numeric.written_comparison_operands()?;
+        let operands = written.map(MachineOperandView::Old);
         // The numeric equation registers any read or pointer inputs before its class lookup.
-        self.register_machine_operands(&mut state, left, right);
+        self.register_expression_operands(&mut state, operands, [], []);
         let a = state.terms.numeric_address(a);
         let b = state.terms.numeric_address(b);
         if state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b) {
             return None;
         }
-        let node = state.terms.machine_comparison_node(
-            format,
-            relation,
-            [left, right].map(MachineOperandView::Old),
-        )?;
+        let node = state
+            .terms
+            .machine_comparison_node(format, relation, operands)?;
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)
