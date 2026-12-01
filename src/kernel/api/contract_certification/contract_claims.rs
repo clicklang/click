@@ -1496,7 +1496,9 @@ fn prepare_closing_path(
     let (value, raw_exit_state, exceptional) = match &adopted_outcome {
         FunctionOutcome::Return { value, state } => (value, state, false),
         FunctionOutcome::Throw { value, state }
-            if function.exceptional_signature().permits(&value.native()) =>
+            if function
+                .exceptional_signature()
+                .permits(value.program_type()) =>
         {
             (value, state, true)
         }
@@ -1617,7 +1619,7 @@ fn prepare_closing_path(
             &mut post_state,
             CONTRACT_EXCEPTION,
             value,
-            value.native().program_type(),
+            value.program_type(),
         );
     } else if function.return_type() != ProgramType::Void {
         bind_contract_exit_value(
@@ -2595,7 +2597,7 @@ fn exceptional_goals_at_entry(
         &mut post_state,
         CONTRACT_EXCEPTION,
         value,
-        value.native().program_type(),
+        value.program_type(),
     );
     let lowering_assumptions = assumptions
         .clone()
@@ -3629,6 +3631,96 @@ mod retained_contract_input_tests {
             panic!("contract result binding")
         };
         value.clone()
+    }
+
+    #[test]
+    fn exceptional_claims_bind_the_selected_throw_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let assumptions = PureFactContext::new();
+        let function = program_function(
+            ProgramType::Void,
+            "throw_word",
+            vec![],
+            ProgramStatement::Throw(crate::kernel::program_expression::int32_literal(1)),
+        )
+        .with_int32_exceptional_outcome()
+        .with_exceptional_ensures(vec![SpecProposition::Truth(true)]);
+        let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
+            state.clone(),
+            function.clone(),
+            vec![],
+            assumptions.clone(),
+        );
+        let [path] = execution.paths() else {
+            panic!("one throw path")
+        };
+        let root = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            [Variable(996811), Variable(996812)]
+                .map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+        );
+        let thrown = FunctionOutcome::Throw {
+            value: ExecutionValue::Shared(root.clone()).into(),
+            state: Box::new(state.clone()),
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let prepared = prepare_function_claim_path(
+            &function,
+            path,
+            vec![],
+            false,
+            false,
+            None,
+            false,
+            None,
+            Some(&thrown),
+        )
+        .unwrap();
+        let post = prepared.post_state.unwrap();
+        let Some(LocalBinding::Object {
+            value,
+            program_type,
+            ..
+        }) = post.locals.binding(CONTRACT_EXCEPTION)
+        else {
+            panic!("exception binding")
+        };
+        assert_eq!(*program_type, ProgramType::Int32);
+        assert_eq!(value.shared(), Some(&root));
+        let goals = program_function_exceptional_ensure_goals(
+            &function,
+            0,
+            &state,
+            &[],
+            &thrown,
+            &assumptions,
+        )
+        .unwrap();
+        assert_eq!(goals.len(), 1);
+        assert_eq!(
+            goals[0].target(),
+            &FunctionContractClaimTarget::ExceptionalEnsureProposition(0)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+
+        let returning = FunctionOutcome::Return {
+            value: value.clone(),
+            state: Box::new(state.clone()),
+        };
+        assert!(matches!(
+            program_function_exceptional_ensure_goals(
+                &function,
+                0,
+                &state,
+                &[],
+                &returning,
+                &assumptions
+            ),
+            Err(EnsureGoalRefusal::ExpectedThrow)
+        ));
     }
 
     #[test]
