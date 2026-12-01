@@ -863,6 +863,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             aggregate_parameters: Default::default(),
             program_parameter_types: Default::default(),
             parameter_pointer_structs: Default::default(),
+            click_parameter_types: Default::default(),
             result_pointer_struct: None,
             local_type_state: None,
             global_declarations: None,
@@ -938,6 +939,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
@@ -1034,6 +1036,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: None,
@@ -1421,6 +1424,8 @@ struct LoopAnnotationShape {
     parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     /// The struct the result points to, for a struct-pointer result.
     result_pointer_struct: Option<String>,
+    /// The declared types of a theorem's native parameters, by name.
+    click_parameter_types: Arc<BTreeMap<String, ClickType>>,
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
     parameter_pointer_element_widths: Arc<BTreeMap<String, u32>>,
     records: Vec<LoopLoweringRecord>,
@@ -1575,6 +1580,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         aggregate_parameters: shape.aggregate_parameters.clone(),
         program_parameter_types: shape.program_parameter_types.clone(),
         parameter_pointer_structs: shape.parameter_pointer_structs.clone(),
+        click_parameter_types: shape.click_parameter_types.clone(),
         result_pointer_struct: shape.result_pointer_struct.clone(),
         pointer_element_types: shape.pointer_element_types.clone(),
         parameter_pointer_element_widths: shape.parameter_pointer_element_widths.clone(),
@@ -2100,6 +2106,7 @@ fn annotate_function(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -2205,6 +2212,7 @@ fn annotate_function(
             aggregate_parameters: lowerer.aggregate_parameters,
             program_parameter_types: lowerer.program_parameter_types,
             parameter_pointer_structs: lowerer.parameter_pointer_structs,
+            click_parameter_types: lowerer.click_parameter_types,
             result_pointer_struct: lowerer.result_pointer_struct,
             pointer_element_types: lowerer.pointer_element_types,
             parameter_pointer_element_widths: lowerer.parameter_pointer_element_widths,
@@ -2448,6 +2456,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -2519,7 +2528,16 @@ fn fixed_state_elaboration<'a>(
         aggregate_parameters: Default::default(),
         program_parameter_types: Default::default(),
         parameter_pointer_structs: Default::default(),
-        result_pointer_struct: None,
+        click_parameter_types: Default::default(),
+        result_pointer_struct: result.and_then(|result| match result {
+            // The result's struct, as its pointer value carries it, where
+            // the fixed state gives the value and its type.
+            ProgramValue::Pointer(pointer) => match crate::surface::PointerElement::of(pointer) {
+                crate::surface::PointerElement::Struct(name) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        }),
         local_type_state: None,
         global_declarations: None,
         type_inference_failure: None,
@@ -2580,6 +2598,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: BTreeSet<String>,
     pointer_element_widths: BTreeMap<String, u32>,
+    declarations: FixedStateDeclarations,
     elaborated: Option<&ElaboratedProofClause<'_>>,
 ) -> Result<SpecProposition, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
@@ -2594,6 +2613,10 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
         opaque_click_functions,
         pointer_element_widths,
     );
+    // What the clause's names are declared as: the structs C parameters
+    // point to, and the types of a theorem's native parameters.
+    lowerer.parameter_pointer_structs = declarations.parameter_pointer_structs.into();
+    lowerer.click_parameter_types = declarations.click_parameter_types.into();
     // A declared object has a type before it has a value. In particular,
     // forming and casting its address must not read uninitialized storage.
     lowerer.local_type_state = Some(current_type_state);
@@ -3034,6 +3057,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parameters.iter().copied()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: None,
         local_type_state: None,
         global_declarations: Some(global_declarations),
@@ -3131,6 +3155,7 @@ pub(in crate::surface) fn function_contract_summary(
             .collect::<BTreeMap<_, _>>()
             .into(),
         parameter_pointer_structs: parameter_pointer_structs(parsed_function.parameters()).into(),
+        click_parameter_types: Default::default(),
         result_pointer_struct: parsed_function
             .return_pointer_struct_name()
             .map(str::to_owned),
@@ -3823,6 +3848,8 @@ struct AnnotationLowerer<'a> {
     parameter_pointer_structs: Arc<BTreeMap<String, String>>,
     /// The struct the result points to, for a struct-pointer result.
     result_pointer_struct: Option<String>,
+    /// The declared types of a theorem's native parameters, by name.
+    click_parameter_types: Arc<BTreeMap<String, ClickType>>,
     /// Declared pointee types of parameters and encountered automatic locals.
     /// Local names are the frontend's distinct kernel bindings.
     pointer_element_types: Arc<BTreeMap<String, ProgramType>>,
@@ -11132,6 +11159,7 @@ mod integer_source_quantifier_tests {
                     ),
                     BTreeSet::new(),
                     BTreeMap::new(),
+                    Default::default(),
                     None,
                 )
                 .unwrap();
@@ -11196,6 +11224,7 @@ mod integer_source_quantifier_tests {
                 ),
                 BTreeSet::new(),
                 BTreeMap::new(),
+                Default::default(),
                 None,
             )
             .unwrap();
@@ -11323,10 +11352,19 @@ pub(super) fn cast_to_spec(
     }
 }
 
+/// What a fixed-state clause's names are declared as, beyond the values the
+/// fixed state binds them to: the struct each C parameter it names points
+/// to, and the declared type of each native parameter of a theorem.
+#[derive(Default)]
+pub(in crate::surface) struct FixedStateDeclarations {
+    pub(in crate::surface) parameter_pointer_structs: BTreeMap<String, String>,
+    pub(in crate::surface) click_parameter_types: BTreeMap<String, ClickType>,
+}
+
 /// The struct each struct-pointer parameter points to, by name: what the
 /// declarations give a contract's struct-pointer parameter, which no source
 /// binding resolves, so it is typed as an object of that struct.
-pub(super) fn parameter_pointer_structs<'p>(
+pub(in crate::surface) fn parameter_pointer_structs<'p>(
     parameters: impl IntoIterator<Item = &'p crate::languages::interface::ImportedParameter>,
 ) -> BTreeMap<String, String> {
     parameters

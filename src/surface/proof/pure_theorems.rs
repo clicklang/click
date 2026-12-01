@@ -334,7 +334,7 @@ impl PureTheoremContext {
                                 right: SyntaxTerm::IntegerLiteral("0".into()),
                             }, BTreeMap::new(), BTreeMap::new(), &state, &state, ProgramValueBindings::new(), ProgramValueBindings::new(),
                             BTreeMap::new(), &integer_values, None, &RecordedStates::new(), spec_definitions,
-                            BTreeSet::new(), BTreeMap::new(), None,).map_err(ClickError::new)?;
+                            BTreeSet::new(), BTreeMap::new(), Default::default(), None,).map_err(ClickError::new)?;
                         let crate::kernel::SpecProposition::IntegerComparison { left, .. } = spec
                         else {
                             // An unannotated machine conversion can reference
@@ -1257,6 +1257,23 @@ pub(in crate::surface) fn pure_theorem_array_refs(
         .collect()
 }
 
+/// The declared types of a theorem's native parameters, by name: what the
+/// declared scope types them as where the fixed state binds them to values.
+fn theorem_native_parameter_types(theorem: &TheoremDefinition) -> BTreeMap<String, ClickType> {
+    theorem
+        .parameters()
+        .iter()
+        .filter_map(|parameter| {
+            let click_type = parameter.click_type_with_object_class();
+            matches!(
+                click_type,
+                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+            )
+            .then(|| (parameter.name().to_string(), click_type))
+        })
+        .collect()
+}
+
 fn verify_theorem_ensure(
     theorem: &TheoremDefinition,
     ensure_index: usize,
@@ -1309,6 +1326,7 @@ fn verify_theorem_ensure(
             FixedStateLoweringOptions {
                 integer_values: Some(&context.integer_values),
                 obligation_assumptions: Some(&lowering_assumptions),
+                click_parameter_types: Some(&theorem_native_parameter_types(theorem)),
                 ..Default::default()
             },
         )

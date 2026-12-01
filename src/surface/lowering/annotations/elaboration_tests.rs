@@ -79,6 +79,7 @@ impl Declared {
                 aggregate_parameters: Default::default(),
                 parameter_pointer_structs: Default::default(),
                 result_pointer_struct: None,
+                click_parameter_types: Default::default(),
             },
             definitions: SpecDefinitions::new(&predicates, &functions),
             retained_states: None,
