@@ -5848,84 +5848,32 @@ pub(crate) fn program_condition_facts_equivalent_for_memory_resolution(
     if left_value != right_value {
         return false;
     }
-    let operands = match (left.old_form(), right.old_form()) {
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: c,
-                right: d,
-            },
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: c,
-                right: d,
-            },
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: c,
-                right: d,
-            },
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: c,
-                right: d,
-            },
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left: a,
-                right: b,
-            },
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left: c,
-                right: d,
-            },
-        ) => Some((a, b, c, d)),
-        _ => None,
-    };
-    let Some((a, b, c, d)) = operands else {
+    let Some((left_format, left_relation, [a, b])) = left.producer_view().comparison() else {
         return false;
     };
-    int32_values_proven_equal_for_memory_resolution(a, c, assumptions)
-        && int32_values_proven_equal_for_memory_resolution(b, d, assumptions)
+    let Some((right_format, right_relation, [c, d])) = right.producer_view().comparison() else {
+        return false;
+    };
+    if left_relation != right_relation {
+        return false;
+    }
+    let compatible = match left_relation {
+        CompareRelation::Equal => [left_format, right_format].into_iter().all(|format| {
+            matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            )
+        }),
+        CompareRelation::LessThan
+        | CompareRelation::LessEqual
+        | CompareRelation::GreaterThan
+        | CompareRelation::GreaterEqual => {
+            left_format == MachineIntegerType::Int32 && right_format == MachineIntegerType::Int32
+        }
+    };
+    compatible
+        && int32_operand_values_equal_for_memory_resolution(a, c, assumptions)
+        && int32_operand_values_equal_for_memory_resolution(b, d, assumptions)
 }
 
 #[cfg(test)]
@@ -6012,12 +5960,21 @@ mod condition_fact_graph_equivalence_tests {
             true,
         );
         let equal_target = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(sum(load(&before, b)), var(94)),
+            StoredConditionTerm::uint32_equal(sum(load(&before, b.clone())), var(94)),
             true,
         );
         assert!(program_condition_facts_equivalent_for_memory_resolution(
             &equal_source,
             &equal_target,
+            &both,
+        ));
+        let reversed_target = Proposition::condition_is(
+            StoredConditionTerm::uint32_equal(var(94), sum(load(&before, b))),
+            true,
+        );
+        assert!(!program_condition_facts_equivalent_for_memory_resolution(
+            &equal_source,
+            &reversed_target,
             &both,
         ));
         assert!(!program_condition_facts_equivalent_for_memory_resolution(
