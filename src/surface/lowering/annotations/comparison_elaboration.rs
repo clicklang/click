@@ -1102,6 +1102,11 @@ impl AnnotationLowerer<'_> {
             )?;
             return self.lower_surface_algebraic(operand, &retained_state);
         }
+        // As the Syntax lowering reaches an inlined application: its
+        // specialized body.
+        if let SurfaceTerm::Specialized { body } = term {
+            return self.lower_surface_algebraic(body, environment);
+        }
         // As the Syntax lowering converts an Integer to a natural number.
         if let SurfaceTerm::ToNat { operand } = term {
             let value = self.lower_surface_integer(operand, environment)?;
@@ -2441,6 +2446,15 @@ impl Elaborator<'_> {
             let [operand] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
             return SurfaceTerm::ToNat {
                 operand: Box::new(self.integer_surface_term(operand, typing)),
+            };
+        }
+        // An application lowering inlines, because it passes a callback or
+        // returns a proposition, is its specialized body, an algebraic term.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(body) = self.specialized_application(name, arguments, typing)
+        {
+            return SurfaceTerm::Specialized {
+                body: Box::new(self.algebraic_surface_term(body, typing)),
             };
         }
         // An algebraic conditional: its condition a clause, its branches

@@ -494,7 +494,9 @@ binds it (`let_body_environment`), for an algebraic body. An algebraic
 their operand an algebraic term typed in that state's scope; lowering reads
 it at the entry, or at the recorded state `p` names, refusing an unresolved
 point as before. `to_nat(e)` elaborates to `SurfaceTerm::ToNat`, its
-operand an Integer.
+operand an Integer. An algebraic application lowering inlines, because it
+passes a callback or returns a proposition, elaborates to
+`SurfaceTerm::Specialized`, its body an algebraic term.
 Every other algebraic term stays `Untyped`.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
