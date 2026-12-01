@@ -1737,10 +1737,6 @@ pub(super) fn viewability_restriction_steps(
             ),
         });
     }
-    let mut cited = premises.to_vec();
-    if !cited.contains(&containment) {
-        cited.push(containment);
-    }
     steps.push(ProofStep::ApplyPlannedTheorem {
         application: TheoremApplication {
             name: "click::separation::viewable_restrict".into(),
@@ -1749,7 +1745,7 @@ pub(super) fn viewability_restriction_steps(
                 SyntaxTerm::Resource(Box::new(child)),
             ],
         },
-        premises: cited,
+        premises: vec![source.clone(), containment],
     });
     steps.push(ProofStep::Known);
     Some((steps, narrow_range))

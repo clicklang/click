@@ -13617,19 +13617,28 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let surfaces = match selected {
             Some(selected) => selected,
             None => {
-                let map = search_input.premise_surface_facts()?;
-                recorded = map
-                    .requirement_kernel_atoms_for_search()
-                    .filter(|atom| {
-                        matches!(
-                            atom,
-                            Proposition::MemoryLoadable { .. } | Proposition::ConditionIs(..)
-                        )
-                    })
-                    .map(|atom| {
-                        map.recorded_requirement_surface(atom)
-                            .expect("requirement atoms retain their enclosing source clause")
-                            .clone()
+                let maps = [
+                    search_input.local_surface_facts(),
+                    search_input.premise_surface_facts()?,
+                ];
+                recorded = maps
+                    .into_iter()
+                    .flat_map(|map| {
+                        map.requirement_kernel_atoms_for_search()
+                            .filter(|atom| {
+                                matches!(
+                                    atom,
+                                    Proposition::MemoryLoadable { .. }
+                                        | Proposition::ConditionIs(..)
+                                )
+                            })
+                            .map(|atom| {
+                                map.recorded_requirement_surface(atom)
+                                    .expect(
+                                        "requirement atoms retain their enclosing source clause",
+                                    )
+                                    .clone()
+                            })
                     })
                     .collect::<Vec<_>>();
                 &recorded
@@ -13686,7 +13695,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let candidate = (|| {
                         let mut scope = proof.driver().open_have_as_written(proposition)?;
                         for step in steps {
-                            scope = scope.driver().apply_step(step)?;
+                            // Endpoint arithmetic can already be decided by the checked
+                            // closer, even when the recorded candidates include past facts.
+                            let driver = scope.driver();
+                            scope = if selected.is_none()
+                                && matches!(step, ProofStep::ArithmeticUsing(_))
+                            {
+                                driver
+                                    .apply_step(ProofStep::Known)
+                                    .or_else(|_| driver.apply_step(step))?
+                            } else {
+                                driver.apply_step(step)?
+                            };
                         }
                         scope.join()
                     })();
