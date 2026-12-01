@@ -9,6 +9,7 @@ theorem restrict_view(A: Resource, B: Resource) {
     requires contains(A, B);
     ensures viewable(B) by {
         apply(separation::viewable_restrict(A, B));
+        close();
     }
 }
 
@@ -17,8 +18,10 @@ theorem view_component(A: Resource, B: Resource) {
     ensures viewable(B) by {
         have contains(A * B, B) by {
             apply(separation::contains_right(A, B));
+            close();
         }
         apply(separation::viewable_restrict(A * B, B));
+        close();
     }
 }
 
@@ -27,8 +30,10 @@ theorem named_view(k: int32) {
     ensures viewable(token(k)) by {
         have contains(token(k) * token(0), token(k)) by {
             apply(separation::contains_left(token(k), token(0)));
+            close();
         }
         apply(separation::viewable_restrict(token(k) * token(0), token(k)));
+        close();
     }
 }
 ```
