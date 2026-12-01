@@ -4563,6 +4563,40 @@ fn spell_bounded_wide_arithmetic_operand(
     }
 }
 
+fn raise_machine_word_call(
+    call: crate::kernel::MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::MachineOperandView;
+    let (name, words) = call.word_call()?;
+    if crate::kernel::layout_term_spelling(name, words.len()).is_some() {
+        // A layout query lowers to this exact nullary UInt64 program value.
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            ProgramValue::UInt64(OldMachineTerm::PureFunctionApplication {
+                name: name.into(),
+                arguments: Vec::new(),
+            }),
+        )));
+    }
+    let arguments = words
+        .iter()
+        .map(|word| match word {
+            MachineOperandView::Shared(root) => {
+                raise_kernel_term(root, parameter_binding, state, bound_variables)
+            }
+            MachineOperandView::Old(word) => {
+                synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)
+            }
+        })
+        .collect::<Option<_>>()?;
+    Some(SyntaxTerm::Call {
+        name: name.into(),
+        arguments,
+    })
+}
+
 fn raise_kernel_term_dispatch(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -4649,21 +4683,12 @@ fn raise_kernel_term_dispatch(
             state,
             bound_variables,
         )?,
-        Node::MachineWordCall { name, arguments } => {
-            if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(
-                    OldMachineTerm::PureFunctionApplication {
-                        name: name.clone(),
-                        arguments: vec![],
-                    },
-                )))
-            } else {
-                SyntaxTerm::Call {
-                    name: name.clone(),
-                    arguments: arguments.iter().map(recurse).collect::<Option<_>>()?,
-                }
-            }
-        }
+        Node::MachineWordCall { .. } => raise_machine_word_call(
+            crate::kernel::MachineOperandView::Shared(term),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
         Node::Call { name, arguments } => {
             let call = raise_call(name, arguments, parameter_binding, state, bound_variables)?;
             // The root may read a call's word at the other signedness. Its
@@ -7094,27 +7119,9 @@ fn synthesize_surface_bitvector(
         OldMachineTerm::RangeFold { .. } => {
             folds::raise_machine_fold(term, parameter_binding, state, bound_variables)
         }
-        // A size or offset term is the value `sizeof(T)` or `offsetof(L, f)`
-        // lowers to, kept whole.
-        OldMachineTerm::PureFunctionApplication { name, arguments }
-            if crate::kernel::layout_term_spelling(name, arguments.len()).is_some() =>
-        {
-            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                ProgramValue::UInt64(term.clone()),
-            )))
+        OldMachineTerm::PureFunctionApplication { .. } => {
+            raise_machine_word_call(term.into(), parameter_binding, state, bound_variables)
         }
-        OldMachineTerm::PureFunctionApplication {
-            name,
-            arguments: values,
-        } => Some(SyntaxTerm::Call {
-            name: name.clone(),
-            arguments: values
-                .iter()
-                .map(|value| {
-                    synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)
-                })
-                .collect::<Option<Vec<_>>>()?,
-        }),
         OldMachineTerm::ClickFunctionApplication {
             name,
             arguments: values,
