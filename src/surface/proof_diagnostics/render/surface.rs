@@ -1641,6 +1641,21 @@ impl Printer<'_> {
                 value.text
             )));
         }
+        if let Some((guard, [yes, no])) = view.conditional_view() {
+            if !self.source_mode() {
+                return None;
+            }
+            let guard = self.condition_operand(guard, true, depth)?;
+            let yes = self.bitvector_operand(yes, hint, depth)?;
+            let no = self.bitvector_operand(no, hint, depth)?;
+            return Some(spelled(
+                format!(
+                    "if {} {{ {} }} else {{ {} }}",
+                    guard.text, yes.text, no.text
+                ),
+                0,
+            ));
+        }
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
@@ -1816,23 +1831,6 @@ impl Printer<'_> {
                     "u"
                 }
             ))),
-            B::If {
-                condition,
-                then_term,
-                else_term,
-            } => {
-                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
-                let then_term = self.bitvector(then_term, hint, depth)?;
-                let else_term = self.bitvector(else_term, hint, depth)?;
-                // Parenthesized wherever it is an operand, for the reader.
-                Some(spelled(
-                    format!(
-                        "if {} {{ {} }} else {{ {} }}",
-                        condition.text, then_term.text, else_term.text
-                    ),
-                    0,
-                ))
-            }
             B::RangeFold { .. } => {
                 self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
@@ -3485,6 +3483,38 @@ fn typed_literal(text: String, suffix: &str) -> String {
 mod tests {
     use super::*;
     use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue, SharedMemory};
+
+    #[test]
+    fn stored_conditionals_print_both_narrow_literal_arms_in_their_written_format() {
+        use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerType as M};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, yes, no, expected) in [
+            (M::Int8, 0x80, 0x81, "if true { -128 } else { -127 }"),
+            (M::UInt8, 0x80, 0x81, "if true { 128 } else { 129 }"),
+            (M::Int16, 0xffff, 0x8000, "if true { -1 } else { -32768 }"),
+            (
+                M::UInt16,
+                0xffff,
+                0x8000,
+                "if true { 65535 } else { 32768 }",
+            ),
+        ] {
+            let literal = |bits| {
+                KernelTermImport::for_exact_field_inputs()
+                    .machine(format, &OldMachineTerm::Constant { format, bits })
+            };
+            let root = KernelTerm::machine_if_shared(
+                format,
+                [KernelTerm::boolean_literal(true), literal(yes), literal(no)],
+            );
+            let mut labels = MemoryStateLabels::default();
+            let text = printer(&mut labels, Mode::Source)
+                .bitvector_operand(MachineOperandView::Shared(&root), None, 0)
+                .expect("source conditional")
+                .text;
+            assert_eq!(text, expected);
+        }
+    }
 
     fn equality(value: OldMachineTerm) -> Proposition {
         Proposition::condition_is(
