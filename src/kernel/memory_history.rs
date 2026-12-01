@@ -8978,17 +8978,32 @@ mod common_boolean_transport_tests {
             SymbolicMemory::global_pointer("other-transport"),
             ProgramValue::Int32(OldMachineTerm::constant(1)),
         );
+        let point = ProgramPoint::of_memory(&after);
+        let read =
+            OldMachineTerm::read_named(ProgramPoint::at(&memory), address.clone(), LoadKind::Int32);
+        let one = OldMachineTerm::constant(1);
+        let format = MachineIntegerType::Int32;
+        let operation = crate::kernel::OverflowOperation::Add;
+        let overflow = crate::kernel::KernelTerm::boolean_overflow_raw(
+            format,
+            operation,
+            [&read, &one].map(|operand| KernelTermImport::default().machine(format, operand)),
+        );
+        let transported = transport_framed_common_condition(&overflow, &point, None).unwrap();
+        let (written_format, written_operation, operands) =
+            BooleanOperandView::Shared(&transported).overflow().unwrap();
+        assert_eq!((written_format, written_operation), (format, operation));
+        let [left, right] = operands.map(|operand| operand.written_predicate_operand());
+        let expected_read = OldMachineTerm::read_named(
+            ProgramPoint::viewing(point.shared_memory(), &point),
+            address.clone(),
+            LoadKind::Int32,
+        );
+        assert_eq!(left.as_ref(), &expected_read);
+        assert_eq!(right.as_ref(), &one);
+        assert!(transported.cached_condition_output().is_none());
+
         for source in [
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: crate::kernel::OverflowOperation::Add,
-                left: Box::new(crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    address.clone(),
-                    LoadKind::Int32,
-                )),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
             OldConditionTerm::PointerEqual(
                 Box::new(Pointer::new(
                     Address::new(

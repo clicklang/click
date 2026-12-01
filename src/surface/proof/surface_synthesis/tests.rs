@@ -2885,12 +2885,15 @@ fn strlen_guard_prefix_synthesis_scales_linearly_and_fails_closed() {
     fn requirement(guard_count: usize) -> Proposition {
         let variable = Variable(1);
         let guard = Proposition::condition_is(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Add,
+                [
+                    &OldMachineTerm::Variable(variable),
+                    &OldMachineTerm::constant(1),
+                ]
+                .map(crate::kernel::MachineOperandView::Old),
+            ),
             false,
         );
         let comparison = Proposition::condition_is(
@@ -7430,7 +7433,7 @@ fn shared_algebraic_reads_and_variables_raise_without_tree_exports() {
 fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     use crate::kernel::{
         AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, KernelTermExport,
-        KernelTermImport,
+        KernelTermImport, MachineOperandView,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(999986);
@@ -7438,19 +7441,56 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
-    let mut conditions = vec![];
+    let state = ExecutionState::new();
+    let assert_raised_bool = |root: &crate::kernel::KernelTerm, expected| {
+        let exports = (
+            KernelTermExport::machine_export_count(),
+            KernelTermExport::algebraic_export_count(),
+        );
+        assert_eq!(
+            raise_kernel_term(root, ParameterBinding::default(), &state, &names),
+            Some(expected)
+        );
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelTermExport::algebraic_export_count()
+            ),
+            exports
+        );
+    };
+    let word = OldMachineTerm::Variable(variable);
+    let name =
+        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(names[&variable].clone().into()));
     for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
-        for op in [
-            OverflowOperation::Add,
-            OverflowOperation::Subtract,
-            OverflowOperation::Multiply,
+        for (op, expression) in [
+            (OverflowOperation::Add, SyntaxTerm::Add as fn(_, _) -> _),
+            (OverflowOperation::Subtract, SyntaxTerm::Subtract),
+            (OverflowOperation::Multiply, SyntaxTerm::Multiply),
         ] {
-            conditions.push(OldConditionTerm::Overflows {
+            let condition = StoredConditionTerm::written_overflow(
                 format,
                 op,
-                left: Box::new(OldMachineTerm::Variable(variable)),
-                right: Box::new(OldMachineTerm::Variable(variable)),
-            });
+                [&word, &word].map(MachineOperandView::Old),
+            );
+            let root = condition.root().unwrap();
+            let spell = |held| {
+                synthesize_surface_atomic_proposition(
+                    &Proposition::ConditionIs(condition.clone(), held),
+                    ParameterBinding::default(),
+                    &state,
+                    &names,
+                )
+                .unwrap()
+            };
+            let defined = SyntaxProposition::Defined {
+                expression: expression(Box::new(name.clone()), Box::new(name.clone())),
+            };
+            assert_eq!(spell(false), defined);
+            let overflow = SyntaxProposition::Not(Box::new(defined));
+            assert_eq!(spell(true), overflow);
+            assert_raised_bool(root, proposition_bool_value(overflow).unwrap());
+            assert!(!root.has_cached_native_argument());
         }
     }
     let unsigned = OldMachineTerm::uint32_constant(7);
@@ -7473,15 +7513,7 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
             .cached_condition_output()
             .is_none()
     );
-    let mixed = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
-            left: Box::new(unsigned.clone()),
-            right: Box::new(OldMachineTerm::Variable(variable)),
-        },
-        false,
-    );
+    let mixed = Proposition::condition_is(mixed_bool, false);
     let expected =
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt32(unsigned)));
     let defined = synthesize_surface_atomic_proposition(
@@ -7504,52 +7536,17 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         variant: "Arm".into(),
         fields: vec![AlgebraicValue::Program(int32(7))],
     };
-    conditions.push(OldConditionTerm::AlgebraicEqual(
-        Box::new(constructor.clone()),
-        Box::new(constructor),
-    ));
-    for native in conditions {
-        let state = ExecutionState::new();
-        let root = KernelTermImport::default().condition(&native);
-        if matches!(&native, OldConditionTerm::Overflows { .. }) {
-            let condition = crate::kernel::StoredConditionTerm::from_root(root.clone()).unwrap();
-            let spell = |held| {
-                synthesize_surface_atomic_proposition(
-                    &Proposition::ConditionIs(condition.clone(), held),
-                    ParameterBinding::default(),
-                    &state,
-                    &names,
-                )
-                .unwrap()
-            };
-            let defined = spell(false);
-            assert!(matches!(defined, SyntaxProposition::Defined { .. }));
-            assert_eq!(spell(true), SyntaxProposition::Not(Box::new(defined)));
-            assert!(!root.has_cached_native_argument());
-        }
-        let expected = synthesize_surface_bool(
-            crate::kernel::BooleanOperandView::Native(&native),
-            ParameterBinding::default(),
-            &state,
-            &names,
-        )
-        .unwrap();
-        let exports = (
-            KernelTermExport::machine_export_count(),
-            KernelTermExport::algebraic_export_count(),
-        );
-        assert_eq!(
-            raise_kernel_term(&root, ParameterBinding::default(), &state, &names),
-            Some(expected)
-        );
-        assert_eq!(
-            (
-                KernelTermExport::machine_export_count(),
-                KernelTermExport::algebraic_export_count()
-            ),
-            exports
-        );
-    }
+    let native =
+        OldConditionTerm::AlgebraicEqual(Box::new(constructor.clone()), Box::new(constructor));
+    let root = KernelTermImport::default().condition(&native);
+    let expected = synthesize_surface_bool(
+        crate::kernel::BooleanOperandView::Native(&native),
+        ParameterBinding::default(),
+        &state,
+        &names,
+    )
+    .unwrap();
+    assert_raised_bool(&root, expected);
 }
 
 #[test]
@@ -10422,21 +10419,23 @@ fn nested_operand_definedness_round_trips() {
     let inner = OldMachineTerm::machine_binary(format, MachineBinaryOp::Add, a, b);
     let range = Proposition::signed_arithmetic_domain(format, MachineBinaryOp::Add, &inner, &c);
     let flat_atom = Proposition::condition_is(
-        OldConditionTerm::Overflows {
+        StoredConditionTerm::written_overflow(
             format,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(973_001))),
-            right: Box::new(OldMachineTerm::Variable(Variable(973_002))),
-        },
+            OverflowOperation::Add,
+            [
+                &OldMachineTerm::Variable(Variable(973_001)),
+                &OldMachineTerm::Variable(Variable(973_002)),
+            ]
+            .map(crate::kernel::MachineOperandView::Old),
+        ),
         false,
     );
     let atom = Proposition::condition_is(
-        OldConditionTerm::Overflows {
+        StoredConditionTerm::written_overflow(
             format,
-            op: OverflowOperation::Add,
-            left: Box::new(inner),
-            right: Box::new(c),
-        },
+            OverflowOperation::Add,
+            [&inner, &c].map(crate::kernel::MachineOperandView::Old),
+        ),
         false,
     );
     // Shallow `defined((a + b) + c)` claims the outer addition's domain
@@ -10451,12 +10450,15 @@ fn nested_operand_definedness_round_trips() {
     };
     let ab = spelled(&flat_atom);
     let ac = spelled(&Proposition::condition_is(
-        OldConditionTerm::Overflows {
+        StoredConditionTerm::written_overflow(
             format,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(973_001))),
-            right: Box::new(OldMachineTerm::Variable(Variable(973_003))),
-        },
+            OverflowOperation::Add,
+            [
+                &OldMachineTerm::Variable(Variable(973_001)),
+                &OldMachineTerm::Variable(Variable(973_003)),
+            ]
+            .map(crate::kernel::MachineOperandView::Old),
+        ),
         false,
     ));
     let SyntaxTerm::Add(_, c_term) = &ac else {

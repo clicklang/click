@@ -1038,21 +1038,13 @@ mod tests {
             ] {
                 bounded.assume_stored_condition(&condition, true);
             }
-            for graph in [DifferenceGraph::new(), bounded] {
+            for (graph, bounded) in [(DifferenceGraph::new(), false), (bounded, true)] {
                 for (operation, left, right) in [
                     (Op::Add, twice.clone(), word(2)),
                     (Op::Subtract, twice.clone(), twice.clone()),
                     (Op::Multiply, x.clone(), word(2)),
                 ] {
-                    let expected = graph.decide(
-                        &crate::kernel::machine_integer::representation::overflow_condition(
-                            ty,
-                            operation,
-                            Box::new(left.clone()),
-                            Box::new(right.clone()),
-                        )
-                        .unwrap(),
-                    );
+                    let expected = (bounded || operation == Op::Subtract).then_some(false);
                     let shared = |term: &OldMachineTerm| {
                         SharedMachineIntegerTerm::from_shared(
                             ty,

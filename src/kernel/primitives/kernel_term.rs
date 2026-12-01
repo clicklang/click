@@ -2186,13 +2186,18 @@ mod tests {
         use crate::kernel::machine_integer::definedness::{
             integer_bounds_of_definedness, range_domain_query,
         };
-        let condition = OldConditionTerm::Overflows {
+        let one = OldMachineTerm::constant(1);
+        let condition = StoredConditionTerm::written_overflow(
             format,
-            op: OverflowOperation::Add,
-            left: Box::new(native),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
-        let shared = StoredConditionTerm::from_root(importer.condition(&condition)).unwrap();
+            OverflowOperation::Add,
+            [&native, &one].map(MachineOperandView::Old),
+        );
+        let shared = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Add,
+            [root, importer.machine(format, &one)],
+        ))
+        .unwrap();
         let source = Proposition::condition_is(condition, false);
         let shared = Proposition::condition_is(shared, false);
         let bounds = integer_bounds_of_definedness(&source);

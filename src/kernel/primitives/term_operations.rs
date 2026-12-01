@@ -5346,13 +5346,11 @@ mod shift_overflow_refusal_tests {
                 left.clone(),
                 right.clone()
             ),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left: Box::new(left),
-                right: Box::new(right)
-            }
-            .into(),
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::ShiftLeft,
+                [&left, &right].map(MachineOperandView::Old),
+            ),
             "an out-of-range shift must not become the safe constant false"
         );
     }

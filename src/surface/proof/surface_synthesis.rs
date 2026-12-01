@@ -2588,7 +2588,7 @@ fn synthesize_surface_bool(
             bound_variables,
         );
     }
-    if let Some((format, operation, operands)) = view.written_overflow() {
+    if let Some((format, operation, operands)) = view.overflow() {
         return synthesize_written_overflow_bool(
             format,
             operation,

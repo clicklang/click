@@ -788,23 +788,25 @@ fn retained_overflow_source_lookup_ignores_unrelated_guards() {
         )
         .unwrap();
         let source = Proposition::condition_is(
-            OldConditionTerm::Overflows {
+            StoredConditionTerm::written_overflow(
                 format,
-                op: OverflowOperation::Multiply,
-                left: written.into(),
-                right: OldMachineTerm::constant(2).into(),
-            },
+                OverflowOperation::Multiply,
+                [&written, &OldMachineTerm::constant(2)].map(MachineOperandView::Old),
+            ),
             false,
         );
         let mut context = PureFactContext::new().assume_proposition(source.clone());
         for i in 0..size {
-            context = context.assume_condition(
-                OldConditionTerm::Overflows {
+            context = context.assume_condition_field(
+                StoredConditionTerm::written_overflow(
                     format,
-                    op: OverflowOperation::Multiply,
-                    left: OldMachineTerm::Variable(Variable(997800 + i)).into(),
-                    right: OldMachineTerm::constant(2).into(),
-                },
+                    OverflowOperation::Multiply,
+                    [
+                        &OldMachineTerm::Variable(Variable(997800 + i)),
+                        &OldMachineTerm::constant(2),
+                    ]
+                    .map(MachineOperandView::Old),
+                ),
                 false,
             );
         }

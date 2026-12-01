@@ -759,35 +759,31 @@ mod tests {
                 },
                 AddressOffset::constant(0),
             );
-            let overflow = OldConditionTerm::Overflows {
-                format: MachineIntegerType::UInt64,
-                op: OverflowOperation::Subtract,
-                left: Box::new(OldMachineTerm::IntegerAddress(
-                    Box::new(address),
-                    AddressObjectClass::NONE,
-                )),
-                right: Box::new(OldMachineTerm::uint64_constant(1)),
-            };
+            let left = OldMachineTerm::IntegerAddress(Box::new(address), AddressObjectClass::NONE);
+            let overflow = StoredConditionTerm::written_overflow(
+                MachineIntegerType::UInt64,
+                OverflowOperation::Subtract,
+                [&left, &OldMachineTerm::uint64_constant(1)].map(MachineOperandView::Old),
+            );
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 overflow.clone(),
                 crate::kernel::StoredConditionTerm::constant(false),
             );
-            [StoredConditionTerm::from(overflow), nested]
+            [overflow, nested]
         });
         assert_eq!(predicates[0], predicates[1]);
         for ([direct, nested], (name, ty)) in predicates.iter().zip(declarations) {
-            let direct = KernelTermExport::condition(direct.root().unwrap()).unwrap();
+            let direct = direct.producer_view();
             let root = nested.root().expect("shared equality over overflow");
             assert!(!root.has_cached_native_argument());
             let KernelTermNode::BoolEqual { arguments } = root.node() else {
                 panic!("expected Boolean equality")
             };
-            let left = KernelTermExport::condition(&arguments[0]).unwrap();
+            let left = BooleanOperandView::Shared(&arguments[0]);
             for predicate in [direct, left] {
-                let OldConditionTerm::Overflows { left, .. } = predicate else {
-                    panic!("expected written overflow predicate");
-                };
-                let OldMachineTerm::IntegerAddress(address, _) = *left else {
+                let (_, _, [left, _]) = predicate.overflow().expect("written overflow predicate");
+                let left = left.written_predicate_operand();
+                let OldMachineTerm::IntegerAddress(address, _) = left.as_ref() else {
                     panic!("expected the numeric address on the left");
                 };
                 let AddressBase::AutomaticLocal { binding, .. } = &address.base else {

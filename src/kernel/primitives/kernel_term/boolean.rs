@@ -55,7 +55,7 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("operands", &operands)
                 .finish();
         }
-        if let Some((format, op, operands)) = self.written_overflow() {
+        if let Some((format, op, operands)) = self.overflow() {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             return f
                 .debug_struct("Overflows")
@@ -612,50 +612,22 @@ impl<'a> BooleanOperandView<'a> {
         OverflowOperation,
         [MachineOperandView<'a>; 2],
     )> {
-        match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolOverflow {
-                    format,
-                    operation,
-                    arguments,
-                } => Some((
-                    *format,
-                    *operation,
-                    arguments.each_ref().map(written_predicate_operand),
-                )),
-                _ => None,
-            },
-            Self::Native(OldConditionTerm::Overflows {
-                format,
-                op,
-                left,
-                right,
-            }) => Some((
-                *format,
-                *op,
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-            )),
-            _ => None,
-        }
-    }
-
-    /// Use the producer's spelling when an exact written output already exists.
-    pub(crate) fn written_overflow(
-        self,
-    ) -> Option<(
-        MachineIntegerType,
-        OverflowOperation,
-        [MachineOperandView<'a>; 2],
-    )> {
-        if let Self::Shared(root) = self
-            && let Some(written) = root.cached_condition_output()
-        {
-            return Self::Native(written).overflow();
-        }
-        self.overflow()
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        let KernelTermNode::BoolOverflow {
+            format,
+            operation,
+            arguments,
+        } = root.node()
+        else {
+            return None;
+        };
+        Some((
+            *format,
+            *operation,
+            arguments.each_ref().map(written_predicate_operand),
+        ))
     }
 
     pub(crate) fn comparison(
@@ -846,16 +818,6 @@ impl KernelTermImport {
         use OldConditionTerm as Old;
         crate::instrumentation::record_deterministic_work(1);
         let node = match condition {
-            Old::Overflows {
-                format,
-                op,
-                left,
-                right,
-            } => Node::BoolOverflow {
-                format: *format,
-                operation: *op,
-                arguments: [self.machine(*format, left), self.machine(*format, right)],
-            },
             Old::PointerEqual(a, b) => {
                 return KernelTerm::pointer_equal_raw([a.shared().clone(), b.shared().clone()]);
             }
@@ -909,16 +871,7 @@ impl KernelTermExport {
         }
         crate::instrumentation::record_deterministic_work(1);
         Ok(match term.node() {
-            Node::BoolOverflow {
-                format,
-                operation,
-                arguments,
-            } => Old::Overflows {
-                format: *format,
-                op: *operation,
-                left: Box::new(Self::condition_machine_operand(&arguments[0])?),
-                right: Box::new(Self::condition_machine_operand(&arguments[1])?),
-            },
+            Node::BoolOverflow { .. } => return Err("overflow tests require a stored operand"),
             Node::PointerEqual(pair) => {
                 let [a, b] = pair.arguments();
                 Old::PointerEqual(Box::new(a.export()?), Box::new(b.export()?))
@@ -1033,6 +986,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
             written_substitution_result(&arguments[2])
         ),
         KernelTermNode::Variable(variable) => format!("Variable({variable:?})"),
+        KernelTermNode::BoolOverflow { .. } => format!("{:?}", BooleanOperandView::Shared(root)),
         _ => format!("{:?}", KernelTermExport::condition(root).unwrap()),
     }
 }

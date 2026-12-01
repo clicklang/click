@@ -337,12 +337,6 @@ impl DifferenceGraph {
             self.assume_stored_condition(&equality, value);
             return;
         }
-        if let Some(overflow) =
-            GraphOverflow::read(crate::kernel::BooleanOperandView::Native(condition))
-        {
-            self.assume_overflow(overflow, value);
-            return;
-        }
         if let Some(view) =
             crate::kernel::machine_integer::comparison::comparison_view(condition, value)
             && self.assume_comparison_view(&view)
@@ -1399,11 +1393,6 @@ impl DifferenceGraph {
         if let Some(equality) = offset_equality(condition) {
             return self.decide_stored(&equality);
         }
-        if let Some(overflow) =
-            GraphOverflow::read(crate::kernel::BooleanOperandView::Native(condition))
-        {
-            return self.decide_graph_overflow(overflow);
-        }
         if self.contradictory {
             return None;
         }
@@ -2103,11 +2092,6 @@ struct GraphOverflow<'a> {
 }
 
 impl<'a> GraphOverflow<'a> {
-    fn read(condition: crate::kernel::BooleanOperandView<'a>) -> Option<Self> {
-        let (format, operation, operands) = condition.overflow()?;
-        Self::new(format, operation, operands)
-    }
-
     fn new(
         format: MachineIntegerType,
         operation: OverflowOperation,

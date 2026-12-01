@@ -6764,11 +6764,6 @@ impl<'a> TermRewrite<'a> {
             .and_then(|conditions| conditions.get(&view.stored_field()))
             .copied()
             .or_else(|| {
-                self.conditions.and_then(|conditions| {
-                    written_overflow_map_value(conditions, format, operation, written)
-                })
-            })
-            .or_else(|| {
                 let graph = self.cited_conditions?;
                 if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
                     return None;
@@ -6889,25 +6884,16 @@ impl<'a> TermRewrite<'a> {
                 Box::new(self.offset(a)),
                 Box::new(self.offset(b)),
             ),
-            v => {
-                let (op, left, right) = v
-                    .as_bitvector_comparison()
-                    .expect("every other condition has its own arm");
+            OldConditionTerm::Compare {
+                format,
+                relation,
+                left,
+                right,
+            } => {
                 let (left, right) = (self.bits(left), self.bits(right));
-                let rebuilt = match op {
-                    BitvectorComparisonOp::Overflows(format, operation) => {
-                        StoredConditionTerm::written_overflow(
-                            format,
-                            operation,
-                            [&left, &right].map(MachineOperandView::Old),
-                        )
-                    }
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        super::equality_rewrite::rebuild_machine_comparison(
-                            format, relation, left, right,
-                        )
-                    }
-                };
+                let rebuilt = super::equality_rewrite::rebuild_machine_comparison(
+                    *format, *relation, left, right,
+                );
                 return self.finish_condition(rebuilt);
             }
         };
@@ -7039,15 +7025,11 @@ impl<'a> TermRewrite<'a> {
             } else {
                 let fingerprint = crate::kernel::assumptions::machine_syntax_fingerprint;
                 let logical = self.logical_conditions;
-                let written = self.conditions;
                 let index = self.pointer_association_conditions.get_or_insert_with(|| {
                     let conditions = logical
                         .into_iter()
                         .flatten()
-                        .map(|(condition, value)| (condition.producer_view(), *value))
-                        .chain(written.into_iter().flatten().map(|(condition, value)| {
-                            (BooleanOperandView::Native(condition), *value)
-                        }));
+                        .map(|(condition, value)| (condition.producer_view(), *value));
                     let mut index = PointerAssociationConditions::new();
                     for (condition, value) in conditions {
                         crate::instrumentation::record_deterministic_work(1);
@@ -7102,15 +7084,6 @@ impl<'a> TermRewrite<'a> {
             .copied()
             .or_else(|| {
                 let facts = self.conditions.filter(|facts| !facts.is_empty())?;
-                if let Some((format, op, operands)) = guard.producer_view().overflow() {
-                    let written = operands.map(MachineOperandView::written_predicate_operand);
-                    return written_overflow_map_value(
-                        facts,
-                        format,
-                        op,
-                        written.each_ref().map(|operand| operand.as_ref()),
-                    );
-                }
                 facts.get(guard.try_old_form()?).copied()
             })
     }

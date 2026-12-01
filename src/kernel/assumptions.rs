@@ -715,21 +715,6 @@ pub(in crate::kernel) fn condition_match_key(
         return machine_comparison_match_key(format, relation, operands);
     }
     Some(match condition {
-        OldConditionTerm::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } => {
-            return overflow_condition_match_key(
-                *format,
-                *op,
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-            );
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let left = crate::kernel::eval::canonical_offset_term(left);
             let right = crate::kernel::eval::canonical_offset_term(right);
@@ -2843,7 +2828,7 @@ fn collect_condition_atom_memory_loads(
             collect_algebraic_memory_loads(left, current_memory, loads, seen_integers)?;
             collect_algebraic_memory_loads(right, current_memory, loads, seen_integers)
         }
-        OldConditionTerm::Compare { .. } | OldConditionTerm::Overflows { .. } => {
+        OldConditionTerm::Compare { .. } => {
             unreachable!("machine operands are walked before native atoms")
         }
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
@@ -7433,9 +7418,6 @@ impl PureFactContext {
         }
         let graph = graph();
         let written = BooleanOperandView::Native(condition);
-        if let Some((format, operation, operands)) = written.overflow() {
-            return self.fast_overflow_on_graph(&graph, format, operation, operands);
-        }
         graph
             .decide(condition)
             .or_else(|| {
@@ -13245,9 +13227,8 @@ mod integer_observation_tests {
             OldMachineTerm::Variable(Variable(822)),
             promoted.clone(),
         );
-        assert!(
-            matches!(condition.old_form(), OldConditionTerm::Overflows { right, .. } if **right == promoted)
-        );
+        let (_, _, [_, right]) = condition.producer_view().overflow().unwrap();
+        assert_eq!(right.written_predicate_operand().as_ref(), &promoted);
         let fact = Proposition::condition_is(condition, false);
         let bounds = integer_bounds_of_definedness(&fact);
         assert_eq!(bounds.len(), 2);
@@ -15132,12 +15113,11 @@ mod shared_load_atom_comparison_tests {
         };
         let factor = OldMachineTerm::Variable(Variable(991010));
         let source = Proposition::condition_is(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left: Box::new(left),
-                right: Box::new(factor.clone()),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Multiply,
+                [&left, &factor].map(MachineOperandView::Old),
+            ),
             false,
         );
         let missing_frame = PureFactStore::from_ordered(std::slice::from_ref(&source));
@@ -15308,12 +15288,12 @@ mod shared_load_atom_comparison_tests {
                 };
                 let source = |op, truth| {
                     Proposition::condition_is(
-                        OldConditionTerm::Overflows {
-                            format: ty,
+                        StoredConditionTerm::written_overflow(
+                            ty,
                             op,
-                            left: Box::new(native.clone()),
-                            right: Box::new(OldMachineTerm::Variable(Variable(991003))),
-                        },
+                            [&native, &OldMachineTerm::Variable(Variable(991003))]
+                                .map(MachineOperandView::Old),
+                        ),
                         truth,
                     )
                 };

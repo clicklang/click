@@ -1161,12 +1161,11 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
             let new = OldMachineTerm::Variable(Variable(99_000 + index));
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::Overflows {
-                        format: MachineIntegerType::Int32,
-                        op: OverflowOperation::Add,
-                        left: Box::new(old.clone()),
-                        right: Box::new(delta.clone()),
-                    },
+                    StoredConditionTerm::written_overflow(
+                        MachineIntegerType::Int32,
+                        OverflowOperation::Add,
+                        [&old, &delta].map(MachineOperandView::Old),
+                    ),
                     false,
                 )),
                 Box::new(Proposition::condition_is(

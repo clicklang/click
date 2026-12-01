@@ -343,29 +343,13 @@ impl PureFactContext {
             return Some(value);
         }
         if let Some((format, op, operands)) = condition.overflow() {
-            let (format, op, written) = match condition {
-                BooleanOperandView::Shared(root) => root
-                    .cached_condition_output()
-                    .and_then(|value| BooleanOperandView::Native(value).overflow())
-                    .unwrap_or((format, op, operands)),
-                BooleanOperandView::Native(_) => (format, op, operands),
-            };
-            // Use the written operands for both input representations so
-            // re-entry through a different representation hits the same key.
             let operands = std::sync::Arc::new(
-                written.map(|operand| operand.written_predicate_operand().into_owned()),
+                operands.map(|operand| operand.written_predicate_operand().into_owned()),
             );
             return self.memoized_condition_decision(
                 ConditionDecisionKey::Overflow(format, op, operands.clone()),
                 || {
-                    let input = match condition {
-                        BooleanOperandView::Shared(_) => condition.stored_field(),
-                        BooleanOperandView::Native(_) => StoredConditionTerm::written_overflow(
-                            format,
-                            op,
-                            operands.each_ref().map(MachineOperandView::Old),
-                        ),
-                    };
+                    let input = condition.stored_field();
                     self.decide_overflow_as_written(&input, format, op, operands.each_ref())
                         .or_else(|| {
                             let resolved = condition_after_read(&input)?;
@@ -1680,15 +1664,6 @@ impl PureFactContext {
         } = condition
         {
             return self.exact_machine_comparison_value(view, *format, *relation, [left, right]);
-        }
-        if let OldConditionTerm::Overflows {
-            format,
-            op,
-            left,
-            right,
-        } = condition
-        {
-            return self.exact_overflow_value(*format, *op, left, right);
         }
         if self.condition_facts.get(condition).is_none() {
             for truth in [true, false] {
@@ -3085,13 +3060,6 @@ fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
             Some(expected)
         );
         assert!(root.cached_condition_output().is_none());
-        let old = OldConditionTerm::Overflows {
-            format,
-            op: operation,
-            left: Box::new(read),
-            right: Box::new(one),
-        };
-        assert_eq!(context.decide(&old), Some(expected));
     }
 }
 

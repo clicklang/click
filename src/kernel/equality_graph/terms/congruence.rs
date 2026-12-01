@@ -2288,11 +2288,6 @@ impl TermClasses {
         }
         Some(match condition {
             C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
-            C::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                ..
-            } => ConditionKind::Int32AddOverflow,
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,

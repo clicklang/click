@@ -35,28 +35,27 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
             ))
         };
         let guards = [
-            OldConditionTerm::Compare {
+            StoredConditionTerm::from(OldConditionTerm::Compare {
                 format,
                 relation: CompareRelation::Equal,
                 left: literal(0),
                 right: literal(0),
-            },
-            OldConditionTerm::Compare {
+            }),
+            StoredConditionTerm::from(OldConditionTerm::Compare {
                 format,
                 relation: CompareRelation::LessThan,
                 left: literal(1),
                 right: literal(0),
-            },
-            OldConditionTerm::Overflows {
+            }),
+            StoredConditionTerm::written_overflow(
                 format,
-                op: OverflowOperation::Add,
-                left: literal(1),
-                right: literal(1),
-            },
+                OverflowOperation::Add,
+                [literal(1).as_ref(), literal(1).as_ref()].map(MachineOperandView::Old),
+            ),
         ];
         for guard in guards {
             let native = IntegerTerm::If {
-                condition: guard.into(),
+                condition: guard,
                 then_term: IntegerTerm::Variable(source).into(),
                 else_term: IntegerTerm::constant_i64(7).into(),
             };

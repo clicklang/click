@@ -84,9 +84,6 @@ impl PureFactContext {
             return Some(value);
         }
         let view = BooleanOperandView::Native(condition);
-        if let Some((format, operation, operands)) = view.overflow() {
-            return self.decide_overflow_operands(format, operation, operands);
-        }
         let base = crate::kernel::machine_integer::comparison::positive_decrement_base(view)?;
         let zero = OldMachineTerm::constant(0);
         let zero = MachineOperandView::Old(&zero);
@@ -2115,33 +2112,22 @@ mod tests {
         // A width range does not fit next to a constant at the int64 edge.
         let max = OldMachineTerm::int64_constant(i64::MAX);
         assert!(matches!(
-            StoredConditionTerm::int64_signed_add_overflows(t.clone(), max.clone()).old_form(),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Add,
-                left: _,
-                right: _
-            }
+            StoredConditionTerm::int64_signed_add_overflows(t.clone(), max.clone())
+                .producer_view()
+                .overflow(),
+            Some((MachineIntegerType::Int64, OverflowOperation::Add, _)),
         ));
         assert!(matches!(
-            StoredConditionTerm::int64_signed_add_overflows(x.clone(), max).old_form(),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Add,
-                left: _,
-                right: _
-            }
+            StoredConditionTerm::int64_signed_add_overflows(x.clone(), max)
+                .producer_view()
+                .overflow(),
+            Some((MachineIntegerType::Int64, OverflowOperation::Add, _)),
         ));
         // An int64 atom has no width range of its own.
         let unbounded = StoredConditionTerm::int64_signed_add_overflows(wide, t);
         assert!(matches!(
-            unbounded.old_form(),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Add,
-                left: _,
-                right: _
-            }
+            unbounded.producer_view().overflow(),
+            Some((MachineIntegerType::Int64, OverflowOperation::Add, _)),
         ));
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(unbounded.producer_view()),
@@ -2801,12 +2787,11 @@ mod shared_overflow_query_tests {
             IntegerTerm::constant(2.into()),
         );
         let source = Proposition::condition_is(
-            OldConditionTerm::Overflows {
+            StoredConditionTerm::written_overflow(
                 format,
-                op: OverflowOperation::Add,
-                left: Box::new(written),
-                right: Box::new(OldMachineTerm::constant(2)),
-            },
+                OverflowOperation::Add,
+                [&written, &OldMachineTerm::constant(2)].map(MachineOperandView::Old),
+            ),
             false,
         );
         let parent = PureFactContext::new();

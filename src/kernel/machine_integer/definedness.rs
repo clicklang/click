@@ -305,7 +305,7 @@ pub(crate) fn interval_query_form(proposition: &Proposition) -> Option<Propositi
 #[cfg(test)]
 mod shared_query_tests {
     use super::*;
-    use crate::kernel::{OldConditionTerm, OldMachineTerm};
+    use crate::kernel::OldMachineTerm;
 
     fn legacy_overflow_query(
         bound: &Proposition,
@@ -362,10 +362,11 @@ mod shared_query_tests {
         }
         formats
             .filter_map(|ty| {
-                let (a, b) = (Box::new(carrier(ty, left)?), Box::new(carrier(ty, right)?));
-                Some(Operation::ALL.map(|operation| {
-                    representation::overflow_condition(ty, operation, a.clone(), b.clone())
-                }))
+                let (a, b) = (carrier(ty, left)?, carrier(ty, right)?);
+                Some(
+                    Operation::ALL
+                        .map(|operation| representation::overflow_condition(ty, operation, &a, &b)),
+                )
             })
             .flatten()
             .flatten()
@@ -434,8 +435,8 @@ mod shared_query_tests {
     #[test]
     fn explicit_shared_overflow_reads_match_written_bounds_without_exporting() {
         use crate::kernel::{
-            KernelTermExport, KernelTermImport, MachineBinaryOp, MachineCastSpelling,
-            OverflowOperation, StoredConditionTerm, Variable,
+            KernelTerm, KernelTermExport, KernelTermImport, MachineBinaryOp, MachineCastSpelling,
+            OverflowOperation, Variable,
         };
         let _session = crate::kernel::VerificationSession::enter();
         for format in FORMATS {
@@ -463,31 +464,38 @@ mod shared_query_tests {
                     OverflowOperation::Divide,
                     OverflowOperation::ShiftLeft,
                 ] {
-                    let native = OldConditionTerm::Overflows {
+                    let one = range::constant_word(format, &1.into()).unwrap();
+                    let operands = [&word, &one];
+                    let mut import = KernelTermImport::for_exact_field_inputs();
+                    let root = KernelTerm::boolean_overflow_raw(
                         format,
                         op,
-                        left: Box::new(word.clone()),
-                        right: Box::new(range::constant_word(format, &1.into()).unwrap()),
-                    };
-                    let root = KernelTermImport::for_exact_field_inputs().condition(&native);
+                        operands.map(|operand| import.machine(format, operand)),
+                    );
                     let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
-                    // A native producer can seed the same root's compatibility
-                    // cache. Exercise the shared reader before constructing it.
-                    let results = [true, false].map(|polarity| {
+                    for polarity in [true, false] {
                         let actual = Proposition::condition_is(stored.clone(), polarity);
                         let before = KernelTermExport::machine_export_count();
                         let bounds = integer_bounds_of_definedness(&actual);
                         let query = range_domain_query(&actual);
                         assert_eq!(KernelTermExport::machine_export_count(), before);
                         assert!(!root.has_cached_native_argument());
-                        (polarity, bounds, query)
-                    });
-                    for (polarity, bounds, query) in results {
-                        let expected = Proposition::condition_is(native.clone(), polarity);
-                        let expected_bounds = integer_bounds_of_definedness(&expected);
-                        let expected_query = range_domain_query(&expected);
+
+                        let expected = Operation::from_overflow(op).filter(|_| !polarity).and_then(
+                            |operation| {
+                                let [left, right] = operands
+                                    .map(|word| MachineOperandView::Old(word).observe(format));
+                                Some(operation.exact(left?, right?))
+                            },
+                        );
+                        let expected_bounds: Vec<_> = expected
+                            .clone()
+                            .map(|exact| ordinary_bounds(format, exact))
+                            .into_iter()
+                            .flatten()
+                            .collect();
                         assert_eq!(bounds, expected_bounds, "{format:?} {op:?} {word:?}");
-                        assert_eq!(query.map(|q| q.exact), expected_query.map(|q| q.exact));
+                        assert_eq!(query.map(|q| q.exact), expected);
                     }
                 }
             }

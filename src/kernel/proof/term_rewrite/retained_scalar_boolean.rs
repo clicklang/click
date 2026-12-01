@@ -151,6 +151,17 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
         assert!(!result.has_cached_native_argument());
+        if BooleanOperandView::Shared(root).overflow().is_some() {
+            assert_eq!(
+                format!("{:?}", BooleanOperandView::Shared(result)),
+                format!("{:?}", expected.producer_view()),
+            );
+            assert_eq!(
+                result.condition_storage_key(),
+                expected.kernel_operand().condition_storage_key(),
+            );
+            return;
+        }
         let actual = KernelTermExport::condition(result).unwrap();
         // The baseline and the rewrite can intern the same stored predicate.
         // Reading the oracle must leave its native output cache cold.
@@ -183,27 +194,28 @@ mod tests {
                 CompareRelation::GreaterThan,
                 CompareRelation::GreaterEqual,
             ] {
-                inputs.push(OldConditionTerm::Compare {
-                    format,
-                    relation,
-                    left: Box::new(source.clone()),
-                    right: Box::new(literal(1)),
-                });
+                inputs.push(StoredConditionTerm::from_native_input(
+                    OldConditionTerm::Compare {
+                        format,
+                        relation,
+                        left: Box::new(source.clone()),
+                        right: Box::new(literal(1)),
+                    },
+                ));
             }
             for op in [
                 OverflowOperation::Add,
                 OverflowOperation::Subtract,
                 OverflowOperation::Multiply,
             ] {
-                inputs.push(OldConditionTerm::Overflows {
+                inputs.push(StoredConditionTerm::written_overflow(
                     format,
                     op,
-                    left: Box::new(source.clone()),
-                    right: Box::new(literal(0)),
-                });
+                    [&source, &literal(0)].map(MachineOperandView::Old),
+                ));
             }
             for input in inputs {
-                let root = KernelTermImport::for_exact_field_inputs().condition(&input);
+                let root = KernelTermImport::for_exact_field_inputs().stored_condition(&input);
                 for replacement in [
                     literal(0),
                     literal(1),
@@ -218,7 +230,7 @@ mod tests {
                         let b = scoped.then(|| {
                             rewrite.push_program_substitution_scope(from, Variable(998102))
                         });
-                        let expected = baseline.condition(&input);
+                        let expected = baseline.rewrite_written_field(&input);
                         let exports = KernelTermExport::machine_export_count();
                         let actual = rewrite.shared_boolean_operand(&root).unwrap();
                         assert_eq!(rewrite.changed, baseline.changed);
@@ -380,13 +392,11 @@ mod tests {
                 false,
             ),
             (
-                OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int32,
-                    op: OverflowOperation::Add,
-                    left: Box::new(word),
-                    right: Box::new(OldMachineTerm::constant(0)),
-                }
-                .into(),
+                StoredConditionTerm::written_overflow(
+                    MachineIntegerType::Int32,
+                    OverflowOperation::Add,
+                    [&word, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+                ),
                 false,
             ),
             (

@@ -863,7 +863,7 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
     match view.native().as_ref() {
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
         OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
-        OldConditionTerm::Compare { .. } | OldConditionTerm::Overflows { .. } => {
+        OldConditionTerm::Compare { .. } => {
             unreachable!("machine predicates are classified above")
         }
         OldConditionTerm::Float32(FloatCondition::Comparison { .. }) => "float32 comparison",
@@ -8953,9 +8953,6 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
     if let Some(unsigned) = describe_unsigned_comparison(condition, ParameterBinding::default()) {
         return unsigned;
     }
-    if let Some(overflow) = describe_overflow_condition(condition.into()) {
-        return overflow;
-    }
     if let Some((operator, left, right)) = condition.as_bitvector_comparison() {
         return describe_binary_condition(left, operator.program_symbol(), right);
     }
@@ -8982,15 +8979,14 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
                 describe_pointer(right, ParameterBinding::default())
             )
         }
-        crate::kernel::OldConditionTerm::Compare { .. }
-        | crate::kernel::OldConditionTerm::Overflows { .. } => {
+        crate::kernel::OldConditionTerm::Compare { .. } => {
             unreachable!("bitvector comparisons are described above")
         }
     }
 }
 
 fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
-    let (_, operation, operands) = view.written_overflow()?;
+    let (_, operation, operands) = view.overflow()?;
     let [left, right] = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
     Some(format!(
         "overflow({} {} {})",

@@ -193,18 +193,18 @@ mod tests {
                 let values = values(format);
                 for a in &values {
                     for b in &values {
-                        let native = OldConditionTerm::Overflows {
+                        let written = StoredConditionTerm::written_overflow(
                             format,
-                            op: operation,
-                            left: Box::new(a.clone()),
-                            right: Box::new(b.clone()),
-                        };
-                        let raw = KernelTermImport::default().condition(&native);
-                        assert!(matches!(raw.node(), KernelTermNode::BoolOverflow { .. }));
-                        assert_eq!(
-                            format!("{:?}", KernelTermExport::condition(&raw).unwrap()),
-                            format!("{native:?}")
+                            operation,
+                            [a, b].map(MachineOperandView::Old),
                         );
+                        let (actual_format, actual_operation, operands) =
+                            written.producer_view().overflow().unwrap();
+                        assert_eq!((actual_format, actual_operation), (format, operation));
+                        let [left, right] =
+                            operands.map(MachineOperandView::written_predicate_operand);
+                        assert_eq!(format!("{left:?} {right:?}"), format!("{a:?} {b:?}"));
+                        assert!(written.root().unwrap().cached_condition_output().is_none());
                         let args = [
                             KernelTermImport::default().machine(format, a),
                             KernelTermImport::default().machine(format, b),
@@ -315,14 +315,16 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
             for operation in operations() {
-                let source = OldConditionTerm::Overflows {
+                let variable = Variable(999201);
+                let word = OldMachineTerm::Variable(variable);
+                let zero = OldMachineTerm::machine_constant(
+                    MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
+                );
+                let source = StoredConditionTerm::written_overflow(
                     format,
-                    op: operation,
-                    left: Box::new(OldMachineTerm::Variable(Variable(999201))),
-                    right: Box::new(OldMachineTerm::machine_constant(
-                        MachineIntegerConstant::from_signed(format.format(), 0).unwrap(),
-                    )),
-                };
+                    operation,
+                    [&word, &zero].map(MachineOperandView::Old),
+                );
                 for nested in [false, true] {
                     let wrap = |atom: KernelTerm| {
                         if nested {
@@ -334,43 +336,35 @@ mod tests {
                             atom
                         }
                     };
-                    let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
-                    let bits = OldMachineTerm::machine_constant(
+                    let root = wrap(source.kernel_operand());
+                    let one = OldMachineTerm::machine_constant(
                         MachineIntegerConstant::from_signed(format.format(), 1).unwrap(),
                     );
-                    let expected =
-                        crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
-                            &source,
-                            Variable(999201),
-                            &bits,
-                        );
-                    let actual = crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(&root,Variable(999201),&bits).unwrap();
-                    assert_eq!(
-                        super::super::written_substitution_result(&actual),
-                        super::super::written_substitution_result(&wrap(
-                            KernelTermImport::for_exact_field_inputs().stored_condition(&expected)
-                        ))
+                    let expected = StoredConditionTerm::machine_overflows(
+                        format,
+                        operation,
+                        one.clone(),
+                        zero.clone(),
                     );
-                    let target = Address::null();
-                    let expected =
-                        crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
-                            &Proposition::condition_is(source.clone(), true),
-                            Variable(999201),
-                            &target,
-                        );
-                    let Proposition::ConditionIs(expected, true) = expected else {
-                        panic!("condition");
-                    };
                     let actual =
-                        crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
-                            &root,
-                            Variable(999201),
-                            &target,
+                        crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
+                            &root, variable, &one,
                         )
                         .unwrap();
                     assert_eq!(
                         super::super::written_substitution_result(&actual),
-                        super::super::written_substitution_result(&wrap(expected.kernel_operand()))
+                        super::super::written_substitution_result(&wrap(expected.kernel_operand())),
+                    );
+                    let actual =
+                        crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
+                            &root,
+                            variable,
+                            &Address::null(),
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        super::super::written_substitution_result(&actual),
+                        super::super::written_substitution_result(&root),
                     );
                 }
             }
@@ -389,49 +383,50 @@ mod tests {
         let memories = [before, after].map(crate::kernel::intern_memory);
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             for op in operations() {
-                let sources = memories
-                    .each_ref()
-                    .map(|memory| OldConditionTerm::Overflows {
+                let reads = memories.each_ref().map(|memory| {
+                    OldMachineTerm::read_named(
+                        ProgramPoint::at(memory),
+                        Box::new(crate::kernel::SymbolicMemory::global_pointer(
+                            "overflow-read",
+                        )),
+                        if format == MachineIntegerType::Int32 {
+                            LoadKind::Int32
+                        } else {
+                            LoadKind::Bits64
+                        },
+                    )
+                });
+                let word = OldMachineTerm::Variable(Variable(999203));
+                let roots = reads.each_ref().map(|read| {
+                    let mut import = KernelTermImport::default();
+                    KernelTerm::boolean_overflow_raw(
                         format,
                         op,
-                        left: Box::new(OldMachineTerm::read_named(
-                            ProgramPoint::at(memory),
-                            Box::new(crate::kernel::SymbolicMemory::global_pointer(
-                                "overflow-read",
-                            )),
-                            if format == MachineIntegerType::Int32 {
-                                LoadKind::Int32
-                            } else {
-                                LoadKind::Bits64
-                            },
-                        )),
-                        right: Box::new(OldMachineTerm::Variable(Variable(999203))),
-                    });
-                let roots = sources
-                    .each_ref()
-                    .map(|source| KernelTermImport::default().condition(source));
+                        [read, &word].map(|operand| import.machine(format, operand)),
+                    )
+                });
+                let written = StoredConditionTerm::written_overflow(
+                    format,
+                    op,
+                    [&reads[1], &word].map(MachineOperandView::Old),
+                );
                 for allowed in [false, true] {
                     let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
-                    let expected = crate::kernel::assumptions::conditions_equal_with_load_atoms(
-                        &sources[0],
-                        &sources[1],
-                        &loads,
-                    );
                     assert_eq!(
                         crate::kernel::assumptions::boolean_operands_equal_with_load_atoms(
                             BooleanOperandView::Shared(&roots[0]),
                             BooleanOperandView::Shared(&roots[1]),
                             &loads
                         ),
-                        expected
+                        allowed
                     );
                     assert_eq!(
                         crate::kernel::assumptions::boolean_operands_equal_with_load_atoms(
                             BooleanOperandView::Shared(&roots[0]),
-                            BooleanOperandView::Native(&sources[1]),
+                            written.producer_view(),
                             &loads
                         ),
-                        expected
+                        allowed
                     );
                 }
             }
@@ -440,15 +435,19 @@ mod tests {
     #[test]
     fn overflow_conditions_pointer_rewrite_keeps_nested_literals_raw() {
         let _session = crate::kernel::VerificationSession::enter();
-        let source = OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int64,
-            op: OverflowOperation::Add,
-            left: Box::new(OldMachineTerm::IntegerAddress(
-                Box::new(Address::symbolic(Variable(999210))),
-                AddressObjectClass::NONE,
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(0)),
-        };
+        let format = MachineIntegerType::Int64;
+        let operation = OverflowOperation::Add;
+        let variable = Variable(999210);
+        let pointer = OldMachineTerm::IntegerAddress(
+            Box::new(Address::symbolic(variable)),
+            AddressObjectClass::NONE,
+        );
+        let zero = OldMachineTerm::uint64_constant(0);
+        let source = StoredConditionTerm::written_overflow(
+            format,
+            operation,
+            [&pointer, &zero].map(MachineOperandView::Old),
+        );
         for nested in [false, true] {
             let wrap = |atom: KernelTerm| {
                 if nested {
@@ -457,29 +456,20 @@ mod tests {
                     atom
                 }
             };
-            let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
-            let expected = crate::kernel::reasoning::substitute_pointer_variable_in_proposition(
-                &Proposition::condition_is(source.clone(), true),
-                Variable(999210),
-                &Address::null(),
-            );
-            let Proposition::ConditionIs(expected, true) = expected else {
-                panic!("condition");
-            };
+            let root = wrap(source.kernel_operand());
             let expected = if nested {
-                let zero = OldMachineTerm::uint64_constant(0);
-                KernelTermImport::for_exact_field_inputs().condition(&OldConditionTerm::Overflows {
-                    format: MachineIntegerType::Int64,
-                    op: OverflowOperation::Add,
-                    left: Box::new(zero.clone()),
-                    right: Box::new(zero),
-                })
+                StoredConditionTerm::written_overflow(
+                    format,
+                    operation,
+                    [&zero, &zero].map(MachineOperandView::Old),
+                )
+                .kernel_operand()
             } else {
-                expected.kernel_operand()
+                source.kernel_operand()
             };
             let actual = crate::kernel::reasoning::substitute_pointer_variable_in_common_condition(
                 &root,
-                Variable(999210),
+                variable,
                 &Address::null(),
             )
             .unwrap();

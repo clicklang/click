@@ -6,7 +6,9 @@
 
 use super::*;
 use crate::kernel::binary_node;
-use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
+use crate::kernel::{
+    CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation, StoredConditionTerm,
+};
 
 /// `probe(p, index)` with `p` an external `int32*` argument and `index`
 /// symbolic: the shape a pure theorem's parameters reach a lowering in.
@@ -168,12 +170,15 @@ fn an_overflow_guard_names_its_operation_without_wrapping_parentheses() {
     let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let message = refuse_unproved_conversion_bounds(
         &unproved(Proposition::condition_is(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left: Box::new(OldMachineTerm::Variable(Variable(1))),
-                right: Box::new(OldMachineTerm::constant(1)),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Subtract,
+                [
+                    &OldMachineTerm::Variable(Variable(1)),
+                    &OldMachineTerm::constant(1),
+                ]
+                .map(MachineOperandView::Old),
+            ),
             false,
         )),
         &PureFactContext::new(),
@@ -195,12 +200,15 @@ fn established_conditions_are_named_beside_the_missing_one() {
     let expression = ProgramExpression::Variable(("index".to_string()).into());
     let site = StatedSite::new(StatedForm::ProgramExpression(&expression), &state, &values);
     let guard = Proposition::condition_is(
-        OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Subtract,
-            left: Box::new(OldMachineTerm::Variable(Variable(1))),
-            right: Box::new(OldMachineTerm::constant(1)),
-        },
+        StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            [
+                &OldMachineTerm::Variable(Variable(1)),
+                &OldMachineTerm::constant(1),
+            ]
+            .map(MachineOperandView::Old),
+        ),
         false,
     );
     let loadable = Proposition::MemoryLoadable {

@@ -445,12 +445,7 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
             "{ty:?}"
         );
         for operation in Operation::ALL {
-            let condition = representation::overflow_condition(
-                ty,
-                operation,
-                Box::new(a.clone()),
-                Box::new(b.clone()),
-            );
+            let condition = representation::overflow_condition(ty, operation, &a, &b);
             if in_gaps(DEFINEDNESS_GAPS, ty) {
                 assert_eq!(condition, None, "{ty:?} {operation:?} has no overflow test");
                 continue;
@@ -458,10 +453,8 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
             let condition =
                 condition.unwrap_or_else(|| panic!("{ty:?} {operation:?} has an overflow test"));
             assert!(
-                representation::overflow_operation(crate::kernel::BooleanOperandView::Native(
-                    &condition
-                ))
-                .is_some_and(|(found, op, _)| found == ty && op == operation),
+                representation::overflow_operation(condition.producer_view())
+                    .is_some_and(|(found, op, _)| found == ty && op == operation),
                 "{ty:?} {operation:?}"
             );
             let fact = Proposition::condition_is(condition, false);

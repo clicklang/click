@@ -2865,7 +2865,7 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{StoredConditionTerm, Variable};
+    use crate::kernel::{MachineOperandView, StoredConditionTerm, Variable};
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(
@@ -3042,12 +3042,11 @@ mod tests {
 
     fn defined_add(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Add,
+                [&left, &right].map(MachineOperandView::Old),
+            ),
             false,
         )
     }
@@ -3151,42 +3150,30 @@ mod tests {
 
     #[test]
     fn overflow_index_keeps_the_first_matching_premise_in_written_order() {
-        use crate::kernel::{MachineOperandView, StoredConditionTerm};
         let (a, b) = (var(1), var(2));
-        let stored = StoredConditionTerm::written_overflow(
-            MachineIntegerType::Int32,
-            OverflowOperation::Subtract,
-            [&a, &b].map(MachineOperandView::Old),
-        );
-        let native = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            StoredConditionTerm::from_native_input(OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Subtract,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
-            })
+        let guard = |left, right| {
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Subtract,
+                [left, right].map(MachineOperandView::Old),
+            )
         };
+        let stored = guard(&a, &b);
         let term = binary_node!(Int32, Subtract, Box::new(a.clone()), Box::new(b.clone()));
-        for pair in [
-            [stored.clone(), native(&a, &b)],
-            [native(&a, &b), stored.clone()],
-        ] {
-            let [first, second] = pair;
-            let premises = [
-                proposition(stored.clone(), true),
-                proposition(native(&b, &a), false),
-                proposition(first, false),
-                proposition(second, false),
-            ];
-            let mut planner = Planner::new(&premises, &[], false);
-            let node = planner
-                .defined(&term)
-                .expect("matching nonoverflow premise");
-            assert!(matches!(
-                planner.nodes[node],
-                SignedArithmeticNode::DefinedPremise { index: 2, .. }
-            ));
-        }
+        let premises = [
+            proposition(stored.clone(), true),
+            proposition(guard(&b, &a), false),
+            proposition(stored.clone(), false),
+            proposition(stored, false),
+        ];
+        let mut planner = Planner::new(&premises, &[], false);
+        let node = planner
+            .defined(&term)
+            .expect("matching nonoverflow premise");
+        assert!(matches!(
+            planner.nodes[node],
+            SignedArithmeticNode::DefinedPremise { index: 2, .. }
+        ));
     }
 
     #[test]
@@ -3233,12 +3220,11 @@ mod tests {
         let remainder = binary_node!(Int32, Remainder, Box::new(x.clone()), Box::new(constant(7)));
         let remainder_goal = le(remainder.clone(), constant(6));
         let remainder_defined = proposition(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left: Box::new(x.clone()),
-                right: Box::new(constant(7)),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Divide,
+                [&x, &constant(7)].map(MachineOperandView::Old),
+            ),
             false,
         );
         let remainder_plan = check_plan(
@@ -3255,12 +3241,11 @@ mod tests {
         let shift = binary_node!(Int32, ShiftLeft, Box::new(x.clone()), Box::new(constant(2)));
         let shift_goal = le(shift.clone(), constant(40));
         let shift_defined = proposition(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left: Box::new(x.clone()),
-                right: Box::new(constant(2)),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::ShiftLeft,
+                [&x, &constant(2)].map(MachineOperandView::Old),
+            ),
             false,
         );
         let shift_plan = check_plan(&shift_goal, &[lower.clone(), upper.clone(), shift_defined]);
@@ -3289,12 +3274,11 @@ mod tests {
         let product = binary_node!(Int32, Multiply, Box::new(x.clone()), Box::new(x.clone()));
         let product_goal = le(product.clone(), constant(100));
         let product_defined = proposition(
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Multiply,
-                left: Box::new(x.clone()),
-                right: Box::new(x.clone()),
-            },
+            StoredConditionTerm::written_overflow(
+                MachineIntegerType::Int32,
+                OverflowOperation::Multiply,
+                [&x, &x].map(MachineOperandView::Old),
+            ),
             false,
         );
         let product_plan = check_plan(

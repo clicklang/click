@@ -16,7 +16,7 @@
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
 #[cfg(test)]
-use crate::kernel::OldConditionTerm;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
 use crate::kernel::{MachineIntegerType, OldMachineTerm};
 
@@ -304,14 +304,15 @@ pub(crate) fn files_definedness(ty: MachineIntegerType) -> bool {
 pub(crate) fn overflow_condition(
     ty: MachineIntegerType,
     operation: Operation,
-    left: Box<OldMachineTerm>,
-    right: Box<OldMachineTerm>,
-) -> Option<OldConditionTerm> {
-    has_overflow_test(ty).then(|| OldConditionTerm::Overflows {
-        format: ty,
-        op: operation.overflow_kind(),
-        left,
-        right,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> Option<StoredConditionTerm> {
+    has_overflow_test(ty).then(|| {
+        StoredConditionTerm::written_overflow(
+            ty,
+            operation.overflow_kind(),
+            [left, right].map(MachineOperandView::Old),
+        )
     })
 }
 

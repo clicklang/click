@@ -676,12 +676,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         "beq(",
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
-                } else if let Some((format, operation, operands)) = root
-                    .cached_condition_output()
-                    .map(BooleanOperandView::Native)
-                    .unwrap_or(view)
-                    .overflow()
-                {
+                } else if let Some((format, operation, operands)) = view.overflow() {
                     let [left, right] =
                         operands.map(|operand| operand.written_predicate_operand().into_owned());
                     push_havoc_comparison(
@@ -716,18 +711,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         &mut identity,
                         &mut tasks,
                         BitvectorComparisonOp::Compare(format, relation),
-                        *left,
-                        *right,
-                    ),
-                    OldConditionTerm::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    } => push_havoc_comparison(
-                        &mut identity,
-                        &mut tasks,
-                        BitvectorComparisonOp::Overflows(format, op),
                         *left,
                         *right,
                     ),
@@ -821,13 +804,10 @@ mod call_havoc_local_retention_tests {
         let mut import = KernelTermImport::default();
         let left = OldMachineTerm::Variable(Variable(941_088));
         let right = OldMachineTerm::constant(7);
-        for (left, right) in [(&left, &right), (&right, &left)] {
-            let written = OldConditionTerm::Overflows {
-                format,
-                op: OverflowOperation::Subtract,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
-            };
+        for (left, right, expected) in [
+            (&left, &right, "cso(tv941088;,tc7;)"),
+            (&right, &left, "cso(tc7;,tv941088;)"),
+        ] {
             let root = KernelTerm::boolean_overflow_raw(
                 format,
                 OverflowOperation::Subtract,
@@ -836,7 +816,7 @@ mod call_havoc_local_retention_tests {
             let encode = |task| write_havoc_identity(String::new(), vec![task]);
             assert_eq!(
                 encode(HavocIdentityTask::SharedCondition(root.clone())),
-                encode(HavocIdentityTask::Condition(written))
+                expected,
             );
             assert!(!root.has_cached_native_argument());
         }
