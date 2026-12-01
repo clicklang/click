@@ -181,6 +181,20 @@ pub(crate) enum SurfaceTerm {
         then_branch: Box<SurfaceTerm>,
         else_branch: Box<SurfaceTerm>,
     },
+    /// `base + a1 + a2 + ...` of literal addends on a base with no pointer
+    /// element, in source order: native addition lowering builds
+    /// iteratively, so a long chain needs no deep stack.
+    AddChain {
+        base: Box<SurfaceTerm>,
+        addends: Vec<SurfaceTerm>,
+    },
+    /// `[elements]`: a sequence literal of native elements.
+    SequenceLiteral { elements: Vec<SurfaceTerm> },
+    /// `left ++ right` of two sequences.
+    SequenceConcat {
+        left: Box<SurfaceTerm>,
+        right: Box<SurfaceTerm>,
+    },
     /// `(value : Integer)`: an Integer operand in Integer context.
     IntegerContext { operand: Box<SurfaceTerm> },
     /// A typed read the front end built, of `value_type` through a native
@@ -1347,6 +1361,38 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::AddChain { base, addends },
+            T::AddChain {
+                base: context_base,
+                addends: context_addends,
+            },
+        ) if addends.len() == context_addends.len() => {
+            pair(base, context_base);
+            for (addend, context_addend) in addends.iter().zip(context_addends) {
+                pair(addend, context_addend);
+            }
+        }
+        (
+            T::SequenceLiteral { elements },
+            T::SequenceLiteral {
+                elements: context_elements,
+            },
+        ) if elements.len() == context_elements.len() => {
+            for (element, context_element) in elements.iter().zip(context_elements) {
+                pair(element, context_element);
+            }
+        }
+        (
+            T::SequenceConcat { left, right },
+            T::SequenceConcat {
+                left: context_left,
+                right: context_right,
+            },
+        ) => {
+            pair(left, context_left);
+            pair(right, context_right);
+        }
         (
             T::Read {
                 pointer,

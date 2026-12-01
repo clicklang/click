@@ -555,17 +555,7 @@ impl std::hash::Hash for StoredMemoryValue {
         {
             return std::hash::Hash::hash(value, state);
         }
-        match self.identity() {
-            ProgramStorageKey::Native(value) => std::hash::Hash::hash(value, state),
-            ProgramStorageKey::Scalar(ty, key)
-                if let Some(format) = MachineIntegerType::from_program_type(*ty)
-                    && let Some(word) = key.native_atom() =>
-            {
-                let value = crate::kernel::wrap_exact_machine_value(format, word.clone());
-                std::hash::Hash::hash(&value, state);
-            }
-            key => std::hash::Hash::hash(&key, state),
-        }
+        self.identity().hash_memory(state);
     }
 }
 impl PartialOrd for StoredMemoryValue {

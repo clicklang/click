@@ -343,26 +343,24 @@ pub(crate) fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
 
 /// The Integer operand `z` and format `T` of an observation
 /// `to_integer(to_T(z))` read at `T` itself. One match on the observation's
-/// root selects the destination before a caller requests the native Integer operand.
+/// root preserves the written Integer operand for the bound checks.
 pub(crate) fn integer_conversion(
     observed: &IntegerTerm,
 ) -> Option<(crate::kernel::SharedIntegerTerm, MachineIntegerType)> {
     let IntegerTerm::Machine(machine) = observed else {
         return None;
     };
-    let operand = machine.operand_view();
-    let destination = operand.integer_conversion_destination()?;
-    if destination != machine.ty() {
-        return None;
-    }
-    let term = match operand {
-        crate::kernel::MachineOperandView::Shared(term) => term.machine_conversion_leaf()?,
-        crate::kernel::MachineOperandView::Old(term) => term,
+    let view = match machine.shared_operand() {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => machine.operand_view(),
     };
-    let OldMachineTerm::IntegerToMachine { value, .. } = term else {
-        unreachable!("selected Integer conversion");
-    };
-    Some((value.clone(), destination))
+    let (destination, operand) = view.integer_conversion()?;
+    (destination == machine.ty()).then(|| {
+        (
+            crate::kernel::SharedIntegerTerm::from_root(operand.clone()),
+            destination,
+        )
+    })
 }
 
 /// The word through which `observed`, at a format of more than 16 bits,
@@ -769,7 +767,8 @@ mod shared_operand_tests {
         use crate::kernel::{KernelTerm, KernelType, MachineOperandView, Variable};
         let _session = crate::kernel::VerificationSession::enter();
         let operand = KernelTerm::variable(KernelType::Integer, Variable(992_596));
-        let root = KernelTerm::integer_to_machine(MachineIntegerType::Int64, operand).unwrap();
+        let root =
+            KernelTerm::integer_to_machine(MachineIntegerType::Int64, operand.clone()).unwrap();
         let view = MachineOperandView::Shared(&root);
         assert_eq!(
             view.integer_conversion_destination(),
@@ -784,7 +783,9 @@ mod shared_operand_tests {
         assert!(!root.has_cached_machine_leaf());
         let observed = IntegerTerm::Machine(view.retain(MachineIntegerType::Int64));
         let (integer, destination) = integer_conversion(&observed).unwrap();
-        assert_eq!(integer.as_ref(), &IntegerTerm::Variable(Variable(992_596)));
+        assert_eq!(integer.root(), &operand);
+        assert!(!root.has_cached_machine_leaf());
+        assert!(!operand.has_cached_native_argument());
         assert_eq!(destination, MachineIntegerType::Int64);
     }
 

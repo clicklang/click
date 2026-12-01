@@ -682,20 +682,30 @@ impl<'a> MachineOperandView<'a> {
         root.retained_machine_input()
     }
 
-    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::IntegerToMachine { destination, .. } = root.node()
-        {
-            return Some(*destination);
-        }
-        let value = match self {
-            Self::Old(value) => value,
-            Self::Shared(_) => self.retained_native_input()?,
+    /// Read the written Integer handle, including an explicitly retained argument.
+    pub(crate) fn integer_conversion(self) -> Option<(MachineIntegerType, &'a KernelTerm)> {
+        let (destination, operand) = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::IntegerToMachine {
+                    destination,
+                    operand,
+                } => (*destination, operand),
+                _ => return Self::Old(self.retained_native_input()?).integer_conversion(),
+            },
+            Self::Old(OldMachineTerm::IntegerToMachine { destination, value }) => {
+                (*destination, value.root())
+            }
+            Self::Old(_) => return None,
         };
-        match value {
-            OldMachineTerm::IntegerToMachine { destination, .. } => Some(*destination),
-            _ => None,
-        }
+        Some((
+            destination,
+            crate::kernel::machine_integer::comparison::written_integer_operand_root(operand),
+        ))
+    }
+
+    pub(crate) fn integer_conversion_destination(self) -> Option<MachineIntegerType> {
+        self.integer_conversion()
+            .map(|(destination, _)| destination)
     }
 
     /// Read an in-range literal conversion for checking, without exporting
@@ -703,30 +713,9 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn checked_literal_integer_conversion(
         self,
     ) -> Option<(MachineIntegerType, MachineIntegerConstant)> {
-        let (destination, literal) = match self {
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::IntegerToMachine {
-                    destination,
-                    operand,
-                } => {
-                    let literal = match operand.node() {
-                        KernelTermNode::IntegerLiteral(literal) => literal,
-                        _ => match operand.written_argument()? {
-                            PureFunctionArgument::Integer(value) => value.as_const()?,
-                            _ => return None,
-                        },
-                    };
-                    (*destination, literal)
-                }
-                _ => {
-                    return Self::Old(self.retained_native_input()?)
-                        .checked_literal_integer_conversion();
-                }
-            },
-            Self::Old(OldMachineTerm::IntegerToMachine { value, destination }) => {
-                (*destination, value.as_const()?)
-            }
-            Self::Old(_) => return None,
+        let (destination, operand) = self.integer_conversion()?;
+        let KernelTermNode::IntegerLiteral(literal) = operand.node() else {
+            return None;
         };
         Some((
             destination,
