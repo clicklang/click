@@ -2042,6 +2042,47 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
 }
 
 #[test]
+fn overflow_transport_keeps_exact_target_authority_and_written_operands() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = OldMachineTerm::Variable(Variable(978233));
+    let right = OldMachineTerm::Variable(Variable(978234));
+    let guard = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+    let reversed = StoredConditionTerm::signed_add_overflows(right.clone(), left.clone());
+    let subtract = StoredConditionTerm::signed_subtract_overflows(left, right);
+    let source = Proposition::condition_is(guard.clone(), false);
+    let reversed_fact = Proposition::condition_is(reversed.clone(), false);
+    let context = PureFactContext::new();
+    assert!(crate::kernel::program_condition_facts_match_for_transport(
+        &source,
+        &reversed_fact,
+        &context,
+    ));
+    assert!(!crate::kernel::program_condition_facts_match_for_transport(
+        &source,
+        &Proposition::condition_is(reversed.clone(), true),
+        &context,
+    ));
+    assert!(!crate::kernel::program_condition_facts_match_for_transport(
+        &source,
+        &Proposition::condition_is(subtract.clone(), false),
+        &context,
+    ));
+    assert!(prove_program_condition_fact_target_transport(&source, &source, &context).is_some());
+    assert!(
+        prove_program_condition_fact_target_transport(&source, &reversed_fact, &context).is_none()
+    );
+    for condition in [guard, reversed, subtract] {
+        assert!(
+            condition
+                .root()
+                .unwrap()
+                .cached_condition_output()
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn direct_transport_rewrites_loads_inside_signed_add_overflow_guard() {
     let before = SymbolicMemory::new();
     let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));

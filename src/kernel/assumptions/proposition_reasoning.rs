@@ -3557,8 +3557,6 @@ impl PureFactContext {
                 .map(OldMachineTerm::Variable)
                 .collect();
         }
-        let native = target.native();
-        let condition = native.as_ref();
         fn collect_offset_candidates(
             pattern: &AddressOffset,
             target: &AddressOffset,
@@ -3828,8 +3826,7 @@ impl PureFactContext {
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                         CompareRelation::Equal,
                     ) => true,
-                    Op::Compare(MachineIntegerType::Int32, _)
-                    | Op::Overflows(MachineIntegerType::Int32, _) => false,
+                    Op::Compare(MachineIntegerType::Int32, _) => false,
                     _ => return,
                 };
                 collect_term_candidates(pattern_left, target_left, bound, candidates);
@@ -3870,7 +3867,8 @@ impl PureFactContext {
         ) {
             match proposition {
                 Proposition::ConditionIs(pattern, _) => {
-                    if pattern.producer_view().is_bool_value_form() {
+                    let view = pattern.producer_view();
+                    if view.is_bool_value_form() || view.overflow().is_some() {
                         return;
                     }
                     let Some(pattern) = pattern.try_old_form() else {
@@ -3905,6 +3903,50 @@ impl PureFactContext {
             }
         }
         let mut candidates = BTreeSet::new();
+        let conclusion = match body {
+            Proposition::Implies(_, conclusion) => conclusion.as_ref(),
+            conclusion => conclusion,
+        };
+        if let Some((format, op, operands)) = target.overflow() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            let mut variables = BTreeSet::new();
+            for operand in &written {
+                collect_bitvector_variables(operand, &mut variables);
+            }
+            candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
+            if format != MachineIntegerType::Int32 {
+                return candidates;
+            }
+            let mut pending = vec![conclusion];
+            while let Some(claim) = pending.pop() {
+                match claim {
+                    Proposition::ConditionIs(pattern, _) => {
+                        if let Some((pattern_format, pattern_op, pattern)) =
+                            pattern.producer_view().overflow()
+                            && (pattern_format, pattern_op) == (format, op)
+                        {
+                            for (pattern, target) in pattern.into_iter().zip(&written) {
+                                collect_term_candidates(
+                                    &pattern.written_predicate_operand(),
+                                    target,
+                                    var,
+                                    &mut candidates,
+                                );
+                            }
+                        }
+                    }
+                    Proposition::And(left, right) => {
+                        pending.push(right);
+                        pending.push(left);
+                    }
+                    _ => {}
+                }
+            }
+            return candidates;
+        }
+
+        let native = target.native();
+        let condition = native.as_ref();
         // Order reasoning also uses intermediate bounds whose other endpoint
         // need not match the requested condition. Keep its scalar candidates;
         // equality transport must match a bound occurrence instead of trying
@@ -3921,10 +3963,6 @@ impl PureFactContext {
             collect_condition_bitvector_variables(condition, &mut variables);
             candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
         }
-        let conclusion = match body {
-            Proposition::Implies(_, conclusion) => conclusion.as_ref(),
-            conclusion => conclusion,
-        };
         collect_proposition_condition_candidates(conclusion, condition, var, &mut candidates);
         candidates
     }
@@ -5356,6 +5394,48 @@ mod guided_condition_instantiation_tests {
             )
             .is_empty()
         );
+    }
+
+    #[test]
+    fn guided_overflow_instantiation_reads_the_written_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let var = Variable(998_102);
+        let format = MachineIntegerType::Int32;
+        let raw = |op, operands: [&OldMachineTerm; 2]| {
+            StoredConditionTerm::written_overflow(format, op, operands.map(MachineOperandView::Old))
+        };
+        let one = OldMachineTerm::constant(1);
+        let eight = OldMachineTerm::constant(8);
+        let pattern = raw(
+            OverflowOperation::Add,
+            [&OldMachineTerm::Variable(var), &one],
+        );
+        let body = Proposition::condition_is(pattern.clone(), false);
+        for (target, expected) in [
+            (
+                raw(OverflowOperation::Add, [&eight, &one]),
+                BTreeSet::from([eight.clone()]),
+            ),
+            (
+                raw(OverflowOperation::Add, [&one, &eight]),
+                BTreeSet::from([one.clone()]),
+            ),
+            (
+                raw(OverflowOperation::Subtract, [&eight, &one]),
+                BTreeSet::new(),
+            ),
+        ] {
+            assert_eq!(
+                PureFactContext::guided_forall_condition_candidates(
+                    var,
+                    &body,
+                    target.producer_view()
+                ),
+                expected
+            );
+            assert!(target.root().unwrap().cached_condition_output().is_none());
+        }
+        assert!(pattern.root().unwrap().cached_condition_output().is_none());
     }
 
     mod scaling_tests {
