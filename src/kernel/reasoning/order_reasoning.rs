@@ -1219,7 +1219,7 @@ fn retained_fold_affine_base(
     mut view: crate::kernel::MachineOperandView<'_>,
 ) -> (Option<ScalarOperandKey>, u32) {
     use crate::kernel::{MachineBinaryOp as Op, MachineOperandView as V};
-    let literal = |v: V<'_>| v.literal().and_then(|term| term.as_const());
+    let literal = |v: V<'_>| v.written_word32();
     FOLD_AFFINE_BASES.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut path = Vec::new();
@@ -1321,7 +1321,7 @@ fn retained_fold_affine_form(
                 right[0] = right[0].wrapping_add(positive);
                 right[1] = right[1].wrapping_add(negative);
             }
-        } else if let Some(value) = view.literal().and_then(|term| term.as_const()) {
+        } else if let Some(value) = view.written_word32() {
             constant = constant
                 .wrapping_add(value.wrapping_mul(positive))
                 .wrapping_sub(value.wrapping_mul(negative));

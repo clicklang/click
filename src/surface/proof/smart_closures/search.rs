@@ -14167,6 +14167,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Some(closed);
         }
+        let checked_bounds = || {
+            proof
+                .driver()
+                .apply_step(ProofStep::CloseBounds(surfaces.to_vec()))
+        };
+        if crate::kernel::proof::arithmetic_special::checks_signed_addition_bounds(
+            goal,
+            &restricted,
+        ) && let Ok(closed) = checked_bounds()
+        {
+            return Some(closed);
+        }
         if interval_first
             && let Ok(Some(closed)) = Self::try_signed_interval_using(&proof, surfaces)
         {
@@ -14181,9 +14193,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         ) || crate::kernel::proof::arithmetic_special::checks_signed_product_guards(
             goal,
             &restricted,
-        )) && let Ok(closed) = proof
-            .driver()
-            .apply_step(ProofStep::CloseBounds(surfaces.to_vec()))
+        )) && let Ok(closed) = checked_bounds()
         {
             return Some(closed);
         }

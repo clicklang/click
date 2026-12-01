@@ -1132,6 +1132,94 @@ fn matches_selected_guards(premises: &[Proposition], required: &[Proposition]) -
         })
 }
 
+/// Check a signed order on a chain of literal additions from two explicit
+/// bounds on its base. Each original addition must fit, even if later
+/// additions would move the final range back inside the signed domain.
+pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+    signed_addition_bounds(goal, premises).is_some()
+}
+
+fn signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<()> {
+    use crate::kernel::MachineOperandView;
+    use crate::kernel::machine_integer::comparison::{
+        NativeComparisonView, structural_comparison_field_view,
+    };
+    fn order(proposition: &Proposition) -> Option<NativeComparisonView<'_>> {
+        let Proposition::ConditionIs(condition, truth) = proposition else {
+            return None;
+        };
+        let view = structural_comparison_field_view(condition.producer_view(), *truth)?;
+        (view.format == MachineIntegerType::Int32
+            && matches!(view.relation, Relation::LessEqual | Relation::Less))
+        .then_some(view)
+    }
+
+    let [first, second] = premises else {
+        return None;
+    };
+    let constant = |operand: MachineOperandView<'_>| {
+        operand
+            .literal()
+            .and_then(|term| term.constant32())
+            .map(|bits| bits as i32)
+    };
+    let goal = order(goal)?;
+    let [left, right] = goal
+        .operands
+        .each_ref()
+        .map(|operand| operand.operand_view());
+    let (goal_lower, target, mut base) = match (constant(left), constant(right)) {
+        (Some(value), None) => (true, value, right),
+        (None, Some(value)) => (false, value, left),
+        _ => return None,
+    };
+    let mut addends = Vec::new();
+    while let Some((child, addend)) = base.int32_add_const_parts() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return None;
+        }
+        addends.push(addend as i32);
+        base = child;
+    }
+    if addends.is_empty() {
+        return None;
+    }
+
+    let mut lower = None;
+    let mut upper = None;
+    for premise in [first, second] {
+        let premise = order(premise)?;
+        let [left, right] = premise
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        let strict = i32::from(premise.relation == Relation::Less);
+        match (constant(left), constant(right)) {
+            (Some(value), None) if operand_identity::equal(base, right) => {
+                lower = value.checked_add(strict);
+            }
+            (None, Some(value)) if operand_identity::equal(base, left) => {
+                upper = value.checked_sub(strict);
+            }
+            _ => return None,
+        }
+    }
+    let (mut lower, mut upper) = (lower?, upper?);
+    if lower > upper {
+        return None;
+    }
+    for addend in addends.into_iter().rev() {
+        lower = lower.checked_add(addend)?;
+        upper = upper.checked_add(addend)?;
+    }
+    let (left, right) = if goal_lower {
+        (target, lower)
+    } else {
+        (upper, target)
+    };
+    (left < right || (left == right && goal.relation == Relation::LessEqual)).then_some(())
+}
+
 pub(crate) fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
     matches!(premises.len(), 2 | 3)
         && signed_product_guard_candidates(goal)
@@ -4978,6 +5066,52 @@ pub(super) fn finite_float_reflexivity_premise(result: &Proposition) -> Option<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_addition_bounds_checks_each_intermediate_and_both_citations() {
+        use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
+        let _session = VerificationSession::enter();
+        let x = OldMachineTerm::Variable(Variable(895021));
+        let y = OldMachineTerm::Variable(Variable(895022));
+        let number = |value: i32| OldMachineTerm::constant(value as u32);
+        let add = |left, right| OldMachineTerm::Binary {
+            format: MachineIntegerType::Int32,
+            op: MachineBinaryOp::Add,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let le = |left, right| {
+            Proposition::condition_is(StoredConditionTerm::signed_less_equal(left, right), true)
+        };
+
+        let sum = add(add(x.clone(), number(4)), number(-2));
+        let goal = le(sum.clone(), number(12));
+        let lower = le(number(0), x.clone());
+        let upper = le(x.clone(), number(10));
+        assert!(checks_signed_addition_bounds(
+            &goal,
+            &[upper.clone(), lower.clone()]
+        ));
+        assert!(!checks_signed_addition_bounds(
+            &goal,
+            std::slice::from_ref(&upper)
+        ));
+        assert!(!checks_signed_addition_bounds(
+            &goal,
+            &[lower.clone(), le(y, number(10))],
+        ));
+        assert!(!checks_signed_addition_bounds(
+            &le(sum, number(11)),
+            &[lower, upper],
+        ));
+
+        // The final range fits; the first sum might overflow.
+        let cancellation = add(add(x.clone(), number(1)), number(-1));
+        assert!(!checks_signed_addition_bounds(
+            &le(cancellation, number(i32::MAX)),
+            &[le(number(0), x.clone()), le(x, number(i32::MAX))],
+        ));
+    }
 
     #[test]
     fn finite_float_replay_requires_the_exact_bounded_operand_and_polarity() {

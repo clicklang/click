@@ -877,6 +877,20 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             | KernelTermNode::MachineCast { operand, .. } => {
                 pending.push((std::slice::from_ref(operand).iter(), None));
             }
+            KernelTermNode::BoolCast { operand, .. } => {
+                collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
+            }
+            KernelTermNode::IntegerToMachine { operand, .. } => {
+                let written =
+                    crate::kernel::machine_integer::comparison::written_integer_operand_root(
+                        operand,
+                    );
+                collect_integer_shared_carriers(
+                    &SharedIntegerTerm::from_root(written.clone()),
+                    variables,
+                    &mut BTreeSet::new(),
+                );
+            }
             KernelTermNode::FloatLiteral { .. }
             | KernelTermNode::MachineLiteral(_)
             | KernelTermNode::ThreadHandle(_) => {}

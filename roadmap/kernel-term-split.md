@@ -127,7 +127,8 @@ for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_vi
 to borrow an observed word. A join through an alias still consults the
 path's equality graph.
 
-Step 11b removes the old thread-ID enum arm. For a still-native
+Step 11b removed the old thread-ID enum arm in [PR 4944](https://github.com/clicklang/click/pull/4944),
+verified on master at `2332aa0d37`. For a still-native
 word field, `KernelTerm::retained_machine_leaf()` returns a word containing a
 strong reference to the typed producer. `MachineOperandView::from(&word)`
 recovers the root without exporting it. The modeled store needs only that
@@ -164,6 +165,25 @@ A signature that promises `OldMachineTerm`, `&OldMachineTerm` or the
 legacy `ProgramValue` still requires its declared output. Move the consuming
 boundary to the retained result before removing the corresponding exporter.
 The shared-result test covers both families and checks zero machine exports.
+
+Step 11c introduces integer program-expression leaves directly into
+execution's typed result path. The producer keeps the written literal
+format separately from its carrier, including all 128 payload bits.
+A registered load variable follows the selected read at execution
+admission. A variable in a bound Surface expression retains its binder.
+Use `MachineOperandView::written_word32()` for the exact bits of a
+written signed or unsigned 32-bit literal and
+`KernelTerm::machine_word(format, bits)` to produce a computed word.
+Arithmetic proof and conversion rules use these interfaces for literal
+tests and result constants. A legacy 128-bit expression still checks
+that its carrier accepts the input before introducing the result.
+
+The Step 11c working branch, based on `dbc5d1be00`, was also compiled
+with both the constant and variable enum arms removed. The production library check reported errors at 583
+distinct source lines in 114 files. The source AST's numeric
+`ProgramValue` fields, literal-pattern macros, substitution, and
+proof readers still consume their native forms. The number of compiler
+messages includes repeated macro expansions.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
