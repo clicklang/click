@@ -7709,36 +7709,7 @@ impl AnnotationLowerer<'_> {
         }
         match expression {
             SyntaxTerm::ResourceField(access) => {
-                let Some(ClickType::Algebraic(ty)) = &access.click_type else {
-                    return Err("expected an algebraic resource field".into());
-                };
-                let algebraic_type = self.cached_algebraic_kernel_type(ty)?;
-                let node = match self.fixed_resource_field(access, environment)? {
-                    Some(AlgebraicValue::Algebraic(value)) => match value.node {
-                        AlgebraicTermNode::Variable(variable) => {
-                            SpecAlgebraicExpressionNode::Variable(variable)
-                        }
-                        // A recorded point fixes the whole value, including
-                        // constructor payloads and their original pointers.
-                        _ => SpecAlgebraicExpressionNode::ProgramValue(Box::new(
-                            SpecExpression::Value(ProgramValue::Parameter(Box::new(value))),
-                        )),
-                    },
-                    Some(_) => return Err("resource field type mismatch".into()),
-                    None => SpecAlgebraicExpressionNode::ResourceField(
-                        crate::kernel::ResourceFieldProjection {
-                            identity: access.identity,
-                            children: access.children.clone(),
-                            field_name: access.projected_name(),
-                            field_index: access.field_index,
-                            at_entry: environment.at_function_entry,
-                        },
-                    ),
-                };
-                Ok(SpecAlgebraicExpression {
-                    algebraic_type,
-                    node,
-                })
+                self.lower_algebraic_resource_field(access, environment)
             }
             SyntaxTerm::AlgebraicVariable {
                 name,
@@ -8005,6 +7976,45 @@ impl AnnotationLowerer<'_> {
             }
             _ => Err("expected an algebraic value".to_string()),
         }
+    }
+
+    /// An algebraic resource field: the value a recorded point fixes, or
+    /// the field's projection of the resource.
+    pub(super) fn lower_algebraic_resource_field(
+        &mut self,
+        access: &ResourceFieldAccess,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecAlgebraicExpression, String> {
+        let Some(ClickType::Algebraic(ty)) = &access.click_type else {
+            return Err("expected an algebraic resource field".into());
+        };
+        let algebraic_type = self.cached_algebraic_kernel_type(ty)?;
+        let node = match self.fixed_resource_field(access, environment)? {
+            Some(AlgebraicValue::Algebraic(value)) => match value.node {
+                AlgebraicTermNode::Variable(variable) => {
+                    SpecAlgebraicExpressionNode::Variable(variable)
+                }
+                // A recorded point fixes the whole value, including
+                // constructor payloads and their original pointers.
+                _ => SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::Value(
+                    ProgramValue::Parameter(Box::new(value)),
+                ))),
+            },
+            Some(_) => return Err("resource field type mismatch".into()),
+            None => {
+                SpecAlgebraicExpressionNode::ResourceField(crate::kernel::ResourceFieldProjection {
+                    identity: access.identity,
+                    children: access.children.clone(),
+                    field_name: access.projected_name(),
+                    field_index: access.field_index,
+                    at_entry: environment.at_function_entry,
+                })
+            }
+        };
+        Ok(SpecAlgebraicExpression {
+            algebraic_type,
+            node,
+        })
     }
 
     fn symbolic_algebraic_variable(

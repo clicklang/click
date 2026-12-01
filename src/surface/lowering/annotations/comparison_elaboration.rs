@@ -608,6 +608,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -982,6 +983,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
@@ -1101,6 +1103,10 @@ impl AnnotationLowerer<'_> {
                 },
             )?;
             return self.lower_surface_algebraic(operand, &retained_state);
+        }
+        // As the Syntax lowering reads an algebraic resource field.
+        if let SurfaceTerm::AlgebraicResourceField { access } = term {
+            return self.lower_algebraic_resource_field(access, environment);
         }
         // As the Syntax lowering reaches an inlined application: its
         // specialized body.
@@ -2348,6 +2354,15 @@ impl Elaborator<'_> {
                 enum_type,
                 value: Box::new(self.native_surface_term(term, typing)),
             };
+        }
+        // A resource field the parser typed as algebraic.
+        if let SyntaxTerm::ResourceField(access) = &term
+            && matches!(access.click_type, Some(ClickType::Algebraic(_)))
+        {
+            let SyntaxTerm::ResourceField(access) = term else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::AlgebraicResourceField { access };
         }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
