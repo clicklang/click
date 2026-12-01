@@ -4970,12 +4970,13 @@ fn charon_scalar_boxes_hold_their_value() {
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(rendered.contains(expected), "{rendered}");
     }
-    // `unbox` frees the box it is given: it must consume its value too.
-    let viewed = SCALAR_BOX_SIDECAR.replacen("    consumes *b;", "    views *b;", 1);
-    assert_ne!(viewed, SCALAR_BOX_SIDECAR);
+    // `unbox` frees the box it is given: it must consume the box's type
+    // resource, `Box<u64>(b)`.
+    let kept = SCALAR_BOX_SIDECAR.replacen("    consumes Box<u64>(b);\n", "", 1);
+    assert_ne!(kept, SCALAR_BOX_SIDECAR);
     assert!(
-        ProgramVerificationSession::new_program_prepared(&viewed, &prepared).is_err(),
-        "a free of a box whose value the callee does not own must be refused"
+        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
+        "a free of a box the callee does not own must be refused"
     );
 }
 

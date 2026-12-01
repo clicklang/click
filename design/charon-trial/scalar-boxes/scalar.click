@@ -15,14 +15,12 @@ fn scalar_boxes::written(x: u32) -> u32 {
 }
 
 fn scalar_boxes::make(x: u64) -> Box<u64> {
-    produces allocation(result, sizeof(u64));
-    produces *result;
+    produces Box<u64>(result);
     ensures *result == x;
 }
 
 fn scalar_boxes::unbox(b: Box<u64>) -> u64 {
-    consumes allocation(b, sizeof(u64));
-    consumes *b;
+    consumes Box<u64>(b);
     ensures result == old(*b);
 }
 
