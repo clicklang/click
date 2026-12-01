@@ -17647,6 +17647,16 @@ impl TypeParameterName {
         }
     }
 
+    /// `alignof(T)`, the alignment of a value of a type of abstract size: a
+    /// term each instance reads as its own type's alignment, as
+    /// `sizeof(T)` is its size (`design/abstract-types.md`).
+    pub fn align_term(self) -> OldMachineTerm {
+        OldMachineTerm::PureFunctionApplication {
+            name: format!("alignof<{}>", self.name()),
+            arguments: Vec::new(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         &TYPE_PARAMETER_NAMES
             .lock()

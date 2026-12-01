@@ -5046,6 +5046,29 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
     }
 }
 
+/// An abstract type's alignment is its `alignof(T)` term, spelled back as
+/// written, and `aligned(p, alignof(T))` masks the address with it; a
+/// concrete type's is a number.
+#[test]
+fn an_abstract_alignment_is_its_alignof_term() {
+    let file = parser::parse(
+        "verifying \"align.rs\"; \
+        fn peek<T: Copy>(value: &T) -> T { views *value; \
+        requires aligned(value, alignof(T)); ensures result == *value; } \
+        fn width(x: u32) -> u64 { ensures result == alignof(u32); }",
+    )
+    .expect("alignof parses");
+    let blocks = file.function_blocks();
+    let requires = format!("{:?}", blocks[0].requires());
+    assert!(requires.contains("alignof<T>"), "{requires}");
+    let ensures = format!("{:?}", blocks[1].ensures());
+    assert!(!ensures.contains("alignof"), "{ensures}");
+    assert_eq!(
+        crate::kernel::layout_term_spelling("alignof<T>", 0).as_deref(),
+        Some("alignof(T)")
+    );
+}
+
 /// A box of a scalar is the address of its value: `Box<u64>` in a Rust
 /// signature is `uint64*`, and an option of one the address or null.
 #[test]

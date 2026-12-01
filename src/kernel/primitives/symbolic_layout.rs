@@ -515,18 +515,22 @@ impl SymbolicLayoutName {
     }
 }
 
-/// The Surface spelling of a size or offset term: `sizeof(T)` for
-/// `sizeof<T>`, `offsetof(L, f)` for `offsetof<L, f>`. `None` for any other
-/// application, or a layout whose terms carry a collision suffix.
+/// The Surface spelling of a size, alignment or offset term: `sizeof(T)`
+/// for `sizeof<T>`, `alignof(T)` for `alignof<T>`, `offsetof(L, f)` for
+/// `offsetof<L, f>`. `None` for any other application, or a layout whose
+/// terms carry a collision suffix.
 pub fn layout_term_spelling(name: &str, arguments: usize) -> Option<String> {
     if arguments != 0 || name.contains('#') {
         return None;
     }
-    if let Some(inner) = name
-        .strip_prefix("sizeof<")
-        .and_then(|rest| rest.strip_suffix('>'))
-    {
-        return Some(format!("sizeof({inner})"));
+    for function in ["sizeof", "alignof"] {
+        if let Some(inner) = name
+            .strip_prefix(function)
+            .and_then(|rest| rest.strip_prefix('<'))
+            .and_then(|rest| rest.strip_suffix('>'))
+        {
+            return Some(format!("{function}({inner})"));
+        }
     }
     let inner = name.strip_prefix("offsetof<")?.strip_suffix('>')?;
     let (layout, field) = inner.rsplit_once(", ")?;

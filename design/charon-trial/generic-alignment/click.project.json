@@ -1,0 +1,15 @@
+{
+  "units": {
+    "alignment": {
+      "language": "rust",
+      "sources": { "align.rs": {} },
+      "crate": {
+        "name": "alignment",
+        "edition": "2021",
+        "features": [],
+        "roots": ["alignment::peek_u32", "alignment::peek_u64"],
+        "files": ["align.rs"]
+      }
+    }
+  }
+}
