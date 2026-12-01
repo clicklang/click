@@ -1893,26 +1893,43 @@ mod tests {
             ] {
                 let input = source.value_from_term(word);
                 for destination in formats {
-                    let expected = crate::kernel::machine_integer::conversion::convert_value(
-                        input.clone(),
-                        destination,
-                    )
-                    .unwrap();
-                    let exports = KernelTermExport::machine_export_count();
-                    let path = evaluate(input.clone(), destination, IntegerCastMode::Modulo);
-                    assert!(path.facts.is_empty() && path.obligations.is_empty());
-                    let ExpressionOutcome::Value(result) = path.outcome else {
-                        panic!("conversion refused");
-                    };
-                    assert_eq!(KernelTermExport::machine_export_count(), exports);
-                    if source != destination {
-                        assert!(result.shared().is_some());
+                    for mode in [
+                        IntegerCastMode::Modulo,
+                        IntegerCastMode::CConversion,
+                        IntegerCastMode::ResultConversion,
+                    ] {
+                        let expected = if mode == IntegerCastMode::Modulo {
+                            crate::kernel::machine_integer::conversion::convert_value(
+                                input.clone(),
+                                destination,
+                            )
+                            .unwrap()
+                        } else {
+                            super::super::expression::cast_program_value_to_type(
+                                input.clone(),
+                                destination.program_type(),
+                                super::super::expression::IntegerConversion::Modular,
+                                &mut Vec::new(),
+                                &PureFactContext::new(),
+                            )
+                            .unwrap()
+                        };
+                        let exports = KernelTermExport::machine_export_count();
+                        let path = evaluate(input.clone(), destination, mode);
+                        assert!(path.facts.is_empty() && path.obligations.is_empty());
+                        let ExpressionOutcome::Value(result) = path.outcome else {
+                            panic!("conversion refused");
+                        };
+                        assert_eq!(KernelTermExport::machine_export_count(), exports);
+                        if source != destination {
+                            assert!(result.shared().is_some());
+                        }
+                        assert_eq!(
+                            result.into_native(),
+                            expected,
+                            "{source:?} to {destination:?} in {mode:?}"
+                        );
                     }
-                    assert_eq!(
-                        result.into_native(),
-                        expected,
-                        "{source:?} to {destination:?}"
-                    );
                 }
             }
         }
