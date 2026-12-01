@@ -29231,7 +29231,7 @@ fn instantiate_can_refute_an_execution_arm() {
             requires forall (k: int32) { r.model != Tag::A };
             ensures result == x;
         } by {
-            if r.model == Tag::A {
+            if r.model == Tag::A ensuring {} then {
                 instantiate(forall (k: int32) { r.model != Tag::A }, 0);
                 close();
             } else { }
@@ -29287,7 +29287,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     }"#;
     let sources = [("id.c", "int32 id(int32 x) { return x; }")];
     for split in [
-        format!("if r.model == Tag::A {refutation} else {{ }}"),
+        format!("if r.model == Tag::A ensuring {{}} then {refutation} else {{ }}"),
         format!("cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"),
     ] {
         let source = source.replace("SPLIT", &split);
