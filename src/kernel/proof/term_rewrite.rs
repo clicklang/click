@@ -5687,30 +5687,9 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.bits(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
-        {
-            self.visits += field_rewrite.visits;
-        }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
-        }
-        self.changed = true;
-        Some(value)
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.bits(&arm.body))
+        })
     }
 
     fn rewrite_algebraic_match_iota(
@@ -5728,30 +5707,9 @@ impl<'a> TermRewrite<'a> {
             .variants
             .iter()
             .find(|schema| schema.name == *variant)?;
-        if arm.bindings.len() != fields.len() {
-            return None;
-        }
-        let (program_replacements, integer_replacements, algebraic_replacements) =
-            match_field_replacements(&arm.bindings, fields, &schema.fields)?;
-        let mut field_rewrite = TermRewrite::for_typed_variables(
-            &program_replacements,
-            &integer_replacements,
-            &algebraic_replacements,
-        );
-        let value = field_rewrite.algebraic(&arm.body);
-        self.changed |= field_rewrite.changed;
-        field_rewrite.refusal_observed.set(true);
-        self.unsupported_integer_scope |= field_rewrite.unsupported_integer_scope;
-        self.integer_work_exhausted |= field_rewrite.integer_work_exhausted;
-        #[cfg(test)]
-        {
-            self.visits += field_rewrite.visits;
-        }
-        if self.unsupported_integer_scope || self.integer_work_exhausted {
-            return None;
-        }
-        self.changed = true;
-        Some(value)
+        self.substitute_match_fields(&arm.bindings, fields, &schema.fields, |rewrite| {
+            Some(rewrite.algebraic(&arm.body))
+        })
     }
 
     fn in_match_arm<T>(
