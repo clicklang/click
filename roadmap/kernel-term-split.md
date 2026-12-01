@@ -592,6 +592,21 @@ when the total improves. For a scaling failure, measure the traversal before
 changing it. Record the commit, recovered cases, new failures and remaining
 failures for each batch.
 
+### Step 6 remaining work
+
+The constructor migration is in place. These checkpoints track the remaining
+callers of the old comparison and overflow predicates. Each can span several
+PRs.
+
+| Checkpoint | Change | Exit condition |
+| --- | --- | --- |
+| 6a | Overflow checking and lookup | Branch obligations, exact lookup, resource quantities and reassociated addition read stored operands. Exact lookups preserve operand order, and cited checks retain their original premise. |
+| 6b | Comparisons in the equality and difference graphs | Admit and query stored comparisons, including narrow promotion, with the existing width, signedness and polarity rules. |
+| 6c | Kernel proof rules, rewriting and memory transport | Migrate the selected order and arithmetic rules, then exact rewriting, association guards, substitution and memory transport. Preserve the cited fact, raw predicate shape and selected load origin. |
+| 6d | Traversals and Surface readers | Type and variable walks, havoc identity, proof search, normalization, raising and diagnostics consume stored predicates. Check shift counts of different widths and replay the emitted proofs. |
+| 6e | Delete the two variants | Remove native import, export, identity and predicate-builder arms when their callers are gone. Migrate the test oracles and compile all targets with both variants deleted. |
+
+
 Step 6 has removed the old overflow constructors. The premise index and
 comparison readers use stored operands, and checking signed overflow now
 folds literal operands through the shared operator. Signed definedness proofs,
@@ -676,6 +691,11 @@ literal bounds from stored operands. Bound selection cites the original
 equality. Written fact keys and proof matching share the width and cast rules
 while preserving their distinct treatment of closed arithmetic.
 [PR 4837](https://github.com/clicklang/click/pull/4837)
+
+Arithmetic evaluation now publishes branch obligations from stored overflow
+operands. Proof replay can cite the ordinary result bounds without exporting
+the overflow goal, and memory-aware bound lookup preserves the selected frame.
+[PR 4840](https://github.com/clicklang/click/pull/4840)
 
 
 | Step | Change | Exit condition |

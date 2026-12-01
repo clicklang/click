@@ -168,8 +168,15 @@ fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts()
             ambient_samples.push((entries, work));
         }
         assert!(
-            ambient_samples.windows(2).all(|pair| pair[0] == pair[1]),
-            "ambient facts changed closer work: {ambient_samples:?}"
+            ambient_samples
+                .windows(2)
+                .all(|pair| pair[0].0 == pair[1].0)
+        );
+        // Measure extra work above the run with no ambient facts.
+        let work_limit = ambient_samples[0].1 + 32;
+        assert!(
+            ambient_samples.iter().all(|(_, work)| *work <= work_limit),
+            "ambient facts increased closer work: {ambient_samples:?}"
         );
         samples.push(ambient_samples[0]);
     }

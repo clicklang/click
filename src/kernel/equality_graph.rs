@@ -128,32 +128,37 @@ pub(in crate::kernel) struct MachineAtom(crate::kernel::SharedMachineIntegerTerm
 /// shared terms, so naming them attaches no spelling to an operand another
 /// check holds in shared form. A constant-size match on the condition;
 /// `None` for any other condition.
-pub(in crate::kernel) fn byte_product_offsets(
-    condition: &OldConditionTerm,
+fn byte_product_offsets(
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
 ) -> Option<(
     crate::kernel::SharedMachineIntegerTerm,
     crate::kernel::SharedMachineIntegerTerm,
     i64,
 )> {
-    let OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: crate::kernel::OverflowOperation::Multiply,
-        left,
-        right,
-    } = condition
+    use crate::kernel::machine_integer::{Operation, representation};
+    use crate::kernel::{
+        IntegerTerm, KernelTermImport, MachineOperandView, SharedMachineIntegerTerm,
+    };
+    let ty = MachineIntegerType::Int32;
+    // Read the outer factors first. In particular, a no-overflow fact for
+    // (x * K) * 1 says nothing about overflow in the inner multiplication.
+    let (index, stride) = terms::byte_product_stride(operands)?;
+    let [left, right] = operands.map(|operand| {
+        let root = match operand {
+            MachineOperandView::Old(term) => {
+                KernelTermImport::default().machine_arithmetic(ty, term)?
+            }
+            MachineOperandView::Shared(root) => root.with_machine_observation_type(ty),
+        };
+        SharedMachineIntegerTerm::from_shared(ty, root)
+    });
+    let factors = [left?, right?];
+    let IntegerTerm::Machine(product) =
+        representation::operation_observation(ty, Operation::Multiply, &factors[0], &factors[1])?
     else {
         return None;
     };
-    if left.as_const().is_some() == right.as_const().is_some() {
-        return None;
-    }
-    let product = OldMachineTerm::multiply(left.as_ref().clone(), right.as_ref().clone());
-    let imported = crate::kernel::KernelTermImport::default()
-        .machine_arithmetic(MachineIntegerType::Int32, &product)?;
-    let product =
-        crate::kernel::SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, imported)?;
-    let (index, stride) = terms::byte_product_operands(&product)?;
-    Some((product, index, stride))
+    Some((product, factors[index].clone(), stride))
 }
 
 impl MachineAtom {
@@ -2439,14 +2444,21 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn add_condition(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
-        // `x * K` does not wrap: the byte offset of the product and the
-        // offset of element `x` at stride `K` are one exact offset. The fact
-        // is filed by the product; its byte-offset node joins the element
-        // offset now if it is registered, or when it is registered.
-        if !value && let Some((product, index, stride)) = byte_product_offsets(condition) {
+        if let Some((
+            MachineIntegerType::Int32,
+            crate::kernel::OverflowOperation::Multiply,
+            factors,
+        )) = condition.producer_view().overflow()
+        {
+            if value {
+                return false;
+            }
+            let Some((product, index, stride)) = byte_product_offsets(factors) else {
+                return false;
+            };
             let state = self.state.get_mut().expect("equality graph");
             state
                 .terms
@@ -2454,11 +2466,14 @@ impl EqualityGraph {
             state.close(Vec::new());
             return true;
         }
+        let Some(condition) = condition.try_old_form() else {
+            return false;
+        };
         // A native 8- or 16-bit comparison is also admitted as the `int32`
         // comparison of its widenings, the same fact (rule K8), so a
         // rebuild from the admitted inputs restores both truths.
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_fact_widening(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
         {
             self.add_condition(&widened, value);
         }
