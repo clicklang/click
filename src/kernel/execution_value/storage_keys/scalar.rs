@@ -4,7 +4,7 @@ use super::*;
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 
 #[derive(Clone, Debug)]
-pub(in crate::kernel) struct ScalarStorageKey(Arc<ScalarKeyData>);
+pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
 #[derive(Debug)]
 struct ScalarKeyData {
     shape: ScalarShape,

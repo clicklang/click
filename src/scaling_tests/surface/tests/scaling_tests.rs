@@ -10626,13 +10626,18 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
             unreachable!()
         };
         let (region, work) = crate::instrumentation::measure_deterministic_work(|| {
-            retained_states.call_result_naming_integer(&first)
+            retained_states
+                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(&first))
         });
         assert_eq!(region, Some(CodeRegionRef::Region(0)));
         assert!(work <= 2, "{size}: lookup {work}");
         let branch = retained_states.clone();
         retained_states.record_call_result(0, Some(value(10000)));
-        assert!(retained_states.call_result_naming_integer(&first).is_none());
+        assert!(
+            retained_states
+                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(&first))
+                .is_none()
+        );
         assert_eq!(
             branch
                 .region_result_value(&CodeRegionRef::Region(0))

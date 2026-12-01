@@ -9928,6 +9928,74 @@ fn recorded_volatile_read_slots_retain_the_producer_value() {
     );
 }
 
+#[test]
+fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let [a, b] = [Variable(996955), Variable(996956)];
+    let root = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [a, b].map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+    );
+    let written = OldMachineTerm::Binary {
+        op: MachineBinaryOp::Add,
+        format: MachineIntegerType::Int32,
+        left: Box::new(OldMachineTerm::Variable(a)),
+        right: Box::new(OldMachineTerm::Variable(b)),
+    };
+    let value = ExecutionValue::Shared(root.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let mut recorded = RecordedStates::new();
+    for index in [5, 2] {
+        recorded.record_retained_call_result(index, Some(value.clone().into()));
+        recorded.record_read_retained_event_values(index, std::iter::once(value.clone()));
+    }
+    let expected_event = recorded.read_event_region(5, 0);
+    assert_eq!(
+        recorded.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(expected_event.clone())
+    );
+    assert_eq!(
+        recorded.read_event_naming_value(&ProgramValue::Int32(written.clone())),
+        Some(expected_event.clone())
+    );
+    assert_eq!(
+        recorded
+            .region_result_value(&expected_event)
+            .unwrap()
+            .root(),
+        Some(&root)
+    );
+    assert_eq!(
+        recorded.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(2))
+    );
+    let mut branch = recorded.clone();
+    branch.record_retained_call_result(2, None);
+    branch.record_read_event_values(5, std::iter::empty());
+    assert_eq!(
+        branch.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(5))
+    );
+    assert_eq!(
+        branch.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(branch.read_event_region(2, 0))
+    );
+    assert_eq!(
+        recorded.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(2))
+    );
+    assert_eq!(
+        recorded.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(expected_event)
+    );
+    assert!(!root.has_cached_native_argument());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 /// Lowering keeps a comparison of two identical or literal machine words,
 /// `address(p) + 3u64 == address(p) + 3u64`, rather than deciding it;
 /// checking decides it. A comparison its operands' type range decides,
