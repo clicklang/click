@@ -174,6 +174,16 @@ pub(crate) enum SurfaceTerm {
         scrutinee: Box<SurfaceTerm>,
         arms: Vec<SurfaceMatchArm>,
     },
+    /// `(value : Integer)`: an Integer operand in Integer context.
+    IntegerContext { operand: Box<SurfaceTerm> },
+    /// A typed read the front end built, of `value_type` through a native
+    /// pointer, in the current memory.
+    Read {
+        pointer: Box<SurfaceTerm>,
+        value_type: super::ProgramType,
+        volatile: bool,
+        pointee_constant: bool,
+    },
     /// `*pointer` the front end resolved as a load of `value_type`: the
     /// pointer a native operand, read in the current state.
     Dereference {
@@ -1039,6 +1049,12 @@ where
             T::Specialized {
                 body: context_operand,
             },
+        )
+        | (
+            T::IntegerContext { operand },
+            T::IntegerContext {
+                operand: context_operand,
+            },
         ) => pair(operand, context_operand),
         (
             T::PointerStep {
@@ -1100,6 +1116,25 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::Read {
+                pointer,
+                value_type,
+                volatile,
+                pointee_constant,
+            },
+            T::Read {
+                pointer: context_pointer,
+                value_type: context_value_type,
+                volatile: context_volatile,
+                pointee_constant: context_pointee_constant,
+            },
+        ) if value_type == context_value_type
+            && volatile == context_volatile
+            && pointee_constant == context_pointee_constant =>
+        {
+            pair(pointer, context_pointer)
+        }
         (
             T::ToInteger { operand, native },
             T::ToInteger {

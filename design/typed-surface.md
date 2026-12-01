@@ -393,6 +393,11 @@ elaborates to the same form at its pointer's pointee type, which elaboration
 chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
 pointee type is known, or the access is refused, it stays `Untyped`, and
 lowering refuses it or reads it at the placeholder as before.
+A typed read the front end built (`SyntaxTerm::MemoryLoad`) elaborates to
+`SurfaceTerm::Read`, its pointer a native operand, keeping the read's
+`volatile` and `pointee_constant` as written. An Integer operand's
+`(e : Integer)` elaborates to `SurfaceTerm::IntegerContext` over the
+Integer `e`.
 An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,

@@ -549,6 +549,17 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reads a typed read the front end built.
+            SurfaceTerm::Read {
+                pointer,
+                value_type,
+                ..
+            } => Ok(SpecExpression::MemoryLoad {
+                point: environment.current_point.clone(),
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                value_type: *value_type,
+                exact: false,
+            }),
             // As the Syntax lowering reads through a typed load.
             SurfaceTerm::Dereference {
                 pointer,
@@ -603,6 +614,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::IntegerMatch { .. }
+            | SurfaceTerm::IntegerContext { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
@@ -902,6 +914,12 @@ impl AnnotationLowerer<'_> {
                     else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
                 })
             }
+            // As the Syntax lowering reaches an Integer context: one unit
+            // of integer work, then its operand.
+            SurfaceTerm::IntegerContext { operand } => {
+                check_integer_lowering_work(1)?;
+                self.lower_surface_integer(operand, environment)
+            }
             // As the Syntax lowering reaches an inlined application: one
             // unit of integer work, then the specialized body.
             SurfaceTerm::Specialized { body } => {
@@ -989,6 +1007,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
+            | SurfaceTerm::Read { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1431,6 +1450,10 @@ impl Elaborator<'_> {
                 name,
                 ty: LeafType::Integer,
             },
+            // An Integer context's operand is an Integer.
+            SyntaxTerm::IntegerContext(operand) => SurfaceTerm::IntegerContext {
+                operand: Box::new(self.integer_surface_term(*operand, typing)),
+            },
             // An Integer `let` binds an Integer for its Integer body.
             SyntaxTerm::Let {
                 name,
@@ -1685,6 +1708,27 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // A typed read the front end built reads its native pointer
+        // operand at that type.
+        if let SyntaxTerm::MemoryLoad { pointer, .. } = &term
+            && let Some(pointer) = self.native_operand(pointer, typing)
+        {
+            let SyntaxTerm::MemoryLoad {
+                value_type,
+                volatile,
+                pointee_constant,
+                ..
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::Read {
+                pointer: Box::new(pointer),
+                value_type,
+                volatile,
+                pointee_constant,
             };
         }
         // A load the front end typed reads its native pointer operand at
