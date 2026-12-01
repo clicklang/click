@@ -161,18 +161,36 @@ fn byte_product_offsets(
     Some((product, factors[index].clone(), stride))
 }
 
-/// Opaque observations still enter the scalar classes through their written producer.
-fn graph_written_predicate_operands<'a>(
-    operands: [MachineOperandView<'a>; 2],
-) -> Option<[std::borrow::Cow<'a, OldMachineTerm>; 2]> {
-    operands
-        .iter()
-        .any(|side| {
-            matches!(side,
-                MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
-            )
-        })
-        .then(|| operands.map(MachineOperandView::written_predicate_operand))
+/// A generic scalar or argument can own the exact machine input without
+/// belonging to the graph's shared arithmetic fragment. Borrow that producer
+/// when available, and adapt only the unsupported side of a comparison.
+fn graph_written_input(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    let MachineOperandView::Shared(root) = operand else {
+        return None;
+    };
+    if root.is_shared_machine_operand() {
+        return None;
+    }
+    Some(
+        root.written_machine_input()
+            .map(std::borrow::Cow::Borrowed)
+            .unwrap_or_else(|| operand.written_predicate_operand()),
+    )
+}
+
+fn with_graph_machine_operands<const N: usize, R>(
+    operands: [MachineOperandView<'_>; N],
+    visit: impl FnOnce([MachineOperandView<'_>; N]) -> R,
+) -> R {
+    let written = operands.map(graph_written_input);
+    visit(std::array::from_fn(|i| {
+        written[i]
+            .as_deref()
+            .map(MachineOperandView::Old)
+            .unwrap_or(operands[i])
+    }))
 }
 
 impl BitvectorComparisonOp {
@@ -2480,27 +2498,23 @@ impl EqualityGraph {
             }
         }
 
-        let written = graph_written_predicate_operands(operands);
-        let operands = written.as_ref().map_or(operands, |written| {
-            written
-                .each_ref()
-                .map(|operand| MachineOperandView::Old(operand))
-        });
-        let mut state = self.state.lock().expect("equality graph");
-        if operator.registers_pointer_operands() {
-            self.register_expression_operands(&mut state, operands, [], []);
-        }
-        let supported = match operator {
-            BitvectorComparisonOp::Compare(format, relation) => state
-                .terms
-                .admit_machine_comparison(format, relation, operands, value),
-            BitvectorComparisonOp::Overflows(..) => {
-                state.terms.admit_int32_add_overflow(operands, value);
-                true
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if operator.registers_pointer_operands() {
+                self.register_expression_operands(&mut state, operands, [], []);
             }
-        };
-        state.close(Vec::new());
-        supported
+            let supported = match operator {
+                BitvectorComparisonOp::Compare(format, relation) => state
+                    .terms
+                    .admit_machine_comparison(format, relation, operands, value),
+                BitvectorComparisonOp::Overflows(..) => {
+                    state.terms.admit_int32_add_overflow(operands, value);
+                    true
+                }
+            };
+            state.close(Vec::new());
+            supported
+        });
     }
 
     pub(in crate::kernel) fn add_integer_comparison(
@@ -2637,21 +2651,23 @@ impl EqualityGraph {
                 _ => {}
             }
         }
-        let mut state = self.state.lock().expect("equality graph");
-        if !state
-            .terms
-            .may_know_machine_comparison(format, relation, operands, value)
-        {
-            return false;
-        }
-        if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
-            self.register_expression_operands(&mut state, operands, [], []);
-        }
-        let known = state
-            .terms
-            .knows_machine_comparison(format, relation, operands, value);
-        state.close(Vec::new());
-        known
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state
+                .terms
+                .may_know_machine_comparison(format, relation, operands, value)
+            {
+                return false;
+            }
+            if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
+                self.register_expression_operands(&mut state, operands, [], []);
+            }
+            let known = state
+                .terms
+                .knows_machine_comparison(format, relation, operands, value);
+            state.close(Vec::new());
+            known
+        })
     }
 
     pub(in crate::kernel) fn knows_integer_comparison(
@@ -3541,25 +3557,27 @@ fn with_selected_graph_operands<const N: usize, R>(
     operands: [MachineOperandView<'_>; N],
     query: impl FnOnce([MachineOperandView<'_>; N]) -> R,
 ) -> R {
-    let selected = operands.map(|operand| match operand {
-        MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
-        MachineOperandView::Shared(_) => operand
-            .literal()
-            .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
-            .map(|term| exact_read_comparison_input(&term))
-            .or_else(|| {
-                operand.written_read_point()?;
-                operand
-                    .read_source()
-                    .map(|term| exact_read_comparison_input(&term))
-            }),
-    });
-    query(std::array::from_fn(|i| {
-        selected[i]
-            .as_ref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(operands[i])
-    }))
+    with_graph_machine_operands(operands, |operands| {
+        let selected = operands.map(|operand| match operand {
+            MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
+            MachineOperandView::Shared(_) => operand
+                .literal()
+                .or_else(|| operand.variable().copied().map(OldMachineTerm::Variable))
+                .map(|term| exact_read_comparison_input(&term))
+                .or_else(|| {
+                    operand.written_read_point()?;
+                    operand
+                        .read_source()
+                        .map(|term| exact_read_comparison_input(&term))
+                }),
+        });
+        query(std::array::from_fn(|i| {
+            selected[i]
+                .as_ref()
+                .map(MachineOperandView::Old)
+                .unwrap_or(operands[i])
+        }))
+    })
 }
 
 /// Select raw read identities without replacing reads by cached values.

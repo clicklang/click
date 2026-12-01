@@ -39,23 +39,26 @@ impl MachineEquality {
         // Selecting a read may consult its graph. Do this before locking, and
         // replay the selected inputs directly in a derived checkpoint.
         let mut may_have_pointer = false;
-        let operands = operands.map(|view| match view {
-            MachineOperandView::Old(term) => StoredMachineTerm::new(
-                format,
-                prepare_machine_equality_input(term, &mut may_have_pointer),
-            ),
-            MachineOperandView::Shared(root) => {
-                if is_scalar_read(view)
-                    && let Some(term) = view.read_source()
-                {
-                    return StoredMachineTerm::new(
-                        format,
-                        prepare_machine_equality_input(&term, &mut may_have_pointer),
-                    );
+        let operands = with_graph_machine_operands(operands, |operands| {
+            operands.map(|view| match view {
+                MachineOperandView::Old(term) => StoredMachineTerm::new(
+                    format,
+                    prepare_machine_equality_input(term, &mut may_have_pointer),
+                ),
+                MachineOperandView::Shared(root) => {
+                    if is_scalar_read(view)
+                        && let Some(term) = view.read_source()
+                    {
+                        return StoredMachineTerm::new(
+                            format,
+                            prepare_machine_equality_input(&term, &mut may_have_pointer),
+                        );
+                    }
+                    may_have_pointer = true;
+                    StoredMachineTerm::from_value(root.clone().into())
+                        .expect("machine graph operand")
                 }
-                may_have_pointer = true;
-                StoredMachineTerm::from_value(root.clone().into()).expect("machine graph operand")
-            }
+            })
         });
         Self {
             format,
