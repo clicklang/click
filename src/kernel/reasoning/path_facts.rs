@@ -1392,9 +1392,14 @@ fn add_condition_path_fact_with_visibility(
     }
     // Only the fast decisions settle a path fact; one they leave open is
     // added (`docs/internals/verification-efficiency.md`).
-    let known = condition
-        .try_old_form()
-        .and_then(|written| assumptions.difference_decision(written, &[]));
+    let view = condition.producer_view();
+    let known = if view.overflow().is_some() {
+        assumptions.fast_overflow_decision(view)
+    } else {
+        condition
+            .try_old_form()
+            .and_then(|written| assumptions.difference_decision(written, &[]))
+    };
     if let Some(known) = known {
         if known == value && !certified_after_effect {
             return Some(());
@@ -2844,6 +2849,141 @@ mod mandatory_integer_obligation_tests {
 #[cfg(test)]
 mod native_observation_guard_tests {
     use super::*;
+
+    #[test]
+    fn path_overflow_guard_retries_the_canonical_load_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new().with_block("overflow-cell", 4);
+        let load = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::of_memory(&memory),
+            Address::new("overflow-cell".into(), AddressOffset::constant(0)),
+            crate::kernel::LoadKind::Int32,
+        );
+        let named = crate::kernel::eval::canonical_term(&load);
+        assert_ne!(named, load);
+        let nonnegative =
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), named);
+        let base = PureFactContext::new().assume_condition_field(nonnegative, true);
+        let guard =
+            StoredConditionTerm::signed_subtract_overflows(load, OldMachineTerm::constant(1));
+        assert_eq!(
+            base.condition_difference_graph().decide_stored(&guard),
+            None
+        );
+
+        let mut facts = ExecutionFacts::new();
+        assert!(add_condition_path_fact(&mut facts, &base, guard.clone(), true).is_none());
+        assert!(add_condition_path_fact(&mut facts, &base, guard.clone(), false).is_some());
+        assert!(facts.iter().next().is_none());
+        assert!(add_decided_condition_path_fact(&mut facts, &base, guard.clone(), false).is_some());
+        let kept = facts.iter().next().expect("certified path fact");
+        assert!(kept.is_public());
+        assert_eq!(
+            kept.proposition(),
+            &Proposition::condition_is(guard.clone(), false)
+        );
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn path_overflow_guard_reads_the_written_division_disjunction() {
+        use crate::kernel::MachineOperandView;
+        use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = OldMachineTerm::add(
+            OldMachineTerm::Variable(Variable(912_811)),
+            OldMachineTerm::Variable(Variable(912_812)),
+        );
+        let right = OldMachineTerm::Variable(Variable(912_813));
+        let differs = |term, constant| {
+            Proposition::condition_is(
+                condition_for_operand_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [term, &OldMachineTerm::constant(constant)].map(MachineOperandView::Old),
+                ),
+                false,
+            )
+        };
+        let dividend = differs(&left, i32::MIN as u32);
+        let divisor = differs(&right, u32::MAX);
+        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let empty = PureFactContext::new();
+        assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
+        for (a, b) in [(dividend.clone(), divisor.clone()), (divisor, dividend)] {
+            let context = empty
+                .clone()
+                .assume_proposition(Proposition::Or(Box::new(a), Box::new(b)));
+            assert_eq!(
+                context.fast_overflow_decision(guard.producer_view()),
+                Some(false)
+            );
+        }
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn fast_overflow_guard_uses_aliases_only_in_the_selected_state() {
+        use crate::kernel::{LoadKind, OverflowOperation, intern_memory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = intern_memory(SymbolicMemory::new().with_block("alias-overflow", 8));
+        let pointer = |id| {
+            Address::new(
+                "alias-overflow".into(),
+                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            )
+        };
+        let [left, right] = [912_814, 912_815].map(pointer);
+        let later = intern_memory(memory.memory().clone().store(
+            right.clone(),
+            ProgramValue::Int32(OldMachineTerm::Variable(Variable(912_816))),
+        ));
+        let named = |memory, pointer| {
+            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_cell_with_origin(
+                memory,
+                pointer,
+                LoadKind::Int32,
+                4,
+                memory,
+            ))
+        };
+        let left_named = named(&memory, &left);
+        let right_named = named(&memory, &right);
+        let later_named = named(&later, &right);
+        let alias =
+            OldConditionTerm::AddressOffsetEqual(Box::new(left.offset), Box::new(right.offset));
+        let empty = PureFactContext::new();
+        let context = empty.clone().assume_condition_field(alias.clone(), true);
+        let guard =
+            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), right_named.clone());
+        let changed =
+            StoredConditionTerm::signed_subtract_overflows(left_named.clone(), later_named);
+        assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
+        assert_eq!(
+            context.condition_difference_graph().decide_stored(&guard),
+            None
+        );
+        assert_eq!(
+            context.fast_overflow_decision(guard.producer_view()),
+            Some(false)
+        );
+        assert_eq!(
+            context.fast_overflow_decision(changed.producer_view()),
+            None
+        );
+        let written = OldConditionTerm::Overflows {
+            format: MachineIntegerType::Int32,
+            op: OverflowOperation::Subtract,
+            left: Box::new(left_named),
+            right: Box::new(right_named),
+        };
+        assert_eq!(
+            empty.fast_leaf_decision(&written, &[(alias, true)]),
+            Some(false)
+        );
+        assert_eq!(empty.fast_overflow_decision(guard.producer_view()), None);
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
+    }
 
     #[test]
     fn explicit_obligations_reuse_selected_comparison_sources() {

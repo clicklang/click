@@ -1290,7 +1290,7 @@ impl DifferenceGraph {
         field: &crate::kernel::StoredConditionTerm,
     ) -> Option<bool> {
         if let Some((format, operation, operands)) = field.producer_view().overflow() {
-            return self.decide_graph_overflow(GraphOverflow::new(format, operation, operands)?);
+            return self.decide_overflow_operands(format, operation, operands);
         }
         if let Some(view) = stored_graph_comparison(field, true) {
             use crate::kernel::machine_integer::Relation;
@@ -1319,6 +1319,15 @@ impl DifferenceGraph {
             .producer_view()
             .constant()
             .or_else(|| self.decide(field.try_old_form()?))
+    }
+
+    pub(in crate::kernel) fn decide_overflow_operands(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [V<'_>; 2],
+    ) -> Option<bool> {
+        self.decide_graph_overflow(GraphOverflow::new(format, operation, operands)?)
     }
 
     /// What the inserted facts decide about a written condition.
