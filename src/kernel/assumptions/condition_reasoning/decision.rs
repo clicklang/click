@@ -457,7 +457,7 @@ impl PureFactContext {
         self.decide_as_written(field.try_old_form()?)
     }
 
-    pub(super) fn known_overflow_as_written(
+    pub(in crate::kernel) fn known_overflow_as_written(
         &self,
         field: &StoredConditionTerm,
         format: MachineIntegerType,

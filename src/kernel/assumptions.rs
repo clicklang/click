@@ -7439,7 +7439,7 @@ impl PureFactContext {
         )
     }
 
-    fn fast_overflow_on_graph(
+    pub(in crate::kernel) fn fast_overflow_on_graph(
         &self,
         graph: &crate::kernel::difference_graph::DifferenceGraph,
         format: MachineIntegerType,

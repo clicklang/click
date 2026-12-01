@@ -2269,10 +2269,13 @@ pub(in crate::kernel) fn decide_stored_with_facts(
     facts: &(impl ExecutionFactSource + ?Sized),
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
+    let view = condition.producer_view();
+    if view.overflow().is_some() {
+        return decide_overflow_with_facts(assumptions, facts, condition);
+    }
     if let Some(written) = condition.try_old_form() {
         return decide_with_facts(assumptions, facts, written);
     }
-    let view = condition.producer_view();
     if view.is_integer_comparison()
         && let Some(value) = assumptions.known_stored_condition_value(condition)
     {
@@ -2336,6 +2339,72 @@ pub(in crate::kernel) fn decide_stored_with_facts(
                 graph.assume_stored_condition(field, truth);
             }
             graph.decide_stored(condition)
+        })
+}
+
+fn decide_overflow_with_facts(
+    assumptions: &PureFactContext,
+    facts: &(impl ExecutionFactSource + ?Sized),
+    condition: &StoredConditionTerm,
+) -> Option<bool> {
+    use crate::kernel::MachineOperandView as V;
+    let view = condition.producer_view();
+    let (format, operation, operands) = view.overflow()?;
+    [true, false]
+        .into_iter()
+        .find(|value| {
+            assumptions.proves_exact(&Proposition::condition_is(condition.clone(), *value))
+        })
+        .or_else(|| PureFactContext::decide_intrinsic_operand(view))
+        .or_else(|| {
+            let written = operands.map(V::written_predicate_operand);
+            assumptions.known_overflow_as_written(
+                condition,
+                format,
+                operation,
+                written.each_ref().map(|operand| operand.as_ref()),
+            )
+        })
+        .or_else(|| {
+            facts.fact_iter().find_map(|fact| match fact.proposition() {
+                Proposition::ConditionIs(existing, value)
+                    if existing.producer_view().syntax_equal(view) =>
+                {
+                    Some(*value)
+                }
+                _ => None,
+            })
+        })
+        .or_else(|| {
+            let mut graph = std::borrow::Cow::Borrowed(assumptions.condition_difference_graph());
+            for fact in facts.fact_iter() {
+                let Proposition::ConditionIs(field, value) = fact.proposition() else {
+                    continue;
+                };
+                if let Some((format, operation, operands)) = field.producer_view().overflow() {
+                    let written = operands.map(V::written_predicate_operand);
+                    let operands = written.each_ref().map(|operand| V::Old(operand.as_ref()));
+                    graph
+                        .to_mut()
+                        .assume_overflow_operands(format, operation, operands, *value);
+                } else if let Some(written) = field.try_old_form() {
+                    graph.to_mut().assume_condition(written, *value);
+                }
+            }
+            assumptions.fast_overflow_on_graph(&graph, format, operation, operands)
+        })
+        .or_else(|| {
+            let mut path_facts = facts.fact_iter().peekable();
+            path_facts.peek()?;
+            let base = if assumptions.should_defer_non_exact_condition_reasoning() {
+                PureFactContext::new()
+            } else {
+                assumptions.clone()
+            };
+            let merged = path_facts.fold(base, |context, fact| {
+                context.assume_proposition(fact.proposition().clone())
+            });
+            merged.fast_overflow_decision(view)
         })
 }
 
@@ -2842,6 +2911,78 @@ mod mandatory_integer_obligation_tests {
 #[cfg(test)]
 mod native_observation_guard_tests {
     use super::*;
+
+    #[test]
+    fn stored_execution_overflow_guard_uses_exact_path_facts_and_graph_bounds() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = OldMachineTerm::Variable(Variable(912_836));
+        let right = OldMachineTerm::Variable(Variable(912_837));
+        let written = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
+        let reversed = StoredConditionTerm::signed_subtract_overflows(right, left.clone());
+        let context = PureFactContext::new();
+        let facts = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::condition_is(
+            written.clone(),
+            true,
+        ))]);
+        assert_eq!(
+            decide_stored_with_facts(&context, &facts, &written),
+            Some(true)
+        );
+        assert_eq!(decide_stored_with_facts(&context, &facts, &reversed), None);
+
+        let guard = StoredConditionTerm::signed_subtract_overflows(
+            left.clone(),
+            OldMachineTerm::constant(1),
+        );
+        let nonnegative = StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), left);
+        let bounded = ExecutionFacts::from(vec![ExecutionPureFact::new(
+            Proposition::condition_is(nonnegative, true),
+        )]);
+        assert_eq!(
+            decide_stored_with_facts(&context, &bounded, &guard),
+            Some(false)
+        );
+        assert_eq!(
+            decide_stored_with_facts(&context, &ExecutionFacts::new(), &guard),
+            None
+        );
+        for field in [written, reversed, guard] {
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
+    fn stored_execution_overflow_guard_retries_a_path_disjunction() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = OldMachineTerm::Variable(Variable(912_838));
+        let right = OldMachineTerm::Variable(Variable(912_839));
+        let first = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                left.clone(),
+                OldMachineTerm::constant(i32::MIN as u32),
+            ),
+            false,
+        );
+        let second = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(u32::MAX)),
+            false,
+        );
+        let facts = ExecutionFacts::from(vec![ExecutionPureFact::new(Proposition::Or(
+            Box::new(first),
+            Box::new(second),
+        ))]);
+        let guard = StoredConditionTerm::signed_divide_overflows(left, right);
+        let context = PureFactContext::new();
+        assert_eq!(
+            decide_stored_with_facts(&context, &ExecutionFacts::new(), &guard),
+            None
+        );
+        assert_eq!(
+            decide_stored_with_facts(&context, &facts, &guard),
+            Some(false)
+        );
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
+    }
 
     #[test]
     fn path_overflow_guard_retries_the_canonical_load_without_export() {
