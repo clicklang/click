@@ -8,8 +8,10 @@ theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int
     ensures separate(kept, memory(p[i])) by {
         have contains(memory(p[0..len]), memory(p[i])) by {
             apply(separation::contains_element(p, 0, len, i));
+            close();
         }
         apply(separation::separate_restrict(whole, memory(p[0..len]), kept, memory(p[i])));
+        close();
     }
 }
 
