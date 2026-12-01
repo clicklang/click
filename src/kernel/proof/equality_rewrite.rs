@@ -2742,7 +2742,8 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_950));
         let other_base = Address::symbolic(Variable(998_951));
-        let other_offset = from.offset_by_bytes(16);
+        let other_offset =
+            from.offset_by_int32_elements(OldMachineTerm::Variable(Variable(998_953)));
         for (to, format, relation, kind, bytes) in [
             (
                 &other_base,
@@ -2789,7 +2790,7 @@ mod tests {
                 false,
             );
             let cited = Proposition::condition_is(
-                OldConditionTerm::address_equal(from.clone(), to.clone()),
+                StoredConditionTerm::written_address_equal(&from, to),
                 true,
             );
             let Proposition::ConditionIs(rewritten, false) =
