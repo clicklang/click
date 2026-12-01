@@ -290,7 +290,12 @@ mod tests {
         let above = StoredConditionTerm::unsigned_greater_than(masked.clone(), bound(255));
         assert_eq!(above.operand_view().constant(), Some(false));
         let boundary = StoredConditionTerm::unsigned_less_than(masked, bound(255));
-        assert!(boundary.producer_view().comparison().is_some());
+        assert!(boundary.available_written().is_none());
+        let (format, relation, _) = boundary.producer_view().comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (MachineIntegerType::UInt32, CompareRelation::LessThan)
+        );
         let signed = StoredConditionTerm::int32_equal(x.clone(), bound(u32::MAX));
         let unsigned = StoredConditionTerm::uint32_equal(x, bound(u32::MAX));
         for (condition, expected) in [

@@ -648,8 +648,20 @@ impl PureFactContext {
     }
 
     fn decide_observed_order_rules(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
-        use crate::kernel::machine_integer::{Relation, comparison::native_comparison_view};
-        let view = native_comparison_view(condition, true)?;
+        use crate::kernel::machine_integer::{
+            Relation,
+            comparison::{comparison_field_view, native_comparison_view},
+        };
+        // Word simplification can return a machine predicate directly. Read
+        // its order before applying the same endpoint rules as for observations.
+        let view = if matches!(condition, BooleanOperandView::Shared(_))
+            && condition.comparison().is_some_and(|(format, relation, _)| {
+                format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal
+            }) {
+            comparison_field_view(condition, true)?
+        } else {
+            native_comparison_view(condition, true)?
+        };
         if matches!(
             view.format,
             MachineIntegerType::Int32 | MachineIntegerType::UInt32
