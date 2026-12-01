@@ -4544,41 +4544,19 @@ impl PureFactContext {
         if let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            operands,
+            [left, right],
         )) = condition.comparison()
         {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-            self.file_int32_graph_equality(
-                [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
-            );
+            self.equality_graph.add_int32_equality_views(left, right);
         } else if let Some((left, right)) = condition
             .native_leaf()
             .and_then(OldConditionTerm::true_pointer_offset_sides)
             && let Some((left, right)) = shared_element_index_from_offset(left, 4)
                 .zip(shared_element_index_from_offset(right, 4))
         {
-            self.file_int32_graph_equality([left.operand_view(), right.operand_view()]);
+            self.equality_graph
+                .add_int32_equality_views(left.operand_view(), right.operand_view());
         }
-    }
-
-    fn file_int32_graph_equality(&mut self, [left, right]: [MachineOperandView<'_>; 2]) {
-        // File exact premises under the canonical edge rather than interning
-        // raw MemoryLoad payloads. Raw interning can compare whole states
-        // across verification arenas.
-        let atom = |view: MachineOperandView<'_>| match view {
-            MachineOperandView::Old(term) => {
-                super::equality_graph::MachineAtom::int32(crate::kernel::canonical_term(term))
-            }
-            MachineOperandView::Shared(_) => {
-                super::equality_graph::MachineAtom::from_operand(MachineIntegerType::Int32, view)
-            }
-        };
-        let edge = (atom(left), atom(right));
-        self.equality_graph
-            .admitted
-            .int32_graph_equalities
-            .insert(edge, ());
-        self.equality_graph.add_int32_equality_views(left, right);
     }
 
     /// Diagnostic-only access to already admitted read equalities.
@@ -5228,8 +5206,6 @@ impl PureFactContext {
         self.equality_graph.clear_condition_pointer_facts();
         self.equality_graph.reset_closure();
         self.equality_graph.admitted.algebraic_graph_equalities = Default::default();
-        self.equality_graph.admitted.int32_graph_equalities =
-            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.typed_pointer_read_definitions =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.pointer_offset_aliases =
