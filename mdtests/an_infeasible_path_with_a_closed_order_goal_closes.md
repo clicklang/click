@@ -1,6 +1,6 @@
 # An infeasible path whose goal is a closed comparison closes
 
-The arms of `cases` rejoin, so the implicit tail runs the `if` under
+The arms of `cases ensuring {}` rejoin, so the implicit tail runs the `if` under
 `x == 1 or x == 2 or x == 3` alone. On the `x <= 0` path `result >= 1`
 lowers to the closed comparison `0 >= 1`, which lowering keeps as written.
 Like the goal `false`, it is proved by refuting the path: each disjunct
@@ -23,7 +23,7 @@ int32 f(int32 x) {
     requires x == 1 or x == 2 or x == 3;
     ensures result >= 1;
 } by {
-    cases {
+    cases ensuring {} {
         x == 1 => { }
         x == 2 => { }
         x == 3 => { }

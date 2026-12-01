@@ -697,6 +697,7 @@ impl<'a> Proof<'a> {
             None,
             ProofCaseCondition::If(surface_condition),
             "proof `if`",
+            None,
         )
     }
 
@@ -707,6 +708,22 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn split_focused_execution_disjunction(
         &self,
         disjunction: SyntaxProposition,
+    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
+        self.split_execution_disjunction(disjunction, None)
+    }
+
+    pub(in crate::surface::proof) fn split_preservation_disjunction(
+        &self,
+        disjunction: SyntaxProposition,
+        source_index: usize,
+    ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
+        self.split_execution_disjunction(disjunction, Some(source_index))
+    }
+
+    fn split_execution_disjunction(
+        &self,
+        disjunction: SyntaxProposition,
+        preservation_site: Option<usize>,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let SyntaxProposition::Or(left, right) = &disjunction else {
             return Err(self.step_error(format!(
@@ -729,6 +746,7 @@ impl<'a> Proof<'a> {
             Some([*left_fact, *right_fact]),
             ProofCaseCondition::Cases(disjunction),
             "`cases`",
+            preservation_site,
         )
     }
 
@@ -741,6 +759,7 @@ impl<'a> Proof<'a> {
         arm_facts: Option<[Proposition; 2]>,
         case_condition: ProofCaseCondition,
         tactic: &str,
+        preservation_site: Option<usize>,
     ) -> Result<(Self, ExecutionProofCaseSplit<'a>), ClickError> {
         let branch_state = &self.focused_branch().expect("focused branch exists").state;
         let parent_execution = branch_state
@@ -771,7 +790,14 @@ impl<'a> Proof<'a> {
                     ProofCaseCondition::If(condition) => (condition.clone(), value),
                     ProofCaseCondition::Cases(_) => (surface_fact.clone(), true),
                 };
+                let disjunction_arm = match &case_condition {
+                    ProofCaseCondition::Cases(disjunction) => {
+                        Some(Arc::new((disjunction.clone(), value)))
+                    }
+                    ProofCaseCondition::If(_) => None,
+                };
                 presentation.case_assumptions.push(CaseAssumption {
+                    disjunction_arm: disjunction_arm.clone(),
                     tactic_index: context.tactic_index,
                     condition: match &case_condition {
                         ProofCaseCondition::If(_) => then_surface.clone(),
@@ -788,12 +814,28 @@ impl<'a> Proof<'a> {
                 // Returned paths then share the already ordered prefix instead
                 // of rebuilding every nested decision at each terminal join.
                 presentation.branch_decisions.push(ExecutionBranchDecision {
+                    disjunction_arm,
                     fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(
                         &case_surface,
                     )),
                     condition: case_surface,
                     value: case_value,
                 });
+                if let Some(occurrence) = preservation_site
+                    && presentation.surface_record.blocker.is_none()
+                    && let ProofCaseCondition::Cases(disjunction) = &case_condition
+                {
+                    presentation
+                        .surface_record
+                        .path_choices
+                        .push(SurfacePathChoice {
+                            occurrence,
+                            selector: SurfacePathSelector::Disjunction(disjunction.clone()),
+                            value,
+                            tactic_offset: self.path_step_count()?,
+                            scope_end: None,
+                        });
+                }
                 Ok(presentation)
             };
         let presentations = [

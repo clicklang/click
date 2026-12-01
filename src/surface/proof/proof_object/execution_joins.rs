@@ -37,27 +37,14 @@ fn join_arm_borrow_evidence(
 use crate::kernel::proof::PropositionIdentityKey;
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy)]
-enum CommonFactSource {
-    BothDeltas,
-    SiblingFacts,
-}
-
-/// Candidates come from the first arm's delta. Execution branches require
-/// the other arm to introduce the same proposition too. Logical case arms
-/// can also agree with a fact already available in the sibling's case.
+/// Compares only the facts introduced in the arms and still available there.
 fn common_arm_facts<'a>(
     arms: &'a [CheckedExecutionJoinArm<'_>; 2],
-    source: CommonFactSource,
 ) -> impl Iterator<Item = &'a Proposition> {
     let [first, second] = arms;
-    let second_delta = matches!(source, CommonFactSource::BothDeltas)
-        .then(|| second.introduced_facts.iter().collect::<BTreeSet<_>>());
+    let second_delta = second.introduced_facts.iter().collect::<BTreeSet<_>>();
     first.introduced_facts.iter().filter(move |fact| {
-        second_delta
-            .as_ref()
-            .is_none_or(|delta| delta.contains(fact) && first.facts.contains(fact))
-            && second.facts.contains(fact)
+        second_delta.contains(fact) && first.facts.contains(fact) && second.facts.contains(fact)
     })
 }
 
@@ -65,14 +52,13 @@ fn merge_common_arm_facts(
     parent: &PureFactStore,
     execution: &mut ExecutionProofState,
     arms: &[CheckedExecutionJoinArm<'_>; 2],
-    source: CommonFactSource,
 ) -> Result<(PureFactStore, Vec<Proposition>), ClickError> {
     let mut facts = parent.clone();
     let mut added = Vec::new();
     let [first, second] = arms
         .each_ref()
         .map(|arm| &arm.execution.presentation.surface_propositions);
-    for fact in common_arm_facts(arms, source) {
+    for fact in common_arm_facts(arms) {
         if facts.contains(fact) {
             continue;
         }
@@ -517,6 +503,7 @@ impl<'a> Proof<'a> {
                 .presentation
                 .branch_decisions
                 .push(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: surface_condition.clone(),
                     value: take_then,
@@ -1221,7 +1208,7 @@ impl<'a> Proof<'a> {
         let mut added_facts = Vec::new();
         let retained_facts = then_interface_vec
             .iter()
-            .chain(common_arm_facts(&arms, CommonFactSource::BothDeltas))
+            .chain(common_arm_facts(&arms))
             .collect::<Vec<_>>();
         for fact in &retained_facts {
             if !facts.contains_top_level(fact) {
@@ -1950,6 +1937,7 @@ impl<'a> Proof<'a> {
                 arm_case_facts.ensure_indexed();
                 let route_decision = terminal_route.map(|_| {
                     Arc::new(ExecutionBranchDecision {
+                        disjunction_arm: None,
                         fingerprint: std::sync::OnceLock::new(),
                         condition: surface_condition.clone(),
                         value: arm_index == 0,
@@ -2321,12 +2309,8 @@ impl<'a> Proof<'a> {
             );
         }
 
-        let (facts, common_added_facts) = merge_common_arm_facts(
-            parent_facts,
-            &mut execution,
-            &arms,
-            CommonFactSource::BothDeltas,
-        )?;
+        let (facts, common_added_facts) =
+            merge_common_arm_facts(parent_facts, &mut execution, &arms)?;
 
         let step = if let Some(call) = call {
             ProofStep::CallOutcomes {
@@ -2489,12 +2473,8 @@ impl<'a> Proof<'a> {
             "branch",
         )?;
 
-        let (facts, common_added_facts) = merge_common_arm_facts(
-            parent_facts,
-            &mut execution,
-            &arms,
-            CommonFactSource::BothDeltas,
-        )?;
+        let (facts, common_added_facts) =
+            merge_common_arm_facts(parent_facts, &mut execution, &arms)?;
 
         let [then_arm, else_arm] = arms;
         let step = ProofStep::Branch {
@@ -2665,176 +2645,6 @@ impl<'a> Proof<'a> {
             record.arm_branches,
             parts,
         )
-    }
-
-    /// Rejoins the two arms of a proof-level execution `if` so the proof
-    /// continues once, from one state, with the facts both arms established.
-    ///
-    /// `None` when the arms cannot be rejoined here: one of them reached
-    /// function exit, they ended at different program points or in different
-    /// states, or one proved a loop. The caller then keeps the cases separate.
-    pub(in crate::surface::proof) fn try_join_focused_execution_if(
-        &self,
-        record: &ExecutionProofCaseSplit<'a>,
-    ) -> Result<Option<Self>, ClickError> {
-        let [then_steps, else_steps] =
-            self.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
-        let then_view = self.sibling_execution_arm_view_from_bases(
-            "then",
-            record.split,
-            record.arm_branches[0],
-            then_steps,
-            &record.base_facts[0],
-            &record.common_facts,
-            &record.base_executions[0],
-            None,
-        )?;
-        let else_view = self.sibling_execution_arm_view_from_bases(
-            "else",
-            record.split,
-            record.arm_branches[1],
-            else_steps,
-            &record.base_facts[1],
-            &record.common_facts,
-            &record.base_executions[1],
-            None,
-        )?;
-        let Some(parts) = self.merge_case_execution_join(
-            &record.common_facts,
-            &record.parent_execution,
-            record.case_condition.clone(),
-            [then_view, else_view],
-        )?
-        else {
-            return Ok(None);
-        };
-        self.resume_parent_after_sibling_join_from_marker(
-            &record.marker,
-            record.split,
-            record.arm_branches,
-            parts,
-        )
-        .map(Some)
-    }
-
-    /// The merge law for a logical two-arm join. The kernel checks the arms
-    /// against the partition they entered, that they end at one program
-    /// point in one state, and decides which facts survive. Arms that ran C
-    /// ran the same statements from the same state, so the frontier, the
-    /// state, and the effect facts are either arm's.
-    fn merge_case_execution_join(
-        &self,
-        parent_facts: &PureFactStore,
-        parent_execution: &ExecutionProofState,
-        case_condition: ProofCaseCondition,
-        arms: [CheckedExecutionJoinArm<'_>; 2],
-    ) -> Result<Option<CheckedExecutionJoinParts>, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            unreachable!("an execution `if` retained a non-execution context")
-        };
-        if arms.iter().any(|arm| {
-            arm.execution.core.frontier.is_at_function_exit()
-                || !arm.introduced_derivations.is_empty()
-                || !arm.introduced_loop_clauses.is_empty()
-                || !arm.introduced_loop_rules.is_empty()
-        }) {
-            return Ok(None);
-        }
-        if !arms[0]
-            .execution
-            .core
-            .frontier
-            .at_same_program_point(&arms[1].execution.core.frontier)
-            || !arms[0].execution.core.state.eq_with_memories_from(
-                &arms[1].execution.core.state,
-                parent_execution.core.state.memory(),
-            )
-            || arms[0].introduced_effect_facts() != arms[1].introduced_effect_facts()
-        {
-            return Ok(None);
-        }
-        let mut execution = parent_execution.clone();
-        let (facts, common_added_facts) = merge_common_arm_facts(
-            parent_facts,
-            &mut execution,
-            &arms,
-            CommonFactSource::SiblingFacts,
-        )?;
-        let Ok(changed_execution) = execution.core.record_proof_case_join(
-            &parent_execution.core,
-            &[
-                (&arms[0].execution.core, arms[0].facts),
-                (&arms[1].execution.core, arms[1].facts),
-            ],
-            context.function,
-            context.arguments,
-            &facts,
-        ) else {
-            return Ok(None);
-        };
-        if changed_execution {
-            // The arms ran the same statements, so the points they recorded
-            // on the way are common to both; a point only one arm named is
-            // not carried.
-            let Some(retained_states) = arms[0]
-                .execution
-                .presentation
-                .recorded_states
-                .common_descendant(
-                    &arms[1].execution.presentation.recorded_states,
-                    &parent_execution.presentation.recorded_states,
-                )
-            else {
-                return Ok(None);
-            };
-            let Ok(borrow_evidence) = join_arm_borrow_evidence(
-                parent_execution,
-                [arms[0].execution, arms[1].execution],
-                "proof `if` join",
-            ) else {
-                return Ok(None);
-            };
-            execution.presentation.recorded_states = retained_states;
-            execution.core.borrow_evidence = borrow_evidence;
-            execution.core.state = arms[0].execution.core.state.clone();
-            execution.core.frontier = arms[0].execution.core.frontier.clone();
-            execution.core.has_empty_execution_branch_leaf |= arms
-                .iter()
-                .any(|arm| arm.execution.core.has_empty_execution_branch_leaf);
-            execution.core.has_structured_branch_history |= arms
-                .iter()
-                .any(|arm| arm.execution.core.has_structured_branch_history);
-            append_execution_effect_facts(
-                &mut execution.core.effect_facts,
-                arms[0].introduced_effect_facts(),
-            );
-            execution.presentation.resource_unfolded =
-                arms[0].execution.presentation.resource_unfolded
-                    && arms[1].execution.presentation.resource_unfolded;
-        }
-        self.merge_branch_surface_facts(
-            &mut execution,
-            parent_execution,
-            [arms[0].execution, arms[1].execution],
-            false,
-        )?;
-        execution.core.next_opaque_call = arms[0]
-            .execution
-            .core
-            .next_opaque_call
-            .max(arms[1].execution.core.next_opaque_call);
-        advance_joined_kernel_variable_mark(&mut execution, &arms)
-            .map_err(|message| self.step_error(message))?;
-        migrate_arm_metadata(&mut execution, &arms, true);
-
-        let [then_arm, else_arm] = arms;
-        Ok(Some(CheckedExecutionJoinParts {
-            trace_arm_paths: None,
-            execution,
-            facts,
-            common_added_facts,
-            step: case_condition.step(None, then_arm.certificate, else_arm.certificate),
-        }))
     }
 
     /// Reduces the two sibling arms of an in-`Proof` execution split to the

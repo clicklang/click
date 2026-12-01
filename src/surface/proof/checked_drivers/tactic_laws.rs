@@ -352,11 +352,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         .presentation
         .case_assumptions
         .iter()
-        .map(|choice| ProofCaseChoice {
-            condition: choice.condition.clone(),
-            value: choice.value,
-            match_arm: choice.match_arm.clone(),
-        })
+        .map(ProofCaseChoice::from)
         .collect();
     let mut verified_loop_rules = Vec::new();
     let mut next_statement_index = statement_index;

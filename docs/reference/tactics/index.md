@@ -115,9 +115,8 @@ when the default misses or when a proof must not search.
 - **Case splits: `if`, `cases`, `match`, `branch`.** `if P` splits on any
   proposition. `cases` checks that its written alternatives cover the path.
   `match` splits on constructors and `branch` follows a C `if`. In execution
-  proofs, proof `if` and `match` use `ensuring` to establish a shared
-  continuation. With a bare split each live arm finishes its own path.
-  `cases` can rejoin through a common execution state and facts.
+  proofs, proof `if`, `cases`, and `match` use `ensuring` to establish a
+  shared continuation. With a bare split each live arm finishes its own path.
 
 ## Automation and search
 
@@ -3025,23 +3024,12 @@ establish the interface. The continuation runs once. An empty interface
 exit, a join can prove facts over the shared returned state, as with
 `if ... ensuring`.
 
-If tactics follow a bare `cases`, the arms must rejoin with the facts every arm proved
-(`mdtests/cases_arms_rejoin_with_the_facts_every_arm_proved.md`,
-`mdtests/cases_arms_that_do_not_rejoin_are_refused.md`); an arm that reaches
-function exit finishes its own path
-(`mdtests/cases_at_a_frontier_finishes_each_arm.md`). In a loop's `maintain`
-proof its arms must rejoin: each arm closes its own back edge, and the
-rejoined path's back edge is then closed again with only the facts every arm
-proved, so an arm that needs its own fact there proves the invariants at the
-next iteration, the same proposition in every arm
-(`mdtests/a_preserve_cases_rejoin_keeps_only_the_facts_every_arm_proved.md`,
-`mdtests/a_preserve_cases_arm_keeps_a_fact_every_arm_proves.md`). At function exit it splits the path there as a
-proof `if` does: when the path's facts decide a disjunct only that arm runs;
-otherwise Click establishes the same exhaustiveness obligation and splits the
-path into one case per arm (`mdtests/cases_after_execution_splits_each_outcome_path.md`,
-`mdtests/cases_after_execution_takes_the_decided_arm.md`). Tactics written
-after a `cases` that forks are refused
-(`mdtests/cases_after_execution_that_would_fork_is_refused.md`).
+Each live arm of a bare execution `cases` finishes its own path.
+A bare `cases` in `maintain` closes the iteration separately in each
+arm. At function exit, a path with a decided disjunct takes that arm.
+Otherwise Click checks the exhaustiveness obligation and splits into
+one path per arm. To write tactics after the split, request a join with
+`ensuring`.
 
 **Failure, checking, and tools:**
 

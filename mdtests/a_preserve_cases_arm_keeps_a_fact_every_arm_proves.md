@@ -1,10 +1,7 @@
-# A `maintain` cases arm keeps a fact every arm proves
+# Bare `cases` closes each back edge separately
 
-The loop of
-`a_preserve_cases_rejoin_keeps_only_the_facts_every_arm_proved.md`, with one
-more `have` in each arm: the invariant at the next iteration, the same
-proposition in every arm. It survives the rejoin, so the rejoined path's back
-edge closes.
+Each arm of the `maintain` proof reaches the back edge and proves its
+loop invariants using the bounds available in that arm.
 
 ```c filename=a_preserve_cases_arm_keeps_a_fact_every_arm_proves.c
 unsigned long f(unsigned long b)

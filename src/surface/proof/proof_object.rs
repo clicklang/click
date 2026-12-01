@@ -1010,6 +1010,7 @@ pub(in crate::surface::proof) fn same_branch_condition(
 
 #[derive(Clone)]
 struct ExecutionBranchDecision {
+    disjunction_arm: Option<Arc<(SyntaxProposition, bool)>>,
     fingerprint: std::sync::OnceLock<u64>,
     condition: SyntaxProposition,
     value: bool,
@@ -1235,6 +1236,19 @@ impl ProofExecutionView<'_> {
                         .value,
                     then_proof,
                     else_proof,
+                ),
+                Some(ProofStep::Cases {
+                    disjunction,
+                    ensuring: None,
+                    left_proof,
+                    right_proof,
+                }) => (
+                    decisions.find_map(|decision| {
+                        let (recorded, left) = decision.disjunction_arm.as_deref()?;
+                        same_branch_condition(recorded, disjunction).then_some(*left)
+                    })?,
+                    left_proof,
+                    right_proof,
                 ),
                 Some(ProofStep::CallOutcomes {
                     returned_proof,

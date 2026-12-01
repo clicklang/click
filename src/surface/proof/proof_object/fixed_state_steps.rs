@@ -254,6 +254,7 @@ fn descend_outcome_case(
 ) -> Result<OutcomeEvidenceFork, ClickError> {
     let mut child = outcome_evidence;
     child.branch_decisions.push(ExecutionBranchDecision {
+        disjunction_arm: None,
         fingerprint: std::sync::OnceLock::from(ExecutionBranchDecisions::key(arm_case.surface)),
         condition: arm_case.surface.clone(),
         value: arm_case.value,
@@ -3319,6 +3320,7 @@ mod outcome_case_tests {
             let mut decisions = ExecutionBranchDecisions::default();
             for position in 0..size {
                 decisions.push(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: condition.clone(),
                     value: position % 2 == 0,
@@ -3326,6 +3328,7 @@ mod outcome_case_tests {
                 decisions.record_route(
                     position,
                     Arc::new(ExecutionBranchDecision {
+                        disjunction_arm: None,
                         fingerprint: std::sync::OnceLock::new(),
                         condition: condition.clone(),
                         value: position % 2 == 0,
@@ -3367,16 +3370,19 @@ mod outcome_case_tests {
             ExecutionBranchDecisions::key(&selected),
             vec![
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: unrelated.clone(),
                     value: false,
                 }),
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: unrelated,
                     value: true,
                 }),
                 Arc::new(ExecutionBranchDecision {
+                    disjunction_arm: None,
                     fingerprint: std::sync::OnceLock::new(),
                     condition: selected.clone(),
                     value: true,

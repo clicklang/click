@@ -1,6 +1,6 @@
 # A `maintain` cases rejoin keeps only the facts every arm proved
 
-In a loop's `maintain` proof, a `cases` rejoins its arms. Each arm closes its
+In a loop's `maintain` proof, a `cases ensuring` rejoins its arms. Each arm closes its
 own back edge, and then the rejoined path's back edge is closed again with
 only the facts every arm proved. Here each arm proves a different bound on `b
 / 1000`, so the rejoined path has none, and its closure fails. The error
@@ -45,7 +45,7 @@ uint64 f(uint64 b) {
                     }
                 }
             }
-            cases {
+            cases ensuring {} {
                 i == 0 and b <= 18446744073709u64 => {
                     mark head;
                     step_until(loop.back_edge);
