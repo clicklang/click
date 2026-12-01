@@ -2,8 +2,8 @@ use super::*;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
 use crate::kernel::{
-    BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTermNode,
-    StoredConditionTerm,
+    BitvectorComparisonOp, BooleanOperandView, CompareRelation, IntegerComparisonOperator,
+    KernelTermNode, MachineOperandView, StoredConditionTerm,
 };
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{binary_term, unary_term};
@@ -200,7 +200,24 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             _ => {}
         }
     }
-    normalize_native_condition(condition.old_form())
+    if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
+        condition.written_machine_predicate_operands()
+    {
+        // A closed predicate can expose more constant readings through its
+        // written operands than through its shared roots.
+        return crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+        )
+        .or_else(|| normalize_machine_comparison(format, relation, operands));
+    }
+    match condition.try_old_form()? {
+        written @ (OldConditionTerm::PointerEqual(..) | OldConditionTerm::AlgebraicEqual(..)) => {
+            crate::kernel::SelectedFacts::from_propositions(&[]).decide_selected_condition(written)
+        }
+        _ => None,
+    }
 }
 
 fn normalize_integer_comparison(view: BooleanOperandView<'_>) -> Option<bool> {
@@ -225,238 +242,36 @@ fn normalize_integer_comparison(view: BooleanOperandView<'_>) -> Option<bool> {
     })
 }
 
-fn normalize_native_condition(condition: &OldConditionTerm) -> Option<bool> {
-    match condition {
-        OldConditionTerm::PointerEqual(_, _) => {
-            crate::kernel::SelectedFacts::from_propositions(&[])
-                .decide_selected_condition(condition)
+fn normalize_machine_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+) -> Option<bool> {
+    use MachineIntegerType as Ty;
+    let read_constant: fn(&OldMachineTerm) -> Option<i128> = match (format, relation) {
+        (Ty::Int32 | Ty::UInt32, CompareRelation::Equal) => {
+            |term| evaluate_bitvector_constant(term).map(i128::from)
         }
-
-        OldConditionTerm::AlgebraicEqual(_, _) => {
-            crate::kernel::SelectedFacts::from_propositions(&[])
-                .decide_selected_condition(condition)
+        (Ty::Int32, _) => {
+            |term| evaluate_bitvector_constant(term).map(|bits| i128::from(bits as i32))
         }
-        // A closed comparison, native at any width or of two `bool`
-        // literals, which lowering retains.
-        condition @ OldConditionTerm::Compare { .. }
-            if let Some(value) =
-                crate::kernel::machine_integer::comparison::closed_condition_value(
-                    crate::kernel::BooleanOperandView::Native(condition),
-                ) =>
-        {
-            Some(value)
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                Some(true)
-            } else {
-                Some(evaluate_bitvector_constant(&left)? == evaluate_bitvector_constant(&right)?)
-            }
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                Some(false)
-            } else {
-                Some(
-                    (evaluate_bitvector_constant(&left)? as i32)
-                        < (evaluate_bitvector_constant(&right)? as i32),
-                )
-            }
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                Some(true)
-            } else {
-                Some(
-                    (evaluate_bitvector_constant(&left)? as i32)
-                        <= (evaluate_bitvector_constant(&right)? as i32),
-                )
-            }
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                Some(false)
-            } else {
-                Some(
-                    (evaluate_bitvector_constant(&left)? as i32)
-                        > (evaluate_bitvector_constant(&right)? as i32),
-                )
-            }
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                Some(true)
-            } else {
-                Some(
-                    (evaluate_bitvector_constant(&left)? as i32)
-                        >= (evaluate_bitvector_constant(&right)? as i32),
-                )
-            }
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(false);
-            }
-            Some(left.int64_as_const()? < right.int64_as_const()?)
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(true);
-            }
-            Some(left.int64_as_const()? <= right.int64_as_const()?)
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(false);
-            }
-            Some(left.int64_as_const()? > right.int64_as_const()?)
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(true);
-            }
-            Some(left.int64_as_const()? >= right.int64_as_const()?)
-        }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => Some({
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(false);
-            }
-            left.uint64_as_const()? < right.uint64_as_const()?
-        }),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => Some({
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(true);
-            }
-            left.uint64_as_const()? <= right.uint64_as_const()?
-        }),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => Some({
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(false);
-            }
-            left.uint64_as_const()? > right.uint64_as_const()?
-        }),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => Some({
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(true);
-            }
-            left.uint64_as_const()? >= right.uint64_as_const()?
-        }),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => {
-            let left = normalize_bitvector(left);
-            let right = normalize_bitvector(right);
-            if left == right {
-                return Some(true);
-            }
-            let left = left
-                .int64_as_const()
+        (Ty::Int64, CompareRelation::Equal) => |term| {
+            term.int64_as_const()
                 .map(|value| value as u64)
-                .or_else(|| left.uint64_as_const())?;
-            let right = right
-                .int64_as_const()
-                .map(|value| value as u64)
-                .or_else(|| right.uint64_as_const())?;
-            Some(left == right)
+                .or_else(|| term.uint64_as_const())
+                .map(i128::from)
+        },
+        (Ty::Int64, _) => |term| term.int64_as_const().map(i128::from),
+        (Ty::UInt64, relation) if relation != CompareRelation::Equal => {
+            |term| term.uint64_as_const().map(i128::from)
         }
-        // A bare function call has no truth assignment without facts.
-        // Other unsupported scalar predicates and formats remain undecided.
-        _ => normalize_integer_comparison(BooleanOperandView::Native(condition)),
+        _ => return None,
+    };
+    let [left, right] = operands.map(normalize_bitvector);
+    if left == right {
+        return Some(relation.holds(0, 0));
     }
+    Some(relation.holds(read_constant(&left)?, read_constant(&right)?))
 }
 
 pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> Option<u32> {
@@ -726,6 +541,108 @@ mod tests {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());
+        }
+    }
+
+    #[test]
+    fn normalize_stored_word_comparisons_matches_the_written_formats() {
+        use crate::kernel::{KernelTerm, KernelTermImport};
+        use CompareRelation as Rel;
+        use MachineIntegerType as Ty;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = OldMachineTerm::Variable(Variable(982815));
+        let add = |left, right| binary_node!(Int32, Add, Box::new(left), Box::new(right));
+        let cases = [
+            (
+                Ty::Int32,
+                Rel::Equal,
+                [add(word.clone(), OldMachineTerm::constant(0)), word.clone()],
+                Some(true),
+            ),
+            (
+                Ty::Int32,
+                Rel::LessThan,
+                [
+                    add(
+                        OldMachineTerm::constant(1),
+                        OldMachineTerm::constant(u32::MAX - 2),
+                    ),
+                    OldMachineTerm::constant(0),
+                ],
+                Some(true),
+            ),
+            (
+                Ty::Int32,
+                Rel::LessEqual,
+                [word.clone(), word.clone()],
+                Some(true),
+            ),
+            (
+                Ty::Int64,
+                Rel::GreaterThan,
+                [word.clone(), word.clone()],
+                Some(false),
+            ),
+            (
+                Ty::UInt32,
+                Rel::GreaterEqual,
+                [word.clone(), word.clone()],
+                None,
+            ),
+            (Ty::UInt64, Rel::Equal, [word.clone(), word.clone()], None),
+            (
+                Ty::UInt8,
+                Rel::LessEqual,
+                [word.clone(), word.clone()],
+                None,
+            ),
+            (Ty::Int128, Rel::Equal, [word.clone(), word], None),
+            (
+                Ty::Int32,
+                Rel::LessThan,
+                [
+                    OldMachineTerm::constant(u32::MAX),
+                    OldMachineTerm::constant(1),
+                ],
+                Some(true),
+            ),
+            (
+                Ty::UInt64,
+                Rel::LessThan,
+                [
+                    OldMachineTerm::uint64_constant(u64::MAX),
+                    OldMachineTerm::uint64_constant(1),
+                ],
+                Some(false),
+            ),
+            (
+                Ty::Int64,
+                Rel::Equal,
+                [
+                    OldMachineTerm::int64_constant(-1),
+                    OldMachineTerm::uint64_constant(u64::MAX),
+                ],
+                Some(true),
+            ),
+        ];
+        for (format, relation, [left, right], expected) in cases {
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let root = KernelTerm::boolean_comparison_raw(
+                format,
+                relation,
+                [&left, &right].map(|operand| import.machine(format, operand)),
+            );
+            let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
+            let written = StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(left),
+                right: Box::new(right),
+            });
+            assert_eq!(normalize_condition_without_assumptions(&stored), expected);
+            assert_eq!(normalize_condition_without_assumptions(&written), expected);
+            assert!(root.cached_condition_output().is_none());
         }
     }
 

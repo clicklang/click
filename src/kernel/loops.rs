@@ -3030,6 +3030,34 @@ fn indexed_loop_exit_load_equality(
     else {
         return None;
     };
+    if expected && let Some([left, right]) = written_word32_equality_operands(&condition) {
+        if let Some(answer) = context.exact_written_condition_value(&condition) {
+            return Some(answer);
+        }
+        if context.int32_values_known_equal(left, right) {
+            return Some(true);
+        }
+        let constant = |term: &OldMachineTerm| {
+            term.as_const().or_else(|| {
+                context
+                    .equality_graph
+                    .exact_literal_sources(term)?
+                    .keys()
+                    .find_map(|condition| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        let [a, b] = written_word32_equality_operands(condition)?;
+                        if a == term {
+                            b.as_const()
+                        } else if b == term {
+                            a.as_const()
+                        } else {
+                            None
+                        }
+                    })
+            })
+        };
+        return Some(constant(left)? == constant(right)?);
+    }
     let Some(native) = condition.try_old_form() else {
         return context
             .exact_stored_condition_value(&condition)
@@ -3039,49 +3067,24 @@ fn indexed_loop_exit_load_equality(
         return Some(answer == expected);
     }
     match native {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } if expected => {
-            if context.int32_values_known_equal(left, right) {
-                return Some(true);
-            }
-            let constant = |term: &OldMachineTerm| {
-                term.as_const().or_else(|| {
-                    context
-                        .equality_graph
-                        .exact_literal_sources(term)?
-                        .keys()
-                        .find_map(|condition| {
-                            crate::instrumentation::record_deterministic_work(1);
-                            let OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                                relation: CompareRelation::Equal,
-                                left: a,
-                                right: b,
-                            } = condition.available_written()?
-                            else {
-                                return None;
-                            };
-                            if a.as_ref() == term {
-                                b.as_const()
-                            } else if b.as_ref() == term {
-                                a.as_const()
-                            } else {
-                                None
-                            }
-                        })
-                })
-            };
-            Some(constant(left)? == constant(right)?)
-        }
         OldConditionTerm::AddressEqual(left, right) if expected => {
             context.pointers_known_equal(left, right).then_some(true)
         }
         _ => None,
     }
+}
+
+fn written_word32_equality_operands(
+    condition: &StoredConditionTerm,
+) -> Option<[&OldMachineTerm; 2]> {
+    let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _) =
+        condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    condition
+        .written_machine_predicate_operands()
+        .map(|(_, operands)| operands)
 }
 
 fn is_loop_exit_state_marker(block: &AddressBase) -> bool {

@@ -825,6 +825,11 @@ Quantified resource quantity bounds and same-format allocation size checks
 use stored comparisons that keep the written operands and read points.
 [PR 4876](https://github.com/clicklang/click/pull/4876)
 
+Signed Surface word comparisons lower directly to stored predicates. Exact
+read descriptors and supported arithmetic operands survive composition
+into guards.
+[PR 4878](https://github.com/clicklang/click/pull/4878)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
