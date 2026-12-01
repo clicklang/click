@@ -6310,10 +6310,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             )
             .ok()?;
             let mut selected = Vec::new();
+            let mut first_condition = None;
             for (expression, _) in candidates {
                 let SyntaxTerm::If { condition, .. } = expression else {
                     unreachable!("conditional candidate");
                 };
+                first_condition.get_or_insert(condition.as_ref());
                 for guard in [
                     condition.as_ref().clone(),
                     SyntaxProposition::Not(condition.clone()),
@@ -6328,9 +6330,23 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
             }
+            let established;
+            let guard_input = if selected.is_empty()
+                && mathematical
+                && search_input.focused_outcome_data().is_some()
+                && let Some(condition) = first_condition
+                && let Some((proof, guard)) =
+                    Self::try_prove_outcome_conditional_guard(search_input, condition)
+            {
+                established = proof;
+                selected.push(guard);
+                &established
+            } else {
+                search_input
+            };
             if !selected.is_empty()
                 && let Ok(Some((rewritten, _))) =
-                    Self::rewrite_conditional_arms_using(search_input, &selected)
+                    Self::rewrite_conditional_arms_using(guard_input, &selected)
             {
                 if rewritten.focused_discharged() {
                     return Some(rewritten);
@@ -6499,6 +6515,40 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Self::try_local_checked_closure(search_input, Some(premises))
             .ok()
             .flatten()
+    }
+
+    /// Establish the first outcome conditional's written guard when its
+    /// equivalent execution guard uses an observation of a computed value.
+    /// Try the two polarities in ordinary `have` scopes under the same tactic
+    /// budget. A conditional guard is left to the existing rewrite routes.
+    fn try_prove_outcome_conditional_guard(
+        input: &Proof<'a>,
+        condition: &SyntaxProposition,
+    ) -> Option<(Proof<'a>, SyntaxProposition)> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_prove_outcome_conditional_guard");
+        let SyntaxProposition::Comparison { left, right, .. } = condition else {
+            return None;
+        };
+        let mut remaining = 4096;
+        if !machine_bridges::conditional_candidates(left, right, true, &mut remaining)
+            .ok()?
+            .is_empty()
+        {
+            return None;
+        }
+        for guard in [
+            condition.clone(),
+            SyntaxProposition::Not(Box::new(condition.clone())),
+        ] {
+            let Ok(scope) = input.driver().open_have(guard.clone()) else {
+                continue;
+            };
+            if let Some(closed) = scope.driver().try_solve_closure().ok().flatten() {
+                return Some((closed.join().ok()?, guard));
+            }
+        }
+        None
     }
 
     /// Uses one explicitly supplied equality before unfolding applications in
