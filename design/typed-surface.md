@@ -393,6 +393,10 @@ elaborates to the same form at its pointer's pointee type, which elaboration
 chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
 pointee type is known, or the access is refused, it stays `Untyped`, and
 lowering refuses it or reads it at the placeholder as before.
+A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal
+as written, in Integer and in native position; lowering reads it as the
+Syntax lowering does, as the Integer literal `-n`, or, natively, as the
+`int32` constant when `n` is at most 2^31.
 A typed read the front end built (`SyntaxTerm::MemoryLoad`) elaborates to
 `SurfaceTerm::Read`, its pointer a native operand, keeping the read's
 `volatile` and `pointee_constant` as written. An Integer operand's
