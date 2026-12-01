@@ -2883,11 +2883,11 @@ mod tests {
         let quantified = |memory: SharedMemory, named: bool| {
             let load = if named {
                 OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                     &pointer,
                     crate::kernel::LoadKind::Int32,
                     crate::kernel::load_access_width_or_widest(&memory, &pointer),
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 ))
             } else {
                 crate::kernel::OldMachineTerm::read_named(
@@ -2943,11 +2943,11 @@ mod tests {
                 AddressOffset::scaled_int32_node(OldMachineTerm::Variable(binder), 4),
             );
             let load = load_variable_for_cell_with_origin(
-                retained_state,
+                &crate::kernel::ProgramPoint::starting_at((retained_state).memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                retained_state,
+                &crate::kernel::ProgramPoint::starting_at((retained_state).memory()),
             );
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
@@ -3032,18 +3032,18 @@ mod tests {
         // Both sides are the same four-byte access; the question under test
         // is the version, not the width.
         let left = load_variable_for_cell_with_origin(
-            &intern_memory(before.clone()),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(before.clone())).memory()),
             &preserved,
             crate::kernel::LoadKind::Int32,
             4,
-            &intern_memory(before.clone()),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(before.clone())).memory()),
         );
         let right = load_variable_for_cell_with_origin(
-            &intern_memory(after.clone()),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(after.clone())).memory()),
             &preserved,
             crate::kernel::LoadKind::Int32,
             4,
-            &intern_memory(after.clone()),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(after.clone())).memory()),
         );
 
         let unchanged = OriginsUnchanged::new(&assumptions).decide(
@@ -3068,18 +3068,22 @@ mod tests {
             ProgramValue::Int32(OldMachineTerm::constant(2)),
         );
         let changed_left = load_variable_for_cell_with_origin(
-            &intern_memory(changed_before.clone()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&intern_memory(changed_before.clone())).memory(),
+            ),
             &loaded,
             crate::kernel::LoadKind::Int32,
             4,
-            &intern_memory(changed_before),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(changed_before)).memory()),
         );
         let changed_right = load_variable_for_cell_with_origin(
-            &intern_memory(changed_after.clone()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&intern_memory(changed_after.clone())).memory(),
+            ),
             &loaded,
             crate::kernel::LoadKind::Int32,
             4,
-            &intern_memory(changed_after),
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory(changed_after)).memory()),
         );
         assert_ne!(
             changed_left, changed_right,
@@ -4313,11 +4317,11 @@ mod integer_reflexivity_tests {
         );
         let load = |memory: &crate::kernel::SharedMemory, address: &Address| {
             Address::symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 address,
                 crate::kernel::LoadKind::Int32,
                 8,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let left = load(&before, &a);

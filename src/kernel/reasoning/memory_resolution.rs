@@ -1938,11 +1938,11 @@ fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     let address = |index| Address::new("offset-load".into(), AddressOffset::scale_int32(index, 4));
     let loaded = |memory: &SharedMemory, index| {
         OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &address(index),
             crate::kernel::LoadKind::Int32,
             4,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let after = crate::kernel::intern_memory(before.memory().clone().store(

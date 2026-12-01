@@ -3005,10 +3005,9 @@ impl<'a> TermRewrite<'a> {
         // Substitution can expose another cell even when it changes only
         // a fold's bound index. Its producer state, rather than the old
         // address's projected value state, owns that new read.
-        let origin = crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
-            .map(|(point, pointer)| (point.shared_memory().clone(), pointer));
-        let Some((memory, pointer)) =
-            origin.or_else(|| crate::kernel::eval::registered_load_for_variable(&variable))
+        let Some((at, pointer)) =
+            crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
+                .or_else(|| crate::kernel::eval::registered_load_point_for_variable(&variable))
         else {
             self.registered_load_pointer_active.remove(&variable);
             self.unsupported_integer_scope = true;
@@ -3027,7 +3026,7 @@ impl<'a> TermRewrite<'a> {
                 return None;
             };
             // A cell holding a stored read of the same kind reads as it.
-            let stored = match memory.memory().known_value(&rewritten) {
+            let stored = match at.memory().known_value(&rewritten) {
                 Some(
                     ProgramValue::Int32(OldMachineTerm::Variable(stored))
                     | ProgramValue::UInt32(OldMachineTerm::Variable(stored)),
@@ -3042,7 +3041,7 @@ impl<'a> TermRewrite<'a> {
                 stored
             } else {
                 crate::kernel::eval::load_variable_for_exact_cell(
-                    &memory,
+                    &at,
                     &rewritten,
                     kind,
                     crate::kernel::registered_load_bytes_for_variable(&variable).unwrap_or_else(
@@ -9332,7 +9331,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(99833));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::intern_memory(SymbolicMemory::new()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+            ),
             &base,
             LoadKind::Bits64,
             8,
@@ -9758,7 +9759,7 @@ mod tests {
         ];
         let offsets = addresses.each_ref().map(|address| {
             let load = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 address,
                 crate::kernel::LoadKind::Int32,
                 4,
@@ -11329,7 +11330,7 @@ mod comparison_read_batch_tests {
         let scoped_pointer = Address::symbolic(binder);
         let scoped_name =
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &scoped_pointer,
                 LoadKind::Int32,
                 4,
@@ -11353,7 +11354,7 @@ mod comparison_read_batch_tests {
         // Equal numeric IDs in different carriers are independent binders.
         let named_address_read =
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &scoped_pointer,
                 LoadKind::Int32,
                 4,
@@ -11413,7 +11414,7 @@ mod comparison_read_batch_tests {
             LoadKind::Int32,
         );
         let named = OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             LoadKind::Int32,
             4,

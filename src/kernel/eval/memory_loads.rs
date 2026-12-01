@@ -5720,16 +5720,16 @@ fn offset_mentions_a_memory_load(offset: &AddressOffset) -> bool {
 /// walk that picks the state it is named at is as wide as the widest
 /// access recorded at the address, and never narrower than the read.
 pub(crate) fn load_variable_for_cell(
-    memory: &SharedMemory,
+    at: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
 ) -> Variable {
     load_variable_for_cell_with_origin(
-        memory,
+        at,
         pointer,
         kind,
-        load_term_access_width(memory, pointer, kind),
-        memory,
+        load_term_access_width(at.shared_memory(), pointer, kind),
+        at,
     )
 }
 
@@ -5742,12 +5742,14 @@ pub(crate) fn load_variable_for_cell(
 /// narrow helper separate makes the selected state explicit and avoids
 /// traversing or rewriting any of its contents.
 pub(crate) fn load_variable_for_exact_cell(
-    memory: &SharedMemory,
+    at: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
     bytes: u32,
 ) -> Variable {
-    mint_load_variable_identity(memory, pointer, kind, memory, bytes)
+    // The variable is named by the memory read at `at`.
+    let at = ProgramPoint::viewing(at.shared_memory(), at);
+    mint_load_variable_at(&at, pointer, kind, &at, bytes)
 }
 
 /// The variable naming a `kind` load of `pointer` in `memory`.
@@ -5756,29 +5758,32 @@ pub(crate) fn load_variable_for_exact_cell(
 /// back the walk may go: a store lands on this load exactly when it writes
 /// one of these bytes. It is never narrower than the read itself.
 pub(crate) fn load_variable_for_cell_with_origin(
-    memory: &SharedMemory,
+    at: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
     bytes: u32,
-    origin: &SharedMemory,
+    origin: &ProgramPoint,
 ) -> Variable {
+    // The variable is named by memory: the memory read at `at`, or the
+    // version the walk below reaches, placed where the read was made.
+    let at = ProgramPoint::viewing(at.shared_memory(), at);
+    let origin = ProgramPoint::viewing(origin.shared_memory(), origin);
     let bytes = bytes.max(kind.byte_width());
     // Derive the variable from the cell's version when one is recorded:
     // states that differ only by effects provably disjoint from this
     // cell then share the variable, so bookkeeping drift and unrelated
     // stores do not mint new identities for one load.
-    let version = crate::kernel::resource_tracker::last_same_version_point(
+    let point = crate::kernel::resource_tracker::last_same_version_point(
         crate::kernel::resource_tracker::TrackedResource::Cell {
             pointer,
             bytes: bytes.into(),
         },
-        &crate::kernel::resource_tracker::ProgramPoint::unplaced(memory),
+        &at,
     )
-    .map(|point| point.shared_memory().clone());
-    let memory = version.as_ref().unwrap_or(memory);
+    .unwrap_or(at);
     #[cfg(test)]
-    duplicate_read_names::observe(memory, pointer, kind);
-    mint_load_variable_identity(memory, pointer, kind, origin, bytes)
+    duplicate_read_names::observe(point.shared_memory(), pointer, kind);
+    mint_load_variable_at(&point, pointer, kind, &origin, bytes)
 }
 
 /// A test-only count of the facts that still hold a load variable when they
@@ -5826,7 +5831,11 @@ pub(crate) mod load_variable_fact_census {
             AddressBase::Concrete("cell".into()),
             AddressOffset::constant(0),
         );
-        let variable = load_variable_for_cell(&memory, &pointer, LoadKind::Int32);
+        let variable = load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &pointer,
+            LoadKind::Int32,
+        );
         let native = Proposition::condition_is(
             StoredConditionTerm::signed_less_than(
                 OldMachineTerm::Variable(variable),
@@ -6098,22 +6107,6 @@ pub(crate) mod duplicate_read_names {
 /// Each read is its own load: a 32-bit read of either signedness has a name
 /// of its own, and the two reads of one cell are related by σ (R-mem, in
 /// the equality graph's cell reads; `design/machine-integers.md`, G5).
-fn mint_load_variable_identity(
-    memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-    origin: &SharedMemory,
-    bytes: u32,
-) -> Variable {
-    mint_load_variable_at(
-        &ProgramPoint::unplaced(memory),
-        pointer,
-        kind,
-        &ProgramPoint::unplaced(origin),
-        bytes,
-    )
-}
-
 fn mint_load_variable_at(
     point: &ProgramPoint,
     pointer: &Address,
@@ -6202,10 +6195,12 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
     }
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     crate::instrumentation::record_deterministic_work(1);
+    // A read with no selected version is keyed by its memory, placed where
+    // it was read.
     let point = if has_selected_read_point(memory) {
         memory.point().clone()
     } else {
-        ProgramPoint::unplaced(memory.shared_memory())
+        ProgramPoint::viewing(memory.shared_memory(), memory)
     };
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
         let mut registry = registry.borrow_mut();
@@ -6413,7 +6408,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
         }
         return Some((
             load_variable_for_cell_with_origin(
-                memory.shared_memory(),
+                memory,
                 pointer,
                 *kind,
                 // Either state's recorded entry is this same load's own
@@ -6428,7 +6423,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
                         )
                     })
                     .unwrap_or_else(|| kind.unrecorded_access_byte_width()),
-                origin.shared_memory(),
+                origin,
             ),
             canonical.clone(),
         ));
@@ -6452,10 +6447,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
     let OldMachineTerm::MemoryLoad(memory, pointer, kind) = bits else {
         unreachable!("the pattern above matched a memory load");
     };
-    Some((
-        load_variable_for_cell(memory.shared_memory(), pointer, *kind),
-        bits.clone(),
-    ))
+    Some((load_variable_for_cell(memory, pointer, *kind), bits.clone()))
 }
 
 /// Binds a load term to its load variable and records the defining
@@ -7526,7 +7518,12 @@ mod tests {
             let _session = crate::kernel::VerificationSession::enter();
             let memory = crate::kernel::intern_memory(SymbolicMemory::new());
             let pointer = Address::symbolic(Variable(993149));
-            let name = load_variable_for_exact_cell(&memory, &pointer, LoadKind::Int32, bytes);
+            let name = load_variable_for_exact_cell(
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &pointer,
+                LoadKind::Int32,
+                bytes,
+            );
             let raw = crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 pointer.clone(),
@@ -7558,7 +7555,12 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(993150));
-        let name = load_variable_for_exact_cell(&memory, &pointer, LoadKind::Int32, 4);
+        let name = load_variable_for_exact_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &pointer,
+            LoadKind::Int32,
+            4,
+        );
         let term = registered_scalar_read_term(&name, MachineIntegerType::Int32).unwrap();
         let other = term.with_machine_observation_type(MachineIntegerType::UInt32);
         let observe = |term: &crate::kernel::KernelTerm| {
@@ -7576,7 +7578,12 @@ mod tests {
             "a query must not renew an origin"
         );
         assert!(observe(&other).origin.is_none());
-        load_variable_for_exact_cell(&memory, &pointer, LoadKind::Int32, 8);
+        load_variable_for_exact_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &pointer,
+            LoadKind::Int32,
+            8,
+        );
         assert_eq!(observe(&term).bytes, 8, "width updates are live");
         assert_eq!(observe(&other).origin, Some(ProgramPoint::at(&memory)));
         let saved = capture_load_variable_registry();
@@ -10055,8 +10062,12 @@ mod tests {
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
             .store(write.clone(), ProgramValue::Int32(7u32.into()));
         assert!(memory.known_value(&slot).is_none());
-        let variable =
-            load_variable_for_exact_cell(&intern_memory_ref(&memory), &slot, LoadKind::Int32, 8);
+        let variable = load_variable_for_exact_cell(
+            &crate::kernel::ProgramPoint::starting_at((&intern_memory_ref(&memory)).memory()),
+            &slot,
+            LoadKind::Int32,
+            8,
+        );
         let cached = ProgramValue::Int32(OldMachineTerm::Variable(variable));
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
@@ -11275,7 +11286,11 @@ mod structural_read_connective_tests {
         let memory = intern_memory(
             SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
         );
-        let name = load_variable_for_cell(&memory, &address, LoadKind::Int32);
+        let name = load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &address,
+            LoadKind::Int32,
+        );
         let call =
             |word| KernelTerm::checked_call(KernelType::Bool, "read_argument".into(), vec![word]);
         let input = call(KernelTerm::variable(
@@ -11416,7 +11431,11 @@ mod structural_read_connective_tests {
                 .with_block("unrelated-read-selection", 4),
         );
         let entry_point = entry.program_point();
-        let name = load_variable_for_cell(entry_point.shared_memory(), &address, LoadKind::Int32);
+        let name = load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((entry_point.shared_memory()).memory()),
+            &address,
+            LoadKind::Int32,
+        );
         let registered = registered_load_term_for_variable(&name).unwrap();
         let selected =
             scalar_read_for_exact_cell_at(&later.program_point(), &address, LoadKind::Int32, 4);
@@ -11451,7 +11470,11 @@ mod structural_read_connective_tests {
         let memory = intern_memory(
             SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
         );
-        let name = load_variable_for_cell(&memory, &address, LoadKind::Int32);
+        let name = load_variable_for_cell(
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &address,
+            LoadKind::Int32,
+        );
         let read = registered_load_term_for_variable(&name).unwrap();
         let named = OldMachineTerm::Variable(name);
         let comparison = crate::kernel::StoredConditionTerm::signed_int32_at_least(

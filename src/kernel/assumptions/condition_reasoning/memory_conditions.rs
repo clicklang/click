@@ -501,7 +501,7 @@ mod tests {
         let read = |block: &str| {
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
             let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer,
                 LoadKind::Int32,
                 4,

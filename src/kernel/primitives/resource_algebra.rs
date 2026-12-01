@@ -10975,11 +10975,11 @@ mod zero_quantity_graph_tests {
             |index| Address::new("zero-quantity".into(), AddressOffset::scale_int32(index, 4));
         let load = |memory: &SharedMemory, index| {
             OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &pointer(index),
                 crate::kernel::LoadKind::Int32,
                 4,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let (a, b) = (var(90_101), var(90_102));

@@ -4285,11 +4285,11 @@ mod tests {
         // it cannot determine whether the distinct pointer-load name enters
         // the graph's eight-byte application index.
         crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &p,
             crate::kernel::LoadKind::Int32,
             4,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let mut graph = EqualityGraph::default();
         assert!(!graph.are_pointer_loads_equal(&memory, &p, &q));
@@ -4385,11 +4385,11 @@ mod tests {
         ));
         let name = |memory: &crate::kernel::SharedMemory, address: Address| {
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 &address,
                 crate::kernel::LoadKind::Int32,
                 8,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             ))
         };
         let through_p = name(&memory, at(symbolic(41), 0));
@@ -4420,11 +4420,11 @@ mod tests {
         let load = |address: &Address| {
             at(
                 AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                     address,
                     crate::kernel::LoadKind::Int32,
                     8,
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 )),
                 0,
             )
@@ -4457,11 +4457,11 @@ mod tests {
         let name = |memory: &crate::kernel::SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &cell,
                 crate::kernel::LoadKind::Int32,
                 8,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             ))
         };
         let (read_before, read_after) = (name(&before), name(&after));
@@ -4517,11 +4517,11 @@ mod tests {
     fn named_load(memory: &SharedMemory, address: &Address) -> Address {
         at(
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
                 address,
                 crate::kernel::LoadKind::Int32,
                 8,
-                memory,
+                &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             )),
             0,
         )
@@ -4643,11 +4643,11 @@ mod tests {
         let q = at(symbolic(903), 0);
         let small = at(
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &p,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             )),
             0,
         );

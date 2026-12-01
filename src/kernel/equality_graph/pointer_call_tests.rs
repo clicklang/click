@@ -132,7 +132,7 @@ fn nested_pointer_calls_feed_scalar_calls_and_checked_reads() {
     let memory = intern_memory(SymbolicMemory::new());
     let read = |p| {
         OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &p,
             LoadKind::Int32,
             4,

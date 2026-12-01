@@ -14258,7 +14258,7 @@ mod execution_variable_ceiling_tests {
                 ProgramValue::Int32(OldMachineTerm::Variable(execution_variable(71))),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &word(4),
             LoadKind::Int32,
             4,
@@ -14993,7 +14993,7 @@ mod shared_load_atom_comparison_tests {
             let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 16));
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
             let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer,
                 kind,
                 ty.format().bits() / 8,
@@ -15212,7 +15212,7 @@ mod shared_load_atom_comparison_tests {
         let condition = |memory: &SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
             let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &loaded,
                 LoadKind::Int32,
                 4,
@@ -15271,7 +15271,9 @@ mod shared_load_atom_comparison_tests {
             Operation, comparison::native_comparison_view, definedness::OverflowQueryView,
         };
         let loaded_variable = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::intern_memory(before.clone()),
+            &crate::kernel::ProgramPoint::starting_at(
+                (&crate::kernel::intern_memory(before.clone())).memory(),
+            ),
             &loaded,
             LoadKind::Int32,
             4,

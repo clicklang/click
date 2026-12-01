@@ -885,13 +885,13 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
         right: Box::new(OldMachineTerm::constant(0)),
     };
     let load = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer(written),
         crate::kernel::LoadKind::Int32,
         4,
     );
     let canonical = crate::kernel::eval::load_variable_for_exact_cell(
-        &memory,
+        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         &pointer(index),
         crate::kernel::LoadKind::Int32,
         4,

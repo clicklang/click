@@ -384,11 +384,11 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     let q = at(symbolic(919_002), 0);
     let variable = |address: &Address| {
         crate::kernel::load_variable_for_cell_with_origin(
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             address,
             crate::kernel::LoadKind::Int32,
             8,
-            &memory,
+            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         )
     };
     let xv = variable(&p);
@@ -459,11 +459,11 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
 fn load_congruence_work_ignores_classed_loads_of_other_states() {
     let name = |memory: &crate::kernel::SharedMemory, address: Address| {
         AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             &address,
             crate::kernel::LoadKind::Int32,
             8,
-            memory,
+            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         ))
     };
     let mut costs = Vec::new();
@@ -719,7 +719,7 @@ fn shifted_raw_read_dependency_lookup_ignores_unrelated_definitions() {
         graph.add_equality(&Address::loaded_value(&memory, &address), &model);
         let read = |pointer: &Address| {
             OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
@@ -802,11 +802,11 @@ fn wide_read_metadata_does_not_publish_a_value_without_an_equation() {
                 let named =
                     intern_memory(SymbolicMemory::new().with_block(format!("word-{item}"), 8));
                 let variable = crate::kernel::load_variable_for_cell_with_origin(
-                    &named,
+                    &crate::kernel::ProgramPoint::starting_at((&named).memory()),
                     &address,
                     LoadKind::Bits64,
                     8,
-                    &named,
+                    &crate::kernel::ProgramPoint::starting_at((&named).memory()),
                 );
                 let value = OldMachineTerm::Variable(variable);
                 let observed = intern_memory(
@@ -824,11 +824,11 @@ fn wide_read_metadata_does_not_publish_a_value_without_an_equation() {
                 assert_eq!(
                     variable,
                     crate::kernel::load_variable_for_cell_with_origin(
-                        &named,
+                        &crate::kernel::ProgramPoint::starting_at((&named).memory()),
                         &address,
                         LoadKind::Bits64,
                         8,
-                        &observed,
+                        &crate::kernel::ProgramPoint::starting_at((&observed).memory()),
                     )
                 );
                 assert!(!graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(0)));
@@ -841,11 +841,11 @@ fn wide_read_metadata_does_not_publish_a_value_without_an_equation() {
                 assert_eq!(
                     variable,
                     crate::kernel::load_variable_for_cell_with_origin(
-                        &named,
+                        &crate::kernel::ProgramPoint::starting_at((&named).memory()),
                         &address,
                         LoadKind::Bits64,
                         8,
-                        &resolved,
+                        &crate::kernel::ProgramPoint::starting_at((&resolved).memory()),
                     )
                 );
                 assert!(!graph.are_uint64_equal(&value, &OldMachineTerm::uint64_constant(17)));

@@ -3,7 +3,7 @@ use crate::kernel::VerificationSession;
 
 fn word(memory: &SharedMemory, pointer: &Address, bytes: u32) -> OldMachineTerm {
     OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-        memory,
+        &crate::kernel::ProgramPoint::starting_at((memory).memory()),
         pointer,
         LoadKind::Bits64,
         bytes,
@@ -204,7 +204,7 @@ fn wide_reads_preserve_state_width_and_value_sort() {
     assert!(!sibling.are_uint64_equal(&a, &b));
     assert!(!graph.are_uint64_equal(&a, &word(&after, &q, 8)));
     let narrow = OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-        &before,
+        &crate::kernel::ProgramPoint::starting_at((&before).memory()),
         &q,
         LoadKind::Int32,
         4,

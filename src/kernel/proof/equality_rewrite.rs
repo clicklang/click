@@ -2933,7 +2933,7 @@ mod tests {
         let facts = PureFactStore::default().with_fact(cited.clone());
         let read = |address: &Address| {
             Address::symbolic(crate::kernel::eval::load_variable_for_exact_cell(
-                &memory,
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 address,
                 LoadKind::Int32,
                 4,

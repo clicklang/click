@@ -243,7 +243,10 @@ fn narrow_read_projection_edge_does_not_walk_memory_history() {
             crate::kernel::reasoning::record_canonical_load_projection(&source, &projected, &cell);
             let read = |memory: &SharedMemory| {
                 OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                    memory, &cell, kind, bytes,
+                    &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+                    &cell,
+                    kind,
+                    bytes,
                 ))
             };
             let equal = OldConditionTerm::Compare {
@@ -284,7 +287,7 @@ fn registering_a_signed_16_or_128_bit_read_costs_what_its_unsigned_read_costs() 
             let memory = memory();
             let read = |kind| {
                 OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                    &memory,
+                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                     &address(1),
                     kind,
                     bytes,
