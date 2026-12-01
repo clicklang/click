@@ -1164,8 +1164,8 @@ impl ProofExecutionView<'_> {
                     return None;
                 };
                 Some((|| {
-                    let condition = synthesize_surface_proposition(
-                        &Proposition::condition_is(condition.clone(), true),
+                    let condition = super::surface_synthesis::synthesize_surface_case_condition(
+                        condition,
                         self.context.parameter_binding(),
                         &case.state,
                     )

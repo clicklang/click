@@ -22707,10 +22707,20 @@ fn selected_deferred_closer_freezes_computed_guards_before_parameter_mutation() 
         let source = format!(
             "verifying \"choose.c\";\nint32 choose(int32 x) {{ requires 0 <= x; requires x <= 100; ensures result == ({expected}); }}"
         );
-        verify_c_sources(&source, &[("choose.c", c_source)]).unwrap();
-        let expanded = expand_c_tactic_source_at(&source, &[("choose.c", c_source)], 4, 1)
-            .unwrap_or_else(|error| panic!("{}\nC source: {c_source}", error.message()));
-        verify_c_sources(&expanded, &[("choose.c", c_source)]).unwrap_or_else(|error| {
+        let sources = [("choose.c", c_source)];
+        verify_c_sources(&source, &sources).unwrap();
+        let site = c_smart_tactic_source_sites(&source, &sources)
+            .unwrap()
+            .into_iter()
+            .find(|site| {
+                site.claim_label == "choose.ensures_0" && site.tactic_name == "implicit tail"
+            })
+            .expect("the postcondition's deferred closer should have an expansion site");
+        let expanded =
+            expand_c_tactic_source_at(&source, &sources, site.position.line, site.position.column)
+                .unwrap_or_else(|error| panic!("{}\nC source: {c_source}", error.message()));
+        assert_ne!(expanded, source, "the deferred closer should expand");
+        verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
             panic!(
                 "deferred closer must reverify: {}\n{expanded}",
                 error.message()

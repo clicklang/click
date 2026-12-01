@@ -1209,6 +1209,37 @@ pub(in crate::surface) fn synthesize_surface_proposition(
     )
 }
 
+/// Spell a checked case guard without relying on how one state's native
+/// operands happen to lower. An Integer comparison must stay Integer when
+/// the case is replayed using its recorded program point.
+pub(super) fn synthesize_surface_case_condition(
+    condition: &crate::kernel::StoredConditionTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxProposition> {
+    if let Some((operator, [left, right])) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(
+            condition.operand_view(),
+        )
+    {
+        let _scope = SurfaceSynthesisScope::enter();
+        return integer_observation_comparison(
+            &left,
+            operator.into(),
+            &right,
+            true,
+            parameter_binding,
+            state,
+            &BTreeMap::new(),
+        );
+    }
+    synthesize_surface_proposition(
+        &Proposition::condition_is(condition.clone(), true),
+        parameter_binding,
+        state,
+    )
+}
+
 /// The disequality of two array element indices a store compares (or a
 /// pointer disequality's two element addresses differ by), spelled as a
 /// comparison of the index words: `((m - 1) as int32) != 0` for `int32`
