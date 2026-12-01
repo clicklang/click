@@ -942,16 +942,18 @@ impl PointerEquality<'_> {
 impl<'a> MachineOperandView<'a> {
     /// Compare the operands as written inside machine predicates, preserving
     /// the argument carriers of nested calls.
-    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
-        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
-        let key = |operand| match operand {
-            Self::Old(word) => ScalarStorageKey::native(word),
+    pub(crate) fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
+        match self {
+            Self::Old(word) => crate::kernel::ScalarStorageKey::native(word),
             Self::Shared(root) => root.scalar_storage_key(),
-        };
+        }
+    }
+
+    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
         match (self, other) {
             (Self::Old(a), Self::Old(b)) => a == b,
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
-            _ => key(self) == key(other),
+            _ => self.written_scalar_key() == other.written_scalar_key(),
         }
     }
 

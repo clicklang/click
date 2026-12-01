@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 mod program_values;
 use crate::kernel::InstanceId;
-use crate::kernel::RetainedProgramValue;
+use crate::kernel::{RetainedProgramValue, ScalarStorageKey, StoredProgramValue};
 use program_values::ProgramValueBindings;
 use std::fmt;
 
@@ -3867,6 +3867,26 @@ const POINTER_POINTS_OFFERED: usize = 4;
 type ReadEventNames<T> =
     crate::persistent::PersistentMap<T, crate::persistent::PersistentSet<(usize, usize)>>;
 
+/// Recorded Boolean binders are named directly by the variable and cast that
+/// produced them. Other operands use the kernel's exact written scalar key.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum RecordedScalar {
+    BooleanVariable(crate::kernel::MachineIntegerType, crate::kernel::Variable),
+    Operand(ScalarStorageKey),
+}
+
+impl RecordedScalar {
+    fn of(word: crate::kernel::MachineOperandView<'_>) -> Self {
+        let word = word.written_input_view();
+        if let Some((destination, condition)) = word.boolean_conversion()
+            && let Some(variable) = condition.producer_view().variable()
+        {
+            return Self::BooleanVariable(destination, *variable);
+        }
+        Self::Operand(word.written_scalar_key())
+    }
+}
+
 /// A position in a path's recorded history.
 #[derive(Clone, Default)]
 struct RecordedHistoryMark(Option<std::sync::Arc<RecordedStateChange>>);
@@ -3970,11 +3990,11 @@ struct RecordedStates {
     /// and its number of leaving paths: each path recorded the point at its
     /// own state, so after the loop the name has no one state.
     ambiguous_exit_points: crate::persistent::PersistentMap<ProgramPointSelector, (usize, usize)>,
-    call_result_points: crate::persistent::PersistentMap<(u64, usize), ()>,
+    call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
     read_event_counts: crate::persistent::PersistentMap<usize, usize>,
-    read_event_names: ReadEventNames<ProgramValue>,
-    read_event_scalar_names: ReadEventNames<crate::kernel::OldMachineTerm>,
+    read_event_names: ReadEventNames<StoredProgramValue>,
+    read_event_scalar_names: ReadEventNames<RecordedScalar>,
     read_event_pointer_names: ReadEventNames<crate::kernel::Address>,
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
@@ -4438,6 +4458,50 @@ impl RecordedStates {
         self.record_read_retained_event_values(index, values.map(|value| value.clone().into()));
     }
 
+    fn read_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
+        if let Some((_, word)) = value.value().written_machine() {
+            return Some(RecordedScalar::of(word));
+        }
+        if value.program_type() == ProgramType::Bool
+            && let ProgramValue::Bool(word) = value.old_form()
+        {
+            return Some(RecordedScalar::of(crate::kernel::MachineOperandView::Old(
+                word,
+            )));
+        }
+        None
+    }
+
+    fn call_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
+        Self::read_scalar_key(value).or_else(|| {
+            let written = match value.value() {
+                crate::kernel::ExecutionValue::Native(input) => Some(input),
+                crate::kernel::ExecutionValue::Shared(root) => match root.written_argument() {
+                    Some(crate::kernel::PureFunctionArgument::Value(input)) => Some(input),
+                    _ => None,
+                },
+            };
+            let value @ ProgramValue::PointerInteger(_) = written? else {
+                return None;
+            };
+            let crate::kernel::integer_c_value!(word) = value.numeric_value() else {
+                return None;
+            };
+            Some(RecordedScalar::of(crate::kernel::MachineOperandView::Old(
+                word,
+            )))
+        })
+    }
+
+    fn recorded_algebraic(value: &RetainedProgramValue) -> Option<&crate::kernel::AlgebraicTerm> {
+        if matches!(value.program_type(), ProgramType::Parameter(_))
+            && let ProgramValue::Parameter(term) = value.old_form()
+        {
+            return Some(term);
+        }
+        None
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -4447,21 +4511,21 @@ impl RecordedStates {
         for event in 0..self.read_event_counts.get(&index).copied().unwrap_or(0) {
             crate::instrumentation::record_deterministic_work(1);
             let key = (index, event);
-            if let Some(value) = self.read_event_native(&key).cloned() {
+            if let Some(value) = self.read_event_results.get(&key).cloned() {
                 self.read_event_results.remove(&key);
-                Self::remove_read_event_name(&mut self.read_event_names, &value, key);
-                match &value {
-                    ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
-                        Self::remove_read_event_name(&mut self.read_event_scalar_names, term, key);
-                    }
-                    ProgramValue::Pointer(pointer) => {
-                        Self::remove_read_event_name(
-                            &mut self.read_event_pointer_names,
-                            pointer.address(),
-                            key,
-                        );
-                    }
-                    _ => {}
+                Self::remove_read_event_name(
+                    &mut self.read_event_names,
+                    &value.clone().into(),
+                    key,
+                );
+                if let Some(word) = Self::read_scalar_key(&value) {
+                    Self::remove_read_event_name(&mut self.read_event_scalar_names, &word, key);
+                } else if let Some(pointer) = value.value().pointer() {
+                    Self::remove_read_event_name(
+                        &mut self.read_event_pointer_names,
+                        pointer.address(),
+                        key,
+                    );
                 }
             }
         }
@@ -4470,20 +4534,15 @@ impl RecordedStates {
             crate::instrumentation::record_deterministic_work(1);
             let key = (index, count);
             let retained = RetainedProgramValue::from(value);
-            let value = retained.old_form();
-            Self::add_read_event_name(&mut self.read_event_names, value, key);
-            match value {
-                ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
-                    Self::add_read_event_name(&mut self.read_event_scalar_names, term, key);
-                }
-                ProgramValue::Pointer(pointer) => {
-                    Self::add_read_event_name(
-                        &mut self.read_event_pointer_names,
-                        pointer.address(),
-                        key,
-                    );
-                }
-                _ => {}
+            Self::add_read_event_name(&mut self.read_event_names, &retained.clone().into(), key);
+            if let Some(word) = Self::read_scalar_key(&retained) {
+                Self::add_read_event_name(&mut self.read_event_scalar_names, &word, key);
+            } else if let Some(pointer) = retained.value().pointer() {
+                Self::add_read_event_name(
+                    &mut self.read_event_pointer_names,
+                    pointer.address(),
+                    key,
+                );
             }
             self.read_event_results.insert(key, retained);
             count += 1;
@@ -4495,14 +4554,19 @@ impl RecordedStates {
         }
     }
 
-    fn read_event_values(&self, index: usize) -> impl Iterator<Item = &ProgramValue> {
+    fn read_event_values(&self, index: usize) -> impl Iterator<Item = &RetainedProgramValue> {
         (0..self.read_event_counts.get(&index).copied().unwrap_or(0)).map(move |event| {
-            self.read_event_native(&(index, event))
+            self.read_event_results
+                .get(&(index, event))
                 .expect("recorded read")
         })
     }
 
     fn read_event_naming_value(&self, value: &ProgramValue) -> Option<CodeRegionRef> {
+        self.read_event_naming_stored_value(&value.clone().into())
+    }
+
+    fn read_event_naming_stored_value(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
         let &(index, event) = self.read_event_names.get(value)?.last()?;
         Some(self.read_event_region(index, event))
@@ -4510,10 +4574,13 @@ impl RecordedStates {
 
     fn read_event_naming_scalar(
         &self,
-        value: &crate::kernel::OldMachineTerm,
+        value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let &(index, event) = self.read_event_scalar_names.get(value)?.last()?;
+        let &(index, event) = self
+            .read_event_scalar_names
+            .get(&RecordedScalar::of(value))?
+            .last()?;
         Some(self.read_event_region(index, event))
     }
 
@@ -4730,62 +4797,34 @@ impl RecordedStates {
         self.record_retained_call_result(index, value.map(RetainedProgramValue::from));
     }
 
-    fn call_result_native(&self, index: &usize) -> Option<&ProgramValue> {
-        self.call_results
-            .get(index)
-            .map(RetainedProgramValue::old_form)
-    }
-
-    fn read_event_native(&self, key: &(usize, usize)) -> Option<&ProgramValue> {
-        self.read_event_results
-            .get(key)
-            .map(RetainedProgramValue::old_form)
-    }
-
     fn record_retained_call_result(&mut self, index: usize, value: Option<RetainedProgramValue>) {
         crate::instrumentation::record_deterministic_work(1);
-        // A pointer-sized integer is named by its numeric value.
-        if let Some(ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term)) = self
-            .call_result_native(&index)
-            .map(ProgramValue::numeric_value)
-        {
-            self.call_result_points
-                .remove(&(crate::kernel::held_term_fingerprint(term), index));
-        }
-        if let Some(ProgramValue::Parameter(term)) = self
-            .call_results
-            .get(&index)
-            .map(RetainedProgramValue::old_form)
-            && self.algebraic_call_results.get(term.as_ref()) == Some(&index)
-        {
-            self.algebraic_call_results.remove(term.as_ref());
-        }
-        if let Some(ProgramValue::Pointer(pointer)) = self
-            .call_results
-            .get(&index)
-            .map(RetainedProgramValue::old_form)
-            && self.pointer_call_results.get(pointer.address()) == Some(&index)
-        {
-            self.pointer_call_results.remove(pointer.address());
+        if let Some(previous) = self.call_results.get(&index) {
+            if let Some(key) = Self::call_scalar_key(previous) {
+                self.call_result_points.remove(&(key, index));
+            }
+            if let Some(term) = Self::recorded_algebraic(previous)
+                && self.algebraic_call_results.get(term) == Some(&index)
+            {
+                self.algebraic_call_results.remove(term);
+            }
+            if let Some(pointer) = previous.value().pointer()
+                && self.pointer_call_results.get(pointer.address()) == Some(&index)
+            {
+                self.pointer_call_results.remove(pointer.address());
+            }
         }
         self.call_results.remove(&index);
-        if let Some(value) = value.filter(|value| value.old_form() != &ProgramValue::Void) {
-            let native = value.old_form();
-            if let ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) =
-                native.numeric_value()
-            {
-                self.call_result_points
-                    .insert((crate::kernel::held_term_fingerprint(term), index), ());
+        if let Some(value) = value.filter(|value| value.program_type() != ProgramType::Void) {
+            if let Some(key) = Self::call_scalar_key(&value) {
+                self.call_result_points.insert((key, index), ());
             }
-            // The first call to produce an algebraic value names it.
-            if let ProgramValue::Parameter(term) = native
-                && self.algebraic_call_results.get(term.as_ref()).is_none()
+            if let Some(term) = Self::recorded_algebraic(&value)
+                && self.algebraic_call_results.get(term).is_none()
             {
-                self.algebraic_call_results
-                    .insert(term.as_ref().clone(), index);
+                self.algebraic_call_results.insert(term.clone(), index);
             }
-            // So does the first call to return a pointer.
-            if let ProgramValue::Pointer(pointer) = native
+            if let Some(pointer) = value.value().pointer()
                 && self.pointer_call_results.get(pointer.address()).is_none()
             {
                 self.pointer_call_results
@@ -4964,7 +5003,7 @@ impl RecordedStates {
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.algebraic_call_results.get(term)?;
-        matches!(self.call_result_native(&index), Some(ProgramValue::Parameter(held)) if held.as_ref() == term)
+        (Self::recorded_algebraic(self.call_results.get(&index)?) == Some(term))
             .then_some(CodeRegionRef::Region(index))
     }
 
@@ -5005,28 +5044,14 @@ impl RecordedStates {
 
     fn call_result_naming_integer(
         &self,
-        term: &crate::kernel::OldMachineTerm,
+        term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
-        let fingerprint = crate::kernel::held_term_fingerprint(term);
-        let mut key = (fingerprint, 0);
-        let mut found = self.call_result_points.get_key_value(&key);
-        loop {
-            let ((hash, index), _) =
-                found.or_else(|| self.call_result_points.get_greater_than(&key))?;
-            if *hash != fingerprint {
-                return None;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            if self
-                .call_results
-                .get(index)
-                .is_some_and(|result| result.value().matches_written_integer(term))
-            {
-                return Some(CodeRegionRef::Region(*index));
-            }
-            key = (*hash, *index);
-            found = None;
-        }
+        let key = (RecordedScalar::of(term), 0);
+        let ((word, index), _) = self
+            .call_result_points
+            .get_key_value(&key)
+            .or_else(|| self.call_result_points.get_greater_than(&key))?;
+        (word == &key.0).then_some(CodeRegionRef::Region(*index))
     }
 
     fn region_allocation(&self, region: &CodeRegionRef) -> Result<ProgramValue, String> {
@@ -5815,7 +5840,11 @@ impl RecordedStates {
                             .read_event_values(index)
                             .eq(other.read_event_values(index))
                         {
-                            common.record_read_event_values(index, self.read_event_values(index));
+                            common.record_read_retained_event_values(
+                                index,
+                                self.read_event_values(index)
+                                    .map(|value| value.value().clone()),
+                            );
                         } else {
                             common.record_read_event_values(index, std::iter::empty());
                         }

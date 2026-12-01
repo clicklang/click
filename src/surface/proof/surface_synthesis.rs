@@ -6356,17 +6356,22 @@ fn synthesize_surface_bitvector(
             (name).into(),
         )));
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS
-        .with(|points| points.borrow().as_ref()?.read_event_naming_scalar(term))
-    {
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|points| {
+        points
+            .borrow()
+            .as_ref()?
+            .read_event_naming_scalar(crate::kernel::MachineOperandView::Old(term))
+    }) {
         return Some(SyntaxTerm::RegionResult(region));
     }
     if let Some(result) = state_call_result(state, |value| value.matches_written_integer(term)) {
         return Some(result);
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS
-        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(term))
-    {
+    if let Some(region) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .call_result_naming_integer(crate::kernel::MachineOperandView::Old(term))
+    }) {
         return Some(SyntaxTerm::RegionResult(region));
     }
     if let Some(field) = synthesize_local_aggregate_field(term, state) {
