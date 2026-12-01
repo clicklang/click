@@ -265,7 +265,10 @@ pub(in crate::kernel) enum PointerInRangeEvidence {
 pub(in crate::kernel) fn unsigned_index_in_range(
     pointer: &Address,
     range: &MemoryRange,
-) -> Option<(SharedMachineIntegerTerm, Vec<StoredConditionTerm>)> {
+) -> Option<(
+    SharedMachineIntegerTerm,
+    impl Iterator<Item = StoredConditionTerm> + use<>,
+)> {
     crate::instrumentation::record_deterministic_work(1);
     let (start, end) = range.int32_bounds()?;
     let start = i64::from(start.as_const()? as i32);
@@ -292,46 +295,43 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     let index = value.clone();
     let end_term = OldMachineTerm::uint64_constant(end as u64);
     let last = OldMachineTerm::uint64_constant((end - 1) as u64);
-    let compare = |relation, bound: &OldMachineTerm, reverse| {
-        let atom = index.operand_view().literal().or_else(|| {
-            index
-                .operand_view()
-                .variable()
-                .copied()
-                .map(OldMachineTerm::Variable)
-        });
-        if let Some(atom) = atom {
-            let (left, right) = if reverse {
-                (bound.clone(), atom)
-            } else {
-                (atom, bound.clone())
-            };
-            return StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            });
-        }
-        let mut operands = [
-            index.operand_view(),
-            crate::kernel::MachineOperandView::Old(bound),
-        ];
+    let atom = index.operand_view().literal().or_else(|| {
+        index
+            .operand_view()
+            .variable()
+            .copied()
+            .map(OldMachineTerm::Variable)
+    });
+    let guard_index = index.clone();
+    let guards = [
+        (CompareRelation::LessThan, end_term.clone(), false),
+        (CompareRelation::GreaterThan, end_term, true),
+        (CompareRelation::LessEqual, last.clone(), false),
+        (CompareRelation::GreaterEqual, last, true),
+    ]
+    .into_iter()
+    .map(move |(relation, bound, reverse)| {
+        let index = atom
+            .as_ref()
+            .map(MachineOperandView::Old)
+            .unwrap_or_else(|| guard_index.operand_view());
+        let mut operands = [index, MachineOperandView::Old(&bound)];
         if reverse {
             operands.swap(0, 1);
+        }
+        if atom.is_some() {
+            return StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::UInt64,
+                relation,
+                operands,
+            );
         }
         crate::kernel::machine_integer::comparison::condition_for_operand_views(
             MachineIntegerType::UInt64,
             relation,
             operands,
         )
-    };
-    let guards = vec![
-        compare(CompareRelation::LessThan, &end_term, false),
-        compare(CompareRelation::GreaterThan, &end_term, true),
-        compare(CompareRelation::LessEqual, &last, false),
-        compare(CompareRelation::GreaterEqual, &last, true),
-    ];
+    });
     Some((index, guards))
 }
 
@@ -1431,9 +1431,8 @@ impl PointerInRangeEvidence {
         if range.wide_bounds().is_some() {
             return None;
         }
-        if let Some((index, guards)) = unsigned_index_in_range(pointer, range) {
+        if let Some((index, mut guards)) = unsigned_index_in_range(pointer, range) {
             return guards
-                .into_iter()
                 .find(|guard| assumptions.exact_written_condition_value(guard) == Some(true))
                 .map(|upper| Self::UnsignedIndexed { index, upper });
         }
@@ -1501,15 +1500,15 @@ impl PointerInRangeEvidence {
                 && membership.checks(alias, range, assumptions);
         }
         if let Self::UnsignedIndexed { index, upper } = self {
-            return unsigned_index_in_range(pointer, range).is_some_and(|(found, guards)| {
+            return unsigned_index_in_range(pointer, range).is_some_and(|(found, mut guards)| {
                 (found == *index
                     || crate::kernel::memory_history::pointer_index_syntax_equal(&found, index))
-                    && guards.iter().any(|guard| {
-                        if guard == upper {
+                    && guards.any(|guard| {
+                        if guard == *upper {
                             return true;
                         }
                         crate::kernel::proof::propositions_are_alpha_equal(
-                            &Proposition::condition_is(guard.clone(), true),
+                            &Proposition::condition_is(guard, true),
                             &Proposition::condition_is(upper.clone(), true),
                         )
                     })
@@ -2262,16 +2261,32 @@ mod unsigned_index_membership_tests {
 
     #[test]
     fn a_guarded_unsigned_index_is_inside_the_range() {
+        let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(984_400));
         let k = Variable(984_401);
         let read = byte_at(&base, k);
         let range = bytes(&base, 4);
+        let (_, mut guards) = unsigned_index_in_range(&read, &range).unwrap();
+        let upper = guards.next().unwrap();
+        let root = upper.root().expect("unsigned range bound has a typed root");
+        let word = OldMachineTerm::Variable(k);
+        let end = OldMachineTerm::uint64_constant(4);
+        let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (MachineIntegerType::UInt64, CompareRelation::LessThan)
+        );
+        assert_eq!(left.written_predicate_operand().as_ref(), &word);
+        assert_eq!(right.written_predicate_operand().as_ref(), &end);
+        assert!(root.cached_condition_output().is_none());
+
         let context = PureFactContext::new().assume_condition(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)
             .expect("k < 4 places base[k] in base[0..4]");
         assert!(matches!(
-            membership,
-            PointerInRangeEvidence::UnsignedIndexed { .. }
+            &membership,
+            PointerInRangeEvidence::UnsignedIndexed { upper: selected, .. }
+                if selected.matches_written_field(&upper)
         ));
         assert!(membership.checks(&read, &range, &context));
         // The evidence is the exact fact: without it, checking refuses.

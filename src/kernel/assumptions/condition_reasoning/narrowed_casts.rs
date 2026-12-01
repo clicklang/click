@@ -72,6 +72,13 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     };
     let needs_upper = source_max > i128::from(hi);
     let word = |bound: i64| OldMachineTerm::constant(bound as i32 as u32);
+    let written_bound = |format, relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+        StoredConditionTerm::written_machine_comparison(
+            format,
+            relation,
+            [left, right].map(MachineOperandView::Old),
+        )
+    };
     // A constant operand keeps its comparison unfolded, so a checked
     // conversion that fails on it names the value and the endpoint rather
     // than `false`; a symbolic one keeps the established spelling.
@@ -81,49 +88,35 @@ pub(in crate::kernel) fn narrowed_cast_identity(
         || source.constant_from_term(value).is_some();
     let signed_ge = |v: &OldMachineTerm, b: i64| {
         if constant {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: v.clone().into(),
-                right: word(b).into(),
-            }
-            .into()
+            written_bound(Ty::Int32, CompareRelation::GreaterEqual, v, &word(b))
         } else {
             StoredConditionTerm::signed_greater_equal(v.clone(), word(b))
         }
     };
     let signed_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: v.clone().into(),
-                right: word(b).into(),
-            }
-            .into()
+            written_bound(Ty::Int32, CompareRelation::LessEqual, v, &word(b))
         } else {
             StoredConditionTerm::signed_less_equal(v.clone(), word(b))
         }
     };
     let unsigned_le = |v: &OldMachineTerm, b: i64| match v.as_const() {
-        Some(c) => OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left: OldMachineTerm::uint64_constant(u64::from(c)).into(),
-            right: OldMachineTerm::uint64_constant(b as u64).into(),
-        }
-        .into(),
+        Some(c) => written_bound(
+            Ty::UInt64,
+            CompareRelation::LessEqual,
+            &OldMachineTerm::uint64_constant(u64::from(c)),
+            &OldMachineTerm::uint64_constant(b as u64),
+        ),
         None => StoredConditionTerm::unsigned_less_equal(v.clone(), word(b)),
     };
     let int64_ge = |v: &OldMachineTerm, b: i64| {
         if constant {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::GreaterEqual,
-                left: v.clone().into(),
-                right: OldMachineTerm::int64_constant(b).into(),
-            }
-            .into()
+            written_bound(
+                Ty::Int64,
+                CompareRelation::GreaterEqual,
+                v,
+                &OldMachineTerm::int64_constant(b),
+            )
         } else {
             crate::kernel::StoredConditionTerm::int64_signed_greater_equal(
                 v.clone(),
@@ -133,13 +126,12 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     };
     let int64_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::LessEqual,
-                left: v.clone().into(),
-                right: OldMachineTerm::int64_constant(b).into(),
-            }
-            .into()
+            written_bound(
+                Ty::Int64,
+                CompareRelation::LessEqual,
+                v,
+                &OldMachineTerm::int64_constant(b),
+            )
         } else {
             crate::kernel::StoredConditionTerm::int64_signed_less_equal(
                 v.clone(),
@@ -149,13 +141,12 @@ pub(in crate::kernel) fn narrowed_cast_identity(
     };
     let uint64_le = |v: &OldMachineTerm, b: i64| {
         if constant {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: v.clone().into(),
-                right: OldMachineTerm::uint64_constant(b as u64).into(),
-            }
-            .into()
+            written_bound(
+                Ty::UInt64,
+                CompareRelation::LessEqual,
+                v,
+                &OldMachineTerm::uint64_constant(b as u64),
+            )
         } else {
             StoredConditionTerm::uint64_less_equal(
                 v.clone(),
@@ -328,6 +319,27 @@ mod tests {
     #[test]
     fn narrowed_cast_bounds_hold_exactly_inside_the_destination_range() {
         let _session = crate::kernel::VerificationSession::enter();
+        let wide_bits = OldMachineTerm::uint32_constant(u32::MAX);
+        let (bounds, _) = narrowed_cast_identity(&wide_bits, Ty::UInt32, Ty::Int8).unwrap();
+        let [upper] = bounds.as_slice() else {
+            panic!("an unsigned input owes only the upper bound");
+        };
+        assert!(!upper.lower);
+        let [bound] = upper.conditions.as_slice() else {
+            panic!("a word-sized unsigned input has one comparison");
+        };
+        let (format, relation, [left, right]) = bound.producer_view().comparison().unwrap();
+        assert_eq!((format, relation), (Ty::UInt64, CompareRelation::LessEqual));
+        assert_eq!(
+            left.written_predicate_operand().as_ref(),
+            &OldMachineTerm::uint64_constant(u64::from(u32::MAX)),
+        );
+        assert_eq!(
+            right.written_predicate_operand().as_ref(),
+            &OldMachineTerm::uint64_constant(i8::MAX as u64),
+        );
+        assert!(bound.root().unwrap().cached_condition_output().is_none());
+
         for source in SOURCES {
             for destination in NARROW {
                 if destination.format().contains(source.format()) {

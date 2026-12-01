@@ -5131,17 +5131,23 @@ impl PureFactContext {
             if !*value {
                 continue;
             }
-            let Some(OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            }) = condition.written_numeric_comparison()
-            else {
+            if !matches!(
+                condition.producer_view().comparison(),
+                Some((
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                    _,
+                ))
+            ) {
                 continue;
-            };
-            let (OldMachineTerm::Variable(variable), OldMachineTerm::MemoryLoad(_, _, _)) =
-                (left.as_ref(), right.as_ref())
+            }
+            let Some((
+                _,
+                [
+                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::MemoryLoad(..),
+                ],
+            )) = condition.written_machine_predicate_operands()
             else {
                 continue;
             };
@@ -5149,19 +5155,24 @@ impl PureFactContext {
                 continue;
             };
             if let Some(definitions) = prior_typed_reads.get(variable) {
+                let name = OldMachineTerm::Variable(*variable);
                 for ((_, address), (pointer_value, memory)) in definitions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    let definition = OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int32,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(*variable)),
-                        right: Box::new(crate::kernel::OldMachineTerm::read_named(
-                            ProgramPoint::unplaced(memory),
-                            address.clone(),
-                            kind,
-                        )),
-                    };
-                    if self.condition_facts.get(&definition) == Some(&true) {
+                    let read = OldMachineTerm::read_named(
+                        ProgramPoint::unplaced(memory),
+                        address.clone(),
+                        kind,
+                    );
+                    if self
+                        .condition_facts
+                        .written_comparison_fact(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            &name,
+                            &read,
+                        )
+                        .is_some_and(|(_, value)| value)
+                    {
                         // The filed definition keeps its memory, not the
                         // point it was read at.
                         self.file_typed_pointer_read(

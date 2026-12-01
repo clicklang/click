@@ -676,37 +676,41 @@ fn narrow_integer(
     // The conversion table says what this conversion owes; its term is the
     // table's whatever the policy.
     let checked = conversion::lower(source, destination, policy.policy()).owes_range;
+    let written_bound = |format, relation, right: OldMachineTerm| {
+        StoredConditionTerm::written_machine_comparison(
+            format,
+            relation,
+            [&term, &right].map(MachineOperandView::Old),
+        )
+    };
     match destination {
         MachineIntegerType::Int32 => {
             if checked {
                 let bounds = if source == MachineIntegerType::UInt64 {
                     vec![(
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::UInt64,
-                            relation: CompareRelation::LessEqual,
-                            left: term.clone().into(),
-                            right: OldMachineTerm::uint64_constant(i32::MAX as u64).into(),
-                        },
+                        written_bound(
+                            MachineIntegerType::UInt64,
+                            CompareRelation::LessEqual,
+                            OldMachineTerm::uint64_constant(i32::MAX as u64),
+                        ),
                         "int32 narrowing upper bound",
                     )]
                 } else {
                     vec![
                         (
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int64,
-                                relation: CompareRelation::GreaterEqual,
-                                left: term.clone().into(),
-                                right: OldMachineTerm::int64_constant(i64::from(i32::MIN)).into(),
-                            },
+                            written_bound(
+                                MachineIntegerType::Int64,
+                                CompareRelation::GreaterEqual,
+                                OldMachineTerm::int64_constant(i64::from(i32::MIN)),
+                            ),
                             "int32 narrowing lower bound",
                         ),
                         (
-                            OldConditionTerm::Compare {
-                                format: MachineIntegerType::Int64,
-                                relation: CompareRelation::LessEqual,
-                                left: term.clone().into(),
-                                right: OldMachineTerm::int64_constant(i64::from(i32::MAX)).into(),
-                            },
+                            written_bound(
+                                MachineIntegerType::Int64,
+                                CompareRelation::LessEqual,
+                                OldMachineTerm::int64_constant(i64::from(i32::MAX)),
+                            ),
                             "int32 narrowing upper bound",
                         ),
                     ]
@@ -726,12 +730,11 @@ fn narrow_integer(
                 add_narrowing_bound_obligation(
                     obligations,
                     assumptions,
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::UInt64,
-                        relation: CompareRelation::LessEqual,
-                        left: term.clone().into(),
-                        right: OldMachineTerm::uint64_constant(i64::MAX as u64).into(),
-                    },
+                    written_bound(
+                        MachineIntegerType::UInt64,
+                        CompareRelation::LessEqual,
+                        OldMachineTerm::uint64_constant(i64::MAX as u64),
+                    ),
                     "int64 narrowing upper bound",
                 )?;
             }
@@ -865,10 +868,9 @@ fn converted_term(value: &ProgramValue) -> Option<&OldMachineTerm> {
 fn add_narrowing_bound_obligation(
     obligations: &mut Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    condition: impl Into<StoredConditionTerm>,
+    condition: StoredConditionTerm,
     context: &'static str,
 ) -> Option<()> {
-    let condition = condition.into();
     if add_proof_obligation_with_context(
         obligations,
         assumptions,
