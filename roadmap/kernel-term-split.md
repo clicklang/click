@@ -745,6 +745,11 @@ operand order. It derives guard truth from the supplied premises and
 substitutes the exact selected read.
 [PR 4858](https://github.com/clicklang/click/pull/4858)
 
+Machine conditionals and checked variable walks retain stored overflow
+predicates. Boolean store lookup reads typed comparison operands and
+resolves a stored Boolean at the exact selected point.
+[PR 4859](https://github.com/clicklang/click/pull/4859)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
