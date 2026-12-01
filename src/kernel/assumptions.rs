@@ -2701,36 +2701,40 @@ fn collect_condition_operand_memory_loads(
             }
             return Ok(());
         }
-        if let Some((
-            format,
-            [
+        if let Some((format, operands)) = leaf.machine_arguments() {
+            let width = Some(format.carrier_bytes());
+            if let [
                 MachineOperandView::Shared(left),
                 MachineOperandView::Shared(right),
-            ],
-        )) = leaf.machine_arguments()
-            && [left, right]
-                .into_iter()
-                .all(|root| root.is_shared_machine_operand() && !root.has_machine_conversions())
-        {
-            let width = Some(format.carrier_bytes());
-            collect_shared_read_memory_loads(left, current_memory, loads, width, seen_integers)
-                .and_then(|()| {
+            ] = operands
+                && [left, right]
+                    .into_iter()
+                    .all(|root| root.is_shared_machine_operand() && !root.has_machine_conversions())
+            {
+                for root in [left, right] {
                     collect_shared_read_memory_loads(
-                        right,
+                        root,
                         current_memory,
                         loads,
                         width,
                         seen_integers,
-                    )
-                })
-        } else {
-            collect_condition_atom_memory_loads(
-                &leaf.native(),
-                current_memory,
-                loads,
-                seen_integers,
-            )
+                    )?;
+                }
+                return Ok(());
+            }
+            for operand in operands {
+                let written = operand.written_predicate_operand();
+                collect_bitvector_memory_loads(
+                    &written,
+                    current_memory,
+                    loads,
+                    width,
+                    seen_integers,
+                )?;
+            }
+            return Ok(());
         }
+        collect_condition_atom_memory_loads(&leaf.native(), current_memory, loads, seen_integers)
     })
 }
 
@@ -2812,21 +2816,8 @@ fn collect_condition_atom_memory_loads(
             collect_algebraic_memory_loads(left, current_memory, loads, seen_integers)?;
             collect_algebraic_memory_loads(right, current_memory, loads, seen_integers)
         }
-        OldConditionTerm::Compare {
-            format,
-            left,
-            right,
-            ..
-        }
-        | OldConditionTerm::Overflows {
-            format,
-            left,
-            right,
-            ..
-        } => {
-            let width = Some(format.carrier_bytes());
-            collect_bitvector_memory_loads(left, current_memory, loads, width, seen_integers)?;
-            collect_bitvector_memory_loads(right, current_memory, loads, width, seen_integers)
+        OldConditionTerm::Compare { .. } | OldConditionTerm::Overflows { .. } => {
+            unreachable!("machine operands are walked before native atoms")
         }
         OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
             let width = if matches!(condition, OldConditionTerm::Float32(_)) {
