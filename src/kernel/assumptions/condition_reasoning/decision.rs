@@ -362,10 +362,9 @@ impl PureFactContext {
             );
         }
         let written = condition.native();
-        self.memoized_condition_decision(
-            ConditionDecisionKey::Written(written.as_ref().clone()),
-            || self.decide_inner(&written),
-        )
+        self.memoized_condition_decision(ConditionDecisionKey::from_written(&written), || {
+            self.decide_inner(&written)
+        })
     }
 
     fn memoized_condition_decision(
