@@ -393,6 +393,13 @@ elaborates to the same form at its pointer's pointee type, which elaboration
 chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
 pointee type is known, or the access is refused, it stays `Untyped`, and
 lowering refuses it or reads it at the placeholder as before.
+A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
+first in every position, as lowering reduced it (`lambdas::reduce_head`),
+and its reduction elaborated there; one whose reduction fails stays
+`Untyped`, so lowering refuses it as before.
+A native application lowering inlines, because it passes a callback or
+returns a proposition, and is no slice operation, elaborates to
+`SurfaceTerm::Specialized`, its body a native term.
 A native `if c { a } else { b }` elaborates to `SurfaceTerm::NativeIf`: the
 condition a clause where the term is, and native branches.
 A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal
