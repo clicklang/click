@@ -7554,107 +7554,240 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     assert_raised_bool(&root, expected);
 }
 
-#[test]
-fn address_equality_certificates_cite_each_admitted_declaration() {
-    use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+#[derive(Clone, Copy)]
+enum EqualityProducer {
+    Address,
+    Offset,
+    Pointer,
+}
 
+#[test]
+fn equality_certificates_cite_each_admitted_declaration() {
+    for producer in [EqualityProducer::Address, EqualityProducer::Pointer] {
+        for order in [[0, 1], [1, 0]] {
+            for cached in [false, true] {
+                check_equality_certificate(producer, order, cached);
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_offset_certificates_cite_each_admitted_declaration() {
+    for order in [[0, 1], [1, 0]] {
+        for cached in [false, true] {
+            check_equality_certificate(EqualityProducer::Offset, order, cached);
+        }
+    }
+}
+
+fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cached: bool) {
+    use crate::kernel::{
+        KernelTerm, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance, Pointer,
+        PointerEquality,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
     let declarations = [
         ("first", ProgramType::Int32),
         ("second", ProgramType::Int64),
     ];
-    for order in [[0, 1], [1, 0]] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let other = Address::symbolic(Variable(99832));
-        let locals = declarations.map(|(name, ty)| {
-            let owner = LocalFunctionId::new(None, "address_equality".into());
-            let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
-            binding.initialize_program_type(ty);
-            Address::new(
-                AddressBase::AutomaticLocal {
-                    binding,
-                    instance: LocalStorageInstance::Implicit,
-                },
-                AddressOffset::constant(0),
-            )
-        });
-        assert_eq!(locals[0], locals[1]);
-        // As in pointer reduction, both pointers have one provenance, so
-        // lowering their Surface comparison compares their numeric addresses.
-        let other_pointer =
-            crate::kernel::Pointer::new(locals[0].clone(), ProgramType::UInt8Pointer)
-                .with_address(other.clone());
-        let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other_pointer));
-
-        // The two written orientations share one undirected alias key. Query
-        // each orientation with the other declaration's equal numeric address.
-        let equality = |orientation, local: &Address| {
-            let (left, right) = if orientation == 0 {
-                (local, &other)
-            } else {
-                (&other, local)
-            };
-            Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
-        };
-        let mut facts = PureFactContext::new();
-        for i in order {
-            facts = facts.assume_proposition(equality(i, &locals[i]));
-        }
-
-        for (i, (name, ty)) in declarations.into_iter().enumerate() {
-            let query = equality(i, &locals[1 - i]);
-            let (known, consulted) = crate::kernel::collect_consulted_premises(|| {
-                crate::kernel::capture_implicit_consulted_premises(|| facts.proves_exact(&query))
-            });
-            assert!(known);
-            let proof =
-                crate::kernel::search::ProofSearch::derive_solve_proposition(&facts, &query)
-                    .expect("derive the equality from its admitted premise");
-            let cited = proof.context_premises();
-            for premises in [&consulted, &cited] {
-                let [premise] = premises.as_slice() else {
-                    panic!("expected one address premise: {premises:?}")
+    let locals = declarations.map(|(name, ty)| {
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "address_equality".into()),
+            false,
+            0,
+            Some(name.into()),
+        );
+        binding.initialize_program_type(ty);
+        Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(0),
+        )
+    });
+    assert_eq!(locals[0], locals[1]);
+    let pointer = |a: &Address| Pointer::new(a.clone(), ProgramType::UInt8Pointer);
+    let other = Address::symbolic(Variable(99832));
+    let other = match producer {
+        EqualityProducer::Address => pointer(&locals[0]).with_address(other),
+        _ => pointer(&other),
+    };
+    let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other.clone()));
+    let equality = |i: usize, local: &Address| {
+        let field = match producer {
+            EqualityProducer::Address | EqualityProducer::Pointer => {
+                let mut local = pointer(local);
+                if matches!(producer, EqualityProducer::Pointer) {
+                    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+                    local = local
+                        .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Int)));
+                }
+                let pair = if i == 0 {
+                    [&local, &other]
+                } else {
+                    [&other, &local]
                 };
-                let raised =
-                    synthesize_surface_proposition(premise, ParameterBinding::default(), &state)
-                        .expect("raise the selected premise");
-                let SyntaxProposition::Comparison {
-                    left,
-                    operator: ComparisonOperator::Equal,
-                    right,
-                } = &raised
-                else {
-                    panic!("expected an address equality: {raised:?}");
-                };
-                let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-                    local,
-                ))) = (if i == 0 { left } else { right })
-                else {
-                    panic!("expected local address for {name}: {raised:?}");
-                };
-                let AddressBase::AutomaticLocal { binding, .. } = &local.address().base else {
-                    panic!("expected automatic local");
-                };
-                assert_eq!(
-                    (binding.spelling(), binding.program_type()),
-                    (Some(name), Some(ty))
-                );
-                let replay = relower_written_proposition(&raised, &state).unwrap();
-                let (
-                    Proposition::ConditionIs(written, true),
-                    Proposition::ConditionIs(lowered, true),
-                ) = (premise, &replay)
-                else {
-                    panic!("expected address equality after lowering: {replay:?}")
-                };
-                assert_eq!(
-                    lowered.root(),
-                    written.root(),
-                    "lowering changed the admitted producer"
-                );
-                assert!(proof.check(&PureFactContext::new().assume_proposition(replay)));
+                StoredConditionTerm::logical_pointer_equal(pair[0], pair[1])
             }
-            assert!(!proof.check(&PureFactContext::new()));
+            EqualityProducer::Offset => {
+                // A displacement has no base of its own. The address of its
+                // index read carries the local declaration.
+                let read = OldMachineTerm::read_named(
+                    state.program_point(),
+                    local.clone(),
+                    LoadKind::Int32,
+                );
+                let index = AddressOffset::scaled_int32_node(read, 4);
+                let limit = AddressOffset::scaled_int32_node(OldMachineTerm::constant(9), 4);
+                let offsets = if i == 0 {
+                    [index, limit]
+                } else {
+                    [limit, index]
+                };
+                StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(
+                    offsets.map(|o| o.shared().clone()),
+                ))
+                .unwrap()
+            }
+        };
+        assert!(matches!(
+            (producer, field.pointer_equality()),
+            (EqualityProducer::Address, Some(PointerEquality::Address(_)))
+                | (EqualityProducer::Offset, Some(PointerEquality::Offset(_)))
+                | (EqualityProducer::Pointer, Some(PointerEquality::Pointer(_)))
+        ));
+        if cached {
+            field.old_form();
         }
+        Proposition::condition_is(field, true)
+    };
+    let mut facts = PureFactContext::new();
+    for i in order {
+        facts = facts.assume_proposition(equality(i, &locals[i]));
+    }
+    for (i, (name, ty)) in declarations.into_iter().enumerate() {
+        // Query the same numeric address through the other declaration.
+        // The supporting premise must still name its admitted producer.
+        let query = equality(i, &locals[1 - i]);
+        assert_eq!(query, equality(i, &locals[i]));
+        let (known, consulted) = crate::kernel::collect_consulted_premises(|| {
+            crate::kernel::capture_implicit_consulted_premises(|| facts.proves_exact(&query))
+        });
+        assert!(known);
+        let proof =
+            crate::kernel::search::ProofSearch::derive_solve_proposition(&facts, &query).unwrap();
+        for premises in [consulted, proof.context_premises()] {
+            let [premise] = premises.as_slice() else {
+                panic!("expected one premise: {premises:?}")
+            };
+            let raised =
+                synthesize_surface_proposition(premise, ParameterBinding::default(), &state)
+                    .expect("raise the admitted premise");
+            let SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } = &raised
+            else {
+                panic!("expected comparison: {raised:?}")
+            };
+            let operand = if i == 0 { left } else { right };
+            let SyntaxTerm::ProgramExpression(expression) = operand else {
+                panic!("expected a program expression: {operand:?}");
+            };
+            let address = if matches!(producer, EqualityProducer::Offset) {
+                let ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type: ProgramType::Int32,
+                    ..
+                } = expression
+                else {
+                    panic!("expected an int32 index read: {expression:?}");
+                };
+                pointer.as_ref()
+            } else {
+                expression
+            };
+            let ProgramExpression::Value(ProgramValue::Pointer(local)) = address else {
+                panic!("expected local address: {address:?}");
+            };
+            let AddressBase::AutomaticLocal { binding, .. } = &local.address().base else {
+                panic!("expected automatic local")
+            };
+            assert_eq!(
+                (binding.spelling(), binding.program_type()),
+                (Some(name), Some(ty))
+            );
+            if matches!(producer, EqualityProducer::Pointer) {
+                use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+                assert_eq!(
+                    local.object_class(),
+                    Some(CAccessClass::Scalar(CScalarClass::Int))
+                );
+            }
+            let relowered =
+                relower_written_proposition(&raised, &state).expect("lower the raised operands");
+            let replay = if matches!(producer, EqualityProducer::Offset) {
+                // Surface compares the two indices. Restore the common byte
+                // stride to those lowered operands before replaying this certificate.
+                let Proposition::ConditionIs(comparison, true) = &relowered else {
+                    panic!("expected an index comparison: {relowered:?}");
+                };
+                let (_, CompareRelation::Equal, indices) =
+                    comparison.producer_view().comparison().unwrap()
+                else {
+                    panic!("expected equal indices");
+                };
+                // Word-equality lowering can put its literal on either side.
+                // Restore the source orientation before applying the stride.
+                let mut indices = indices;
+                if indices[i].written_read_point().is_none() {
+                    indices.swap(0, 1);
+                }
+                let (_, address, kind) = indices[i]
+                    .written_read_point()
+                    .expect("lowered structural index read");
+                let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
+                    panic!("expected lowered index address: {address:?}");
+                };
+                assert_eq!(
+                    (binding.spelling(), binding.program_type(), kind),
+                    (Some(name), Some(ty), LoadKind::Int32),
+                    "lowered read selected another declaration"
+                );
+                assert_eq!(indices[1 - i].literal().and_then(|v| v.as_const()), Some(9));
+                let offsets = indices.map(|index| {
+                    AddressOffset::scaled_int32_node(
+                        index.written_predicate_operand().into_owned(),
+                        4,
+                    )
+                    .shared()
+                    .clone()
+                });
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets))
+                        .unwrap(),
+                    true,
+                )
+            } else {
+                relowered
+            };
+            let (Proposition::ConditionIs(written, true), Proposition::ConditionIs(lowered, true)) =
+                (premise, &replay)
+            else {
+                panic!("expected equality: {replay:?}")
+            };
+            assert_eq!(
+                lowered.root(),
+                written.root(),
+                "replay changed the admitted producer for {name}"
+            );
+            assert!(proof.check(&PureFactContext::new().assume_proposition(replay)));
+        }
+        assert!(!proof.check(&PureFactContext::new()));
     }
 }
 

@@ -441,6 +441,7 @@ impl ScalarStorageKey {
                 point,
                 address,
                 kind,
+                ..
             } => {
                 let load = root.selected_read_load().cloned().unwrap_or_else(|| {
                     let cell = address.export().expect("retained read address");

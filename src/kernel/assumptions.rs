@@ -15,7 +15,10 @@ use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenCondit
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::difference_graph::DifferenceGraph;
-use crate::kernel::{BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm};
+use crate::kernel::{
+    BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm,
+    WrittenPointerEquality,
+};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
@@ -4131,8 +4134,8 @@ impl PureFactContext {
     fn adjust_pointer_address_source(
         &mut self,
         key: StoredConditionTerm,
-        source: &OldConditionTerm,
-    ) -> Option<OldConditionTerm> {
+        source: &StoredConditionTerm,
+    ) -> Option<StoredConditionTerm> {
         let sources = self
             .equality_graph
             .admitted
@@ -4177,19 +4180,23 @@ impl PureFactContext {
         self.equality_graph.register_alignment(pointer, alignment);
     }
 
-    fn adjust_address_base_alias(&mut self, condition: &OldConditionTerm, value: bool) {
-        let (left, right) = match condition {
-            OldConditionTerm::AddressEqual(left, right) => (left.as_ref(), right.as_ref()),
-            OldConditionTerm::PointerEqual(left, right) => (left.address(), right.address()),
-            _ => return,
+    fn adjust_address_base_alias(&mut self, condition: &StoredConditionTerm, value: bool) {
+        if !value {
+            return;
+        }
+        let Some(pair) = condition.compared_pointer_addresses() else {
+            return;
         };
-        if !value || left == right {
+        let [left, right] = pair
+            .each_ref()
+            .map(|address| address.written().expect("written alias endpoint"));
+        if left == right {
             return;
         }
         let key = if left < right {
-            OldConditionTerm::address_equal(left.clone(), right.clone())
+            StoredConditionTerm::address_equal(left, right)
         } else {
-            OldConditionTerm::address_equal(right.clone(), left.clone())
+            StoredConditionTerm::address_equal(right, left)
         };
         let source = self.adjust_pointer_address_source(key.clone(), condition);
         if left.base.is_local_block() || right.base.is_local_block() {
@@ -4829,24 +4836,23 @@ impl PureFactContext {
         Self::fingerprint(4, &(variable, key, value))
     }
 
-    fn adjust_pointer_offset_alias(&mut self, condition: &OldConditionTerm, value: bool) {
-        let (left, right) = match condition {
-            OldConditionTerm::AddressOffsetEqual(left, right) => (left.as_ref(), right.as_ref()),
-            OldConditionTerm::PointerEqual(left, right) if left.base == right.base => {
-                (&left.offset, &right.offset)
-            }
-            _ => return,
-        };
-        if !value || left == right {
+    fn adjust_pointer_offset_alias(&mut self, condition: &StoredConditionTerm, value: bool) {
+        if !value || condition.operand_view().pointer_addresses().is_some() {
             return;
         }
-        let key = if left < right {
-            OldConditionTerm::AddressOffsetEqual(Box::new(left.clone()), Box::new(right.clone()))
-        } else {
-            OldConditionTerm::AddressOffsetEqual(Box::new(right.clone()), Box::new(left.clone()))
+        let Some((left, right)) = condition.true_pointer_offset_sides() else {
+            return;
         };
-        let source = self
-            .adjust_pointer_address_source(StoredConditionTerm::from_native_input(key), condition);
+        if left == right {
+            return;
+        }
+        let ordered = if left < right {
+            [left, right]
+        } else {
+            [right, left]
+        };
+        let key = WrittenPointerEquality::Offset(ordered).stored();
+        let source = self.adjust_pointer_address_source(key, condition);
         let retained = source.is_some();
         for (key, alias) in [(left, right), (right, left)] {
             let aliases = self
@@ -5281,10 +5287,8 @@ impl PureFactContext {
             self.adjust_condition_variable_index(stored, *value, false);
             self.adjust_condition_side_indexes(condition, *value, &source);
             self.index_pointer_alignment(stored, *value);
-            if let Some(written) = condition.native_leaf() {
-                self.adjust_address_base_alias(written, *value);
-                self.adjust_pointer_offset_alias(written, *value);
-            }
+            self.adjust_address_base_alias(stored, *value);
+            self.adjust_pointer_offset_alias(stored, *value);
             self.adjust_int32_graph_equality(stored.producer_view(), *value);
             self.adjust_uint64_graph_equality(stored.producer_view(), *value);
             self.adjust_algebraic_graph_equality(&source);
@@ -7517,25 +7521,25 @@ impl PureFactContext {
         graph
     }
 
+    fn has_numeric_pointer_source(&self, condition: &OldConditionTerm) -> bool {
+        let sources = &self.equality_graph.admitted.pointer_address_sources;
+        if sources.is_empty() {
+            return false;
+        }
+        let Some(pair @ (WrittenPointerEquality::Address(_) | WrittenPointerEquality::Offset(_))) =
+            WrittenPointerEquality::from_condition(condition)
+        else {
+            return false;
+        };
+        sources.contains_key(&pair.stored()) || sources.contains_key(&pair.reversed().stored())
+    }
+
     fn fast_leaf_decision_with_graph<'a>(
         &self,
         condition: &OldConditionTerm,
         graph: impl FnOnce() -> Cow<'a, DifferenceGraph>,
     ) -> Option<bool> {
-        if matches!(
-            condition,
-            OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-        ) && (self
-            .equality_graph
-            .admitted
-            .pointer_address_sources
-            .contains_key(&StoredConditionTerm::from_native_input(condition.clone()))
-            || self
-                .equality_graph
-                .admitted
-                .pointer_address_sources
-                .contains_key(&StoredConditionTerm::from_native_input(condition.flipped())))
-        {
+        if self.has_numeric_pointer_source(condition) {
             return Some(true);
         }
         // Object-class annotations do not change numeric addresses. The
@@ -7642,9 +7646,9 @@ impl PureFactContext {
             })
     }
 
-    /// Select the written address premise before projecting an undirected alias.
+    /// Select the admitted pointer, address or offset premise before projecting an undirected alias.
     /// Equal numeric operands can carry different declarations in each orientation.
-    pub(in crate::kernel) fn consult_address_equality_premise(
+    pub(in crate::kernel) fn consult_pointer_equality_premise(
         &self,
         proposition: &Proposition,
     ) -> Option<Proposition> {
@@ -7652,7 +7656,8 @@ impl PureFactContext {
             return None;
         };
         let view = stored.operand_view();
-        if view.pointer_addresses().is_none() && view.pointer_offsets().is_none() {
+        let numeric = view.pointer_addresses().is_some() || view.pointer_offsets().is_some();
+        if !numeric && view.pointer_values().is_none() {
             return None;
         }
         let premise = self
@@ -7661,7 +7666,7 @@ impl PureFactContext {
             .or_else(|| {
                 // A true full-pointer premise can supply its numeric equality.
                 let sources = &self.equality_graph.admitted.pointer_address_sources;
-                if !truth || sources.is_empty() {
+                if !numeric || !truth || sources.is_empty() {
                     return None;
                 }
                 let source = sources
@@ -7687,7 +7692,7 @@ impl PureFactContext {
             .admitted
             .pointer_address_sources
             .is_empty()
-            && self.consult_address_equality_premise(proposition).is_some()
+            && self.consult_pointer_equality_premise(proposition).is_some()
         {
             return true;
         }
@@ -8730,10 +8735,8 @@ impl PureFactContext {
         self.adjust_signed_order_bound(stored, value);
         self.adjust_null_pointer_offset(stored, value);
         self.index_pointer_alignment(stored, value);
-        if let Some(written) = condition.native_leaf() {
-            self.adjust_address_base_alias(written, value);
-            self.adjust_pointer_offset_alias(written, value);
-        }
+        self.adjust_address_base_alias(stored, value);
+        self.adjust_pointer_offset_alias(stored, value);
         self.adjust_int32_graph_equality(stored.producer_view(), value);
         self.adjust_uint64_graph_equality(stored.producer_view(), value);
         self.adjust_algebraic_graph_equality(&proposition);

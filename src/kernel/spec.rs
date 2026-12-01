@@ -10928,6 +10928,7 @@ fn compound_guard_word<C, W>(
 /// Turn a compound scalar guard into one existing condition without changing
 /// its meaning under ambient facts. Each logical node owns its children once;
 /// the selected value's arms are not copied through the guard tree.
+#[cfg(test)]
 fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
     fold_conditional_guard(proposition, |conjunction, left, right| {
         let word = |value| OldMachineTerm::constant(u32::from(value));
@@ -10956,6 +10957,26 @@ fn conditional_machine_format(
     }
 }
 
+fn native_boolean_conditional(
+    proposition: &Proposition,
+    yes: &OldMachineTerm,
+    no: &OldMachineTerm,
+) -> Option<ProgramValue> {
+    let (guard, expected) = conditional_guard(proposition)?;
+    let (yes, no) = if expected { (yes, no) } else { (no, yes) };
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let root = KernelTerm::boolean_if([
+        guard.kernel_operand(),
+        import.truth_of_bool_word(yes),
+        import.truth_of_bool_word(no),
+    ]);
+    Some(ProgramValue::of_stored_bool(
+        StoredConditionTerm::from_root(root).expect("Boolean conditional"),
+    ))
+}
+
+/// Written reference for the specification conditional parity tests.
+#[cfg(test)]
 pub(super) fn conditional_spec_value(
     proposition: &Proposition,
     then_value: ProgramValue,
@@ -10977,17 +10998,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            let (condition, expected) = guard()?;
-            let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            let root = KernelTerm::boolean_if([
-                import.stored_condition(&condition),
-                import.truth_of_bool_word(&yes),
-                import.truth_of_bool_word(&no),
-            ]);
-            Some(ProgramValue::of_stored_bool(
-                StoredConditionTerm::from_root(root).expect("Boolean conditional"),
-            ))
+            native_boolean_conditional(proposition, &yes, &no)
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;

@@ -84,69 +84,50 @@ pub(super) fn load_free(root: V<'_>) -> bool {
         if !consume_surface_synthesis_work("local-index") {
             return false;
         }
-        match view {
-            V::Shared(root) => match root.node() {
-                N::MachineLiteral(_) | N::Variable(_) => {}
-                N::MachineBinary { arguments, .. } => {
-                    pending.extend(arguments.iter().map(V::Shared))
-                }
-                N::MachineUnary { operand, .. } | N::MachineCast { operand, .. } => {
-                    pending.push(V::Shared(operand))
-                }
-                N::MachineIf { arguments } => pending.extend(arguments[1..].iter().map(V::Shared)),
-                N::Fold(fold) => pending.extend(fold.arguments.iter().map(V::Shared)),
-                N::MachineObservationInput { .. }
-                | N::WrittenMachine(_)
-                | N::IntegerAddress { .. } => match root.machine_conversion_leaf() {
-                    Some(value) => pending.push(V::Old(value)),
-                    None => return false,
+        if let V::Shared(root) = view
+            && let Some(word) = root.retained_machine_input()
+        {
+            pending.push(V::Old(word));
+        } else if let Some((_, arms)) = view.conditional_view() {
+            pending.extend(arms);
+        } else if let Some((_, _, _, operand)) = view.cast() {
+            pending.push(operand);
+        } else if let Some((_, _, operands)) = view.binary() {
+            pending.extend(operands);
+        } else if let Some((_, _, operand)) = view.unary() {
+            pending.push(operand);
+        } else if let Some((_, _, operands)) = view.fold() {
+            pending.extend(operands);
+        } else {
+            match view {
+                V::Shared(root) => match root.node() {
+                    N::MachineLiteral(_) | N::Variable(_) => {}
+                    N::IntegerAddress { .. } => match root.machine_conversion_leaf() {
+                        Some(value) => pending.push(V::Old(value)),
+                        None => return false,
+                    },
+                    _ => return false,
                 },
-                _ => return false,
-            },
-            V::Old(term) => match term {
-                OldMachineTerm::SharedLeaf(_) => {}
-                OldMachineTerm::PureApplicationCount(_) => return false,
-                OldMachineTerm::MemoryLoad(..) => return false,
-                OldMachineTerm::IntegerAddress(pointer, _) => pending.extend(
-                    pointer
-                        .offset
-                        .scaled_operands()
-                        .into_iter()
-                        .map(|v| v.operand_view()),
-                ),
-                OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
-                crate::kernel::binary_bitvector32_term!(left, right)
-                | crate::kernel::binary_wide_term!(left, right) => {
-                    pending.push(V::Old(left));
-                    pending.push(V::Old(right));
-                }
-                OldMachineTerm::FloatArithmetic(operation) => {
-                    pending.extend(operation.written_operands().map(V::Old))
-                }
-                crate::kernel::unary_machine_term!(value) => pending.push(V::Old(value)),
-                OldMachineTerm::If {
-                    then_term,
-                    else_term,
-                    ..
-                } => {
-                    pending.push(V::Old(then_term));
-                    pending.push(V::Old(else_term));
-                }
-                OldMachineTerm::RangeFold {
-                    start,
-                    end,
-                    initial,
-                    body,
-                    ..
-                } => pending.extend([start, end, initial, body].map(|value| V::Old(value))),
-                OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                    pending.extend(arguments.iter().map(V::Old))
-                }
-                OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::AlgebraicMatch { .. }
-                | OldMachineTerm::IntegerToMachine { .. }
-                | OldMachineTerm::BoolCast { .. } => return false,
-            },
+                V::Old(term) => match term {
+                    OldMachineTerm::SharedLeaf(_)
+                    | OldMachineTerm::Constant { .. }
+                    | OldMachineTerm::Variable(_) => {}
+                    OldMachineTerm::IntegerAddress(pointer, _) => pending.extend(
+                        pointer
+                            .offset
+                            .scaled_operands()
+                            .into_iter()
+                            .map(|v| v.operand_view()),
+                    ),
+                    OldMachineTerm::FloatArithmetic(operation) => {
+                        pending.extend(operation.written_operands().map(V::Old));
+                    }
+                    OldMachineTerm::PureFunctionApplication { arguments, .. } => {
+                        pending.extend(arguments.iter().map(V::Old))
+                    }
+                    _ => return false,
+                },
+            }
         }
     }
     true

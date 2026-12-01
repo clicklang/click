@@ -561,20 +561,7 @@ impl PureFactContext {
     fn decide_as_written(&self, condition: &OldConditionTerm) -> Option<bool> {
         // A cited full pointer value equality also supplies the C address
         // comparison. Keep this projection indexed and positive only.
-        if matches!(
-            condition,
-            OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
-        ) && (self
-            .equality_graph
-            .admitted
-            .pointer_address_sources
-            .contains_key(&StoredConditionTerm::from_native_input(condition.clone()))
-            || self
-                .equality_graph
-                .admitted
-                .pointer_address_sources
-                .contains_key(&StoredConditionTerm::from_native_input(condition.flipped())))
-        {
+        if self.has_numeric_pointer_source(condition) {
             return Some(true);
         }
         if let OldConditionTerm::PointerEqual(left, right) = condition {

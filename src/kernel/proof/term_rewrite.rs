@@ -877,6 +877,13 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             | KernelTermNode::MachineCast { operand, .. } => {
                 pending.push((std::slice::from_ref(operand).iter(), None));
             }
+            KernelTermNode::MachineIf { arguments } => {
+                collect_condition_view_carriers(
+                    BooleanOperandView::Shared(&arguments[0]),
+                    variables,
+                );
+                pending.push((arguments[1..].iter(), None));
+            }
             KernelTermNode::BoolCast { operand, .. } => {
                 collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
             }
@@ -7720,21 +7727,16 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MachineIf { arguments } => {
-                    let OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    } = native
+                    let Some((guard, [MachineOperandView::Old(yes), MachineOperandView::Old(no)])) =
+                        view.conditional_view()
                     else {
                         return false;
                     };
-                    if !BooleanOperandView::Shared(&arguments[0])
-                        .syntax_equal(condition.producer_view())
-                    {
+                    if !BooleanOperandView::Shared(&arguments[0]).syntax_equal(guard) {
                         return false;
                     }
-                    pending.push((else_term, &arguments[2]));
-                    pending.push((then_term, &arguments[1]));
+                    pending.push((no, &arguments[2]));
+                    pending.push((yes, &arguments[1]));
                 }
                 KernelTermNode::MachineBinary {
                     format,
@@ -7793,9 +7795,26 @@ impl<'a> TermRewrite<'a> {
                     }
                     pending.push((value, operand));
                 }
-                KernelTermNode::IntegerToMachine { .. }
-                | KernelTermNode::BoolCast { .. }
-                | KernelTermNode::MachineObservationInput { .. }
+                KernelTermNode::IntegerToMachine { .. } => {
+                    let identity = |operand: MachineOperandView<'_>| {
+                        let (destination, integer) = operand.integer_conversion()?;
+                        Some((
+                            destination,
+                            SharedIntegerTerm::from_root(integer.clone()).id(),
+                        ))
+                    };
+                    if identity(view) != identity(MachineOperandView::Shared(shared)) {
+                        return false;
+                    }
+                }
+                KernelTermNode::BoolCast { .. } => {
+                    if view.boolean_conversion()
+                        != MachineOperandView::Shared(shared).boolean_conversion()
+                    {
+                        return false;
+                    }
+                }
+                KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::Call { .. }
@@ -8292,6 +8311,74 @@ mod tests {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     };
+
+    #[test]
+    fn replay_matches_conditional_conversion_sources_without_boxing_their_operands() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(1007296));
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(1007297)).into();
+        let yes = KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap();
+        let no = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [guard.kernel_operand(), yes.clone(), no.clone()],
+        );
+        let written_yes = OldMachineTerm::IntegerToMachine {
+            destination: format,
+            value: integer.clone(),
+        };
+        let written_no = OldMachineTerm::BoolCast {
+            to: format,
+            value: guard.clone(),
+        };
+        let word = OldMachineTerm::constant(0);
+        let mut replay = TermRewrite::for_bits_checked(&word, &word);
+        let exports = KernelTermExport::integer_export_count();
+        let mut matches = |condition, then_term, else_term| {
+            replay.matches_machine_source(
+                &OldMachineTerm::If {
+                    condition,
+                    then_term: Box::new(then_term),
+                    else_term: Box::new(else_term),
+                },
+                MachineOperandView::Shared(&choice),
+            )
+        };
+        assert!(matches(
+            guard.clone(),
+            written_yes.clone(),
+            written_no.clone()
+        ));
+        assert!(!matches(
+            guard.clone(),
+            written_no.clone(),
+            written_yes.clone()
+        ));
+        assert!(!matches(
+            StoredConditionTerm::variable(Variable(1007298)),
+            written_yes.clone(),
+            written_no.clone()
+        ));
+        assert!(!matches(
+            guard.clone(),
+            OldMachineTerm::IntegerToMachine {
+                destination: MachineIntegerType::UInt32,
+                value: integer
+            },
+            written_no
+        ));
+        assert!(!matches(
+            guard,
+            written_yes,
+            OldMachineTerm::BoolCast {
+                to: format,
+                value: StoredConditionTerm::variable(Variable(1007299))
+            }
+        ));
+        assert_eq!(KernelTermExport::integer_export_count(), exports);
+        assert!(!yes.has_cached_machine_leaf() && !no.has_cached_machine_leaf());
+    }
 
     #[test]
     fn shared_pointer_index_reconstruction_matches_native_rules() {
