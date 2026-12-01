@@ -5235,6 +5235,13 @@ fn select_scalar_reads_impl(
             Task::VisitCondition(field) if keeps_written_condition(field.producer_view()) => {
                 condition_results.push(field.clone())
             }
+            Task::VisitCondition(field)
+                if let Some((op, [left, right])) = field.written_machine_predicate_operands() =>
+            {
+                tasks.push(Task::RebuildConditionBinary(op));
+                tasks.push(Task::VisitTerm(right));
+                tasks.push(Task::VisitTerm(left));
+            }
             Task::VisitCondition(field) => match field.old_form() {
                 OldConditionTerm::Float32(float_condition) => {
                     let term_count = match float_condition {
@@ -5289,14 +5296,7 @@ fn select_scalar_reads_impl(
                     tasks.push(Task::VisitOffset(&right.offset));
                     tasks.push(Task::VisitOffset(&left.offset));
                 }
-                condition => {
-                    let (op, left, right) = condition
-                        .as_bitvector_comparison()
-                        .expect("every other condition has its own arm");
-                    tasks.push(Task::RebuildConditionBinary(op));
-                    tasks.push(Task::VisitTerm(right));
-                    tasks.push(Task::VisitTerm(left));
-                }
+                _ => unreachable!("machine predicates are handled above"),
             },
             Task::VisitOffset(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {
@@ -11324,6 +11324,47 @@ mod structural_read_connective_tests {
         assert_eq!(left.word32_constant(), Some(37));
         assert_eq!(right.word32_constant(), Some(3));
         assert!(!source.root().unwrap().has_cached_native_argument());
+    }
+
+    #[test]
+    fn stored_predicate_read_selection_expands_names_and_keeps_selected_points() {
+        use crate::kernel::{MachineOperandView, OverflowOperation};
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(989_039));
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let later = entry.clone().with_memory(
+            entry
+                .memory()
+                .clone()
+                .with_block("unrelated-read-selection", 4),
+        );
+        let entry_point = entry.program_point();
+        let name = load_variable_for_cell(entry_point.shared_memory(), &address, LoadKind::Int32);
+        let registered = registered_load_term_for_variable(&name).unwrap();
+        let selected =
+            scalar_read_for_exact_cell_at(&later.program_point(), &address, LoadKind::Int32, 4);
+        assert_ne!(registered, selected);
+        let word = OldMachineTerm::Variable(name);
+        let guard = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Subtract,
+            [&word, &selected].map(MachineOperandView::Old),
+        );
+        let conditional = OldMachineTerm::If {
+            condition: guard.clone(),
+            then_term: Box::new(OldMachineTerm::constant(1)),
+            else_term: Box::new(OldMachineTerm::constant(0)),
+        };
+        let OldMachineTerm::If { condition, .. } =
+            select_graph_scalar_reads(&conditional, &mut false)
+        else {
+            panic!("expected a conditional");
+        };
+        let (_, operation, [left, right]) = condition.producer_view().overflow().unwrap();
+        assert_eq!(operation, OverflowOperation::Subtract);
+        assert_eq!(left.written_predicate_operand().as_ref(), &registered);
+        assert_eq!(right.written_predicate_operand().as_ref(), &selected);
+        assert!(guard.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

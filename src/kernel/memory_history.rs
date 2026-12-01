@@ -4905,11 +4905,14 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                 | OldMachineTerm::IntegerToMachine { .. } => {}
             },
             Node::Condition(condition, _) if condition.producer_view().constant().is_some() => {}
+            Node::Condition(condition, depth)
+                if let Some((_, [left, right])) =
+                    condition.written_machine_predicate_operands() =>
+            {
+                pending.push(Node::Term(right, depth + 1));
+                pending.push(Node::Term(left, depth + 1));
+            }
             Node::Condition(condition, depth) => match condition.old_form() {
-                crate::kernel::binary_bitvector_condition!(left, right) => {
-                    pending.push(Node::Term(right, depth + 1));
-                    pending.push(Node::Term(left, depth + 1));
-                }
                 OldConditionTerm::Float32(float_condition)
                 | OldConditionTerm::Float64(float_condition) => match float_condition {
                     FloatCondition::Comparison { left, right, .. } => {
@@ -5547,6 +5550,13 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             {
                 condition_results.push(field.clone())
             }
+            AtomicCanonicalizationTask::VisitCondition(field)
+                if let Some((op, [left, right])) = field.written_machine_predicate_operands() =>
+            {
+                tasks.push(AtomicCanonicalizationTask::RebuildConditionBinary(op));
+                tasks.push(AtomicCanonicalizationTask::Visit(right));
+                tasks.push(AtomicCanonicalizationTask::Visit(left));
+            }
             AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
                 OldConditionTerm::AlgebraicEqual(_, _) | OldConditionTerm::PointerEqual(..) => {
                     condition_results.push(field.clone())
@@ -5604,14 +5614,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                     tasks.push(AtomicCanonicalizationTask::VisitOffset(&right.offset));
                     tasks.push(AtomicCanonicalizationTask::VisitOffset(&left.offset));
                 }
-                condition => {
-                    let (op, left, right) = condition
-                        .as_bitvector_comparison()
-                        .expect("every other condition has its own arm");
-                    tasks.push(AtomicCanonicalizationTask::RebuildConditionBinary(op));
-                    tasks.push(AtomicCanonicalizationTask::Visit(right));
-                    tasks.push(AtomicCanonicalizationTask::Visit(left));
-                }
+                _ => unreachable!("machine predicates are handled above"),
             },
             AtomicCanonicalizationTask::VisitOffset(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {

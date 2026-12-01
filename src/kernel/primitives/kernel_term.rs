@@ -518,13 +518,16 @@ enum MachineLeaf {
     Old(OldMachineTerm),
     Application(SharedPureApplication),
     BooleanApplication(Arc<PureApplicationIdentity>),
+    PredicateOperands(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
 }
 impl MachineLeafCache {
     fn get_or_init(&self, build: impl FnOnce() -> OldMachineTerm) -> &OldMachineTerm {
         match self.0.get_or_init(|| MachineLeaf::Old(build())) {
             MachineLeaf::Old(value) => value,
             MachineLeaf::Application(application) => application.native_call(),
-            MachineLeaf::BooleanApplication(_) => unreachable!("machine operand"),
+            MachineLeaf::BooleanApplication(_) | MachineLeaf::PredicateOperands(..) => {
+                unreachable!("machine operand")
+            }
         }
     }
     fn retain_application(&self, application: &SharedPureApplication) {
