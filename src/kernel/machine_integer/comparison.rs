@@ -322,9 +322,7 @@ pub(in crate::kernel) fn stored_logical_comparison(
     operands: [crate::kernel::MachineOperandView<'_>; 2],
     in_conditional: bool,
 ) -> crate::kernel::StoredConditionTerm {
-    use crate::kernel::{
-        CompareRelation, KernelTermImport, MachineOperandView, StoredConditionTerm,
-    };
+    use crate::kernel::{CompareRelation, MachineOperandView};
     if format.format().bits() == 64
         && relation == CompareRelation::Equal
         && let [
@@ -340,13 +338,7 @@ pub(in crate::kernel) fn stored_logical_comparison(
         );
     }
     if let Some(words) = retained_comparison_operands(format, operands, in_conditional) {
-        let (format, words) = retained_compare_words(format, relation, words);
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let arguments = words.each_ref().map(|word| import.machine(format, word));
-        return StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
-            format, relation, arguments,
-        ))
-        .expect("logical machine comparison");
+        return retained_compare(format, relation, words);
     }
     let condition = condition_for_operand_views_in(format, relation, operands, true);
     if condition.root().is_some() {
@@ -383,9 +375,7 @@ fn logical_comparison(
     in_conditional: bool,
 ) -> StoredConditionTerm {
     retained_comparison_operands(format, operands, in_conditional)
-        .map(|[left, right]| {
-            StoredConditionTerm::from_native_input(retained_compare(format, relation, left, right))
-        })
+        .map(|words| retained_compare(format, relation, words))
         .unwrap_or_else(|| condition_for_operand_views_in(format, relation, operands, true))
 }
 
@@ -428,27 +418,12 @@ pub(in crate::kernel) fn retained_comparison_operands(
     Some([left, right])
 }
 
-/// The native comparison of two retained operands, without deciding it.
+/// Store a written logical comparison without deciding it.
 fn retained_compare(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldConditionTerm {
-    let (format, [left, right]) = retained_compare_words(format, relation, [left, right]);
-    OldConditionTerm::Compare {
-        format,
-        relation,
-        left: Box::new(left),
-        right: Box::new(right),
-    }
-}
-
-fn retained_compare_words(
-    format: MachineIntegerType,
-    relation: crate::kernel::CompareRelation,
     words: [OldMachineTerm; 2],
-) -> (MachineIntegerType, [OldMachineTerm; 2]) {
+) -> StoredConditionTerm {
     // Native 32-bit comparisons read sign-free words; their format carries
     // the signedness. Keep the same operand representation as exact rewriting.
     let words = if format.format().bits() == 32 {
@@ -465,7 +440,20 @@ fn retained_compare_words(
         } else {
             format
         };
-    (format, words)
+    stored_compare_words(format, relation, &words)
+}
+
+fn stored_compare_words(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    words: &[OldMachineTerm; 2],
+) -> StoredConditionTerm {
+    let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
+    let arguments = words.each_ref().map(|word| import.machine(format, word));
+    StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+        format, relation, arguments,
+    ))
+    .expect("logical machine comparison")
 }
 
 /// Whether logical lowering retained a comparison containing a bounded machine
@@ -679,12 +667,7 @@ fn read_conditional_atom(
                 left = left.into_word32();
                 right = right.into_word32();
             }
-            crate::kernel::StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                format: *format,
-                relation: *relation,
-                left: Box::new(left),
-                right: Box::new(right),
-            })
+            stored_compare_words(*format, *relation, &[left, right])
         }
         _ => return None,
     };
@@ -828,12 +811,7 @@ fn condition_for_operand_views_in(
                 || (format.constant_from_term(left).is_some()
                     && format.constant_from_term(right).is_some()))
         {
-            return StoredConditionTerm::from_native_input(retained_compare(
-                format,
-                relation,
-                left.clone(),
-                right.clone(),
-            ));
+            return retained_compare(format, relation, [left.clone(), right.clone()]);
         }
         return condition;
     }
