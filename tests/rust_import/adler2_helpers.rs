@@ -2895,8 +2895,8 @@ fn charon_adler2_resumed_client_matches_concatenated_input_and_rejects_false_cla
     verify_public_checksum_unit(&resumed_proof(), &prepared, "adler_resumed::resumed").unwrap();
     for (before, after) in [
         (
-            "ensures to_integer(result) == old(adler_spec_checksum_u64(bytes, bytes.len(), 1, 0));",
-            "ensures to_integer(result) == old(adler_spec_checksum_u64(bytes, bytes.len(), 1, 0)) + 1;",
+            "ensures to_integer(result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));",
+            "ensures to_integer(result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) + 1;",
         ),
         ("requires split <= bytes.len();", ""),
         ("views *bytes;", "views bytes[0..0];"),
