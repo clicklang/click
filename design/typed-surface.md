@@ -472,9 +472,12 @@ An algebraic comparison's operands are algebraic Surface terms
 variant lowering resolves elaborates to `SurfaceTerm::AlgebraicConstructor`,
 each field at the kind the type's definition gives it
 (`SurfaceField`): an Integer field an Integer operand, an algebraic field an
-algebraic term, and a C-valued field kept as written, which lowering reads
-at its field type (`lower_algebraic_program_field`, shared with the Syntax
-lowering). A call of a function returning an algebraic value, not one
+algebraic term, and a C-valued field a `SurfaceProgramField` at its field
+type: a literal `0` at a pointer type the typed null pointer, an integer
+constant at an integer type that type's value, and any other native operand
+with the conversion lowering applies (`FieldConversion`: coerced to an
+untyped pointer field, widened from another integer type, or kept). A
+constructor with a C-valued field lowering refuses stays `Untyped`. A call of a function returning an algebraic value, not one
 lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
 definition instantiated for its arguments, its arguments typed as an
 Integer application's are. A program value of an enum type, which lowering
@@ -512,8 +515,7 @@ written `true` or `false` is `SurfaceProposition::Truth`, a call of a
 is that proposition elaborated as a clause, a `let` of a `Prop` value is its
 body with the value substituted, a `let` of an Integer, native or algebraic
 value is `SurfaceProposition::Let`, binding it for a body elaborated with
-the name at its type (an algebraic value kept as written, which lowering
-reads as before), `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
+the name at its type (an algebraic value an algebraic term), `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
 point's scope, and a `bool` value `v` is the comparison `v == true`. The
 debug check reads only a written `at(p, P)` as a binder form
 (`with_binder_forms_as_written`): an `at` a value reads is elaborated by
