@@ -5355,7 +5355,7 @@ fn rewrite_integer_memory_loadable_with_walker(
     if walker.work_exhausted() {
         return Err(IntegerPureSubstitutionError::WorkLimitExceeded);
     }
-    let bytes = walker.bits(bytes.old_form());
+    let bytes = walker.loadable_byte_count(bytes, *wide);
     integer_substitution_refusal(walker.refusal())?;
     Ok(Proposition::MemoryLoadable {
         // SymbolicMemory states are immutable proof-state identities.  Keep the same
@@ -5363,14 +5363,7 @@ fn rewrite_integer_memory_loadable_with_walker(
         memory: memory.clone(),
         point: point.clone(),
         base: pointer.address().clone(),
-        bytes: crate::kernel::StoredMachineTerm::new(
-            if *wide {
-                crate::kernel::MachineIntegerType::UInt64
-            } else {
-                crate::kernel::MachineIntegerType::Int32
-            },
-            bytes,
-        ),
+        bytes,
         wide: *wide,
     })
 }

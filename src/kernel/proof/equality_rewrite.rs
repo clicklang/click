@@ -26,6 +26,31 @@ fn rewrite_pointer_index(
     }
 }
 
+fn rewrite_byte_count(
+    bytes: &StoredMachineTerm,
+    wide: bool,
+    from: &OldMachineTerm,
+    to: &OldMachineTerm,
+) -> StoredMachineTerm {
+    let format = if wide {
+        MachineIntegerType::UInt64
+    } else {
+        MachineIntegerType::Int32
+    };
+    if let Some(root) = bytes.root() {
+        if let Some(value) = shared::rewrite(root, from, to, |leaf| rewrite_term(leaf, from, to)) {
+            return StoredMachineTerm::from_value(
+                value.with_machine_observation_type(format).into(),
+            )
+            .expect("rewritten byte count");
+        }
+        if crate::instrumentation::deadline_exceeded() {
+            return bytes.clone();
+        }
+    }
+    StoredMachineTerm::new(format, rewrite_term(bytes.old_form(), from, to))
+}
+
 pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
 /// Rebuild a rewritten comparison without folding it. Native 32-bit
 /// comparisons read words: selecting an unsigned literal arm must use the
@@ -2616,14 +2641,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             point: point.clone(),
             memory: memory.clone(),
             base: base.with_offset(rewrite_offset_term(&base.offset, left, right)),
-            bytes: crate::kernel::StoredMachineTerm::new(
-                if *wide {
-                    crate::kernel::MachineIntegerType::UInt64
-                } else {
-                    crate::kernel::MachineIntegerType::Int32
-                },
-                rewrite_term(bytes.old_form(), left, right),
-            ),
+            bytes: rewrite_byte_count(bytes, *wide, left, right),
             wide: *wide,
         },
         Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {
