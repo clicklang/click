@@ -393,6 +393,8 @@ elaborates to the same form at its pointer's pointee type, which elaboration
 chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
 pointee type is known, or the access is refused, it stays `Untyped`, and
 lowering refuses it or reads it at the placeholder as before.
+A native `if c { a } else { b }` elaborates to `SurfaceTerm::NativeIf`: the
+condition a clause where the term is, and native branches.
 A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal
 as written, in Integer and in native position; lowering reads it as the
 Syntax lowering does, as the Integer literal `-n`, or, natively, as the

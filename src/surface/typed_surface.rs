@@ -174,6 +174,13 @@ pub(crate) enum SurfaceTerm {
         scrutinee: Box<SurfaceTerm>,
         arms: Vec<SurfaceMatchArm>,
     },
+    /// `if condition { then_branch } else { else_branch }` of native
+    /// branches, the condition elaborated as a clause where the term is.
+    NativeIf {
+        condition: Box<SurfaceProposition<'static>>,
+        then_branch: Box<SurfaceTerm>,
+        else_branch: Box<SurfaceTerm>,
+    },
     /// `(value : Integer)`: an Integer operand in Integer context.
     IntegerContext { operand: Box<SurfaceTerm> },
     /// A typed read the front end built, of `value_type` through a native
@@ -1313,6 +1320,18 @@ where
                 else_branch,
             },
             T::AlgebraicIf {
+                condition: context_condition,
+                then_branch: context_then,
+                else_branch: context_else,
+            },
+        )
+        | (
+            T::NativeIf {
+                condition,
+                then_branch,
+                else_branch,
+            },
+            T::NativeIf {
                 condition: context_condition,
                 then_branch: context_then,
                 else_branch: context_else,

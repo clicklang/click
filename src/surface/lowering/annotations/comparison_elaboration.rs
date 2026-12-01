@@ -549,6 +549,17 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            // As the Syntax lowering reaches a native conditional: its
+            // condition, then its branches.
+            SurfaceTerm::NativeIf {
+                condition,
+                then_branch,
+                else_branch,
+            } => Ok(SpecExpression::If {
+                condition: Box::new(self.lower_surface_proposition(condition, environment)?),
+                then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
+                else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
+            }),
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -1020,6 +1031,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::Dereference { .. }
             | SurfaceTerm::Read { .. }
+            | SurfaceTerm::NativeIf { .. }
             | SurfaceTerm::NativeLet { .. }
             | SurfaceTerm::ToMachine { .. }
             | SurfaceTerm::NativeApply { .. }
@@ -1881,6 +1893,17 @@ impl Elaborator<'_> {
             ),
             SyntaxTerm::BitwiseNot(operand) => SurfaceTerm::BitwiseNot {
                 operand: Box::new(self.native_surface_term(*operand, typing)),
+            },
+            // A native conditional: its condition a clause, its branches
+            // native terms.
+            SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => SurfaceTerm::NativeIf {
+                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                then_branch: Box::new(self.native_surface_term(*then_branch, typing)),
+                else_branch: Box::new(self.native_surface_term(*else_branch, typing)),
             },
             // Lowering refuses the negation of an Integer, which stays
             // `Untyped`, so lowering refuses it again.
