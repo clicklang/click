@@ -402,8 +402,8 @@ impl<'a> BooleanOperandView<'a> {
             return None;
         };
         Some([
-            KernelTermImport::default().algebraic(a),
-            KernelTermImport::default().algebraic(b),
+            KernelTermImport::for_exact_field_inputs().algebraic(a),
+            KernelTermImport::for_exact_field_inputs().algebraic(b),
         ])
     }
 
@@ -922,6 +922,9 @@ impl KernelTermExport {
             return Ok(atom);
         }
         match term.node() {
+            KernelTermNode::BoolCast { .. } => {
+                term.written_bool_cast().ok_or("Boolean cast operand")
+            }
             KernelTermNode::MemoryLoad { .. } => {
                 Ok(term.machine_read_leaf().expect("read descriptor").clone())
             }
@@ -962,7 +965,7 @@ impl KernelTerm {
         match self.node() {
             KernelTermNode::Variable(variable) => Some(OldMachineTerm::Variable(*variable)),
             KernelTermNode::MachineLiteral(value) => Some(value.old_term()),
-            KernelTermNode::ThreadHandle(id) => Some(OldMachineTerm::ThreadHandle(*id)),
+            KernelTermNode::ThreadHandle(_) => self.retained_machine_leaf(),
             _ => None,
         }
     }

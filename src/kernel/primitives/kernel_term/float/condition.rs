@@ -10,6 +10,29 @@ impl KernelFloatType {
         }
     }
 
+    /// Evaluate closed scalar inputs at their written width and otherwise retain
+    /// the exact operand producers in a Boolean root.
+    pub(crate) fn comparison(
+        self,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+        operator: ComparisonOperator,
+    ) -> StoredConditionTerm {
+        let root = FloatOperandView::Native(self, &left)
+            .evaluated_comparison(operator, FloatOperandView::Native(self, &right))
+            .expect("both comparison operands have the selected format");
+        StoredConditionTerm::from_root(root).expect("float comparison is Boolean")
+    }
+
+    pub(crate) fn classification(
+        self,
+        value: OldMachineTerm,
+        classification: FloatClassification,
+    ) -> StoredConditionTerm {
+        let root = FloatOperandView::Native(self, &value).evaluated_classification(classification);
+        StoredConditionTerm::from_root(root).expect("float classification is Boolean")
+    }
+
     pub(crate) fn classify_bits(self, bits: u64, classification: FloatClassification) -> bool {
         let (exponent_bits, fraction_bits) = self.exponent_and_fraction_widths();
         let exponent_mask = (1u64 << exponent_bits) - 1;
@@ -396,6 +419,48 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
                 value,
             } => KernelTerm::float_classify(value.format(), classification, map(value)?).ok(),
         }
+    }
+
+    /// Substitute the selected scalar operands, then apply the executable
+    /// predicate's closed-value rule. Symbolic operands retain their spelling.
+    pub(in crate::kernel) fn map_evaluated(
+        self,
+        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
+    ) -> StoredConditionTerm {
+        let root = self
+            .try_rewrite(|operand| {
+                let written = operand.written_operand()?;
+                let mapped = map(written);
+                Some(if &mapped == written {
+                    operand.predicate_operand()
+                } else {
+                    FloatOperandView::Native(operand.format(), &mapped).predicate_operand()
+                })
+            })
+            .expect("rewriting preserves both float operand types");
+        let predicate = BooleanOperandView::Shared(&root)
+            .float_predicate()
+            .expect("float predicate");
+        let result = match predicate {
+            FloatCondition::Comparison {
+                operator,
+                left,
+                right,
+            } => left
+                .constant_bits()
+                .zip(right.constant_bits())
+                .map(|(a, b)| left.format().compare_bits(a, b, operator)),
+            FloatCondition::Classification {
+                classification,
+                value,
+            } => value
+                .constant_bits()
+                .map(|bits| value.format().classify_bits(bits, classification)),
+        };
+        if let Some(value) = result {
+            return StoredConditionTerm::constant(value);
+        }
+        StoredConditionTerm::from_root(root).expect("float predicate is Boolean")
     }
 
     /// A scalar worklist visits the written operands left to right and leaves

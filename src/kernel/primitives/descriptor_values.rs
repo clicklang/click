@@ -20,6 +20,21 @@ impl From<u32> for StoredMachineTerm {
     }
 }
 impl StoredMachineTerm {
+    /// Own an exact machine producer for a result or descriptor. Its type and
+    /// children remain those of the producer, including match and fold binders.
+    pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
+        let KernelType::Program(ty) = root.ty() else {
+            return None;
+        };
+        MachineIntegerType::from_program_type(*ty)?;
+        Some(Self(ExecutionValue::Shared(root).into()))
+    }
+
+    /// Hand a stored operand to execution without constructing a program-value DTO.
+    pub(crate) fn into_value(self) -> ExecutionValue {
+        self.0.into_value()
+    }
+
     pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
         let value = match ty {
             MachineIntegerType::Int8 => ProgramValue::Int8(value),
@@ -36,25 +51,13 @@ impl StoredMachineTerm {
         Self(value.into())
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
-        MachineIntegerType::from_program_type(value.program_type())?;
-        if let ExecutionValue::Native(value) = &value
-            && !matches!(
-                value,
-                ProgramValue::Int8(_)
-                    | ProgramValue::UInt8(_)
-                    | ProgramValue::Int16(_)
-                    | ProgramValue::UInt16(_)
-                    | ProgramValue::Int32(_)
-                    | ProgramValue::UInt32(_)
-                    | ProgramValue::Int64(_)
-                    | ProgramValue::UInt64(_)
-                    | ProgramValue::Int128(_)
-                    | ProgramValue::UInt128(_)
-            )
-        {
-            return None;
+        match value {
+            ExecutionValue::Shared(root) => Self::from_root(root),
+            ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(_))) => {
+                Some(Self(value.into()))
+            }
+            ExecutionValue::Native(_) => None,
         }
-        Some(Self(value.into()))
     }
     pub(crate) fn as_const(&self) -> Option<u32> {
         self.operand_view().word32_constant()
@@ -72,7 +75,7 @@ impl StoredMachineTerm {
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match self.root() {
             Some(root) => MachineOperandView::Shared(root),
-            None => MachineOperandView::Old(self.old_form()),
+            None => self.old_form().into(),
         }
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
@@ -141,6 +144,51 @@ impl std::hash::Hash for StoredMachineTerm {
 mod tests {
     use super::*;
     use std::hash::{Hash, Hasher};
+    #[test]
+    fn retained_machine_results_keep_match_and_fold_producers() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let fold = OldMachineTerm::RangeFold {
+            start: Box::new(0u32.into()),
+            end: Box::new(2u32.into()),
+            initial: Box::new(7u32.into()),
+            accumulator: Variable(10994021),
+            item: Variable(10994022),
+            body: Box::new(OldMachineTerm::Variable(Variable(10994021))),
+        };
+        let matched = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                body: OldMachineTerm::uint64_constant(7),
+                binding_names: Default::default(),
+            }],
+        };
+        for (format, word) in [
+            (MachineIntegerType::Int32, fold),
+            (MachineIntegerType::UInt64, matched),
+        ] {
+            let root = KernelTermImport::default().machine(format, &word);
+            assert!(matches!(
+                root.node(),
+                KernelTermNode::Fold(_) | KernelTermNode::Match(_)
+            ));
+            let before = KernelTermExport::machine_export_count();
+            let result = StoredMachineTerm::from_root(root.clone()).unwrap();
+            assert!(
+                matches!(result.operand_view(), MachineOperandView::Shared(view) if view == &root)
+            );
+            assert_eq!(result.into_value().shared(), Some(&root));
+            let argument = PureFunctionArgument::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
+            );
+            assert_eq!(KernelTermImport::default().argument(&argument), root);
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+            assert!(!root.has_cached_native_argument());
+        }
+        assert!(StoredMachineTerm::from_root(KernelTerm::boolean_literal(true)).is_none());
+    }
+
     #[test]
     fn native_descriptor_machine_inputs_keep_exact_syntax_and_hash() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -280,6 +328,12 @@ impl From<AlgebraicTerm> for StoredAlgebraicTerm {
     }
 }
 impl StoredAlgebraicTerm {
+    pub(in crate::kernel) fn kernel_operand(&self) -> KernelTerm {
+        self.root().cloned().unwrap_or_else(|| {
+            KernelTermImport::for_exact_field_inputs().algebraic(self.old_form())
+        })
+    }
+
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
         matches!(root.ty(), KernelType::Algebraic(_)).then(|| Self(StoredAlgebraic::Shared(root)))
     }
@@ -324,7 +378,7 @@ fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
 }
 
 fn is_machine_atom(term: &OldMachineTerm) -> bool {
-    is_literal_or_variable(term) || matches!(term, OldMachineTerm::ThreadHandle(_))
+    is_literal_or_variable(term) || matches!(term, OldMachineTerm::SharedLeaf(_))
 }
 
 fn is_shallow_machine_arithmetic(
@@ -412,7 +466,7 @@ fn written_arithmetic_operand(
                         *variable,
                     ));
                 }
-                OldMachineTerm::Constant { .. } | OldMachineTerm::ThreadHandle(_) => {
+                OldMachineTerm::Constant { .. } | OldMachineTerm::SharedLeaf(_) => {
                     operands.push(import.machine(result, term))
                 }
                 _ => return None,
@@ -527,7 +581,7 @@ fn has_exact_guard_operand_import(term: &OldMachineTerm) -> bool {
         other => other,
     };
     is_shallow_machine_arithmetic(operand, |atom| {
-        is_written_scalar_atom(atom) || matches!(atom, OldMachineTerm::ThreadHandle(_))
+        is_written_scalar_atom(atom) || matches!(atom, OldMachineTerm::SharedLeaf(_))
     })
 }
 
@@ -676,6 +730,16 @@ impl StoredConditionTerm {
                 None
             }
         })
+    }
+}
+
+impl StoredConditionTerm {
+    pub(in crate::kernel) fn cited_algebraic_value(
+        facts: &std::collections::HashMap<OldConditionTerm, bool>,
+        [a, b]: [&AlgebraicTerm; 2],
+    ) -> Option<bool> {
+        let key = ConditionIdentity::AlgebraicEqual(a, b);
+        facts.get(&key as &dyn BorrowedConditionKey).copied()
     }
 }
 
@@ -1463,15 +1527,7 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn written_algebraic_sides(
         &self,
     ) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {
-        if let Some([a, b]) = self.producer_view().written_algebraic_equality() {
-            return Some((a, b));
-        }
-        if !matches!(self.root()?.node(), KernelTermNode::AlgebraicEqual { .. }) {
-            return None;
-        }
-        let OldConditionTerm::AlgebraicEqual(a, b) = self.old_form() else {
-            return None;
-        };
+        let [a, b] = self.producer_view().written_algebraic_equality()?;
         Some((a, b))
     }
 
@@ -2487,8 +2543,12 @@ mod protocol_value_tests {
             (
                 MachineIntegerType::Int64,
                 MachineIntegerType::UInt64,
-                OldMachineTerm::ThreadHandle(ThreadHandleId(10994003)),
-                OldMachineTerm::ThreadHandle(ThreadHandleId(10994004)),
+                crate::kernel::KernelTerm::thread_handle(ThreadHandleId(10994003))
+                    .retained_machine_leaf()
+                    .unwrap(),
+                crate::kernel::KernelTerm::thread_handle(ThreadHandleId(10994004))
+                    .retained_machine_leaf()
+                    .unwrap(),
             ),
         ] {
             let mut operand = initial;

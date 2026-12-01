@@ -19,6 +19,21 @@ impl KernelTerm {
         )
     }
 
+    /// Preserve this producer's typed root through a still-native field.
+    pub(crate) fn retained_machine_leaf(&self) -> Option<OldMachineTerm> {
+        matches!(self.node(), KernelTermNode::ThreadHandle(_))
+            .then(|| OldMachineTerm::SharedLeaf(SharedMachineLeaf(self.clone())))
+    }
+
+    /// The low bits of an arithmetic result at its written machine format.
+    pub(in crate::kernel) fn machine_word(format: MachineIntegerType, bits: u128) -> Self {
+        let bits = bits & format.format().mask();
+        KernelMachineLiteral::constant_term(MachineIntegerConstant::from_term_bits(
+            format.format(),
+            bits,
+        ))
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
@@ -101,17 +116,26 @@ impl KernelTerm {
         Some(SharedPureApplication::identity_for(name, arguments))
     }
 
+    /// The machine output spelling of one Boolean conversion retains its
+    /// original guard without traversing it.
+    pub(super) fn written_bool_cast(&self) -> Option<OldMachineTerm> {
+        let KernelTermNode::BoolCast {
+            destination,
+            operand,
+        } = self.node()
+        else {
+            return None;
+        };
+        Some(OldMachineTerm::BoolCast {
+            to: *destination,
+            value: StoredConditionTerm::from_root(operand.clone())?,
+        })
+    }
+
     /// An explicitly retained native leaf or the compatibility reading of a
     /// mathematical integer conversion. The surrounding machine DAG is never
     /// exported; conversion Integer payloads stay shared.
     pub(crate) fn machine_conversion_leaf(&self) -> Option<&OldMachineTerm> {
-        if let KernelTermNode::ThreadHandle(id) = self.node() {
-            return Some(
-                self.0
-                    .machine_leaf
-                    .get_or_init(|| OldMachineTerm::ThreadHandle(*id)),
-            );
-        }
         if let KernelTermNode::IntegerAddress {
             address,
             object_class,
@@ -156,19 +180,11 @@ impl KernelTerm {
                 }
             }));
         }
-        if let KernelTermNode::BoolCast {
-            destination,
-            operand,
-        } = self.node()
-        {
+        if matches!(self.node(), KernelTermNode::BoolCast { .. }) {
             return Some(
                 self.0
                     .machine_leaf
-                    .get_or_init(|| OldMachineTerm::BoolCast {
-                        to: *destination,
-                        value: StoredConditionTerm::from_root(operand.clone())
-                            .expect("Boolean cast operand"),
-                    }),
+                    .get_or_init(|| self.written_bool_cast().expect("Boolean cast")),
             );
         }
         let KernelTermNode::IntegerToMachine {
@@ -688,6 +704,9 @@ impl KernelTermImport {
     ) -> Option<KernelTerm> {
         use KernelMachineLiteral as Literal;
         use OldMachineTerm as Old;
+        if let Old::SharedLeaf(leaf) = term {
+            return Some(leaf.root().with_machine_observation_type(result));
+        }
         if matches!(term, Old::MemoryLoad(..))
             || matches!(term, Old::Variable(v) if crate::kernel::registered_load_kind_for_variable(v).is_some())
         {
@@ -702,7 +721,7 @@ impl KernelTermImport {
             }
             Old::RangeFold { .. } => {
                 return Some(
-                    KernelFold::import_machine(self, term)?
+                    KernelFold::import_machine_in(self, term)?
                         .into_term()
                         .with_machine_observation_type(result),
                 );
@@ -769,7 +788,6 @@ impl KernelTermImport {
                     operand: self.machine_arithmetic(source, operand)?,
                 }
             }
-            Old::ThreadHandle(id) => KernelTermNode::ThreadHandle(*id),
             Old::Variable(value) => KernelTermNode::Variable(*value),
             Old::Constant { format, bits } => {
                 KernelTermNode::MachineLiteral(Literal::from_term_bits(*format, *bits))
@@ -858,14 +876,14 @@ impl KernelTermImport {
             return conversion;
         }
         let node = match term {
-            Old::ThreadHandle(id) => Node::ThreadHandle(*id),
+            Old::SharedLeaf(leaf) => return leaf.root().with_machine_observation_type(result),
             Old::AlgebraicMatch { .. } => {
                 return KernelMatch::import_machine(self, result, term)
                     .expect("machine match")
                     .into_term();
             }
             Old::RangeFold { .. } => {
-                return KernelFold::import_machine(self, term)
+                return KernelFold::import_machine_in(self, term)
                     .expect("machine fold")
                     .into_term()
                     .with_machine_observation_type(result);
@@ -999,7 +1017,7 @@ impl KernelTermExport {
                 Box::new(address.export()?),
                 AddressObjectClass::new(object_class.clone()),
             ),
-            Node::ThreadHandle(id) => Old::ThreadHandle(*id),
+            Node::ThreadHandle(_) => term.retained_machine_leaf().expect("typed leaf"),
             Node::MachineLiteral(value) => value.old_term(),
             Node::Variable(variable) => Old::Variable(*variable),
             Node::MemoryLoad {
@@ -1013,14 +1031,7 @@ impl KernelTermExport {
                     Old::read_named(point.clone(), address.export()?, *kind)
                 }
             }
-            Node::BoolCast {
-                destination,
-                operand,
-            } => Old::BoolCast {
-                to: *destination,
-                value: StoredConditionTerm::from_root(operand.clone())
-                    .ok_or("Boolean cast operand")?,
-            },
+            Node::BoolCast { .. } => term.written_bool_cast().ok_or("Boolean cast operand")?,
             Node::IntegerToMachine {
                 destination,
                 operand,

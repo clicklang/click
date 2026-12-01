@@ -1425,6 +1425,10 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 goal.proposition(),
                 premises,
             )
+            && !super::arithmetic_special::checks_signed_addition_bounds(
+                goal.proposition(),
+                premises,
+            )
         {
             return Err(
                 "the cited bounds do not establish the goal by a checked bound rule".into(),

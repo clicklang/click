@@ -226,6 +226,11 @@ impl PureFactContext {
                 .try_old_form()?,
             );
         }
+        if count_fold_split_matches(left, right, self)
+            || count_fold_split_matches(right, left, self)
+        {
+            return Some(true);
+        }
         let written = [left, right];
         let normalized = [left, right].map(|operand| match operand {
             V::Shared(root) => Some(self.equality_graph.checking_word32_root(root, |child| {
@@ -1515,7 +1520,7 @@ impl PureFactContext {
             _ => return false,
         };
         let [left, right] = view.operands.each_ref().map(|v| v.operand_view());
-        let written_constant = |v: V<'_>| v.literal().and_then(|v| v.as_const());
+        let written_constant = |v: V<'_>| v.written_word32();
         let order = |left, right, strict| {
             condition_for_operand_views(
                 MachineIntegerType::Int32,

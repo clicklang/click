@@ -3057,7 +3057,7 @@ impl MemoryRange {
                 [count, root(MachineOperandView::Old(&width))],
             )
         };
-        StoredMachineTerm::from_value(ExecutionValue::Shared(result)).expect("machine count")
+        StoredMachineTerm::from_root(result).expect("machine count")
     }
 
     /// The bound terms themselves, in either kind: for a traversal that

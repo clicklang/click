@@ -70,8 +70,12 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         OldMachineTerm::uint64_constant(8),
         OldMachineTerm::Variable(Variable(998801)),
         OldMachineTerm::Variable(Variable(998802)),
-        OldMachineTerm::ThreadHandle(ThreadHandleId(7)),
-        OldMachineTerm::ThreadHandle(ThreadHandleId(8)),
+        KernelTerm::thread_handle(ThreadHandleId(7))
+            .retained_machine_leaf()
+            .unwrap(),
+        KernelTerm::thread_handle(ThreadHandleId(8))
+            .retained_machine_leaf()
+            .unwrap(),
     ];
     let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
     for kind in [LoadKind::Int32, LoadKind::Bits64] {
@@ -108,11 +112,38 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
 }
 
 #[test]
+fn selecting_a_shared_read_key_leaves_the_exact_read_output_cold() {
+    let _session = VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998893));
+    for kind in [LoadKind::Int32, LoadKind::UInt32, LoadKind::Bits64] {
+        let native =
+            OldMachineTerm::read_named(point.clone().for_exact_read(), address.clone(), kind);
+        let root = KernelTerm::shared_scalar_read_descriptor(
+            MachineIntegerType::UInt64,
+            &point.clone().for_indexed_cell_read(),
+            address.shared(),
+            kind,
+        );
+        assert!(!root.has_cached_machine_leaf());
+        let key = root.scalar_storage_key();
+        let supplied = storage_keys::ScalarStorageKey::native(&native);
+        assert_eq!(key.cmp(&supplied), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&key), hash(&supplied));
+        assert!(!root.has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
     for word in [
-        OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
+        crate::kernel::KernelTerm::thread_handle(crate::kernel::primitives::ThreadHandleId(998696))
+            .retained_machine_leaf()
+            .unwrap(),
         OldMachineTerm::Constant {
             format: MachineIntegerType::UInt8,
             bits: 2,
@@ -318,10 +349,16 @@ fn float_operation_keys_preserve_native_order_and_payloads() {
         roots.push(KernelTerm::float_convert(format, ProgramType::Int32, integer).unwrap());
         // A newly added opaque native word keeps its identity and native
         // ordering even when carried by an unsupported legacy float input.
-        roots.push(KernelTermImport::default().float(
-            format,
-            &OldMachineTerm::ThreadHandle(crate::kernel::primitives::ThreadHandleId(998696)),
-        ));
+        roots.push(
+            KernelTermImport::default().float(
+                format,
+                &crate::kernel::KernelTerm::thread_handle(
+                    crate::kernel::primitives::ThreadHandleId(998696),
+                )
+                .retained_machine_leaf()
+                .unwrap(),
+            ),
+        );
         let native = OldMachineTerm::If {
             condition: crate::kernel::StoredConditionTerm::variable(Variable(998692)),
             then_term: Box::new(OldMachineTerm::constant(1)),
