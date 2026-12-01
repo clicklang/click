@@ -6663,6 +6663,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
             "goal-term equality selection",
@@ -6783,6 +6784,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
             "shrinking goal-term equality chain",

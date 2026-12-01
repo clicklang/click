@@ -1272,6 +1272,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements,
+            native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
             "direct wide bound",
