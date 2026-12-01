@@ -14,9 +14,7 @@
 
 use super::*;
 use crate::kernel::unary_term;
-use crate::kernel::{
-    CompareRelation, KernelTermExport, MachineBinaryOp, MachineOperandView, OverflowOperation,
-};
+use crate::kernel::{CompareRelation, MachineBinaryOp, MachineOperandView, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{bits32_constant, int64_constant, native_constant, uint64_constant};
 
@@ -145,8 +143,22 @@ fn note_variable(variable: Variable, width: CarrierWidth) -> Result<(), WidthMis
 pub(crate) fn condition_variable_widths(
     condition: &OldConditionTerm,
 ) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| condition_width_mismatch(condition))
+}
+
+pub(crate) fn overflow_variable_widths(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| overflow_width_mismatch(format, operation, operands))
+}
+
+fn collect_condition_variable_widths(
+    mismatch: impl FnOnce() -> Option<WidthMismatch>,
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
     let previous = COLLECTED.with(|collected| collected.replace(Some(Vec::new())));
-    let mismatch = condition_width_mismatch(condition);
+    let mismatch = mismatch();
     let mut widths = COLLECTED
         .with(|collected| collected.replace(previous))
         .unwrap_or_default();
@@ -543,25 +555,27 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
             {
                 None
             } else if let Some((format, operation, operands)) = leaf.overflow() {
-                let [left, right] = operands.map(|operand| match operand {
-                    MachineOperandView::Old(value) => std::borrow::Cow::Borrowed(value),
-                    MachineOperandView::Shared(root) => std::borrow::Cow::Owned(
-                        KernelTermExport::condition_machine_operand(root)
-                            .expect("written overflow operand"),
-                    ),
-                });
-                predicate_operand_width_mismatch(
-                    format,
-                    operation == OverflowOperation::ShiftLeft,
-                    &left,
-                    &right,
-                )
+                overflow_width_mismatch(format, operation, operands)
             } else {
                 condition_width_mismatch(&leaf.native())
             }
         },
         |children| children.into_iter().flatten().next(),
         |children| children.into_iter().flatten().next(),
+    )
+}
+
+fn overflow_width_mismatch(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<WidthMismatch> {
+    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+    predicate_operand_width_mismatch(
+        format,
+        operation == OverflowOperation::ShiftLeft,
+        &left,
+        &right,
     )
 }
 

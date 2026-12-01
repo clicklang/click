@@ -235,6 +235,14 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             | KernelTermNode::BoolEqual { .. }
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
+            KernelTermNode::BoolOverflow { .. } => {
+                let (_, _, operands) = BooleanOperandView::Shared(root)
+                    .overflow()
+                    .expect("overflow operands");
+                for operand in operands {
+                    collect_bitvector_memory_load_keys(&operand.written_predicate_operand(), keys);
+                }
+            }
             _ if root.ty() == &KernelType::Bool => {
                 // Use the field's written operands, even if it has a cached
                 // standalone output from a different producer.
@@ -413,6 +421,39 @@ mod tests {
             assert_eq!(actual.len(), 1);
             assert!(!operand.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn stored_overflow_load_keys_follow_written_operand_policy() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
+        let float_read = OldMachineTerm::opaque_conversion(
+            "c_float32_to_int32",
+            OldMachineTerm::read_named(
+                point.clone(),
+                Box::new(Address::symbolic(Variable(999976))),
+                LoadKind::Float32,
+            ),
+        );
+        let integer_read = OldMachineTerm::read_named(
+            point,
+            Box::new(Address::symbolic(Variable(999977))),
+            LoadKind::Int32,
+        );
+        let operands = [&float_read, &integer_read];
+        let condition = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int32,
+            OverflowOperation::Add,
+            operands.map(MachineOperandView::Old),
+        );
+        let mut expected = BTreeSet::new();
+        for operand in operands {
+            collect_bitvector_memory_load_keys(operand, &mut expected);
+        }
+        let mut actual = BTreeSet::new();
+        collect_stored_condition_memory_load_keys(&condition, &mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.len(), 1);
     }
 
     #[test]

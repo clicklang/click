@@ -720,14 +720,6 @@ pub(in crate::kernel) fn condition_match_key(
             _ => None,
         };
     }
-    let canonical = crate::kernel::eval::canonical_term;
-    let ordered = |left: OldMachineTerm, right: OldMachineTerm| {
-        if left <= right {
-            (left, right)
-        } else {
-            (right, left)
-        }
-    };
     Some(match condition {
         OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
@@ -736,13 +728,19 @@ pub(in crate::kernel) fn condition_match_key(
             right,
         } => word_comparison_match_key(*format, *relation, left, right),
         OldConditionTerm::Overflows {
-            format: MachineIntegerType::Int32,
-            op: OverflowOperation::Add,
+            format,
+            op,
             left,
             right,
         } => {
-            let (left, right) = ordered(canonical(left), canonical(right));
-            ConditionMatchKey::OverflowAdd(left, right)
+            return overflow_condition_match_key(
+                *format,
+                *op,
+                [
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                ],
+            );
         }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let left = crate::kernel::eval::canonical_offset_term(left);
@@ -754,6 +752,24 @@ pub(in crate::kernel) fn condition_match_key(
             }
         }
         _ => return None,
+    })
+}
+
+fn overflow_condition_match_key(
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<crate::kernel::primitives::ConditionMatchKey> {
+    use crate::kernel::primitives::ConditionMatchKey;
+    if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
+        return None;
+    }
+    let [left, right] = operands
+        .map(|operand| crate::kernel::eval::canonical_term(&operand.written_predicate_operand()));
+    Some(if left <= right {
+        ConditionMatchKey::OverflowAdd(left, right)
+    } else {
+        ConditionMatchKey::OverflowAdd(right, left)
     })
 }
 
@@ -5085,6 +5101,11 @@ impl PureFactContext {
                 );
                 continue;
             }
+            if let Some((format, operation, operands)) = view.overflow() {
+                let key = overflow_condition_match_key(format, operation, operands);
+                self.index_overflow_condition(stored, *value, key, false);
+                continue;
+            }
             let condition = stored.old_form();
             self.adjust_pointer_class_fact(&source);
             if matches!(condition, OldConditionTerm::PointerEqual(..)) {
@@ -5255,10 +5276,7 @@ impl PureFactContext {
         let Proposition::ConditionIs(stored, _) = source else {
             unreachable!("condition index source is a condition fact");
         };
-        self.difference_graph.assume(stored, value);
-        self.checked_scalar_facts.adjust(stored, value);
-        self.observation_comparisons.adjust(stored, value);
-        self.contradictions.adjust(stored, value);
+        self.index_condition_observations(stored, value);
         if value && let Some(offsets) = stored.operand_view().pointer_offsets() {
             let offsets = offsets.map(|offset| {
                 AddressOffset::try_from_shared(offset).expect("condition fact has written offsets")
@@ -5283,15 +5301,32 @@ impl PureFactContext {
                 .order_condition_facts
                 .with_inserted(stored.clone(), value);
         }
-        if let Some(key) = condition_match_key(condition) {
-            let facts = self
-                .condition_facts_by_sides
-                .get(&key)
-                .cloned()
-                .unwrap_or_default()
-                .with_inserted(WrittenConditionKey(stored.clone()), value);
-            self.condition_facts_by_sides = self.condition_facts_by_sides.with_inserted(key, facts);
-        }
+        self.index_condition_side_key(stored, value, condition_match_key(condition));
+    }
+
+    fn index_condition_observations(&mut self, stored: &StoredConditionTerm, value: bool) {
+        self.difference_graph.assume(stored, value);
+        self.checked_scalar_facts.adjust(stored, value);
+        self.observation_comparisons.adjust(stored, value);
+        self.contradictions.adjust(stored, value);
+    }
+
+    fn index_condition_side_key(
+        &mut self,
+        stored: &StoredConditionTerm,
+        value: bool,
+        key: Option<crate::kernel::primitives::ConditionMatchKey>,
+    ) {
+        let Some(key) = key else {
+            return;
+        };
+        let facts = self
+            .condition_facts_by_sides
+            .get(&key)
+            .cloned()
+            .unwrap_or_default()
+            .with_inserted(WrittenConditionKey(stored.clone()), value);
+        self.condition_facts_by_sides = self.condition_facts_by_sides.with_inserted(key, facts);
     }
 
     fn adjust_bool_equation_partners(&mut self, stored: &StoredConditionTerm, value: bool) {
@@ -7815,6 +7850,11 @@ impl PureFactContext {
         let source = source.unwrap_or_else(|| {
             std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))
         });
+        let view = condition.producer_view();
+        if let Some((format, operation, operands)) = view.overflow() {
+            return self
+                .assume_overflow_condition(source, value, known, format, operation, operands);
+        }
         if condition.available_written().is_none()
             && let Some(root) = condition.root()
         {
@@ -7844,6 +7884,66 @@ impl PureFactContext {
             Some(source),
             known,
         )
+    }
+
+    fn assume_overflow_condition(
+        mut self,
+        source: std::sync::Arc<Proposition>,
+        value: bool,
+        known: Option<bool>,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        let Proposition::ConditionIs(stored, _) = source.as_ref() else {
+            unreachable!("overflow fact source");
+        };
+        let reduced = if known == Some(value) {
+            None
+        } else {
+            self.reduce_by_decided_conditions(&source)
+        };
+        if !self.restates_known_condition(known, value) {
+            crate::kernel::eval::check_canonical_at_creation(stored.producer_view(), value);
+            #[cfg(test)]
+            if crate::kernel::load_variable_fact_census::active() {
+                crate::kernel::load_variable_fact_census::observe(&source);
+            }
+            self.check_assumed_condition_widths(stored, || {
+                crate::kernel::overflow_variable_widths(format, operation, operands)
+            });
+            if let Some(Proposition::ConditionIs(resolved, truth)) =
+                crate::kernel::eval::comparison_form(&source)
+                && &resolved != stored
+            {
+                self = self.assume_stored_condition(resolved, truth, None);
+            }
+            if !self.restates_known_condition(self.condition_facts.stored_value(stored), value) {
+                let key = overflow_condition_match_key(format, operation, operands);
+                self.file_condition_source(&source);
+                self.index_overflow_condition(stored, value, key, true);
+                self.adjust_atomic_connection_fact(&source);
+                self.content_fingerprint ^= Self::fingerprint(1, &(stored, value));
+                self.admit_shared_exact_propagation(source);
+            }
+        }
+        if let Some(reduced) = reduced {
+            self = self.assume_proposition_uncharged(reduced);
+        }
+        self
+    }
+
+    fn index_overflow_condition(
+        &mut self,
+        stored: &StoredConditionTerm,
+        value: bool,
+        key: Option<crate::kernel::primitives::ConditionMatchKey>,
+        entry_charged: bool,
+    ) {
+        self.adjust_condition_variable_index(stored, value, entry_charged);
+        self.index_condition_observations(stored, value);
+        self.index_condition_side_key(stored, value, key);
+        self.equality_graph.add_condition(stored, value);
     }
 
     fn assume_integer_comparison(
@@ -7936,11 +8036,7 @@ impl PureFactContext {
                 .order_condition_facts
                 .with_inserted(stored.clone(), value);
         }
-        self.difference_graph.assume(stored, value);
-        self.checked_scalar_facts.adjust(stored, value);
-        self.observation_comparisons.adjust(stored, value);
-        self.contradictions.adjust(stored, value);
-
+        self.index_condition_observations(stored, value);
         self.equality_graph
             .add_integer_comparison(operator, operands, value);
     }
@@ -8214,6 +8310,44 @@ impl PureFactContext {
         true
     }
 
+    fn check_assumed_condition_widths(
+        &mut self,
+        condition: &dyn std::fmt::Debug,
+        read_widths: impl FnOnce() -> Result<
+            Vec<(Variable, crate::kernel::CarrierWidth)>,
+            crate::kernel::WidthMismatch,
+        >,
+    ) {
+        crate::kernel::debug_assert_widths(
+            "an assumed condition",
+            || {
+                let used = match read_widths() {
+                    Ok(used) => used,
+                    Err(mismatch) => return Some(mismatch),
+                };
+                // A quantifier's bound variable must be opened before admission.
+                if let Some((variable, _)) = used.iter().find(|(variable, _)| variable.is_bound()) {
+                    panic!(
+                        "an assumed condition mentions the bound variable {variable:?}: {condition:?}"
+                    );
+                }
+                let widths = &mut self.variable_widths;
+                used.into_iter()
+                    .find_map(|(variable, width)| match widths.get(&variable) {
+                        Some(&first) if first != width => {
+                            Some(crate::kernel::variable_conflict(first, width))
+                        }
+                        Some(_) => None,
+                        None => {
+                            widths.insert(variable, width);
+                            None
+                        }
+                    })
+            },
+            condition,
+        );
+    }
+
     fn assume_condition_once(self, condition: OldConditionTerm, value: bool) -> Self {
         self.assume_condition_once_shared(&condition, value, None)
     }
@@ -8243,39 +8377,9 @@ impl PureFactContext {
         if crate::kernel::load_variable_fact_census::active() {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
-        if cfg!(debug_assertions) {
-            // A quantifier's bound variable has no meaning outside its
-            // quantifier: assuming a condition over one means a body was used
-            // without opening it, and two such bodies would share a variable.
-            if let Ok(used) = crate::kernel::condition_variable_widths(condition)
-                && let Some((variable, _)) = used.iter().find(|(variable, _)| variable.is_bound())
-            {
-                panic!(
-                    "an assumed condition mentions the bound variable {variable:?}: {condition:?}"
-                );
-            }
-            let widths = &mut self.variable_widths;
-            crate::kernel::debug_assert_widths(
-                "an assumed condition",
-                || match crate::kernel::condition_variable_widths(condition) {
-                    Err(mismatch) => Some(mismatch),
-                    Ok(used) => {
-                        used.into_iter()
-                            .find_map(|(variable, width)| match widths.get(&variable) {
-                                Some(&first) if first != width => {
-                                    Some(crate::kernel::variable_conflict(first, width))
-                                }
-                                Some(_) => None,
-                                None => {
-                                    widths.insert(variable, width);
-                                    None
-                                }
-                            })
-                    }
-                },
-                condition,
-            );
-        }
+        self.check_assumed_condition_widths(condition, || {
+            crate::kernel::condition_variable_widths(condition)
+        });
         if let OldConditionTerm::Compare {
             format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             relation: CompareRelation::Equal,
@@ -14954,6 +15058,67 @@ mod shared_load_atom_comparison_tests {
             assert!(!missing_frame.listed_premise_available(&bound, &[], false));
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn stored_overflow_admission_keeps_the_predicate_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        let operands = [variable(990941), variable(990942)];
+        let condition = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Add,
+            operands.each_ref().map(MachineOperandView::Shared),
+        );
+        let root = condition.root().expect("stored overflow");
+        assert!(root.cached_condition_output().is_none());
+        let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
+        let stored = PureFactContext::new().assume_shared_proposition(source.clone());
+        assert!(root.cached_condition_output().is_none());
+        assert!(std::sync::Arc::ptr_eq(
+            &stored
+                .shared_assumed_proposition(&source)
+                .expect("assumed source"),
+            &source,
+        ));
+        let native = PureFactContext::new().assume_condition(
+            KernelTermExport::condition(root).expect("native control"),
+            false,
+        );
+        assert_eq!(stored.content_fingerprint, native.content_fingerprint);
+        assert_eq!(
+            stored.condition_facts_by_sides.iter().collect::<Vec<_>>(),
+            native.condition_facts_by_sides.iter().collect::<Vec<_>>(),
+        );
+        let repeated = stored
+            .clone()
+            .assume_condition_field(condition.clone(), false);
+        assert_eq!(repeated.content_fingerprint, stored.content_fingerprint);
+        let contradicted = stored.assume_condition_field(condition.clone(), true);
+        assert_eq!(
+            contradicted.condition_facts.stored_value(&condition),
+            Some(false)
+        );
+        assert!(
+            contradicted.contains_assumed_exact(&Proposition::condition_is(
+                StoredConditionTerm::constant(false),
+                true,
+            ))
+        );
+
+        // A 64-bit shift is an exact premise even when the difference graph
+        // has no translation for it. Its count can use the 32-bit carrier.
+        let wide = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(990943));
+        let shift = StoredConditionTerm::written_overflow(
+            MachineIntegerType::Int64,
+            OverflowOperation::ShiftLeft,
+            [&wide, &operands[1]].map(MachineOperandView::Shared),
+        );
+        let context = PureFactContext::new().assume_condition_field(shift.clone(), false);
+        assert_eq!(context.condition_facts.stored_value(&shift), Some(false));
+        assert!(shift.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

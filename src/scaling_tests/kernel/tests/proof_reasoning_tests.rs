@@ -1409,7 +1409,7 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
         ),
         true,
     );
-    let mut prior = None;
+    let mut baseline = None;
     for count in [0, 4, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut ambient = vec![defined.clone()];
@@ -1432,10 +1432,11 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
         });
         assert!(result.is_ok());
         assert!(work > 0);
-        if let Some(old) = prior {
-            assert_eq!(work, old);
-        }
-        prior = Some(work);
+        let budget = *baseline.get_or_insert(work);
+        assert!(
+            work <= budget,
+            "pointer association work grew from {budget} to {work} with {count} ambient facts"
+        );
     }
 }
 

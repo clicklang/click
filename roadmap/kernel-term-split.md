@@ -719,6 +719,12 @@ stored predicate operands. Rendering retains the written integer format,
 and havoc retains the original overflow operation and operand order.
 [PR 4850](https://github.com/clicklang/click/pull/4850)
 
+Raw overflow rebuilding now retains the written predicate in the shared
+term store. Read canonicalization and the difference-graph retry keep its
+outer operation and operand order. The native exporter remains a
+compatibility boundary.
+[PR 4852](https://github.com/clicklang/click/pull/4852)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
