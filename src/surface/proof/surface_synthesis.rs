@@ -2461,7 +2461,9 @@ fn synthesize_boolean_cell_read(
     else {
         return None;
     };
-    if right.literal()?.bool_constant_value() != Some(false) {
+    if right.written_leaf()?
+        != crate::kernel::WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, 0)
+    {
         return None;
     }
     let read = left.read_source()?;
@@ -4204,11 +4206,11 @@ fn synthesize_overflow_proposition(
             // The predicate can read a literal at a different format than it
             // was written, such as an unsigned word in a signed guard.
             if let crate::kernel::KernelTermNode::MachineLiteral(literal) = root.node()
-                && let written @ OldMachineTerm::Constant { format, .. } = literal.old_term()
+                && let (format, _) = literal.written_bits()
                 && root.ty() != &crate::kernel::KernelType::Program(format.program_type())
             {
                 return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
-                    format.value_from_term(written),
+                    literal.value_at(format),
                 )));
             }
             raise_kernel_term(root, parameter_binding, state, bound_variables)
@@ -4393,36 +4395,20 @@ fn raise_constructor_field(
     if term.ty() == &KernelType::Program(ProgramType::Int32) {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
     }
-    let variable = match (term.ty(), term.node()) {
-        (
-            KernelType::Program(
-                ProgramType::Bool
-                | ProgramType::Int8
-                | ProgramType::UInt8
-                | ProgramType::Int16
-                | ProgramType::UInt16
-                | ProgramType::UInt32
-                | ProgramType::Int64
-                | ProgramType::UInt64,
-            ),
-            Node::Variable(variable),
-        ) => *variable,
-        _ => match term.old_boolean_value()? {
-            ProgramValue::Bool(OldMachineTerm::Variable(variable)) => *variable,
-            _ => return None,
-        },
+    if let (KernelType::Program(ty), Node::Variable(_)) = (term.ty(), term.node())
+        && MachineIntegerType::from_program_type(*ty).is_some()
+    {
+        return raise_kernel_term(term, parameter_binding, state, bound_variables);
+    }
+    let ProgramValue::Bool(OldMachineTerm::Variable(variable)) = term.old_boolean_value()? else {
+        return None;
     };
-    bound_variables
-        .get(&variable)
-        .map(|name| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone().into())))
-        .or_else(|| {
-            synthesize_surface_bitvector(
-                &OldMachineTerm::Variable(variable),
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
+    synthesize_surface_bitvector(
+        &OldMachineTerm::Variable(*variable),
+        parameter_binding,
+        state,
+        bound_variables,
+    )
 }
 
 fn raise_constructor_pointer(
@@ -5065,12 +5051,27 @@ fn raise_kernel_term_dispatch(
                 }
             }
         }
-        Node::Variable(variable) => synthesize_surface_bitvector(
-            &OldMachineTerm::Variable(*variable),
-            parameter_binding,
-            state,
-            bound_variables,
-        )?,
+        Node::Variable(variable) => {
+            if let Some(name) = folds::binder_name(false, *variable)
+                .or_else(|| bound_variables.get(variable).cloned())
+            {
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
+            } else if let Some(named) = synthesize_named_integer_local(
+                state,
+                state.locals().names_holding_kernel_integer(term),
+            ) {
+                named
+            } else {
+                // The remaining parameter, recorded read and resource naming
+                // interfaces still compare against native program values.
+                synthesize_surface_bitvector(
+                    &OldMachineTerm::Variable(*variable),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            }
+        }
         Node::MachineCast {
             encoding,
             source,

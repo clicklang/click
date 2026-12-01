@@ -550,3 +550,58 @@ fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
     }
     assert!(call.cached_condition_output().is_none());
 }
+
+#[test]
+fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
+    let _session = VerificationSession::enter();
+    let scrutinee = crate::kernel::KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
+        ProgramType::Int32,
+    )]);
+    let equation = |field| {
+        let mut constructor = scrutinee.clone();
+        constructor.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(field))],
+        };
+        StoredConditionTerm::algebraic_equal(&scrutinee, &constructor)
+    };
+    let word = OldMachineTerm::Variable(Variable(93060));
+    let other = OldMachineTerm::Variable(Variable(93061));
+    let value = OldMachineTerm::constant(7);
+    let subject = equation(word.clone());
+    let expected = equation(value.clone());
+    let uncited = equation(other.clone());
+    let native = HashMap::new();
+    for exported in [false, true] {
+        if exported {
+            subject.old_form();
+        }
+        let mut rewrite = TermRewrite::for_bits_checked(&word, &value);
+        assert_eq!(rewrite.rewrite_written_field(&subject), expected);
+        assert!(rewrite.changed);
+        assert_eq!(rewrite.refusal(), None);
+        let mut absent = TermRewrite::for_bits_checked(&other, &value);
+        assert_eq!(absent.rewrite_written_field(&subject), subject);
+        assert!(!absent.changed);
+        for truth in [true, false] {
+            let cited = HashMap::from([(subject.clone(), truth)]);
+            assert_eq!(
+                TermRewrite::for_decided_guards(&native, &cited)
+                    .rewrite_written_field(&subject)
+                    .operand_view()
+                    .constant(),
+                Some(truth)
+            );
+            let unrelated = HashMap::from([(uncited.clone(), truth)]);
+            assert_eq!(
+                TermRewrite::for_decided_guards(&native, &unrelated)
+                    .rewrite_written_field(&subject),
+                subject
+            );
+        }
+        assert_eq!(
+            subject.root().unwrap().cached_condition_output().is_some(),
+            exported
+        );
+    }
+}

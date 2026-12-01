@@ -2489,6 +2489,20 @@ impl EqualityGraph {
         if let Some((operator, operands)) = condition.producer_view().machine_predicate() {
             return self.add_machine_predicate(condition, operator, operands, value);
         }
+        let view = condition.producer_view();
+        if view.float_predicate().is_some() {
+            return false;
+        }
+        if let Some(operands) = view.written_algebraic_equality() {
+            if value {
+                return false;
+            }
+            let mut state = self.state.lock().expect("equality graph");
+            self.register_expression_operands(&mut state, [], operands, []);
+            let supported = state.terms.admit_algebraic_disequality(operands);
+            state.close(Vec::new());
+            return supported;
+        }
         let Some(condition) = condition.try_old_form() else {
             return false;
         };
@@ -2498,7 +2512,6 @@ impl EqualityGraph {
                 OldConditionTerm::AddressEqual(..)
                     | OldConditionTerm::PointerEqual(..)
                     | OldConditionTerm::AddressOffsetEqual(..)
-                    | OldConditionTerm::AlgebraicEqual(..)
             )
         {
             return false;
@@ -2673,6 +2686,24 @@ impl EqualityGraph {
         known
     }
 
+    pub(in crate::kernel) fn knows_algebraic_condition(
+        &self,
+        [a, b]: [&AlgebraicTerm; 2],
+        value: bool,
+    ) -> bool {
+        if value {
+            return self.are_algebraic_equal(a, b);
+        }
+        let mut state = self.state.lock().expect("equality graph");
+        if !state.terms.may_know_algebraic_disequality() {
+            return false;
+        }
+        self.register_expression_operands(&mut state, [], [a, b], []);
+        let known = state.terms.knows_algebraic_disequality([a, b]);
+        state.close(Vec::new());
+        known
+    }
+
     pub(in crate::kernel) fn knows_condition(
         &self,
         condition: &OldConditionTerm,
@@ -2692,8 +2723,10 @@ impl EqualityGraph {
         {
             return self.knows_written_machine_comparison(*format, *relation, [left, right], value);
         }
-        if value && let OldConditionTerm::AlgebraicEqual(a, b) = condition {
-            return self.are_algebraic_equal(a, b);
+        if let Some(operands) =
+            crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()
+        {
+            return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
         if !state.terms.may_know_condition(condition, value) {

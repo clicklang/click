@@ -513,6 +513,22 @@ pub(in crate::kernel) fn boolean_operands_equal_with_load_atoms(
         (None, None) => {}
         _ => return false,
     }
+    match (
+        left.written_algebraic_equality(),
+        right.written_algebraic_equality(),
+    ) {
+        (Some(a), Some(b)) => {
+            return a
+                .into_iter()
+                .zip(b)
+                .all(|(a, b)| algebraic_terms_equal_with_load_atoms(a, b, loads_match));
+        }
+        (None, None) => {}
+        _ => return false,
+    }
+    if left.float_predicate().is_some() || right.float_predicate().is_some() {
+        return false; // Float predicates use only the exact syntax comparison above.
+    }
     if left.pointer_values().is_some() || right.pointer_values().is_some() {
         return false;
     }
@@ -2475,6 +2491,31 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
                 for operand in operands {
                     hash_memory_blind_bitvector(&operand.written_predicate_operand(), &mut hasher);
                 }
+            } else if let Some(sides) = leaf.written_algebraic_equality() {
+                5u8.hash(&mut hasher);
+                sides.hash(&mut hasher);
+            } else if let Some(predicate) = leaf.written_float_predicate() {
+                6u8.hash(&mut hasher);
+                match predicate {
+                    FloatCondition::Comparison {
+                        operator,
+                        left,
+                        right,
+                    } => {
+                        left.format().hash(&mut hasher);
+                        operator.hash(&mut hasher);
+                        left.written_operand().hash(&mut hasher);
+                        right.written_operand().hash(&mut hasher);
+                    }
+                    FloatCondition::Classification {
+                        classification,
+                        value,
+                    } => {
+                        value.format().hash(&mut hasher);
+                        classification.hash(&mut hasher);
+                        value.written_operand().hash(&mut hasher);
+                    }
+                }
             } else {
                 0u8.hash(&mut hasher);
                 hash_memory_blind_predicate(&leaf.native(), &mut hasher);
@@ -2944,6 +2985,24 @@ fn collect_condition_operand_memory_loads(
                     width,
                     seen_integers,
                 )?;
+            }
+            return Ok(());
+        }
+        if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_memory_loads(
+                    operand.written_operand().expect("float operand"),
+                    current_memory,
+                    loads,
+                    Some(operand.format().load_kind().byte_width()),
+                    seen_integers,
+                )?;
+            }
+            return Ok(());
+        }
+        if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                collect_algebraic_memory_loads(side, current_memory, loads, seen_integers)?;
             }
             return Ok(());
         }
@@ -8389,14 +8448,13 @@ impl PureFactContext {
             let proposition = source.get_or_insert_with(|| {
                 std::sync::Arc::new(Proposition::condition_is(view.stored_field(), value))
             });
-            let decided = match view.native_leaf() {
-                Some(OldConditionTerm::AlgebraicEqual(left, right)) if value => {
-                    decided_algebraic_if(&Proposition::Equal(
-                        Term::Algebraic(left.as_ref().clone().into()),
-                        Term::Algebraic(right.as_ref().clone().into()),
-                    ))
-                }
-                _ => None,
+            let decided = if value && let Some([left, right]) = view.written_algebraic_equality() {
+                decided_algebraic_if(&Proposition::Equal(
+                    Term::Algebraic(left.clone().into()),
+                    Term::Algebraic(right.clone().into()),
+                ))
+            } else {
+                None
             };
             (decided, self.reduce_by_decided_conditions(proposition))
         };

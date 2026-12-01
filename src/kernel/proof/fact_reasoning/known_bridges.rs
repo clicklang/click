@@ -846,9 +846,8 @@ pub(crate) fn known_bridge_leaf(
             algebraic_arm(a.old_form(), b.old_form(), available)
                 || algebraic_arm(b.old_form(), a.old_form(), available)
         }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AlgebraicEqual(a, b), _)) =
-                condition_source_0.old_condition() =>
+        Proposition::ConditionIs(field, true)
+            if let Some((a, b)) = field.written_algebraic_sides() =>
         {
             algebraic_arm(a, b, available) || algebraic_arm(b, a, available)
         }

@@ -543,8 +543,7 @@ fn cast_through_readings(
             .is_some_and(|(_, word)| matches_word(machine, word))
         || machine
             .operand_view()
-            .literal()
-            .and_then(|value| value.constant32())
+            .written_word32()
             .is_some_and(|bits| converted.constant32() == Some(bits))
     {
         return Some(machine.ty().format());
@@ -594,7 +593,7 @@ fn cast_through_readings(
                 matches!(
                     value.numeric_value(),
                     crate::kernel::integer_c_value!(term) if matches_word(machine, term)
-                        || machine.operand_view().literal().and_then(|value| value.constant32()).is_some_and(|bits| term.constant32() == Some(bits))
+                        || machine.operand_view().written_word32().is_some_and(|bits| term.constant32() == Some(bits))
                 )
             })
         {
@@ -671,9 +670,7 @@ fn masked_narrowing(
         return false;
     }
     let mask = (1u32 << machine.ty().format().bits()) - 1;
-    let is_mask = |bits: crate::kernel::MachineOperandView<'_>| {
-        bits.literal().and_then(|bits| bits.constant32()) == Some(mask)
-    };
+    let is_mask = |bits: crate::kernel::MachineOperandView<'_>| bits.written_word32() == Some(mask);
     let source = operand.operand_view().retain(MachineIntegerType::Int32);
     (is_mask(right) && left.retain(MachineIntegerType::Int32) == source)
         || (is_mask(left) && right.retain(MachineIntegerType::Int32) == source)
@@ -709,8 +706,7 @@ fn cast_shared_operand(
         };
         machine
             .operand_view()
-            .literal()
-            .and_then(|value| value.constant32())
+            .written_word32()
             .is_some_and(|bits| literal.old_term().constant32() == Some(bits))
     };
     if matches_kernel(machine, &converted)
@@ -739,8 +735,7 @@ fn cast_shared_operand(
                 format.format().bits() == 32
                     && op == MachineBinaryOp::BitwiseAnd
                     && children.into_iter().any(|child| {
-                        child.literal().and_then(|bits| bits.constant32())
-                            == Some((1u32 << source.format().bits()) - 1)
+                        child.written_word32() == Some((1u32 << source.format().bits()) - 1)
                     })
             });
     if (representation::has_legacy_conversions(source)

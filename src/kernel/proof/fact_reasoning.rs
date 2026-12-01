@@ -1100,6 +1100,34 @@ impl OrderFamilies {
     }
 }
 
+fn algebraic_polarity_forms(
+    source: StoredConditionTerm,
+    sides: [KernelTerm; 2],
+    truth: bool,
+) -> Vec<Proposition> {
+    let [left, right] = sides;
+    let reversed = [right.clone(), left.clone()];
+    let mirror = StoredConditionTerm::from_root(KernelTerm::algebraic_equal_raw(reversed.clone()))
+        .expect("algebraic equality");
+    let mut forms = Vec::new();
+    for (field, pair) in [(source, [left, right]), (mirror, reversed)] {
+        let [a, b] = pair.map(|root| {
+            Term::Algebraic(StoredAlgebraicTerm::from_root(root).expect("algebraic operand"))
+        });
+        let equation = Proposition::Equal(a, b);
+        forms.push(if truth {
+            equation
+        } else {
+            Proposition::Not(Box::new(equation))
+        });
+        let explicit = explicit_polarity_forms(field, truth);
+        if !forms.contains(&explicit[0]) {
+            forms.extend(explicit);
+        }
+    }
+    forms
+}
+
 fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<Proposition> {
     if let Some((source, value)) = condition_claim(proposition) {
         let view = source.producer_view();
@@ -1109,6 +1137,9 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
             || view.float_predicate().is_some()
         {
             return Vec::from(explicit_polarity_forms(source.clone(), value));
+        }
+        if let Some(sides) = source.operand_view().algebraic_equality() {
+            return algebraic_polarity_forms(source.clone(), sides, value);
         }
         if let Some(mirrored) = source.mirrored_shared_equality() {
             let mut forms = Vec::from(explicit_polarity_forms(source.clone(), value));
@@ -1121,6 +1152,14 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     let Some((leaf, value)) = crate::kernel::spec::single_condition(proposition) else {
         return Vec::new();
     };
+    if let crate::kernel::spec::SingleCondition::AlgebraicEqual(..) = &leaf {
+        let source = leaf.into_stored();
+        let sides = source
+            .operand_view()
+            .algebraic_equality()
+            .expect("algebraic equation");
+        return algebraic_polarity_forms(source, sides, value);
+    }
     if let crate::kernel::spec::SingleCondition::Stored(source) = &leaf {
         if let Some(forms) = integer_polarity_forms(source, value, families) {
             return forms;
@@ -1161,17 +1200,6 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     conditions.extend(mirrored);
     let mut forms = Vec::new();
     for (condition, value) in conditions {
-        if let OldConditionTerm::AlgebraicEqual(left, right) = &condition {
-            let equality = Proposition::Equal(
-                Term::Algebraic((*left.clone()).into()),
-                Term::Algebraic((*right.clone()).into()),
-            );
-            forms.push(if value {
-                equality
-            } else {
-                Proposition::Not(Box::new(equality))
-            });
-        }
         let direct = Proposition::condition_is(condition.clone(), value);
         if !forms.contains(&direct) {
             forms.push(direct);
@@ -1584,6 +1612,14 @@ fn polarity_equivalent_by(
                 (Some(ao), Some(bo)) if
                     canonical_order(ao, OrderOperands::Machine(af, a[0], a[1]), left_value)
                     == canonical_order(bo, OrderOperands::Machine(bf, b[0], b[1]), right_value));
+    }
+    match (
+        left_condition.algebraic_operands(),
+        right_condition.algebraic_operands(),
+    ) {
+        (Some(a), Some(b)) => return left_value == right_value && a == b,
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
     }
     let (Some(left_condition), Some(right_condition)) =
         (left_condition.try_written(), right_condition.try_written())

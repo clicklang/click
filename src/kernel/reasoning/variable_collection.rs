@@ -2521,6 +2521,17 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
                 retained_folds::FoldVariableRead::ExpressionFree,
                 variables,
             );
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                collect_bitvector_variables(
+                    operand.written_operand().expect("float operand"),
+                    variables,
+                );
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                collect_algebraic_term_bitvector_variables(side, variables);
+            }
         } else if let Some(predicate) = leaf.written_predicate_field() {
             collect_predicate_bitvector_variables(&predicate, variables);
         }
@@ -3896,6 +3907,8 @@ pub(super) enum ConditionInput<'a> {
     IntegerOperands([&'a SharedIntegerTerm; 2]),
     MachineOperands([MachineOperandView<'a>; 2]),
     PointerEquality(&'a KernelTerm),
+    FloatOperand(&'a OldMachineTerm),
+    AlgebraicOperand(&'a AlgebraicTerm),
     Predicate(&'a OldConditionTerm),
     Argument(&'a PureFunctionArgument),
 }
@@ -3940,6 +3953,22 @@ pub(super) fn visit_checked_condition_inputs(
             if crate::instrumentation::checked_collection_exhausted() {
                 return Err(());
             }
+        } else if let Some(predicate) = leaf.written_float_predicate() {
+            for operand in predicate.operands() {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return Err(());
+                }
+                visit(ConditionInput::FloatOperand(
+                    operand.written_operand().expect("float operand"),
+                ));
+            }
+        } else if let Some(sides) = leaf.written_algebraic_equality() {
+            for side in sides {
+                if crate::instrumentation::checked_collection_exhausted() {
+                    return Err(());
+                }
+                visit(ConditionInput::AlgebraicOperand(side));
+            }
         } else {
             let written = leaf
                 .written_predicate_field()
@@ -3977,6 +4006,12 @@ fn collect_condition_capture_variables(
         }
         ConditionInput::PointerEquality(root) => {
             retained_pointers::collect_equality_capture_variables(root, variables, integer_seen)
+        }
+        ConditionInput::FloatOperand(value) => {
+            collect_bitvector_capture_variables_seen(value, variables, integer_seen)
+        }
+        ConditionInput::AlgebraicOperand(value) => {
+            collect_capture_variables_in_algebraic_term(value, variables, integer_seen)
         }
         ConditionInput::Predicate(value) => {
             collect_predicate_capture_variables(value, variables, integer_seen)
@@ -5143,6 +5178,12 @@ fn collect_condition_scope_summary(
             ConditionInput::PointerEquality(root) => {
                 retained_pointers::equality_scope_summary(root, summaries)
             }
+            ConditionInput::FloatOperand(value) => {
+                collect_bitvector_scope_summary(value, summaries)
+            }
+            ConditionInput::AlgebraicOperand(value) => {
+                collect_algebraic_scope_summary(value, summaries)
+            }
             ConditionInput::Predicate(value) => collect_predicate_scope_summary(value, summaries),
             ConditionInput::Argument(value) => collect_scope_summary_in_argument(value, summaries),
         });
@@ -5850,6 +5891,18 @@ fn collect_condition_binder_variables(
                 );
             }
         }
+        ConditionInput::FloatOperand(value) => collect_bitvector_binder_variables_seen(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        ConditionInput::AlgebraicOperand(value) => collect_binder_variables_in_algebraic_term(
+            value,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
         ConditionInput::Predicate(value) => collect_predicate_binder_variables(
             value,
             integer_variables,

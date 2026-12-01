@@ -15295,8 +15295,7 @@ fn resource_body_fact_is_established(
     // two loads denote one value when the states are proven to agree at
     // its address.
     if let Proposition::ConditionIs(condition, value) = proposition
-        && condition.written_algebraic_sides().is_some()
-        && established.proves_algebraic_condition_modulo_states(condition.old_form(), *value)
+        && established.proves_algebraic_condition_modulo_states(condition, *value)
     {
         return true;
     }
