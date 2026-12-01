@@ -184,7 +184,9 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
-pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
+pub(in crate::kernel) use descriptor_values::{
+    ConditionFacts, WrittenConditionKey, written_overflow_map_value,
+};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
     StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,

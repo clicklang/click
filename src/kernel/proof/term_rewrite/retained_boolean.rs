@@ -157,6 +157,11 @@ impl TermRewrite<'_> {
                         .map(|result| result.kernel_operand())
                         .ok_or(());
                 }
+                if let Some(rewritten) =
+                    rewrite.rewrite_stored_overflow(BooleanOperandView::Shared(leaf))
+                {
+                    return Ok(rewritten.kernel_operand());
+                }
                 let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
                 let rewritten = rewrite.condition(&written);
                 Ok(KernelTermImport::for_exact_field_inputs().stored_condition(&rewritten))
@@ -313,6 +318,77 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_overflow_rewrites_use_only_cited_guard_truth() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let operands = [
+            OldMachineTerm::Variable(Variable(992180)),
+            OldMachineTerm::Variable(Variable(992181)),
+        ];
+        let field = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Add,
+            operands.each_ref().map(MachineOperandView::Old),
+        );
+        let root = field.root().expect("stored overflow");
+        let written = KernelTermExport::condition(root).expect("written control");
+        let nested = StoredConditionTerm::boolean_if_raw(
+            field.clone(),
+            StoredConditionTerm::constant(true),
+            StoredConditionTerm::constant(false),
+        );
+        for truth in [true, false] {
+            let conditions = HashMap::from([(written.clone(), truth)]);
+            let replacement = StoredConditionTerm::constant(!truth);
+            let mut direct = TermRewrite::for_conditions(&conditions);
+            direct.condition_exact = Some((field.producer_view(), replacement.producer_view()));
+            assert_eq!(
+                direct
+                    .rewrite_written_field(&field)
+                    .producer_view()
+                    .constant(),
+                Some(truth)
+            );
+            let nested = TermRewrite::for_conditions(&conditions)
+                .rewrite_boolean_field(&nested)
+                .expect("retained conditional result");
+            assert_eq!(nested.producer_view().constant(), Some(truth));
+        }
+        let ambient = PureFactContext::new().assume_condition_field(field.clone(), false);
+        let conditions = HashMap::new();
+        let result = TermRewrite::for_conditions_with_graph(&conditions, &ambient.equality_graph)
+            .rewrite_written_field(&field);
+        assert!(result.producer_view().syntax_equal(field.producer_view()));
+        assert!(root.cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn retained_overflow_read_replacement_keeps_the_raw_predicate() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
+            Address::symbolic(Variable(992182)),
+            LoadKind::Int32,
+        );
+        let one = OldMachineTerm::constant(1);
+        let field = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Subtract,
+            [&read, &one].map(MachineOperandView::Old),
+        );
+        let premise = Proposition::condition_is(field, false);
+        let two = OldMachineTerm::constant(2);
+        let rewritten = TermRewrite::comparison_read_batch(&premise, [(read, two.clone())]);
+        let expected = StoredConditionTerm::written_overflow(
+            format,
+            OverflowOperation::Subtract,
+            [&two, &one].map(MachineOperandView::Old),
+        );
+        assert_eq!(rewritten, Some(Proposition::condition_is(expected, false)));
+    }
 
     fn cases() -> Vec<StoredConditionTerm> {
         let a = crate::kernel::StoredConditionTerm::variable(Variable(992100));
