@@ -1501,17 +1501,17 @@ impl PureFactContext {
         if let Some(known) = self.exact_written_condition_value(&field) {
             return known == value;
         }
-        let overflow = field.producer_view().overflow();
+        let view = field.producer_view();
+        let overflow = view.overflow();
+        let comparison = view.comparison();
         let graph_knows = if let Some((format, operation, operands)) = overflow {
             self.knows_overflow_in_equality_graph(format, operation, operands, value)
         } else if let Some((op, operands)) =
-            crate::kernel::machine_integer::comparison::written_integer_comparison(
-                field.producer_view(),
-            )
+            crate::kernel::machine_integer::comparison::written_integer_comparison(view)
         {
             self.equality_graph
                 .knows_integer_comparison(op, operands.each_ref(), value)
-        } else if let Some((format, relation, operands)) = field.producer_view().comparison() {
+        } else if let Some((format, relation, operands)) = comparison {
             let written = operands.map(MachineOperandView::written_predicate_operand);
             self.equality_graph.knows_written_machine_comparison(
                 format,
@@ -1522,19 +1522,20 @@ impl PureFactContext {
         } else if let Some(condition) = field.try_old_form() {
             self.equality_graph.knows_condition(condition, value)
         } else {
-            self.equality_graph
-                .knows_bool_value(field.producer_view(), value)
+            self.equality_graph.knows_bool_value(view, value)
         };
         if graph_knows {
             record_implicit_consulted_premises(self, &Proposition::condition_is(field, value));
             return true;
         }
-        let view = field.producer_view();
         let key = match overflow {
             Some((format, operation, operands)) => {
                 crate::kernel::assumptions::overflow_condition_match_key(
                     format, operation, operands,
                 )
+            }
+            None if let Some((format, relation, operands)) = comparison => {
+                crate::kernel::assumptions::machine_comparison_match_key(format, relation, operands)
             }
             None => {
                 let written = field.try_old_form();
