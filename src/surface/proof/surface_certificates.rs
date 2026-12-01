@@ -2209,78 +2209,54 @@ pub(super) fn viewability_restriction_requirements(
     Some(requirements)
 }
 
+fn signed_order_parts(
+    condition: &StoredConditionTerm,
+) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
+    let (MachineIntegerType::Int32, relation, _) = condition.producer_view().comparison()? else {
+        return None;
+    };
+    let (reversed, strict) = match relation {
+        CompareRelation::LessThan => (false, true),
+        CompareRelation::GreaterThan => (true, true),
+        CompareRelation::LessEqual => (false, false),
+        CompareRelation::GreaterEqual => (true, false),
+        CompareRelation::Equal => return None,
+    };
+    let (_, _, [left, right]) = condition.written_comparison_operands()?;
+    let (lower, upper) = if reversed {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    Some((lower, upper, strict))
+}
+
 pub(super) fn signed_strict_parts(
     proposition: &Proposition,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((right, left))
-        }
-        _ => None,
-    }
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (left, right, true) = signed_order_parts(condition)? else {
+        return None;
+    };
+    Some((left, right))
 }
 
 pub(super) fn signed_nonstrict_parts(
     proposition: &Proposition,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-    match proposition {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((right, left))
-        }
-        _ => None,
-    }
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (left, right, false) = signed_order_parts(condition)? else {
+        return None;
+    };
+    Some((left, right))
 }
 
-/// The operands of a negated signed order, written `Not(order)` or as the
-/// order's condition being false, ordered as [`signed_strict_parts`] and
-/// [`signed_nonstrict_parts`] order them, and whether the negated order is
-/// strict.
+/// The operands of an order under either spelling of negation, in the
+/// direction of the inner signed order, together with its strictness.
 fn negated_signed_order_parts(
     proposition: &Proposition,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
@@ -2292,33 +2268,7 @@ fn negated_signed_order_parts(
         Proposition::ConditionIs(condition, false) => condition,
         _ => return None,
     };
-    match condition.try_old_form()? {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left,
-            right,
-        } => Some((left, right, true)),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => Some((right, left, true)),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left,
-            right,
-        } => Some((left, right, false)),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => Some((right, left, false)),
-        _ => None,
-    }
+    signed_order_parts(condition)
 }
 
 /// A signed `int32` order, equality, or `+`/`-` definedness goal spelled from
@@ -2385,13 +2335,6 @@ pub(super) fn spell_signed_goal(
             _ => None,
         }
     }
-    let compare = |left: &OldMachineTerm, operator, right: &OldMachineTerm| {
-        Some(SyntaxProposition::Comparison {
-            left: spell(MachineOperandView::Old(left), &operands)?,
-            operator,
-            right: spell(MachineOperandView::Old(right), &operands)?,
-        })
-    };
     if let Some((SignedDefinedWidth::Int32, values, subtract)) =
         crate::kernel::proof::arithmetic_special::signed_definedness_query(goal)
     {
@@ -2405,44 +2348,29 @@ pub(super) fn spell_signed_goal(
             },
         });
     }
-    match goal {
-        Proposition::ConditionIs(condition, true) => {
-            match condition.written_numeric_comparison()? {
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                } => compare(left, ComparisonOperator::LessThan, right),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                } => compare(left, ComparisonOperator::LessEqual, right),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterThan,
-                    left,
-                    right,
-                } => compare(left, ComparisonOperator::GreaterThan, right),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::GreaterEqual,
-                    left,
-                    right,
-                } => compare(left, ComparisonOperator::GreaterEqual, right),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                } => compare(left, ComparisonOperator::Equal, right),
-                _ => None,
-            }
+    let Proposition::ConditionIs(condition, true) = goal else {
+        return None;
+    };
+    let (format, relation, [left, right]) = condition.producer_view().comparison()?;
+    let operator = match (format, relation) {
+        (MachineIntegerType::Int32, CompareRelation::LessThan) => ComparisonOperator::LessThan,
+        (MachineIntegerType::Int32, CompareRelation::LessEqual) => ComparisonOperator::LessEqual,
+        (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
+            ComparisonOperator::GreaterThan
         }
-        _ => None,
-    }
+        (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
+            ComparisonOperator::GreaterEqual
+        }
+        (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+            ComparisonOperator::Equal
+        }
+        _ => return None,
+    };
+    Some(SyntaxProposition::Comparison {
+        left: spell(left, &operands)?,
+        operator,
+        right: spell(right, &operands)?,
+    })
 }
 
 /// The source premises of one kernel-selected signed-order path, in chain
@@ -2973,43 +2901,27 @@ pub(super) fn plan_recorded_load_address_congruence(
 /// The goal-side counterpart of [`signed_strict_parts`]: a goal written
 /// `<`, not its reversed (`>`) spelling, which other rules recognize.
 fn goal_exact_less_than_parts(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-    match goal {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        _ => None,
-    }
+    goal_exact_signed_order_parts(goal, CompareRelation::LessThan)
 }
 
 /// The goal-side counterpart of [`signed_nonstrict_parts`]; see
 /// [`goal_exact_less_than_parts`].
 fn goal_exact_less_equal_parts(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-    match goal {
-        condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessEqual,
-                    left,
-                    right,
-                },
-                _,
-            )) = condition_source_0.old_condition() =>
-        {
-            Some((left, right))
-        }
-        _ => None,
+    goal_exact_signed_order_parts(goal, CompareRelation::LessEqual)
+}
+
+fn goal_exact_signed_order_parts(
+    goal: &Proposition,
+    relation: CompareRelation,
+) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
+    let Proposition::ConditionIs(condition, true) = goal else {
+        return None;
+    };
+    if goal.machine_comparison_kind() != Some((MachineIntegerType::Int32, relation, true)) {
+        return None;
     }
+    let (_, _, [left, right]) = condition.written_comparison_operands()?;
+    Some((left, right))
 }
 
 fn increment_base(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
@@ -4872,5 +4784,37 @@ mod shared_goal_spelling_tests {
             assert_eq!(spell_signed_goal(&domain, &pairs), Some(expected));
             assert!(!machine.has_boxed_operand());
         }
+        let bound = OldMachineTerm::constant(10);
+        let goal = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            [
+                crate::kernel::MachineOperandView::Shared(machine.shared_operand().unwrap()),
+                crate::kernel::MachineOperandView::Old(&bound),
+            ],
+        );
+        let proposition = Proposition::condition_is(goal.clone(), true);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        assert_eq!(
+            spell_signed_goal(&proposition, &pairs),
+            Some(SyntaxProposition::Comparison {
+                left: surface,
+                operator: ComparisonOperator::GreaterThan,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+            })
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert!(goal_exact_less_than_parts(&proposition).is_none());
+        assert_eq!(signed_strict_parts(&proposition).unwrap().0, &bound);
+        let negated = Proposition::Not(Box::new(proposition));
+        let false_condition = Proposition::condition_is(goal.clone(), false);
+        assert_eq!(
+            negated_signed_order_parts(&negated),
+            negated_signed_order_parts(&false_condition)
+        );
+        assert!(goal.root().unwrap().cached_condition_output().is_none());
     }
 }

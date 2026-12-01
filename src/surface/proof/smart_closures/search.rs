@@ -461,8 +461,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let premise =
                 search_input.lower_integer_surface_proposition(&written, "product interval")?;
-            let readings = if matches!(&premise, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare { .. }, _))))
-            {
+            let readings = if premise.machine_comparison_kind().is_some() {
                 crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
                     &premise,
                 )
@@ -1810,15 +1809,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A plain 32-bit equality reads as an Integer equality, which
         // simplex proves only from its two bounds; its Integer spelling would
         // be filed as the same native goal.
-        if matches!(&goal, condition_source_0 @ Proposition::ConditionIs(
-                _,
-                true
-            ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    ..
-                }, _))))
-        {
+        if matches!(
+            goal.machine_comparison_kind(),
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::Equal,
+                true,
+            ))
+        ) {
             return crate::kernel::search::ProofSearch::equality_by_bounds(search_input, true);
         }
         let readings =
@@ -5192,26 +5190,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 }
             )
         );
-        let compound_signed_order = matches!(&search_input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(
+        let word_order = matches!(
+            search_input
+                .goal()
+                .and_then(Proposition::machine_comparison_kind),
+            Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                CompareRelation::LessThan
+                    | CompareRelation::LessEqual
+                    | CompareRelation::GreaterThan
+                    | CompareRelation::GreaterEqual,
                 _,
-                _
-            )) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::LessThan,
-                    ..
-                } | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::LessEqual,
-                    ..
-                } | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::GreaterThan,
-                    ..
-                } | OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::GreaterEqual,
-                    ..
-                }, _))))
+            ))
+        );
+        let compound_signed_order = word_order
             && matches!(
                 search_input.surface_goal(),
                 Some(SyntaxProposition::Comparison { left, right, .. })
@@ -5224,27 +5216,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             );
         let indexed_arithmetic_tried = population_count_comparison
             || compound_signed_order
-            || (search_input.focused_outcome_data().is_none()
-                && matches!(&search_input.goal(), Some(condition_source_0 @ Proposition::ConditionIs(
-                        _,
-                        _
-                    )) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::LessThan,
-                            ..
-                        } | OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::LessEqual,
-                            ..
-                        } | OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::GreaterThan,
-                            ..
-                        } | OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::GreaterEqual,
-                            ..
-                        }, _)))));
+            || (search_input.focused_outcome_data().is_none() && word_order);
         if indexed_arithmetic_tried
             && let Some(proof) = crate::instrumentation::measure_operation(
                 "surface",
