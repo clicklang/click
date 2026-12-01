@@ -1267,7 +1267,6 @@ enum WrittenMachineProducer {
     Leaf(WrittenMachineLeaf),
     Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
-    Count(SharedPureApplication),
 }
 
 impl WrittenMachineProducer {
@@ -1287,7 +1286,6 @@ impl WrittenMachineProducer {
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
             }
-            Self::Count(application) => OldMachineTerm::PureApplicationCount(application.clone()),
         };
         wrap_exact_machine_value(carrier, word).into()
     }
@@ -1301,9 +1299,6 @@ impl WrittenMachineProducer {
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
-            Self::Count(application) => {
-                ScalarStorageKey::from_atom(ScalarAtom::ApplicationCount(application.identity()))
-            }
         }
     }
 }
@@ -1324,9 +1319,6 @@ impl StoredProgramPayload {
             ),
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
-            }
-            OldMachineTerm::PureApplicationCount(application) => {
-                WrittenMachineProducer::Count(application)
             }
             other => match MachineOperandView::Old(&other).written_leaf() {
                 Some(leaf) => WrittenMachineProducer::Leaf(leaf),
