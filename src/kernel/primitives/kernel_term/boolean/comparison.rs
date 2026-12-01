@@ -1,6 +1,24 @@
 //! Reconstruct the existing native comparison constructors over retained words.
 use super::*;
 
+impl KernelMachineLiteral {
+    pub(in crate::kernel) fn compare_at(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        right: &Self,
+    ) -> Option<bool> {
+        if let (Some(a), Some(b)) = (self.constant_at(format), right.constant_at(format)) {
+            return Some(a.compare(relation, b));
+        }
+        // Equality reads either signedness as a 64-bit word.
+        if relation == CompareRelation::Equal && format.format().bits() == 64 {
+            return Some(self.signed64()? == right.signed64()?);
+        }
+        None
+    }
+}
+
 impl KernelTerm {
     pub(crate) fn boolean_comparison_raw(
         format: MachineIntegerType,
@@ -31,15 +49,8 @@ impl KernelTerm {
         };
         let literals = arguments.each_ref().map(Self::machine_literal);
         if let [Some(left), Some(right)] = &literals {
-            if let (Some(a), Some(b)) = (left.constant_at(format), right.constant_at(format)) {
-                return Self::boolean_literal(a.compare(relation, b));
-            }
-            // Equality reads any pair of 64-bit patterns at either signedness.
-            if relation == R::Equal
-                && format.format().bits() == 64
-                && let (Some(a), Some(b)) = (left.signed64(), right.signed64())
-            {
-                return Self::boolean_literal(a == b);
+            if let Some(value) = left.compare_at(format, relation, right) {
+                return Self::boolean_literal(value);
             }
             // Keep the written carriers when a typed read fails. The raw
             // comparison observes both operands at its stored format.
@@ -265,6 +276,7 @@ mod tests {
                 Some(relation.holds(5, 4))
             );
             let mixed = compare(x.clone(), minimum);
+            assert!(mixed.available_written().is_none());
             let (ty, actual, [left, right]) = mixed.producer_view().comparison().unwrap();
             assert_eq!((ty, actual), (MachineIntegerType::Int32, relation));
             assert_eq!(left.variable(), Some(&Variable(971_110)));

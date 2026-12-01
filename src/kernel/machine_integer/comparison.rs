@@ -1698,11 +1698,11 @@ pub(crate) fn integer_observations_of_native_comparison(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return Vec::new();
     };
-    if condition.producer_view().comparison().is_none() {
+    let Some((_, written_relation, _)) = condition.producer_view().comparison() else {
         return Vec::new();
-    }
-    let written = condition.old_form();
-    let Some((left, right, types)) = representation::comparison_readings(written) else {
+    };
+    let written = condition.written_for_condition_match();
+    let Some((left, right, types)) = representation::comparison_readings(&written) else {
         return Vec::new();
     };
     // A native order has four spellings (`a >= 1` is `1 <= a`, and a false
@@ -1734,6 +1734,11 @@ pub(crate) fn integer_observations_of_native_comparison(
             (Op::LessThan, &right, &left, [b, a]),
             (Op::Equal, &left, &right, [a, b]),
         ] {
+            // Both orientations of a machine equality are equalities. Building
+            // candidate orders cannot match either spelling of that premise.
+            if written_relation == crate::kernel::CompareRelation::Equal && operator != Op::Equal {
+                continue;
+            }
             let truth = operator != Op::Equal || *value;
             let (relation, a, b) = order_integer_operands(operator, native_operands, truth);
             if representation::comparison(
@@ -1743,7 +1748,7 @@ pub(crate) fn integer_observations_of_native_comparison(
                 b.boxed_value().clone(),
             )
             .is_some_and(|(native, native_truth)| {
-                (native_truth == *value && native.try_old_form() == Some(written))
+                (native_truth == *value && native.matches_written_condition(&written))
                     || spellings
                         .get_or_init(|| {
                             crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)

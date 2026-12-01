@@ -730,17 +730,11 @@ pub(in crate::kernel) fn condition_match_key(
     };
     Some(match condition {
         OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
+            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            relation,
             left,
             right,
-        } => {
-            // A 32-bit equality compares bits at either signedness, through
-            // σ (rule K6, as its fact identity reads it).
-            let side = |term: &OldMachineTerm| canonical(term.sign_cast32_bits()).constant_word32();
-            let (left, right) = ordered(side(left), side(right));
-            ConditionMatchKey::Equal(left, right)
-        }
+        } => word_comparison_match_key(*format, *relation, left, right),
         OldConditionTerm::Overflows {
             format: MachineIntegerType::Int32,
             op: OverflowOperation::Add,
@@ -759,44 +753,39 @@ pub(in crate::kernel) fn condition_match_key(
                 ConditionMatchKey::OffsetEqual(right, left)
             }
         }
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::LessThan,
-            left: lower,
-            right: upper,
-        }
-        | OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::GreaterThan,
-            left: upper,
-            right: lower,
-        } => {
-            if *format == MachineIntegerType::UInt32 {
-                ConditionMatchKey::UnsignedOrder(true, canonical(lower), canonical(upper))
-            } else {
-                ConditionMatchKey::Order(true, canonical(lower), canonical(upper))
-            }
-        }
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::LessEqual,
-            left: lower,
-            right: upper,
-        }
-        | OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::GreaterEqual,
-            left: upper,
-            right: lower,
-        } => {
-            if *format == MachineIntegerType::UInt32 {
-                ConditionMatchKey::UnsignedOrder(false, canonical(lower), canonical(upper))
-            } else {
-                ConditionMatchKey::Order(false, canonical(lower), canonical(upper))
-            }
-        }
         _ => return None,
     })
+}
+
+fn word_comparison_match_key(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> crate::kernel::primitives::ConditionMatchKey {
+    use crate::kernel::primitives::ConditionMatchKey;
+    let canonical = crate::kernel::eval::canonical_term;
+    let (strict, lower, upper) = match relation {
+        CompareRelation::LessThan => (true, left, right),
+        CompareRelation::LessEqual => (false, left, right),
+        CompareRelation::GreaterThan => (true, right, left),
+        CompareRelation::GreaterEqual => (false, right, left),
+        CompareRelation::Equal => {
+            // A 32-bit equality compares bits through either signedness (K6).
+            let side = |term: &OldMachineTerm| canonical(term.sign_cast32_bits()).constant_word32();
+            let (left, right) = (side(left), side(right));
+            return if left <= right {
+                ConditionMatchKey::Equal(left, right)
+            } else {
+                ConditionMatchKey::Equal(right, left)
+            };
+        }
+    };
+    if format == MachineIntegerType::UInt32 {
+        ConditionMatchKey::UnsignedOrder(strict, canonical(lower), canonical(upper))
+    } else {
+        ConditionMatchKey::Order(strict, canonical(lower), canonical(upper))
+    }
 }
 
 /// The key a `ResourceContains` fact is filed under: a memory range's base
@@ -7825,7 +7814,12 @@ impl PureFactContext {
         {
             return self.assume_integer_comparison(source, operator, operands, value, known);
         }
-        self.assume_condition_with_source(condition.old_form(), value, Some(source), known)
+        self.assume_condition_with_source(
+            &condition.written_for_condition_match(),
+            value,
+            Some(source),
+            known,
+        )
     }
 
     fn assume_integer_comparison(

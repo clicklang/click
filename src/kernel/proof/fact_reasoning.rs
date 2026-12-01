@@ -1616,44 +1616,58 @@ fn retained_comparison_equivalent(
     // This bridge is only for different representations. Existing same-form
     // matching must not import every unsuccessful native comparison into the
     // shared arena during proof search.
-    if left.comparison().is_some() == right.comparison().is_some() {
-        return false;
-    }
-    let (Some(left), Some(right)) = (
-        structural_boolean_comparison_view(left),
-        structural_boolean_comparison_view(right),
-    ) else {
+    let (machine, machine_value, integer, integer_value) =
+        match (left.comparison(), right.comparison()) {
+            (Some(machine), None) => (machine, left_value, right, right_value),
+            (None, Some(machine)) => (machine, right_value, left, left_value),
+            _ => return false,
+        };
+    let (machine_format, relation, operands) = machine;
+    let Some(integer) = structural_boolean_comparison_view(integer) else {
         return false;
     };
-    // Automatic matching retains its existing order-only bridge. Equality
-    // aliases are consumed by explicit listed-premise checking below, not by
-    // speculative rewrite/transport candidate generation.
-    if left.relation == CompareRelation::Equal && !include_equality {
+    // Automatic matching retains its existing order-only bridge. Explicit
+    // listed-premise checking can also match equality.
+    if relation == CompareRelation::Equal && !include_equality {
         return false;
     }
-    if left.relation != right.relation
-        || (left_value ^ left.negated) != (right_value ^ right.negated)
-    {
+    if relation != integer.relation || machine_value != (integer_value ^ integer.negated) {
         return false;
     }
-    // Equality compares words, including their negated spellings; signedness
-    // only distinguishes order claims. The source and requested operands must
-    // still have exactly the same syntax at the same width.
-    let format = if left.relation == CompareRelation::Equal
-        && left.format.format().bits() == right.format.format().bits()
+    let format = if relation == CompareRelation::Equal
+        && machine_format.format().bits() == integer.format.format().bits()
     {
-        match left.format.format().bits() {
+        match machine_format.format().bits() {
             32 => MachineIntegerType::Int32,
             64 => MachineIntegerType::Int64,
             _ => return false,
         }
-    } else if left.format == right.format {
-        left.format
+    } else if machine_format == integer.format {
+        machine_format
     } else {
         return false;
     };
-    left.operands.iter().zip(&right.operands).all(|(a, b)| {
-        let (a, b) = (a.operand_view(), b.operand_view());
+    operands.into_iter().zip(&integer.operands).all(|(a, b)| {
+        let retained;
+        let a = match a {
+            MachineOperandView::Shared(root)
+                if root.ty()
+                    == &crate::kernel::KernelType::Program(machine_format.program_type())
+                    && root.is_shared_machine_operand()
+                    && (a.variable().is_some() || a.literal().is_some()) =>
+            {
+                a
+            }
+            MachineOperandView::Shared(_) => {
+                let Some(observation) = a.try_retain(machine_format) else {
+                    return false;
+                };
+                retained = observation;
+                retained.operand_view()
+            }
+            MachineOperandView::Old(_) => a,
+        };
+        let b = b.operand_view();
         // A variable is its name, and cannot have the syntax of a compound
         // operand. Avoid re-interning fixed-size leaves at every failed
         // selected-premise comparison in smart search.

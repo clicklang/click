@@ -2521,6 +2521,17 @@ impl TermClasses {
                     .contains(&(ConditionKind::OffsetEq, value)))
     }
 
+    pub(in crate::kernel::equality_graph) fn may_know_machine_order(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        value: bool,
+    ) -> bool {
+        debug_assert_ne!(relation, CompareRelation::Equal);
+        Self::machine_comparison_kind(format, relation)
+            .is_some_and(|kind| self.may_know_kind(kind, value))
+    }
+
     pub(in crate::kernel::equality_graph) fn may_know_pointer_equation(
         &self,
         pair: WrittenPointerEquality<'_>,

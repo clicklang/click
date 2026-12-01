@@ -147,6 +147,13 @@ impl<'a> BooleanOperandView<'a> {
         Ok(())
     }
 
+    pub(in crate::kernel) fn reflexive_machine_comparison(self) -> Option<bool> {
+        let (_, relation, [left, right]) = self.comparison()?;
+        crate::kernel::machine_operand_syntax_cmp(left, right)
+            .is_eq()
+            .then(|| relation.holds(0, 0))
+    }
+
     /// Exact native Boolean identity, without exporting connective trees or
     /// primitive comparison operands. Load authority is never consulted here.
     pub(crate) fn syntax_equal(self, other: Self) -> bool {

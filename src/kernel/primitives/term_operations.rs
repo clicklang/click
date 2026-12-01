@@ -158,7 +158,7 @@ impl StoredConditionTerm {
         Self::signed_word64_order(CompareRelation::GreaterEqual, left, right)
     }
 
-    fn word32_compare(
+    pub(super) fn word32_compare(
         format: MachineIntegerType,
         relation: CompareRelation,
         left: OldMachineTerm,
@@ -181,6 +181,9 @@ impl StoredConditionTerm {
             } else {
                 relation.holds(a, b)
             });
+        }
+        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
+            return Self::shared_machine_comparison(format, relation, left, right);
         }
         Self::from_native_input(OldConditionTerm::Compare {
             format,

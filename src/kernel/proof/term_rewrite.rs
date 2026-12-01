@@ -4283,7 +4283,7 @@ impl<'a> TermRewrite<'a> {
                     };
                     return self.pointer_comparison_claim(root, *value);
                 }
-                let condition = self.condition(condition.old_form());
+                let condition = self.rewrite_written_field(condition);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
@@ -4485,7 +4485,7 @@ impl<'a> TermRewrite<'a> {
                 self.rewrite_boolean_field(v)
                     .or_else(|| self.rewrite_stored_boolean_call(v))
                     .or_else(|| self.rewrite_stored_integer_comparison(v))
-                    .unwrap_or_else(|| self.condition(v.old_form())),
+                    .unwrap_or_else(|| self.rewrite_written_field(v)),
             ),
             Term::PointerOffset(v) => Term::PointerOffset(self.contract_offset(v)),
             Term::Sequence(v)
@@ -6730,6 +6730,13 @@ impl<'a> TermRewrite<'a> {
         }
         self.visit();
         !self.checked_work_exhausted()
+    }
+
+    pub(crate) fn rewrite_written_field(
+        &mut self,
+        field: &StoredConditionTerm,
+    ) -> StoredConditionTerm {
+        self.condition(&field.written_for_condition_match())
     }
 
     pub(crate) fn condition(&mut self, v: &OldConditionTerm) -> StoredConditionTerm {
