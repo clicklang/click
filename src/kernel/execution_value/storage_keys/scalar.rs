@@ -76,16 +76,34 @@ struct MatchArmKey {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(super) enum ArgumentKey {
+pub(in crate::kernel) enum ArgumentKey {
     Program(ProgramStorageKey),
     SharedMachine(SharedMachineIntegerTerm),
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicStorageKey),
     /// An array argument; its read state is none for an array read at no state.
-    Array(Option<ProgramPoint>, ProgramStorageKey, ProgramType),
+    Array(Option<ArrayReadStateKey>, ProgramStorageKey, ProgramType),
 }
+/// Memory-named reads compare by memory contents across arenas. A selected
+/// version is named by its read key and does not need the producer's path.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum ArrayReadStateKey {
+    Memory(SharedMemory),
+    Selected(crate::kernel::program_point::ReadKey),
+}
+
+impl ArrayReadStateKey {
+    fn of(point: &ProgramPoint) -> Self {
+        if point.read_version_id().is_some() {
+            Self::Selected(point.read_key())
+        } else {
+            Self::Memory(point.shared_memory().clone())
+        }
+    }
+}
+
 impl ArgumentKey {
-    pub(super) fn native(value: &PureFunctionArgument) -> Self {
+    pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
             PureFunctionArgument::Value(value) => Self::Program(ProgramStorageKey::native(value)),
             PureFunctionArgument::SharedMachine(value) => Self::SharedMachine(value.clone()),
@@ -98,7 +116,7 @@ impl ArgumentKey {
                 pointer,
                 element_type,
             } => Self::Array(
-                point.clone(),
+                point.as_ref().map(ArrayReadStateKey::of),
                 ProgramStorageKey::native(pointer),
                 *element_type,
             ),
@@ -119,7 +137,7 @@ impl ArgumentKey {
                 pointer,
                 element_type,
             } => Self::Array(
-                point.clone(),
+                point.as_ref().map(ArrayReadStateKey::of),
                 ProgramStorageKey::shared(pointer),
                 *element_type,
             ),

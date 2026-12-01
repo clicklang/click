@@ -162,7 +162,7 @@ struct PreparedApplicationArguments {
 #[derive(Clone, Eq, PartialEq, Hash)]
 enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
-    Other(PureFunctionArgument),
+    Other(crate::kernel::execution_value::storage_keys::ArgumentKey),
     BooleanCall(Arc<PureApplicationIdentity>),
 }
 
@@ -178,7 +178,9 @@ impl PureApplicationArgumentKey {
         }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
-            None => Self::Other(argument.clone()),
+            None => Self::Other(
+                crate::kernel::execution_value::storage_keys::ArgumentKey::native(argument),
+            ),
         }
     }
 }

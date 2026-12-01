@@ -477,7 +477,7 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(in crate::kernel) use scalar::{ScalarAtom, ScalarStorageKey};
+pub(in crate::kernel) use scalar::{ArgumentKey, ScalarAtom, ScalarStorageKey};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must
