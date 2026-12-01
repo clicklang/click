@@ -498,7 +498,7 @@ impl SymbolicLayoutName {
     /// The layout and field a term names: `offsetof(L, f)` is `(L, Some(f))`
     /// and `sizeof(L)` is `(L, None)`.
     pub fn of_term(term: &OldMachineTerm) -> Option<(Self, Option<u32>)> {
-        Self::of_operand(super::MachineOperandView::Old(term))
+        Self::of_operand(term.into())
     }
 
     fn of_operand(operand: super::MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {

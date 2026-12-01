@@ -4487,12 +4487,10 @@ impl<'a> TermRewrite<'a> {
             if self.checked_work_exhausted() {
                 return exhausted_term(term);
             }
-            let result = ExecutionValue::Shared(result);
+            let result = StoredMachineTerm::from_root(result).expect("rewritten machine result");
             return match term {
-                Term::Bitvector32(_) => Term::Bitvector32(
-                    StoredMachineTerm::from_value(result).expect("rewritten machine result"),
-                ),
-                Term::ProgramValue(_) => Term::ProgramValue(result.into()),
+                Term::Bitvector32(_) => Term::Bitvector32(result),
+                Term::ProgramValue(_) => Term::ProgramValue(result.into_value().into()),
                 _ => unreachable!("stored machine result"),
             };
         }

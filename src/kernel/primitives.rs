@@ -17697,7 +17697,7 @@ impl TypeParameterName {
     /// type's size.
     /// The type whose `sizeof(T)` `term` is, for a type of abstract size.
     pub fn of_size_term(term: &OldMachineTerm) -> Option<Self> {
-        let (name, words) = MachineOperandView::Old(term).word_call()?;
+        let (name, words) = MachineOperandView::from(term).word_call()?;
         let type_name = name.strip_prefix("sizeof<")?.strip_suffix('>')?;
         if words.len() != 0 {
             return None;
