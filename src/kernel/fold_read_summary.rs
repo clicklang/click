@@ -383,7 +383,7 @@ impl BodyChecker<'_> {
                 .ok_or(FoldReadDecline::UnsupportedEndpoint),
             SpecExpression::Value(value) => value
                 .int32_word()
-                .and_then(|word| word.written_word32_literal())
+                .and_then(|word| word.written_input_view().written_word32())
                 .map(FoldEndpointTemplate::Literal)
                 .ok_or(FoldReadDecline::UnsupportedEndpoint),
             _ => Err(FoldReadDecline::UnsupportedEndpoint),
@@ -521,7 +521,7 @@ impl BodyChecker<'_> {
         match expression {
             SpecExpression::Value(value) if value.int32_word().is_some() => {
                 let word = value.int32_word().unwrap();
-                if word.written_word32_literal().is_some()
+                if word.written_input_view().written_word32().is_some()
                     || (scope == Scope::Body && word.variable() == Some(&self.item))
                 {
                     Ok(())

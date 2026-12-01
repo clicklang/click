@@ -6555,7 +6555,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::Value(value)
                         if let Some(bits) = value
                             .int32_word()
-                            .and_then(|word| word.written_word32_literal())
+                            .and_then(|word| word.written_input_view().written_word32())
                             && bits <= i32::MAX as u32 =>
                     {
                         SpecExpression::value(ProgramValue::UInt64(

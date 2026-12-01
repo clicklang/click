@@ -135,6 +135,15 @@ impl KernelTerm {
         root
     }
 
+    /// A previously selected native read can outlive its load interner. Keep
+    /// its existing load identity when projecting a storage key in another arena.
+    pub(in crate::kernel) fn selected_read_load(&self) -> Option<&Load> {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::Old(OldMachineTerm::MemoryLoad(_, cell, _)) => Some(cell.load()),
+            _ => None,
+        }
+    }
+
     /// The selected read descriptor without populating its compatibility leaf.
     /// Compared reads can carry the producer's original spelling.
     pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
@@ -246,6 +255,24 @@ fn exact_address(address: &Address) -> bool {
 mod tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn selected_read_storage_key_keeps_the_load_across_verifications() {
+        let (root, expected) = {
+            let _session = VerificationSession::enter();
+            let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Address::symbolic(Variable(998895)),
+                LoadKind::UInt32,
+            );
+            let root = KernelTerm::compared_read_operand(MachineIntegerType::UInt32, &read);
+            let key = crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(&read);
+            (root, key)
+        };
+        let _session = VerificationSession::enter();
+        assert_eq!(root.scalar_storage_key(), expected);
+    }
 
     #[test]
     fn pointer_read_execution_results_keep_definition_type_and_complete_payload() {

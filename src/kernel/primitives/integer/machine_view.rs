@@ -1077,13 +1077,16 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// The bits of a written 32-bit literal, without evaluating a compound operand.
-    pub(crate) fn written_word32_literal(self) -> Option<u32> {
-        let written = self.written_input_view().literal()?;
-        let crate::kernel::bits32_constant!(bits) = written else {
-            return None;
-        };
-        Some(constant_u32(bits))
+    /// The two written 32-bit literal forms. Constant-valued operations retain
+    /// their own roots and are read separately by `word32_constant`.
+    pub(crate) fn written_word32(self) -> Option<u32> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::Literal(
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                bits,
+            ) => Some(bits as u32),
+            _ => None,
+        }
     }
 
     pub(crate) fn word32_constant(self) -> Option<u32> {
@@ -1112,7 +1115,7 @@ impl<'a> MachineOperandView<'a> {
     /// A root-local unsigned bound, shared by native comparison constructors
     /// and retained shift domains. It never consults facts or walks a prefix.
     pub(crate) fn unsigned32_upper_bound(self) -> u32 {
-        if let Some(value) = self.literal().and_then(|value| value.constant32()) {
+        if let Some(value) = self.written_word32() {
             return value;
         }
         if let Some((format, MachineBinaryOp::BitwiseAnd, [a, b])) = self.binary()
@@ -1120,7 +1123,7 @@ impl<'a> MachineOperandView<'a> {
         {
             return [a, b]
                 .into_iter()
-                .find_map(|operand| operand.literal().and_then(|v| v.constant32()))
+                .find_map(Self::written_word32)
                 .unwrap_or(u32::MAX);
         }
         if let Some((MachineCastSpelling::UInt32From64, _, _, operand)) = self.cast()
@@ -1169,7 +1172,9 @@ impl<'a> MachineOperandView<'a> {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
                 KernelTermNode::ThreadHandle(_) => Some(CarrierWidth::Bits64),
-                KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
+                KernelTermNode::MachineLiteral(literal) => {
+                    Some(CarrierWidth::of_machine_type(literal.written_bits().0))
+                }
                 KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::MachineIf { .. }

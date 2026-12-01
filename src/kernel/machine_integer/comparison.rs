@@ -728,7 +728,7 @@ fn condition_for_operand_views_in(
         }
     }
     if format == MachineIntegerType::UInt32
-        && let Some(bound) = operands[1].literal().and_then(|word| word.constant32())
+        && let Some(bound) = operands[1].written_word32()
     {
         let upper = operands[0].unsigned32_upper_bound();
         let result = match relation {
@@ -1777,12 +1777,7 @@ fn integer_comparisons_of_widenings(
         return Vec::new();
     }
     let side = |term: MachineOperandView<'_>| -> Option<SharedIntegerTerm> {
-        if !widening(term)
-            && term
-                .literal()
-                .and_then(|literal| literal.constant32())
-                .is_none()
-        {
+        if !widening(term) && term.written_word32().is_none() {
             return None;
         }
         term.observe(MachineIntegerType::Int32).map(Into::into)
