@@ -836,7 +836,7 @@ fn collect_proposition_bitvector_variables_one(
 
 /// Plain arithmetic can reuse its syntax index across queries. Control terms,
 /// conversions, and reads need the current query's guard, binder and state rules.
-fn collect_machine_term_variables(
+pub(super) fn collect_machine_term_variables(
     operand: MachineOperandView<'_>,
     ceiling_only: bool,
     variables: &mut BTreeSet<Variable>,

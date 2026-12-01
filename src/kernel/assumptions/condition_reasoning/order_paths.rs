@@ -226,6 +226,11 @@ impl PureFactContext {
                 .try_old_form()?,
             );
         }
+        if count_fold_split_matches(left, right, self)
+            || count_fold_split_matches(right, left, self)
+        {
+            return Some(true);
+        }
         let written = [left, right];
         let normalized = [left, right].map(|operand| match operand {
             V::Shared(root) => Some(self.equality_graph.checking_word32_root(root, |child| {

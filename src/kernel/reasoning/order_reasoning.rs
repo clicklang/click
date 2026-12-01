@@ -781,15 +781,6 @@ pub(in crate::kernel) fn bitvector_equality_after_additive_cancellation(
     None
 }
 
-#[derive(Clone, Debug)]
-pub(in crate::kernel) struct CountFoldParts {
-    pub(in crate::kernel) start: OldMachineTerm,
-    pub(in crate::kernel) end: OldMachineTerm,
-    pub(in crate::kernel) accumulator: Variable,
-    pub(in crate::kernel) item: Variable,
-    pub(in crate::kernel) contribution: OldMachineTerm,
-}
-
 /// The addends of a sum of the 32-bit `format`, and the sum of its
 /// constants; a sum of the other format is an addend of its own.
 pub(in crate::kernel) fn collect_bitvector_add_terms(
@@ -810,94 +801,100 @@ pub(in crate::kernel) fn collect_bitvector_add_terms(
     }
 }
 
-pub(in crate::kernel) fn count_fold_parts(term: &OldMachineTerm) -> Option<CountFoldParts> {
-    let OldMachineTerm::RangeFold {
-        start,
-        end,
-        initial,
-        accumulator,
-        item,
-        body,
-    } = term
-    else {
-        return None;
-    };
+struct CountFoldParts<'a> {
+    start: MachineOperandView<'a>,
+    end: MachineOperandView<'a>,
+    accumulator: Variable,
+    item: Variable,
+    contribution: MachineOperandView<'a>,
+    reads_item: bool,
+}
 
-    if initial.as_ref() != &OldMachineTerm::constant(0) {
-        return None;
+impl<'a> CountFoldParts<'a> {
+    fn read(term: MachineOperandView<'a>) -> Option<Self> {
+        let (accumulator, item, [start, end, initial, body]) = term.fold()?;
+        if initial.literal()? != OldMachineTerm::constant(0) || accumulator == item {
+            return None;
+        }
+        let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = body.binary()?
+        else {
+            return None;
+        };
+        let contribution = if left.variable() == Some(&accumulator) {
+            right
+        } else if right.variable() == Some(&accumulator) {
+            left
+        } else {
+            return None;
+        };
+        // Only an additive contribution independent of the running total can
+        // be summed separately over the two halves.
+        let _scope = crate::instrumentation::CheckedCollectionScope::new();
+        let mut free = BTreeSet::new();
+        variable_collection::collect_machine_term_variables(contribution, false, &mut free);
+        if crate::instrumentation::checked_collection_exhausted() || free.contains(&accumulator) {
+            return None;
+        }
+        Some(Self {
+            start,
+            end,
+            accumulator,
+            item,
+            contribution,
+            reads_item: free.contains(&item),
+        })
     }
-
-    let contribution = match body.as_ref() {
-        binary_term!(Int32, Add, left, right)
-            if left.as_ref() == &OldMachineTerm::Variable(*accumulator) =>
-        {
-            right.as_ref().clone()
-        }
-        binary_term!(Int32, Add, left, right)
-            if right.as_ref() == &OldMachineTerm::Variable(*accumulator) =>
-        {
-            left.as_ref().clone()
-        }
-        _ => return None,
-    };
-
-    Some(CountFoldParts {
-        start: start.as_ref().clone(),
-        end: end.as_ref().clone(),
-        accumulator: *accumulator,
-        item: *item,
-        contribution,
-    })
 }
 
-pub(in crate::kernel) fn count_fold_split_matches(
-    whole: &OldMachineTerm,
-    split: &OldMachineTerm,
+pub(in crate::kernel) fn count_fold_split_matches<'a>(
+    whole: MachineOperandView<'a>,
+    split: MachineOperandView<'a>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some(whole) = count_fold_parts(whole) else {
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, halves)) = split.binary() else {
         return false;
     };
-    let binary_term!(Int32, Add, left, right) = split else {
+    let Some(whole) = CountFoldParts::read(whole) else {
         return false;
     };
-
-    count_fold_split_parts_match(&whole, left.as_ref(), right.as_ref(), assumptions)
-        || count_fold_split_parts_match(&whole, right.as_ref(), left.as_ref(), assumptions)
-}
-
-pub(in crate::kernel) fn count_fold_split_parts_match(
-    whole: &CountFoldParts,
-    first: &OldMachineTerm,
-    second: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    let (Some(first), Some(second)) = (count_fold_parts(first), count_fold_parts(second)) else {
+    let [Some(first), Some(second)] = halves.map(CountFoldParts::read) else {
         return false;
     };
-
-    whole.accumulator == first.accumulator
-        && whole.accumulator == second.accumulator
-        && whole.item == first.item
-        && whole.item == second.item
-        && assumptions.bitvector_terms_proven_equal(&whole.contribution, &first.contribution)
-        && assumptions.bitvector_terms_proven_equal(&whole.contribution, &second.contribution)
-        && assumptions.bitvector_terms_proven_equal(&whole.start, &first.start)
-        && assumptions.bitvector_terms_proven_equal(&first.end, &second.start)
-        && assumptions.bitvector_terms_proven_equal(&whole.end, &second.end)
-        // The split identity fold(lo,hi) = fold(lo,mid) + fold(mid,hi) only
-        // holds for lo <= mid <= hi. With half-open ranges a `mid` outside
-        // [lo, hi] makes one side empty and the other over-count, so without
-        // these bound checks the rule proves false equalities (e.g.
-        // lo=0, mid=5, hi=2 gives 2 == 3).
-        && assumptions.decide_boolean_operand(StoredConditionTerm::signed_less_equal(
-            first.start.clone(),
-            first.end.clone(),
-        ).producer_view()) == Some(true)
-        && assumptions.decide_boolean_operand(StoredConditionTerm::signed_less_equal(
-            second.start.clone(),
-            second.end.clone(),
-        ).producer_view()) == Some(true)
+    let format = MachineIntegerType::Int32;
+    let compare = |relation, a, b| {
+        let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format,
+            relation,
+            [a, b],
+        );
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
+    };
+    let equal = |a, b| match (a, b) {
+        (MachineOperandView::Old(a), MachineOperandView::Old(b)) => {
+            assumptions.bitvector_terms_proven_equal(a, b)
+        }
+        _ => compare(CompareRelation::Equal, a, b),
+    };
+    let same_callback = |part: &CountFoldParts<'a>| {
+        whole.accumulator == part.accumulator
+            && whole.item == part.item
+            && if whole.reads_item || part.reads_item {
+                // Outer facts about the item are outside its callback scope.
+                whole.contribution.retain(format) == part.contribution.retain(format)
+            } else {
+                equal(whole.contribution, part.contribution)
+            }
+    };
+    let adjacent = |a: &CountFoldParts<'a>, b: &CountFoldParts<'a>| {
+        equal(whole.start, a.start)
+            && equal(a.end, b.start)
+            && equal(whole.end, b.end)
+            && compare(CompareRelation::LessEqual, a.start, a.end)
+            && compare(CompareRelation::LessEqual, b.start, b.end)
+    };
+    same_callback(&first)
+        && same_callback(&second)
+        && (adjacent(&first, &second) || adjacent(&second, &first))
 }
 
 /// Congruence for two int32-carrier range folds.

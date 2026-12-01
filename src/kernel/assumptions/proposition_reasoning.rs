@@ -4526,6 +4526,7 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
+        let [left, right] = [left, right].map(MachineOperandView::Old);
         count_fold_split_matches(left, right, self) || count_fold_split_matches(right, left, self)
     }
 
