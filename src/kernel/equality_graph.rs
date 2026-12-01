@@ -2554,26 +2554,16 @@ impl EqualityGraph {
         operands: [crate::kernel::MachineOperandView<'_>; 2],
         value: bool,
     ) -> bool {
-        use crate::kernel::MachineOperandView as V;
-        let mut state = self.state.lock().expect("equality graph");
-        if !state.terms.may_know_int32_add_overflow(value) {
-            return false;
-        }
-        match operands {
-            [V::Old(left), V::Old(right)] => {
-                self.register_machine_operands(&mut state, left, right)
+        with_graph_machine_operands(operands, |operands| {
+            let mut state = self.state.lock().expect("equality graph");
+            if !state.terms.may_know_int32_add_overflow(value) {
+                return false;
             }
-            _ => {
-                for operand in operands {
-                    if let V::Old(term) = operand {
-                        self.register_machine_operands(&mut state, term, term);
-                    }
-                }
-            }
-        }
-        let result = state.terms.knows_int32_add_overflow_views(operands, value);
-        state.close(Vec::new());
-        result
+            self.register_expression_operands(&mut state, operands, [], []);
+            let result = state.terms.knows_int32_add_overflow_views(operands, value);
+            state.close(Vec::new());
+            result
+        })
     }
 
     pub(in crate::kernel) fn knows_bool_value(

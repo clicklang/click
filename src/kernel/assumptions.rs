@@ -7927,11 +7927,8 @@ impl PureFactContext {
         if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
             return false;
         }
-        // The old graph query registers reads and pointer dependencies in
-        // the written operands before looking up the ordered application.
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
         self.equality_graph
-            .knows_int32_add_overflow_views([&*left, &*right].map(MachineOperandView::Old), value)
+            .knows_int32_add_overflow_views(operands, value)
     }
 
     fn knows_condition_or_stated_separation(
