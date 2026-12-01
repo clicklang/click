@@ -619,6 +619,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
                     "a native operand is never an Integer literal, binder or conversion: {term:?}"
@@ -990,6 +991,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
             | SurfaceTerm::NativeLet { .. }
@@ -1069,6 +1071,29 @@ impl AnnotationLowerer<'_> {
                 node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(
                     self.lower_surface_native(value, environment)?,
                 )),
+            });
+        }
+        // As the Syntax lowering reaches an algebraic conditional: its
+        // condition, then its branches, which must have one type.
+        if let SurfaceTerm::AlgebraicIf {
+            condition,
+            then_branch,
+            else_branch,
+        } = term
+        {
+            let condition = self.lower_surface_proposition(condition, environment)?;
+            let then_branch = self.lower_surface_algebraic(then_branch, environment)?;
+            let else_branch = self.lower_surface_algebraic(else_branch, environment)?;
+            if then_branch.algebraic_type != else_branch.algebraic_type {
+                return Err("an algebraic `if` has branches of two types".to_string());
+            }
+            return Ok(SpecAlgebraicExpression {
+                algebraic_type: then_branch.algebraic_type.clone(),
+                node: SpecAlgebraicExpressionNode::If {
+                    condition: Box::new(condition),
+                    then_branch: Box::new(then_branch),
+                    else_branch: Box::new(else_branch),
+                },
             });
         }
         // As the Syntax lowering reads a name among the algebraic bindings.
@@ -2208,6 +2233,23 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicName {
                 name: name.clone(),
                 algebraic_type,
+            };
+        }
+        // An algebraic conditional: its condition a clause, its branches
+        // algebraic terms.
+        if let SyntaxTerm::If { .. } = &term {
+            let SyntaxTerm::If {
+                condition,
+                then_branch,
+                else_branch,
+            } = term
+            else {
+                unreachable!("matched above");
+            };
+            return SurfaceTerm::AlgebraicIf {
+                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                then_branch: Box::new(self.algebraic_surface_term(*then_branch, typing)),
+                else_branch: Box::new(self.algebraic_surface_term(*else_branch, typing)),
             };
         }
         if let SyntaxTerm::Call { name, arguments } = &term
