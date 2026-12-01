@@ -113,7 +113,7 @@ impl KernelTerm {
         };
         Some(OldMachineTerm::BoolCast {
             to: *destination,
-            value: StoredConditionTerm::from_root(operand.clone()).expect("Boolean cast guard"),
+            value: StoredConditionTerm::from_root(operand.clone())?,
         })
     }
 
