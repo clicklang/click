@@ -1466,7 +1466,9 @@ fn execute_program_aggregate_step_paths(
     );
     register_block_alignment(&pointer.base, layout.alignment_bytes());
     // The temporary's allocation, the copy into it, and its freezing are
-    // the steps of this one region, installed together.
+    // the steps of this one region, installed together. The copy reads at
+    // the point the region begins.
+    let site = state.program_point();
     let mut allocated = state.clone();
     allocated.stage_memory(allocated.memory.clone().with_classed_block(
         pointer.base.clone(),
@@ -1488,6 +1490,7 @@ fn execute_program_aggregate_step_paths(
     let result = ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer);
     let mut paths = execute_program_aggregate_copy_paths(
         &allocated,
+        &site,
         &ProgramExpression::Value(result.clone()),
         expression,
         layout,
@@ -1544,8 +1547,11 @@ fn memory_region_write_obligation_outcome(
     None
 }
 
+/// `site` is the point the copy reads at: the point the atomic region it
+/// belongs to began at. `state` may have staged steps of that region.
 fn execute_program_aggregate_copy_paths(
     state: &ExecutionState,
+    site: &ProgramPoint,
     target: &ProgramExpression,
     source: &ProgramExpression,
     layout: &AggregateLayout,
@@ -1687,6 +1693,7 @@ fn execute_program_aggregate_copy_paths(
             let mut state = state.clone();
             let next_memory = match crate::kernel::functions::copy_aggregate_fields_checked_at(
                 &state,
+                site,
                 source_pointer.address(),
                 target_pointer.address(),
                 layout,
@@ -4933,6 +4940,7 @@ fn execute_execution_statement_leaf_paths(
         } => {
             let mut paths = execute_program_aggregate_copy_paths(
                 state,
+                &state.program_point(),
                 target,
                 source,
                 layout,

@@ -1939,6 +1939,16 @@ pub fn boxed(x: u32) -> u32 {
 against `requires x < 100; ensures result == x + 1;` by running the body
 and closing the goal.
 
+A box of a scalar, `Box<u32>` or `Box<u64>`, is the address of its value,
+a `uint32*` or `uint64*`. `Box::new(x)` copies `x`, a constant or a local,
+into a new allocation through the library's `Box::new<u32>`, `*b` reads and
+writes it, and its drop frees it through `Box::drop<u32>`. A sidecar names
+its type resource as for a box of a struct, `Box<u64>(b)`, the library's
+`type Box<T>` at `u64`, and prints it back that way.
+[`design/charon-trial/scalar-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/scalar-boxes/scalar.click)
+verifies making, reading and writing one, passing and returning a
+`Box<u64>` by value, and matching on an `Option<Box<u32>>`.
+
 An `Option<Box<R>>` is the box's address, or null for `None`. `Some(b)` and
 `None` make one, a `match` tests it for null and moves the box out of `Some`,
 and its drop frees a `Some` box (freeing null has no effect).

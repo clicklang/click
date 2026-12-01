@@ -820,10 +820,10 @@ fn written_predicate_operand(root: &KernelTerm) -> std::borrow::Cow<'_, OldMachi
 }
 
 impl KernelTerm {
-    /// Read the exact spelling of a signed order whose operands take constant space.
+    /// Read the exact spelling of a 32-bit order whose operands take constant space.
     pub(in crate::kernel) fn shallow_written_order(&self) -> Option<OldConditionTerm> {
         let KernelTermNode::BoolCompare {
-            format: MachineIntegerType::Int32,
+            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             relation,
             arguments: [left, right],
         } = self.node()
@@ -841,7 +841,7 @@ impl KernelTerm {
             operand.written_shallow_machine_arithmetic()
         };
         Some(OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
+            format: *format,
             relation: *relation,
             left: Box::new(shallow(left)?),
             right: Box::new(shallow(right)?),
@@ -1002,7 +1002,7 @@ impl StoredConditionTerm {
         )
     }
 
-    fn machine_predicate_operands(
+    pub(super) fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> [KernelTerm; 2] {
@@ -1307,7 +1307,7 @@ impl StoredConditionTerm {
         Some((a, b))
     }
 
-    /// Read a signed comparison for a consumer that still matches written syntax.
+    /// Read a comparison for a consumer that still matches written syntax.
     /// Shallow operands can be read directly without caching an exported Boolean.
     pub(in crate::kernel) fn written_for_condition_match(
         &self,

@@ -515,6 +515,17 @@ fn decode(text: &str) -> Option<(String, &str)> {
     Some((segments.join("::"), rest))
 }
 
+/// The scalars a box's type resource is spelled at, `Box<u64>`.
+const SCALAR_NAMES: &[&str] = &[
+    "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "bool",
+];
+
+/// Whether `word` names a box's type resource at a scalar, or an option of
+/// one: `Box_A3_u64` or `Option_A10_Box_A3_u64`.
+fn boxed_scalar_instance(word: &str) -> bool {
+    word.starts_with("Box_A") || word.starts_with("Option_A") && word.contains("Box_A")
+}
+
 /// `text` with each whole identifier that names a generic resource's
 /// instance at Rust types, `Option_A39_Box_A31___rust_q_I10_box_fields_I4_Cell`,
 /// spelled as a sidecar writes it, `Option<Box<box_fields::Cell>>`.
@@ -535,7 +546,7 @@ fn display_resource_instances(text: &str) -> Cow<'_, str> {
         }
         let word = &text[start..at];
         if word.contains("_A")
-            && word.contains(PREFIX)
+            && (word.contains(PREFIX) || boxed_scalar_instance(word))
             && let Some(display) = resource_instance_display(word)
         {
             output.push_str(&text[copied..start]);
@@ -565,7 +576,13 @@ pub(crate) fn resource_instance_display(name: &str) -> Option<String> {
         let spelled = instance_type_arguments(name, base)?
             .iter()
             .map(|argument| {
-                rust_display_name(argument).or_else(|| resource_instance_display(argument))
+                rust_display_name(argument)
+                    .or_else(|| resource_instance_display(argument))
+                    // A box's type resource at a scalar, `Box<u64>`.
+                    .or_else(|| {
+                        (base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
+                            .then(|| argument.to_string())
+                    })
             })
             .collect::<Option<Vec<_>>>()?;
         Some(format!("{base}<{}>", spelled.join(", ")))
@@ -575,6 +592,9 @@ pub(crate) fn resource_instance_display(name: &str) -> Option<String> {
 /// `text` with every whole importer name it contains spelled as its path.
 pub fn display_rust_names(text: &str) -> Cow<'_, str> {
     if !text.contains(PREFIX) {
+        if text.contains("Box_A") {
+            return display_resource_instances(text);
+        }
         return Cow::Borrowed(text);
     }
     if let Cow::Owned(instances) = display_resource_instances(text) {
@@ -625,6 +645,15 @@ mod tests {
         );
         // A name whose arguments are not Rust items is kept.
         assert_eq!(display_rust_names("cell_A3_i32(p)"), "cell_A3_i32(p)");
+        let mut scalar = "Box".to_string();
+        push_type_argument(&mut scalar, "u64");
+        let mut scalar_option = "Option".to_string();
+        push_type_argument(&mut scalar_option, &scalar);
+        assert_eq!(
+            display_rust_names(&format!("unfold({scalar}(b)); fold({scalar_option}(o));")),
+            "unfold(Box<u64>(b)); fold(Option<Box<u64>>(o));",
+            "{scalar}"
+        );
     }
 
     #[test]

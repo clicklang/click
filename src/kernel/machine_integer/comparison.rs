@@ -45,7 +45,7 @@ pub(crate) fn structural_machine_comparison_view(
                 return Some(ComparisonOperand::Written(value));
             }
             crate::kernel::MachineOperandView::Shared(root)
-                if format == MachineIntegerType::Int32
+                if format.format().bits() == 32
                     && relation != crate::kernel::CompareRelation::Equal
                     && let Some(atom) = root.written_machine_atom() =>
             {

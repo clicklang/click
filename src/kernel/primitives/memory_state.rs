@@ -7037,7 +7037,7 @@ impl SymbolicMemory {
     ) -> Self {
         let value = crate::kernel::eval::symbolic_storage_cell_value(
             &self,
-            None,
+            &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
             true,
