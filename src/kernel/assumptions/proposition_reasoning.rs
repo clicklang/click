@@ -607,7 +607,7 @@ impl PureFactContext {
                     // `int32` comparison of its operands' widenings does
                     // (`narrow_comparison_as_int32`), which the 32-bit
                     // routes above prove.
-                    || condition.written_numeric_comparison().and_then(crate::kernel::machine_integer::comparison::narrow_comparison_as_int32)
+                    || crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.producer_view())
                     .is_some_and(|widened| {
                         self.proves_atomic_without_search_in(
                             &Proposition::condition_is(widened, *value),
@@ -3882,7 +3882,7 @@ impl PureFactContext {
                     // match the two in their common 32-bit spelling.
                     let widened =
                         crate::kernel::machine_integer::comparison::narrow_comparison_as_int32;
-                    let (left, right) = (widened(pattern), widened(target));
+                    let (left, right) = (widened(pattern.into()), widened(target.into()));
                     if left.is_some() || right.is_some() {
                         let native = |field: Option<&StoredConditionTerm>| {
                             field.is_none_or(|f| f.try_old_form().is_some())
@@ -4007,7 +4007,7 @@ impl PureFactContext {
         // comparison of its operands' widenings, the fact it is one with
         // (rule K8), as `condition_match_key` files it.
         let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32;
-        match (widened(fact), widened(target)) {
+        match (widened(fact.into()), widened(target.into())) {
             (None, None) => {}
             (fact_widened, target_widened) => {
                 let left = fact_widened.as_ref().map_or(
