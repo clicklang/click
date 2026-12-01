@@ -1,9 +1,10 @@
 # Abstract types: generic code verified once for every `T`
 
 Status: approved (2026-12-01). Step 1's `alignof(T)` term and `aligned(p,
-alignof(T))`, and step 2's zero-byte ranges and size-zero split at concrete
-instances, are implemented; the layout facts of section 1 arrive with their
-first consumer (step 3); steps 3-5 are not implemented.
+alignof(T))`, step 2's zero-byte ranges and size-zero split at concrete
+instances, and the first half of step 3 (the split at an abstract `T` and
+`sizeof(T) <= isize::MAX`) are implemented; the rest of step 3 and steps 4-5
+are not.
 
 ## Scope
 
@@ -190,6 +191,15 @@ Each step is one pull request.
 3. `Box<T>` at a type parameter in the Rust importer and sidecars, with the
    size-zero split as a contract condition at an abstract `T` and the fact
    `sizeof(T) <= isize::MAX` (acceptance cases 1 and 2).
+   - 3a (implemented; `design/charon-trial/generic-boxes`): guarded
+     `allocates` and `consumes`. A call decides the guard from its facts or
+     splits on it; the result is a fresh block only where the guard holds;
+     `sizeof(T)` is recognized as at most `isize::MAX`; `*result` of a
+     returned `Box<T>` is the whole `T`. `fn boxed<T>(x: T) -> Box<T>`
+     verifies once.
+   - 3b: the type resource `Box<T>(b)` at a type parameter, so generic code
+     that drops a box (`fn unboxed<T>(b: Box<T>) -> T`) holds its guarded
+     allocation; `Box<T>` at an instantiated parameter in the importer.
 4. Abstract type resources `T(v)` and the abstract drop; lift the `Copy` and
    `Clone` bound on generic resources and drop glue (case 3).
 5. Derived type resources and drop glue for generic structs and enums (case

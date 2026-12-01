@@ -481,6 +481,21 @@ pub(super) fn symbolic_contract_result(
     interface: &FunctionContractInterface,
     variable: Variable,
 ) -> ProgramValue {
+    symbolic_contract_result_with_freshness(
+        interface,
+        variable,
+        interface.fresh_result_allocation(),
+    )
+}
+
+/// The result of a call whose `allocates` holds exactly when `fresh`: a
+/// guarded `allocates`, `if sizeof(T) != 0 { allocates(result, sizeof(T));
+/// }`, makes a new block only where the call shows its guard.
+pub(super) fn symbolic_contract_result_with_freshness(
+    interface: &FunctionContractInterface,
+    variable: Variable,
+    fresh: bool,
+) -> ProgramValue {
     // An aggregate returned by value is not a pointer the callee handed over:
     // it is a fresh object the C abstract machine creates for the caller to
     // copy out of, and the program has no name and no prior pointer for it.
@@ -501,7 +516,7 @@ pub(super) fn symbolic_contract_result(
     // `AddressBase::proven_distinct` separates from every other block, as
     // it does `malloc`'s. Identities come from the kernel's one variable
     // allocator, so no other block has this one.
-    if interface.fresh_result_allocation() && interface.return_type().is_pointer() {
+    if fresh && interface.return_type().is_pointer() {
         return ProgramValue::typed_pointer(
             Address::new(AddressBase::Heap(variable.0), AddressOffset::constant(0)),
             interface.return_type(),

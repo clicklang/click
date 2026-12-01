@@ -294,9 +294,10 @@ fn qualified_record_name(name: &a::Name, krate: &str) -> Result<String, String> 
 fn boxed_type_name(pointee: &Type) -> String {
     match pointee {
         Type::Record { name } => name.clone(),
+        Type::Parameter { name } => name.clone(),
         other => other
             .scalar_name()
-            .expect("a box holds a crate struct or a scalar")
+            .expect("a box holds a crate struct, a scalar or a type parameter")
             .to_string(),
     }
 }
@@ -1331,7 +1332,10 @@ impl Adapter<'_> {
     fn boxable(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(p)
             if self.records.contains_key(&p.id) || self.generic_records.contains_key(&p.id))
-            || matches!(ty.kind(), a::TyKind::Scalar(_))
+            // A scalar, or a type parameter, which a call's signature may
+            // give a scalar: `Box<T>` of `boxed::<u32>`.
+            || matches!(self.ty(ty), Ok(resolved)
+                if resolved.is_scalar() || matches!(resolved, Type::Parameter { .. }))
     }
     /// The crate struct a `Box<R>` or an `Option<Box<R>>` holds.
     fn boxed_record<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
@@ -2773,6 +2777,10 @@ impl BodyAdapter<'_, '_> {
                             )
                         }
                         (scalar, operand) if scalar.is_scalar() => {
+                            (self.operand(operand)?, Vec::new())
+                        }
+                        // A value of a type parameter moves into the box.
+                        (Type::Parameter { .. }, operand @ a::Operand::Move(_)) => {
                             (self.operand(operand)?, Vec::new())
                         }
                         _ => {

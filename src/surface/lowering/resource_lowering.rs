@@ -1017,12 +1017,9 @@ fn materialize_symbolic_access_resource_cells(
             continue;
         };
         match resource {
-            ResourceClause::Conditional { .. } => {
-                return Err(ClickError::new(
-                    "conditional resource assertions are supported only in loop contracts",
-                ));
-            }
-            ResourceClause::Named { .. } => {}
+            // A resource held only under a condition seeds nothing: its
+            // memory is not known to be held at entry.
+            ResourceClause::Conditional { .. } | ResourceClause::Named { .. } => {}
             ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
                 if !segment.is_uninitialized() {
                     memory = seed(memory, segment)?;
@@ -1873,6 +1870,13 @@ pub(in crate::surface) fn resource_context_from_requirements(
     let clause_parameters = ClauseParameters::new(parameter_binding.parameters, &values, state)
         .with_index(parameter_binding.index);
     for requirement in requires {
+        // A resource consumed under a condition, `if sizeof(T) != 0 {
+        // consumes allocation(b, sizeof(T)); }`, is not held at entry: the
+        // call takes it only where its guard holds, and an entry that holds
+        // less than the caller gave up is sound.
+        if let Requirement::Resource(ResourceClause::Conditional { .. }) = requirement {
+            continue;
+        }
         if let Requirement::Resource(resource) = requirement {
             // This builds a provisional context under declared entry premises.
             // Resource arguments may contain
@@ -2215,7 +2219,7 @@ fn lower_resource_clause_with_values_mode_at_entry(
     let (parameters, values) = (clause_parameters.parameters, clause_parameters.values);
     match resource {
         ResourceClause::Conditional { .. } => Err(ClickError::new(
-            "conditional resource assertions require loop-contract lowering",
+            "a verified function cannot yet consume a resource under a condition; a library or extern contract can, `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`",
         )),
         ResourceClause::Named { binding, resource } => {
             let lowered = lower_resource_clause_with_values_mode_at_entry(

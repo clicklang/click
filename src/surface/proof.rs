@@ -2691,6 +2691,28 @@ fn evaluate_entry_resource_context(
             resource_environment,
             Some(&mut range_sources),
         )?;
+    // A resource consumed under a condition, `if sizeof(T) != 0 { consumes
+    // allocation(b, sizeof(T)); }`, is not held at entry: a call takes it
+    // only where its guard holds, and an entry that holds less than the
+    // caller gave up is sound. The kept clauses keep their range sources.
+    let (resource_specs, range_sources) =
+        if resource_specs.iter().any(|spec| spec.guard().is_some()) {
+            let mut kept = Vec::with_capacity(resource_specs.len());
+            let mut sources = BTreeMap::new();
+            for (index, spec) in resource_specs.into_iter().enumerate() {
+                if spec.guard().is_some() {
+                    continue;
+                }
+                if let Some(source) = range_sources.remove(&index) {
+                    sources.insert(kept.len(), source);
+                }
+                kept.push(spec);
+            }
+            (kept, sources)
+        } else {
+            (resource_specs, range_sources)
+        };
+    let mut range_sources = range_sources;
     if resource_specs.is_empty() {
         return Ok((state, Vec::new()));
     }

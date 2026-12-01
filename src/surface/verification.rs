@@ -6288,6 +6288,24 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .any(|clause| clause.view_source.is_some());
     let mut view_inputs = BTreeMap::new();
     let mut resource_clause_index = 0;
+    // A guard elaborates over the function's file-scope bindings, as the
+    // contract summary's clauses do; built only when some guard needs it.
+    let guard_entry_state = std::cell::OnceCell::new();
+    let elaborate_guard = |condition: &SyntaxProposition| {
+        crate::surface::lowering::elaborate_requirement_proposition(
+            ParameterBinding::new(parsed_function.parameters(), &[]),
+            guard_entry_state.get_or_init(|| {
+                crate::kernel::initialize_program_function_globals(
+                    &ExecutionState::new(),
+                    &parsed_function.to_kernel_function(),
+                )
+            }),
+            condition,
+            spec_definitions,
+            parsed_function.global_declarations(),
+        )
+        .map_err(ClickError::new)
+    };
     for (index, requirement) in function_block.requires().iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -6297,12 +6315,27 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             .copied()
             .unwrap_or((resource_clause_index, resource_clause_count));
         let first_spec = requires.len();
+        // A consumed resource under a condition the types leave open,
+        // `if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }`, is
+        // consumed exactly when its guard holds at the call.
+        let (resource, guard) = match resource {
+            ResourceClause::Conditional {
+                condition,
+                resource,
+            } => (resource.as_ref(), Some(elaborate_guard(condition)?)),
+            resource => (resource, None),
+        };
         append_entry_resource_specs(
             resource,
             parsed_function.parameters(),
             resource_environment,
             &mut requires,
         )?;
+        if let Some(guard) = &guard {
+            for spec in &mut requires[first_spec..] {
+                *spec = spec.clone().with_guard(guard.clone());
+            }
+        }
         if let Some(ranges) = entry_ranges.as_deref_mut() {
             match resource {
                 ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
@@ -6377,9 +6410,6 @@ pub(super) fn function_resource_summary_with_entry_ranges(
         .filter(|ensure| matches!(ensure.ensure(), Ensure::Resource(_)))
         .count();
     let ensure_positions = function_block.resource_ensure_positions();
-    // A guard elaborates over the function's file-scope bindings, as the
-    // contract summary's clauses do; built only when some guard needs it.
-    let guard_entry_state = std::cell::OnceCell::new();
     let mut ensure_clause_index = 0;
     for ensure in function_block.ensures() {
         let Ensure::Resource(resource) = ensure.ensure() else {
@@ -6432,19 +6462,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                     &result_substitutions,
                 )
                 .map_err(ClickError::new)?;
-                crate::surface::lowering::elaborate_requirement_proposition(
-                    ParameterBinding::new(parsed_function.parameters(), &[]),
-                    guard_entry_state.get_or_init(|| {
-                        crate::kernel::initialize_program_function_globals(
-                            &ExecutionState::new(),
-                            &parsed_function.to_kernel_function(),
-                        )
-                    }),
-                    &condition,
-                    spec_definitions,
-                    parsed_function.global_declarations(),
-                )
-                .map_err(ClickError::new)
+                elaborate_guard(&condition)
             })
             .transpose()?;
         for mut spec in specs {
