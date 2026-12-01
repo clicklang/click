@@ -457,7 +457,7 @@ impl PureFactContext {
         self.decide_as_written(field.try_old_form()?)
     }
 
-    fn decide_overflow_as_written(
+    pub(super) fn known_overflow_as_written(
         &self,
         field: &StoredConditionTerm,
         format: MachineIntegerType,
@@ -468,16 +468,24 @@ impl PureFactContext {
             return Some(value);
         }
         let operands = [left, right].map(MachineOperandView::Old);
-        if let Some(value) = [true, false]
+        let value = [true, false]
             .into_iter()
-            .find(|&value| self.knows_overflow_in_equality_graph(format, op, operands, value))
-        {
-            record_implicit_consulted_premises(
-                self,
-                &Proposition::condition_is(field.clone(), value),
-            );
+            .find(|&value| self.knows_overflow_in_equality_graph(format, op, operands, value))?;
+        record_implicit_consulted_premises(self, &Proposition::condition_is(field.clone(), value));
+        Some(value)
+    }
+
+    fn decide_overflow_as_written(
+        &self,
+        field: &StoredConditionTerm,
+        format: MachineIntegerType,
+        op: OverflowOperation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if let Some(value) = self.known_overflow_as_written(field, format, op, [left, right]) {
             return Some(value);
         }
+        let operands = [left, right].map(MachineOperandView::Old);
         let [a, b] = [left, right].map(|value| self.simplify_bitvector_under_assumptions(value));
         let simplified = StoredConditionTerm::machine_overflows(format, op, a, b);
         if let Some(value) = simplified.producer_view().constant() {
@@ -1821,7 +1829,19 @@ impl PureFactContext {
         )
     }
 
-    pub(in crate::kernel::assumptions) fn exact_overflow_value(
+    pub(in crate::kernel) fn exact_overflow_as_written(
+        &self,
+        field: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let (crate::kernel::BitvectorComparisonOp::Overflows(format, op), [left, right]) =
+            field.written_machine_predicate_operands()?
+        else {
+            return None;
+        };
+        self.exact_overflow_value(format, op, left, right)
+    }
+
+    fn exact_overflow_value(
         &self,
         format: MachineIntegerType,
         op: OverflowOperation,

@@ -1776,7 +1776,7 @@ fn obligation_has_known_condition_consequent(
             condition
                 .producer_view()
                 .constant()
-                .or_else(|| assumptions.difference_decision(condition.try_old_form()?, &[]))
+                .or_else(|| assumptions.stored_difference_decision(condition))
                 == Some(*value)
         }
         _ => false,

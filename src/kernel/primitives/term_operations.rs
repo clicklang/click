@@ -5394,6 +5394,9 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             if let Some([left, right]) = operand.equality() {
                 return *value && left.syntax_equal(right);
             }
+            if operand.overflow().is_some() {
+                return false;
+            }
             condition.try_old_form().and_then(|native| {
                 native
                     .reflexive_value()

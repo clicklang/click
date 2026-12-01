@@ -7337,6 +7337,17 @@ impl PureFactContext {
         })
     }
 
+    pub(in crate::kernel) fn stored_difference_decision(
+        &self,
+        condition: &StoredConditionTerm,
+    ) -> Option<bool> {
+        let view = condition.producer_view();
+        if view.overflow().is_some() {
+            return self.fast_overflow_decision(view);
+        }
+        self.difference_decision(condition.try_old_form()?, &[])
+    }
+
     /// The fast decisions with no search: the difference graph, asked the
     /// question and its canonical form, and the keyed pointer and division
     /// rules.
@@ -7382,58 +7393,84 @@ impl PureFactContext {
                 return Some(false);
             }
         }
-        let graph = self.condition_difference_graph();
-        // A load in the question may be spelled as the load itself where
-        // the facts name it by its load variable: its canonical form, equal
-        // by definition, is asked too.
-        let decide_canonical = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
+        let decide = |graph: &crate::kernel::difference_graph::DifferenceGraph| {
             let written = BooleanOperandView::Native(condition);
-            let canonical = crate::kernel::eval::canonical_condition(written);
-            if written.overflow().is_some() {
-                return (!canonical.producer_view().syntax_equal(written))
-                    .then(|| graph.decide_stored(&canonical))
-                    .flatten();
+            if let Some((format, operation, operands)) = written.overflow() {
+                return self.fast_overflow_on_graph(graph, format, operation, operands);
             }
-            let canonical = canonical.producer_view().native();
-            (canonical.as_ref() != condition)
-                .then(|| graph.decide(canonical.as_ref()))
-                .flatten()
-        };
-        // A pointer comparison the graph leaves open may still be decided
-        // unequal by the keyed null-ness and separation indexes
-        // (`decide_pointer_disequality`), which search nothing.
-        let pointer_disequality = || match condition {
-            OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..) => {
-                self.decide_pointer_disequality(condition)
-            }
-            // `left != INT_MIN or right != -1` kept whole as a fact: two
-            // keyed lookups (`divide_overflow_excluded_by_disjunction`).
-            _ => {
-                let (MachineIntegerType::Int32, OverflowOperation::Divide, operands) =
-                    BooleanOperandView::Native(condition).overflow()?
-                else {
-                    return None;
-                };
-                self.divide_overflow_excluded_by_disjunction(operands)
-                    .then_some(false)
-            }
-        };
-        if extra.is_empty() {
-            return graph
+            graph
                 .decide(condition)
-                .or_else(|| decide_canonical(graph))
-                .or_else(pointer_disequality)
-                .or_else(|| aliased_operands(graph, condition));
+                .or_else(|| {
+                    let canonical = crate::kernel::eval::canonical_condition(written);
+                    let canonical = canonical.producer_view().native();
+                    (canonical.as_ref() != condition)
+                        .then(|| graph.decide(canonical.as_ref()))
+                        .flatten()
+                })
+                .or_else(|| match condition {
+                    OldConditionTerm::AddressEqual(..)
+                    | OldConditionTerm::AddressOffsetEqual(..) => {
+                        self.decide_pointer_disequality(condition)
+                    }
+                    _ => None,
+                })
+        };
+        let graph = self.condition_difference_graph();
+        if extra.is_empty() {
+            return decide(graph);
         }
         let mut graph = graph.clone();
         for (fact, value) in extra {
             graph.assume_condition(fact, *value);
         }
+        decide(&graph)
+    }
+
+    pub(in crate::kernel) fn fast_overflow_decision(
+        &self,
+        view: BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        let (format, operation, operands) = view.overflow()?;
+        self.fast_overflow_on_graph(
+            self.condition_difference_graph(),
+            format,
+            operation,
+            operands,
+        )
+    }
+
+    fn fast_overflow_on_graph(
+        &self,
+        graph: &crate::kernel::difference_graph::DifferenceGraph,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        // Keep the exact names used by the division fact and alias registries.
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        let written = written.each_ref().map(|operand| operand.as_ref());
+        let operands = written.map(MachineOperandView::Old);
         graph
-            .decide(condition)
-            .or_else(|| decide_canonical(&graph))
-            .or_else(pointer_disequality)
-            .or_else(|| aliased_operands(&graph, condition))
+            .decide_overflow_operands(format, operation, operands)
+            .or_else(|| {
+                let canonical = written.map(crate::kernel::eval::canonical_term);
+                if canonical.each_ref() == written {
+                    return None;
+                }
+                let canonical = StoredConditionTerm::written_overflow(
+                    format,
+                    operation,
+                    canonical.each_ref().map(MachineOperandView::Old),
+                );
+                graph.decide_stored(&canonical)
+            })
+            .or_else(|| {
+                (format == MachineIntegerType::Int32
+                    && operation == OverflowOperation::Divide
+                    && self.divide_overflow_excluded_by_disjunction(operands))
+                .then_some(false)
+            })
+            .or_else(|| aliased_overflow_operands(graph, format, operation, operands))
     }
 
     pub(crate) fn proves_exact(&self, proposition: &Proposition) -> bool {
@@ -8817,9 +8854,8 @@ impl PureFactContext {
         for guard in
             crate::kernel::proof::term_rewrite::TermRewrite::conditional_guards(proposition)
         {
-            if let Some((format, op, operands)) = guard.producer_view().overflow() {
-                let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-                if let Some(value) = self.exact_overflow_value(format, op, &left, &right) {
+            if guard.producer_view().overflow().is_some() {
+                if let Some(value) = self.exact_overflow_as_written(&guard) {
                     logical.insert(guard, value);
                 }
             } else if let Some(written) = guard.try_old_form() {
@@ -12382,14 +12418,18 @@ mod dynamic_current_load_tests {
 /// `other` is `*this`: the operands are one value, so the question is asked
 /// of that value with itself. Two registry lookups, one pointer decision in
 /// the graph, and exact cell lookups; nothing is searched.
-fn aliased_operands(
+fn aliased_overflow_operands(
     graph: &super::difference_graph::DifferenceGraph,
-    condition: &OldConditionTerm,
+    ty: MachineIntegerType,
+    operation: OverflowOperation,
+    [a, b]: [MachineOperandView<'_>; 2],
 ) -> Option<bool> {
+    use super::machine_integer::{Operation, representation};
     use OldConditionTerm as C;
-    let (ty, operation, [a, b]) = super::machine_integer::representation::overflow_operation(
-        BooleanOperandView::Native(condition),
-    )?;
+    let operation = Operation::from_overflow(operation)?;
+    if !representation::has_overflow_test(ty) {
+        return None;
+    }
     let (left, right) = (a.variable()?, b.variable()?);
     if left == right
         || !crate::kernel::eval::is_load_variable(left)

@@ -559,16 +559,29 @@ impl SelectedFacts<'_> {
                 .or_else(|| self.known_boolean_field(field))
                 .or(Some(literal));
         }
-        if !view.is_bool_value_form() {
+        let known = if view.overflow().is_some() {
+            self.known_selected_overflow(field)
+        } else if view.is_bool_value_form() {
+            self.known_boolean_field(field)
+        } else {
             return self.decide_selected_condition(field.old_form());
-        }
-        self.known_boolean_field(field)
+        };
+        known
             .or_else(|| {
                 [true, false]
                     .into_iter()
                     .find(|v| self.proves_condition_from_selected_facts(view, *v))
             })
             .or_else(|| self.decide_boolean_operand(view))
+    }
+
+    fn known_selected_overflow(&self, field: &StoredConditionTerm) -> Option<bool> {
+        let (crate::kernel::BitvectorComparisonOp::Overflows(format, op), operands) =
+            field.written_machine_predicate_operands()?
+        else {
+            return None;
+        };
+        self.known_overflow_as_written(field, format, op, operands)
     }
 
     fn known_boolean_field(&self, field: &StoredConditionTerm) -> Option<bool> {
@@ -897,6 +910,11 @@ impl SelectedFacts<'_> {
                 .or_else(|| self.known_boolean_field(field))
                 .or(Some(literal));
         }
+        if view.overflow().is_some() {
+            return self
+                .known_selected_overflow(field)
+                .or_else(|| PureFactContext::decide_intrinsic_operand(view));
+        }
         if view.is_bool_value_form() {
             return self
                 .known_boolean_field(field)
@@ -1157,6 +1175,45 @@ impl SelectedFacts<'_> {
                         && self.bitvector_terms_equal_for_transport_views(right, a)
             })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = OldMachineTerm::Variable(Variable(997214));
+    let right = OldMachineTerm::Variable(Variable(997215));
+    let guard = StoredConditionTerm::signed_add_overflows(left.clone(), right.clone());
+    let goal = StoredConditionTerm::signed_subtract_overflows(left, right);
+    let source = Proposition::condition_is(guard.clone(), false);
+    let implication = Proposition::Implies(
+        Box::new(source.clone()),
+        Box::new(Proposition::condition_is(goal.clone(), false)),
+    );
+    let with_implication = |mut context: PureFactContext| {
+        // Leave the consequent under its implication so the two selected
+        // readers differ only in whether they can read proposition facts.
+        context.prop_facts.insert(implication.clone());
+        context
+    };
+    let missing = with_implication(PureFactContext::new());
+    assert_eq!(
+        missing.selected_for_test().decide_selected_field(&goal),
+        None
+    );
+    let context = with_implication(PureFactContext::new().assume_proposition(source.clone()));
+    let selected = context.selected_for_test();
+    assert_eq!(
+        selected.decide_selected_field_without_propositions(&goal),
+        None
+    );
+    let (result, premises) = crate::kernel::collect_consulted_premises(|| {
+        crate::kernel::capture_implicit_consulted_premises(|| selected.decide_selected_field(&goal))
+    });
+    assert_eq!(result, Some(false));
+    assert_eq!(premises, [source]);
+    assert!(guard.root().unwrap().cached_condition_output().is_none());
+    assert!(goal.root().unwrap().cached_condition_output().is_none());
 }
 
 #[cfg(test)]
