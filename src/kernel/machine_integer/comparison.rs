@@ -39,23 +39,23 @@ pub(crate) fn structural_machine_comparison_view(
     condition: BooleanOperandView<'_>,
 ) -> Option<StructuralComparisonView<'_>> {
     let (format, relation, operands) = condition.comparison()?;
-    let [left, right] = operands.map(|operand| match operand {
-        crate::kernel::MachineOperandView::Old(value) => Some(ComparisonOperand::Written(value)),
-        crate::kernel::MachineOperandView::Shared(root)
-            if format == MachineIntegerType::Int32
-                && relation != crate::kernel::CompareRelation::Equal =>
-        {
-            root.written_machine_atom()
-                .map(ComparisonOperand::Owned)
-                .or_else(|| {
-                    operand
-                        .try_retain(format)
-                        .map(ComparisonOperand::Observation)
-                })
+    let [left, right] = operands.map(|operand| {
+        match operand {
+            crate::kernel::MachineOperandView::Old(value) => {
+                return Some(ComparisonOperand::Written(value));
+            }
+            crate::kernel::MachineOperandView::Shared(root)
+                if format == MachineIntegerType::Int32
+                    && relation != crate::kernel::CompareRelation::Equal
+                    && let Some(atom) = root.written_machine_atom() =>
+            {
+                return Some(ComparisonOperand::Owned(atom));
+            }
+            _ => {}
         }
-        operand => operand
+        operand
             .try_retain(format)
-            .map(ComparisonOperand::Observation),
+            .map(ComparisonOperand::Observation)
     });
     Some(StructuralComparisonView {
         format,

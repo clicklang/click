@@ -2424,12 +2424,18 @@ fn collect_stored_condition_memory_load_keys(
     condition: &StoredConditionTerm,
     keys: &mut BTreeSet<(AddressBase, u64)>,
 ) {
-    if let Some((MachineIntegerType::Int32, relation, operands)) =
-        condition.producer_view().comparison()
-        && relation != CompareRelation::Equal
-        && operands
-            .iter()
-            .all(|operand| operand.variable().is_some() || operand.word32_constant().is_some())
+    if let Some(KernelTermNode::BoolCompare {
+        format: MachineIntegerType::Int32,
+        relation,
+        arguments,
+    }) = condition.root().map(KernelTerm::node)
+        && *relation != CompareRelation::Equal
+        && arguments.iter().all(|arg| {
+            matches!(
+                arg.node(),
+                KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_)
+            )
+        })
     {
         // Neither a variable nor a literal contains a memory read.
         return;
