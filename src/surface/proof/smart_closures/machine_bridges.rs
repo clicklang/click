@@ -26,7 +26,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             selected.push(kernel);
         }
-        let facts = crate::kernel::proof::PureFactStore::from_ordered(&selected);
+        let facts = crate::kernel::proof::PureFactStore::from_selected_premises(&selected);
         // The mirrored spelling is already an exact indexed lookup in
         // `close()`. Keep restricted search tied to the selected facts.
         let mirrored =
