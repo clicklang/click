@@ -852,7 +852,7 @@ impl<'a> WrittenPointerEquality<'a> {
             Self::Pointer([a, b]) => ConditionIdentity::PointerEqual(a, b),
         }
     }
-    fn reversed(self) -> Self {
+    pub(in crate::kernel) fn reversed(self) -> Self {
         match self {
             Self::Address([a, b]) => Self::Address([b, a]),
             Self::Offset([a, b]) => Self::Offset([b, a]),
@@ -1097,6 +1097,18 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
+        if let Some(pair) = self.pointer_equality() {
+            return Some(pair.mirrored());
+        }
+        let written = self.operand_view().native_leaf()?;
+        Some(
+            WrittenPointerEquality::from_condition(written)?
+                .reversed()
+                .stored(),
+        )
+    }
+
     pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
         let view = self.producer_view();
         view.pointer_addresses()
@@ -1107,7 +1119,7 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn compared_pointer_addresses(&self) -> Option<[SharedAddress; 2]> {
-        let view = self.producer_view();
+        let view = self.operand_view();
         view.pointer_addresses().or_else(|| {
             view.pointer_values()
                 .map(|pair| pair.map(|p| p.node().address.clone()))
@@ -1115,10 +1127,10 @@ impl StoredConditionTerm {
     }
 
     /// Logical lowering keeps a reflexive thin, non-null pointer comparison
-    /// as written evidence. Both address operands carry the left declaration.
+    /// as written evidence, including the declaration on each operand.
     pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         if left == right && !left.is_null() && !left.is_wide() {
-            return Self::written_address_equal(left.address(), left.address());
+            return Self::written_address_equal(left.address(), right.address());
         }
         Self::pointer_equal(left, right)
     }

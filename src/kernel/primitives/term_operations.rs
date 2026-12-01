@@ -5384,8 +5384,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
 impl StoredConditionTerm {
     /// Reverse an exact shared equality without normalizing its written format.
     pub(in crate::kernel) fn mirrored_shared_equality(&self) -> Option<Self> {
-        if let Some(pair) = self.pointer_equality() {
-            return Some(pair.mirrored());
+        if let Some(reversed) = self.mirrored_pointer_equality() {
+            return Some(reversed);
         }
         let root = self.root()?;
         let KernelTermNode::BoolCompare {
