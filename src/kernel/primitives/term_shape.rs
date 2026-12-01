@@ -575,23 +575,6 @@ impl BitvectorComparisonOp {
     }
 }
 
-impl OldConditionTerm {
-    /// Retain the direction and operands of a comparison without folding.
-    pub(crate) fn raw_machine_comparison(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        Self::Compare {
-            format,
-            relation,
-            left: Box::new(left),
-            right: Box::new(right),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
