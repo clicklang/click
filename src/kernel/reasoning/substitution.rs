@@ -6135,7 +6135,16 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             let left = substitute_bitvector_variable(left, from, to);
             let right = substitute_bitvector_variable(right, from, to);
             if crate::kernel::proof::term_rewrite::renaming() {
-                op.build_raw(left, right).into()
+                match op {
+                    crate::kernel::BitvectorComparisonOp::Overflows(format, operation) => {
+                        StoredConditionTerm::written_overflow(
+                            format,
+                            operation,
+                            [&left, &right].map(MachineOperandView::Old),
+                        )
+                    }
+                    _ => op.build_raw(left, right).into(),
+                }
             } else {
                 op.build(left, right)
             }

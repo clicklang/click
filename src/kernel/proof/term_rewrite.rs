@@ -6837,6 +6837,15 @@ impl<'a> TermRewrite<'a> {
                 let (op, left, right) = v
                     .as_bitvector_comparison()
                     .expect("every other condition has its own arm");
+                if let BitvectorComparisonOp::Overflows(format, operation) = op {
+                    let left = self.bits(left);
+                    let right = self.bits(right);
+                    return self.finish_condition(StoredConditionTerm::written_overflow(
+                        format,
+                        operation,
+                        [&left, &right].map(MachineOperandView::Old),
+                    ));
+                }
                 super::equality_rewrite::rebuild_machine_comparison(
                     op,
                     self.bits(left),
@@ -7112,6 +7121,14 @@ impl<'a> TermRewrite<'a> {
     }
 
     fn finish_condition(&mut self, field: StoredConditionTerm) -> StoredConditionTerm {
+        // The reductions below apply to equality and order predicates.
+        if field.producer_view().overflow().is_some() {
+            return if self.checked_work_exhausted() {
+                StoredConditionTerm::constant(false)
+            } else {
+                field
+            };
+        }
         let Some(result) = field.try_old_form() else {
             return if self.checked_work_exhausted() {
                 StoredConditionTerm::constant(false)

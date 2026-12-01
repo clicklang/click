@@ -58,6 +58,13 @@ fn rebuild_goal_machine_comparison(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> StoredConditionTerm {
+    if let BitvectorComparisonOp::Overflows(format, operation) = operator {
+        return StoredConditionTerm::written_overflow(
+            format,
+            operation,
+            [&left, &right].map(MachineOperandView::Old),
+        );
+    }
     let rebuilt = rebuild_machine_comparison(operator, left, right);
     if let OldConditionTerm::Compare {
         format,

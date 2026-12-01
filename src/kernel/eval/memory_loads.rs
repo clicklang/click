@@ -5378,9 +5378,17 @@ fn select_scalar_reads_impl(
             Task::RebuildConditionBinary(op) => {
                 let right = term_results.pop().expect("visited right condition operand");
                 let left = term_results.pop().expect("visited left condition operand");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    op.build_raw(left, right),
-                ));
+                let condition = match op {
+                    BitvectorComparisonOp::Overflows(format, operation) => {
+                        StoredConditionTerm::written_overflow(
+                            format,
+                            operation,
+                            [&left, &right].map(crate::kernel::MachineOperandView::Old),
+                        )
+                    }
+                    _ => StoredConditionTerm::from_native_input(op.build_raw(left, right)),
+                };
+                condition_results.push(condition);
             }
             Task::RebuildFloatCondition {
                 is_float64,
