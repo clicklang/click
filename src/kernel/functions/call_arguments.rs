@@ -253,6 +253,7 @@ pub(super) fn complete_aggregate_return(
     );
     state.set_memory(copy_aggregate_fields(
         state.memory.clone(),
+        &state.program_point(),
         &source,
         &destination,
         layout,
@@ -917,8 +918,14 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
         ));
         let slot = SymbolicMemory::frame_local_pointer(state.next_local_frame(), name.clone());
         register_block_alignment(&slot.base, layout.alignment_bytes());
-        let memory = copy_aggregate_fields(state.memory.clone(), pointer.address(), &slot, layout)
-            .with_block(slot.base.clone(), layout.size());
+        let memory = copy_aggregate_fields(
+            state.memory.clone(),
+            &state.program_point(),
+            pointer.address(),
+            &slot,
+            layout,
+        )
+        .with_block(slot.base.clone(), layout.size());
         state.set_memory(memory);
         state
             .locals
@@ -1130,6 +1137,7 @@ fn bind_program_function_arguments_impl(
             // prevent entry facts from relating it to the caller's value.
             callee_state.set_memory(copy_aggregate_fields(
                 callee_state.memory.clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
@@ -1310,14 +1318,14 @@ pub(super) fn bind_contract_arguments(
             // Argument preparation checked the read in the caller. The fresh
             // callee slot and any earlier parameter copies leave caller storage
             // intact, so use that point for the uncached source fields.
-            let source_state =
-                (source.base == AddressBase::ExternalArgument).then_some(caller_state);
+            let caller_point = caller_state.program_point();
             callee_state.set_memory(copy_aggregate_fields_from(
                 callee_state.memory.clone(),
+                &callee_state.program_point(),
                 &source,
                 &slot,
                 layout,
-                source_state,
+                Some(&caller_point),
             ));
             callee_state.set_memory(
                 callee_state
