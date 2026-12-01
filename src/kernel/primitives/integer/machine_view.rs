@@ -682,6 +682,24 @@ impl<'a> MachineOperandView<'a> {
         root.retained_machine_input()
     }
 
+    /// Retain the guard as written, including the producer of a native input.
+    pub(crate) fn boolean_conversion(self) -> Option<(MachineIntegerType, StoredConditionTerm)> {
+        match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::BoolCast {
+                    destination,
+                    operand,
+                } => Some((
+                    *destination,
+                    StoredConditionTerm::from_root(operand.clone())?,
+                )),
+                _ => Self::Old(self.retained_native_input()?).boolean_conversion(),
+            },
+            Self::Old(OldMachineTerm::BoolCast { to, value }) => Some((*to, value.clone())),
+            Self::Old(_) => None,
+        }
+    }
+
     /// Read the written Integer handle, including an explicitly retained argument.
     pub(crate) fn integer_conversion(self) -> Option<(MachineIntegerType, &'a KernelTerm)> {
         let (destination, operand) = match self {
@@ -1062,12 +1080,6 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn root_width(self) -> Option<CarrierWidth> {
-        if let Self::Shared(root) = self
-            && let Some(value) = root.machine_conversion_leaf()
-        {
-            return Self::Old(value).root_width();
-        }
-
         match self {
             Self::Old(value) => crate::kernel::root_width(value),
             Self::Shared(term) => match term.node() {
@@ -1075,7 +1087,9 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::MachineUnary { format, .. } => {
                     Some(CarrierWidth::of_machine_type(*format))
                 }
-                KernelTermNode::MachineCast { destination, .. } => {
+                KernelTermNode::MachineCast { destination, .. }
+                | KernelTermNode::IntegerToMachine { destination, .. }
+                | KernelTermNode::BoolCast { destination, .. } => {
                     Some(CarrierWidth::of_machine_type(*destination))
                 }
                 KernelTermNode::MachineLiteral(_) => crate::kernel::root_width(&self.literal()?),
@@ -1085,10 +1099,7 @@ impl<'a> MachineOperandView<'a> {
                 | KernelTermNode::Fold(_)
                 | KernelTermNode::Match(_) => None,
                 KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
-                KernelTermNode::IntegerToMachine { destination, .. } => {
-                    Some(CarrierWidth::of_machine_type(*destination))
-                }
-                _ => unreachable!("shared machine operand fragment"),
+                _ => Self::Old(term.machine_conversion_leaf()?).root_width(),
             },
         }
     }
