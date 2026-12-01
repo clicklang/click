@@ -176,6 +176,11 @@ fn declared_type_resources(source: &str) -> BTreeMap<String, TypeResource> {
                 Token::RParen | Token::RBracket | Token::RBrace => {
                     depth -= 1;
                     clause.push(token.clone());
+                    // A block clause, `if sizeof(T) != 0 { ... }`, ends at
+                    // its brace.
+                    if depth == 0 && *token == Token::RBrace {
+                        clauses.push(std::mem::take(&mut clause));
+                    }
                 }
                 _ => clause.push(token.clone()),
             }
@@ -647,22 +652,18 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
                 "consumes"
             };
             // Each declared clause at the value: `self` is the parameter,
-            // each type parameter its argument, `owns` the transfer.
-            for (at, clause) in resource.clauses.iter().enumerate() {
-                // The match's end writes the last clause's `;`.
-                if at > 0 {
-                    tokens.push(Token::Semicolon);
-                }
-                let mut rest = clause.as_slice();
-                if let [Token::Ident(keyword), tail @ ..] = rest
-                    && keyword == "owns"
+            // each type parameter its argument, `owns` the transfer. A
+            // block clause, `if sizeof(R) != 0 { owns ...; }`, transfers
+            // what it holds and ends at its brace.
+            for clause in &resource.clauses {
+                if !matches!(clause.first(), Some(Token::Ident(word)) if word == "owns" || word == "if")
                 {
-                    rest = tail;
+                    tokens.push(ident(access));
                 }
-                tokens.push(ident(access));
-                for token in rest {
+                for token in clause {
                     match token {
                         Token::Ident(word) if word == "self" => tokens.push(name()),
+                        Token::Ident(word) if word == "owns" => tokens.push(ident(access)),
                         Token::Ident(word) => match resource
                             .parameters
                             .iter()
@@ -674,7 +675,11 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
                         _ => tokens.push(token.clone()),
                     }
                 }
+                if clause.last() != Some(&Token::RBrace) {
+                    tokens.push(Token::Semicolon);
+                }
             }
+            return at(&parameter.position, tokens);
         }
         Grant::Reference { mutable, referent } => {
             tokens.push(ident(if *mutable { "owns" } else { "views" }));
@@ -829,9 +834,10 @@ mod tests {
     fn a_box_moved_in_or_out_holds_its_allocation_and_record() {
         assert_eq!(
             derived("fn f(b: Box<m::Cell>) -> Box<m::Cell> { }").unwrap(),
-            "fn f ( b : Box < m :: Cell > ) -> Box < m :: Cell > { consumes allocation ( b , \
-             sizeof ( m :: Cell ) ) ; consumes * b ; produces allocation ( result , sizeof ( m \
-             :: Cell ) ) ; produces * result ; }"
+            "fn f ( b : Box < m :: Cell > ) -> Box < m :: Cell > { if sizeof ( m :: Cell ) \
+             BangEqual 0 { consumes allocation ( b , sizeof ( m :: Cell ) ) ; } consumes * b ; \
+             if sizeof ( m :: Cell ) BangEqual 0 { produces allocation ( result , sizeof ( m :: \
+             Cell ) ) ; } produces * result ; }"
         );
         let written = "fn f ( b : Box < m :: Cell > ) { consumes * b ; }";
         assert_eq!(derived(written).unwrap(), written);

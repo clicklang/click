@@ -5069,6 +5069,30 @@ fn an_abstract_alignment_is_its_alignof_term() {
     );
 }
 
+/// A contract condition the instance's types fix, `sizeof(u32) != 0`, is
+/// decided at parse: the clauses of a true one are the function's own, and
+/// those of a false one are not written, `allocates` among them.
+#[test]
+fn a_contract_condition_the_types_fix_is_decided_at_parse() {
+    let folded = "verifying \"sizes.rs\"; \
+        fn keep(x: u32) -> Box<u32> { \
+        if sizeof(u32) != 0 { allocates(result, sizeof(u32)); } \
+        if sizeof(u32) == 0 { ensures result == 0; } \
+        produces *result; ensures *result == x; }";
+    let plain = "verifying \"sizes.rs\"; \
+        fn keep(x: u32) -> Box<u32> { \
+        allocates(result, sizeof(u32)); \
+        produces *result; ensures *result == x; }";
+    assert_eq!(
+        parser::parse(folded)
+            .expect("a closed condition folds")
+            .function_blocks(),
+        parser::parse(plain)
+            .expect("the unconditional spelling parses")
+            .function_blocks(),
+    );
+}
+
 /// A box of a scalar is the address of its value: `Box<u64>` in a Rust
 /// signature is `uint64*`, and an option of one the address or null.
 #[test]

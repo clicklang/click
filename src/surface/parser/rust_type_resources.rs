@@ -300,8 +300,11 @@ pub(super) fn write_type_resources(
         let boxed = resource_name(&record, false);
         let mut definition = text(format!("resource {boxed}(p: *mut {spelled}) {{"))?;
         for clause in clauses {
+            let block = clause.last() == Some(&Token::RBrace);
             definition.extend(clause);
-            definition.push(Token::Semicolon);
+            if !block {
+                definition.push(Token::Semicolon);
+            }
         }
         definition.push(Token::RBrace);
         if optional {

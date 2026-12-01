@@ -1,0 +1,23 @@
+{
+  "units": {
+    "zero_sized_boxes": {
+      "language": "rust",
+      "sources": {
+        "marker.rs": {}
+      },
+      "crate": {
+        "name": "zero_sized_boxes",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "zero_sized_boxes::make",
+          "zero_sized_boxes::discard",
+          "zero_sized_boxes::round"
+        ],
+        "files": [
+          "marker.rs"
+        ]
+      }
+    }
+  }
+}
