@@ -836,6 +836,11 @@ trusted graph equality and pinned constants. Surface normalization retains
 the written machine width and signedness.
 [PR 4879](https://github.com/clicklang/click/pull/4879)
 
+Surface raising reads stored machine comparison operands directly. It keeps
+the written format, relation, read descriptor and selected fold spelling
+through the round trip.
+[PR 4883](https://github.com/clicklang/click/pull/4883)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
