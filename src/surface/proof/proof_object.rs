@@ -1592,12 +1592,9 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
             crate::kernel::AlgebraicTermNode::Variable(variable) => Some(variable),
             _ => None,
         },
-        crate::kernel::arithmetic_c_value!(term) => match term {
-            OldMachineTerm::Variable(variable) => Some(*variable),
-            // A `Bool` binder (Stage 5), carried as its cast.
-            OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
-            _ => None,
-        },
+        crate::kernel::arithmetic_c_value!(term) => {
+            crate::surface::proof_diagnostics::render::diagnostic_machine_binder(term.into())
+        }
         ProgramValue::Pointer(pointer) => match pointer.address().offset.view() {
             OffsetView::Variable(variable) => Some(variable),
             // C pointers to sized elements keep their direct symbolic offset
@@ -1613,27 +1610,8 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
 }
 
 fn diagnostic_result_variable(value: &crate::kernel::StoredExecutionValue) -> Option<Variable> {
-    use crate::kernel::{BooleanOperandView, KernelTermNode, MachineIntegerType};
-    if let Some(root) = value.shared()
-        && MachineIntegerType::from_program_type(value.program_type()).is_some()
-    {
-        if let Some(word) = root
-            .written_machine_input()
-            .or_else(|| root.retained_machine_input())
-        {
-            return match word {
-                OldMachineTerm::Variable(variable) => Some(*variable),
-                OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
-                _ => None,
-            };
-        }
-        return match root.node() {
-            KernelTermNode::Variable(variable) => Some(*variable),
-            KernelTermNode::BoolCast { operand, .. } => {
-                BooleanOperandView::Shared(operand).variable().copied()
-            }
-            _ => None,
-        };
+    if let Some((_, word)) = value.written_machine() {
+        return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
     }
     diagnostic_value_variable(&value.native())
 }
