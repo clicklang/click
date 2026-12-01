@@ -811,6 +811,11 @@ orientation now read stored operands, preserving the written format, relation,
 and premise.
 [PR 4873](https://github.com/clicklang/click/pull/4873)
 
+Generated read definitions and declared word byte-view equations keep exact
+read descriptors in stored comparisons. Binding checks and transport read
+those operands directly, preserving declaration metadata and selected points.
+[PR 4874](https://github.com/clicklang/click/pull/4874)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

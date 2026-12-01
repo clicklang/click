@@ -362,10 +362,9 @@ impl PureFactContext {
             );
         }
         let written = condition.native();
-        self.memoized_condition_decision(
-            ConditionDecisionKey::Written(written.as_ref().clone()),
-            || self.decide_inner(&written),
-        )
+        self.memoized_condition_decision(ConditionDecisionKey::from_written(&written), || {
+            self.decide_inner(&written)
+        })
     }
 
     fn memoized_condition_decision(
@@ -1202,6 +1201,27 @@ impl PureFactContext {
         let BooleanOperandView::Shared(root) = view else {
             return self.decide(view.native_leaf()?);
         };
+        if matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::BoolCompare { .. }
+        ) {
+            // Keep the supplied output and the existing premise capture spelling.
+            if root.cached_condition_output().is_some() || implicit_consulted_premises_capturing() {
+                return self.decide(&view.native());
+            }
+            // Obtain the written input before opening the decision's fuel
+            // scope, as on the native entry point.
+            let field = view.stored_field();
+            let (BitvectorComparisonOp::Compare(format, relation), operands) =
+                field.written_machine_predicate_operands()?
+            else {
+                return None;
+            };
+            return crate::instrumentation::with_decision_fuel(
+                crate::instrumentation::DECISION_FUEL_LIMIT,
+                || self.decide_written_machine_comparison(format, relation, operands),
+            );
+        }
         let is_integer = view.is_integer_comparison();
         let is_overflow = matches!(
             root.node(),
@@ -1249,6 +1269,40 @@ impl PureFactContext {
             );
         }
         result
+    }
+
+    fn decide_written_machine_comparison(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if solve_reasoning_interrupted() {
+            return None;
+        }
+        if let Some(value) = self
+            .difference_graph
+            .built()
+            .and_then(|graph| graph.decide_written_comparison(format, relation, [left, right]))
+        {
+            return Some(value);
+        }
+        let key = ConditionDecisionKey::from_written_comparison(
+            format,
+            relation,
+            [left.clone(), right.clone()],
+        );
+        self.memoized_condition_decision(key, || {
+            if left == right {
+                return Some(relation.holds(0, 0));
+            }
+            self.decide_inner(&OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            })
+        })
     }
 
     pub(in crate::kernel) fn decide_intrinsically(condition: &OldConditionTerm) -> Option<bool> {
@@ -3084,6 +3138,82 @@ fn exact_stored_word_comparison_prefers_the_written_fact_to_its_mirror() {
     assert_eq!(facts.exact_written_condition_value(&query), Some(true));
     facts.condition_facts = facts.condition_facts.with_inserted(query.clone(), false);
     assert_eq!(facts.exact_written_condition_value(&query), Some(false));
+    assert!(root.cached_condition_output().is_none());
+}
+
+#[test]
+fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, VerificationSession,
+    };
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int128;
+    let operands = [991126, 991127]
+        .map(|id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id)));
+    let value = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, operands);
+    let context = PureFactContext::new();
+    for (relation, expected, native_first) in [
+        (CompareRelation::LessEqual, true, false),
+        (CompareRelation::LessThan, false, true),
+    ] {
+        let root =
+            KernelTerm::boolean_comparison_raw(format, relation, [value.clone(), value.clone()]);
+        let view = BooleanOperandView::Shared(&root);
+        if native_first {
+            assert_eq!(context.decide(&view.native()), Some(expected));
+        }
+        assert_eq!(context.decide_boolean_operand(view), Some(expected));
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            crate::instrumentation::with_decision_fuel(0, || context.decide_boolean_operand(view)),
+            None
+        );
+        assert_eq!(context.decide_boolean_operand(view), Some(expected));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_condition_output().is_none());
+        if !native_first {
+            assert_eq!(context.decide(&view.native()), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
+    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, ProgramValue, VerificationSession};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let relation = CompareRelation::LessThan;
+    let cell = Address::new("comparison-source".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let state = state.clone().with_memory(state.memory().clone().store(
+        cell.clone(),
+        ProgramValue::Int32(OldMachineTerm::constant(9)),
+    ));
+    let point = state.program_point().for_exact_read();
+    let load =
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &cell, LoadKind::Int32, 4);
+    let limit = OldMachineTerm::constant(10);
+    let root = KernelTerm::boolean_comparison_raw(
+        format,
+        relation,
+        [&load, &limit].map(|term| KernelTerm::written_machine_operand(format, term)),
+    );
+    let view = BooleanOperandView::Shared(&root);
+    let native = view.native();
+    let context = PureFactContext::new();
+    assert_eq!(
+        context.difference_graph.built().unwrap().decide(&native),
+        None
+    );
+    let scope = PureFactContextIdScope::enter(&context);
+    let key = (scope.id, ConditionDecisionKey::from_written(&native));
+    assert!(!DECIDE_MEMO.with(|memo| memo.borrow().contains_key(&key)));
+    assert_eq!(context.decide_boolean_operand(view), Some(true));
+    assert_eq!(
+        DECIDE_MEMO.with(|memo| memo.borrow().get(&key).copied()),
+        Some(Some(true))
+    );
+    assert_eq!(context.decide(&native), Some(true));
     assert!(root.cached_condition_output().is_none());
 }
 

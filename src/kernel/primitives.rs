@@ -1537,8 +1537,24 @@ impl AtomicConditionKey {
             Self::Call(call) => ConditionIdentity::BoolApplication(call.id),
         }
     }
+}
 
-    pub(super) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+impl PartialEq for AtomicConditionKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+
+impl Eq for AtomicConditionKey {}
+
+impl PartialOrd for AtomicConditionKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AtomicConditionKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.identity().cmp(&other.identity())
     }
 }

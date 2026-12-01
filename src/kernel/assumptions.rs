@@ -10,7 +10,7 @@ mod retained_folds;
 mod retained_matches;
 use super::execution_facts::ContextFactKey;
 use super::prelude::*;
-use super::primitives::WrittenConditionKey;
+use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenConditionKey};
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
@@ -1646,12 +1646,46 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum ConditionDecisionKey {
     Written(OldConditionTerm),
+    Comparison(std::sync::Arc<AtomicConditionKey>),
     Overflow(
         MachineIntegerType,
         OverflowOperation,
         std::sync::Arc<[OldMachineTerm; 2]>,
     ),
     SharedBoolean(u64),
+}
+
+impl ConditionDecisionKey {
+    fn from_written(condition: &OldConditionTerm) -> Self {
+        Self::from_comparison(BooleanOperandView::Native(condition))
+            .unwrap_or_else(|| Self::Written(condition.clone()))
+    }
+
+    fn from_comparison(view: BooleanOperandView<'_>) -> Option<Self> {
+        let view = match view {
+            BooleanOperandView::Shared(root) => root
+                .cached_condition_output()
+                .map_or(view, BooleanOperandView::Native),
+            BooleanOperandView::Native(_) => view,
+        };
+        let (format, relation, operands) = view.comparison()?;
+        Some(Self::from_written_comparison(
+            format,
+            relation,
+            operands.map(|operand| operand.written_predicate_operand().into_owned()),
+        ))
+    }
+
+    fn from_written_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [OldMachineTerm; 2],
+    ) -> Self {
+        Self::Comparison(std::sync::Arc::new(AtomicConditionKey::MachinePredicate(
+            BitvectorComparisonOp::Compare(format, relation),
+            Box::new(operands),
+        )))
+    }
 }
 
 struct ConditionDecisionGuard {
@@ -1665,7 +1699,7 @@ impl ConditionDecisionGuard {
     // conservatively instead of recursing through the Rust stack.
     #[cfg(test)]
     fn enter(condition: &OldConditionTerm) -> Option<Self> {
-        Self::enter_key(&ConditionDecisionKey::Written(condition.clone()))
+        Self::enter_key(&ConditionDecisionKey::from_written(condition))
     }
 
     fn enter_key(condition: &ConditionDecisionKey) -> Option<Self> {
@@ -1675,7 +1709,14 @@ impl ConditionDecisionGuard {
         // in the cycle key, while repeated queries at either format remain
         // blocked, including a wider query that returns to the narrow one.
         let format = match condition {
-            ConditionDecisionKey::Written(OldConditionTerm::Compare { format, .. }) => {
+            ConditionDecisionKey::Comparison(comparison) => {
+                let AtomicConditionKey::MachinePredicate(
+                    BitvectorComparisonOp::Compare(format, _),
+                    _,
+                ) = comparison.as_ref()
+                else {
+                    unreachable!("comparison decision key")
+                };
                 Some(*format)
             }
             _ => None,
@@ -1702,16 +1743,33 @@ impl Drop for ConditionDecisionGuard {
 
 #[test]
 fn condition_decision_cycle_guard_allows_promotion_but_blocks_reentry() {
+    use std::hash::BuildHasher;
+
     let narrow = StoredConditionTerm::machine_compare(
         MachineIntegerType::UInt8,
         CompareRelation::LessEqual,
         OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 48),
         OldMachineTerm::Variable(Variable(982899)),
     );
+    let retained_key = ConditionDecisionKey::from_comparison(narrow.producer_view()).unwrap();
+    assert!(narrow.root().unwrap().cached_condition_output().is_none());
     let narrow = narrow.old_form();
     let wide = crate::kernel::machine_integer::comparison::narrow_fact_widening(narrow)
         .expect("narrow comparison");
     assert_eq!(narrow, &wide, "both spellings denote the same fact");
+    let narrow_key = ConditionDecisionKey::from_written(narrow);
+    let wide_key = ConditionDecisionKey::from_written(&wide);
+    assert!(
+        narrow_key == wide_key,
+        "both spellings share the decision memo"
+    );
+    assert!(
+        retained_key == narrow_key,
+        "the stored spelling shares the memo"
+    );
+    let hashes = std::hash::RandomState::new();
+    assert_eq!(hashes.hash_one(&retained_key), hashes.hash_one(&narrow_key));
+    assert_eq!(hashes.hash_one(&narrow_key), hashes.hash_one(&wide_key));
     let outer = ConditionDecisionGuard::enter(narrow).unwrap();
     let promoted = ConditionDecisionGuard::enter(&wide).unwrap();
     assert!(ConditionDecisionGuard::enter(&wide).is_none());

@@ -2461,6 +2461,24 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
         Some(true)
     );
     assert_eq!(graph(&[]).decide(&at_most(&nested, &length)), None);
+    let native = at_most(&nested, &length);
+    let stored = StoredConditionTerm::machine_compare(
+        MachineIntegerType::UInt64,
+        CompareRelation::LessEqual,
+        nested,
+        length.clone(),
+    );
+    assert!(stored.root().unwrap().cached_condition_output().is_none());
+    let context = PureFactContext::new().assume_condition_field(positive.0.clone(), true);
+    assert_eq!(
+        context.decide_boolean_operand(stored.producer_view()),
+        Some(true)
+    );
+    let unbounded = PureFactContext::new();
+    assert_eq!(
+        unbounded.decide_boolean_operand(stored.producer_view()),
+        unbounded.decide(&native)
+    );
     // Each further rounding follows its dividend's chain once.
     let mut value = length.clone();
     for _ in 0..6 {
