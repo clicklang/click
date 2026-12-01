@@ -565,6 +565,34 @@ impl AnnotationLowerer<'_> {
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
                 }
+                // As the Syntax lowering applies a contract predicate.
+                SurfaceProposition::ContractPredicate {
+                    predicate,
+                    function,
+                    values,
+                } => {
+                    let function = match function {
+                        crate::surface::SurfaceContractFunction::Address(value) => {
+                            SpecExpression::ProgramExpression(ProgramExpression::Value(
+                                value.clone(),
+                            ))
+                        }
+                        crate::surface::SurfaceContractFunction::Native(term) => {
+                            self.lower_surface_native(term, environment)?
+                        }
+                    };
+                    let mut arguments = vec![crate::kernel::SpecPredicateArgument::Value(function)];
+                    for value in values {
+                        arguments.push(crate::kernel::SpecPredicateArgument::Value(
+                            self.lower_surface_native(value, environment)?,
+                        ));
+                    }
+                    lowered.push(SpecProposition::Predicate {
+                        resource_state_dependent: false,
+                        name: predicate.clone(),
+                        arguments,
+                    })
+                }
                 // As the Syntax lowering reads a termination atom.
                 SurfaceProposition::TerminationAtom { predicate } => {
                     lowered.push(SpecProposition::Predicate {
@@ -2783,6 +2811,11 @@ impl Elaborator<'_> {
         if let Some(kind) = crate::kernel::TerminationAtomKind::from_spelling(name) {
             return self.termination_atom(kind, arguments);
         }
+        if !matches!(name, "held" | "little_endian" | "same_allocation")
+            && let Some(signature) = self.definitions.predicates.contract_signature(name)
+        {
+            return self.contract_predicate(name, &signature, arguments, typing);
+        }
         match (name, arguments) {
             ("held", [mutex]) => Some(SurfaceProposition::MutexHeld {
                 mutex: self.native_operand(mutex, typing)?,
@@ -2794,6 +2827,52 @@ impl Elaborator<'_> {
             }),
             _ => None,
         }
+    }
+
+    /// The contract predicate `name` of a function pointer of `signature`
+    /// and its value parameters' arguments, as lowering reads it: a written
+    /// function resolved to its execution's address, any other function
+    /// pointer and each value a native operand. `None` for the wrong number
+    /// of arguments, which lowering refuses.
+    fn contract_predicate(
+        &self,
+        name: &str,
+        signature: &InterfaceType,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        let value_count = self
+            .definitions
+            .predicates
+            .contract_definition(name)
+            .map_or(0, |definition| definition.value_parameters().len());
+        let (function, values) = arguments
+            .split_first()
+            .filter(|(_, values)| values.len() == value_count)?;
+        let function = match crate::surface::contract_expression_function_address(function) {
+            Some(target) => {
+                crate::surface::SurfaceContractFunction::Address(ProgramValue::typed_pointer(
+                    Address::function(
+                        self.definitions
+                            .predicates
+                            .function_execution_name(target)
+                            .to_string(),
+                    ),
+                    signature.to_kernel_type(),
+                ))
+            }
+            None => crate::surface::SurfaceContractFunction::Native(
+                self.native_operand(function, typing)?,
+            ),
+        };
+        Some(SurfaceProposition::ContractPredicate {
+            predicate: FunctionContract::predicate_name_for(name),
+            function,
+            values: values
+                .iter()
+                .map(|value| self.native_operand(value, typing))
+                .collect::<Option<Vec<_>>>()?,
+        })
     }
 
     /// The termination atom of `kind` applied to `arguments`, resolved in the
