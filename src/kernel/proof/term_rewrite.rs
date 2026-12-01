@@ -7123,8 +7123,14 @@ impl<'a> TermRewrite<'a> {
     }
 
     fn finish_condition(&mut self, field: StoredConditionTerm) -> StoredConditionTerm {
-        // The reductions below apply to equality and order predicates.
-        if field.producer_view().overflow().is_some() {
+        let view = field.producer_view();
+        if let Some((format, relation, operands)) = view.comparison() {
+            return self
+                .reduce_machine_comparison(view, format, relation, operands)
+                .unwrap_or(field);
+        }
+        // Overflow predicates retain their operation and written operands.
+        if view.overflow().is_some() {
             return if self.checked_work_exhausted() {
                 StoredConditionTerm::constant(false)
             } else {
@@ -7138,52 +7144,8 @@ impl<'a> TermRewrite<'a> {
                 field
             };
         };
-        // Comparison forms are lookup aids, not stored syntax. Replacing a
-        // read can expose a literal machine comparison; preserve the old
-        // substitution path's constant result without simplifying symbolic
-        // operands or revisiting an arithmetic prefix.
-        if self.comparison_reads.is_some()
-            && let OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } = result
-            && matches!(left.as_ref(), OldMachineTerm::Constant { .. })
-            && matches!(right.as_ref(), OldMachineTerm::Constant { .. })
-        {
-            return StoredConditionTerm::machine_compare(
-                *format,
-                *relation,
-                left.as_ref().clone(),
-                right.as_ref().clone(),
-            );
-        }
         if self.pointer_association_proven(result.pointer_offset_sides()) {
             return StoredConditionTerm::constant(true);
-        }
-        if let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: a,
-            right: b,
-        } = result
-            && self.uint64_equality_from_order(a, b)
-        {
-            return StoredConditionTerm::constant(true);
-        }
-        if let Some(guards) = result.uint64_index_order_guards() {
-            if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
-            }
-            if self.conditions.is_some()
-                && guards.iter().all(|guard| {
-                    guard.producer_view().constant() == Some(true)
-                        || self.exact_guard_value(guard) == Some(true)
-                })
-            {
-                return StoredConditionTerm::constant(true);
-            }
         }
         if self.proves_arithmetic_guards(field.producer_view()) {
             return StoredConditionTerm::constant(true);
@@ -7198,18 +7160,6 @@ impl<'a> TermRewrite<'a> {
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 graph.are_offsets_equal(left, right)
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => graph.are_int32_equal(left, right),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => graph.are_uint64_equal(left, right),
             _ => false,
         }) {
             StoredConditionTerm::constant(true)
@@ -7217,6 +7167,69 @@ impl<'a> TermRewrite<'a> {
             field
         }
     }
+
+    fn reduce_machine_comparison(
+        &mut self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<StoredConditionTerm> {
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        // Resolving a read can expose a closed comparison. Leave symbolic
+        // comparisons as written for later checking.
+        if self.comparison_reads.is_some()
+            && matches!(left.as_ref(), OldMachineTerm::Constant { .. })
+            && matches!(right.as_ref(), OldMachineTerm::Constant { .. })
+        {
+            return Some(StoredConditionTerm::machine_compare(
+                format,
+                relation,
+                left.into_owned(),
+                right.into_owned(),
+            ));
+        }
+        if format == MachineIntegerType::Int64
+            && relation == CompareRelation::Equal
+            && self.uint64_equality_from_order(&left, &right)
+        {
+            return Some(StoredConditionTerm::constant(true));
+        }
+        if format == MachineIntegerType::Int32
+            && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
+        {
+            if let Some(conditions) = &mut self.collected_conditions {
+                conditions.extend(guards.iter().cloned());
+            }
+            if self.conditions.is_some()
+                && guards.iter().all(|guard| {
+                    guard.producer_view().constant() == Some(true)
+                        || self.exact_guard_value(guard) == Some(true)
+                })
+            {
+                return Some(StoredConditionTerm::constant(true));
+            }
+        }
+        if self.proves_arithmetic_guards(view) {
+            return Some(StoredConditionTerm::constant(true));
+        }
+        if self.checked_work_exhausted() {
+            return Some(StoredConditionTerm::constant(false));
+        }
+        if relation != CompareRelation::Equal {
+            return None;
+        }
+        let graph = self.equality_graph?;
+        let known = match format {
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                graph.are_int32_equal(&left, &right)
+            }
+            MachineIntegerType::Int64 => graph.are_uint64_equal(&left, &right),
+            _ => false,
+        };
+        known.then(|| StoredConditionTerm::constant(true))
+    }
+
     fn range_endpoint(
         &mut self,
         endpoint: &SharedIntegerRangeEndpoint,

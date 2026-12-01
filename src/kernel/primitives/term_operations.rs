@@ -2935,11 +2935,17 @@ impl OldConditionTerm {
             .into(),
         }
     }
+}
 
+impl CompareRelation {
     /// Checked full-width guards for truncated index bounds and order.
     /// Order requires the upper endpoint to fit in the signed word range;
     /// low-word equality follows from exact full-width equality.
-    pub(crate) fn uint64_index_order_guards(&self) -> Option<[StoredConditionTerm; 2]> {
+    pub(crate) fn uint64_index_order_guards(
+        self,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Option<[StoredConditionTerm; 2]> {
         fn wide(term: &OldMachineTerm) -> Option<OldMachineTerm> {
             match term {
                 cast_term!(UInt32From64, value) => Some(value.as_ref().clone()),
@@ -2958,44 +2964,17 @@ impl OldConditionTerm {
                 _ => None,
             }
         }
-        if let Self::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: a,
-            right: b,
-        } = self
-        {
-            return Some([
-                StoredConditionTerm::int64_equal(wide(a)?, wide(b)?),
-                StoredConditionTerm::constant(true),
-            ]);
-        }
         let (a, b, strict) = match self {
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            } => (a, b, true),
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            } => (b, a, true),
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            } => (a, b, false),
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            } => (b, a, false),
-            _ => return None,
+            Self::Equal => {
+                return Some([
+                    StoredConditionTerm::int64_equal(wide(left)?, wide(right)?),
+                    StoredConditionTerm::constant(true),
+                ]);
+            }
+            Self::LessThan => (left, right, true),
+            Self::GreaterThan => (right, left, true),
+            Self::LessEqual => (left, right, false),
+            Self::GreaterEqual => (right, left, false),
         };
         if !strict && a.as_const() == Some(0) {
             let b = wide(b)?;
