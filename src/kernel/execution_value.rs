@@ -1231,8 +1231,97 @@ pub(crate) struct RetainedProgramValue(std::sync::Arc<RetainedProgramData>);
 #[derive(Debug)]
 struct RetainedProgramData {
     word_output: std::sync::OnceLock<Box<ProgramValue>>,
-    value: ExecutionValue,
+    value: StoredProgramPayload,
     key: std::sync::OnceLock<ProgramStorageKey>,
+}
+
+/// Machine leaves carry their exact C carrier and written bits separately.
+#[derive(Debug)]
+enum StoredProgramPayload {
+    MachineLeaf {
+        carrier: MachineIntegerType,
+        written: WrittenMachineLeaf,
+        output: std::sync::OnceLock<ExecutionValue>,
+    },
+    Value(ExecutionValue),
+}
+
+impl StoredProgramPayload {
+    fn new(value: ExecutionValue) -> Self {
+        if let ExecutionValue::Native(native @ (crate::kernel::integer_c_value!(word))) = &value
+            && let Some(written) = MachineOperandView::Old(word).written_leaf()
+        {
+            return Self::MachineLeaf {
+                carrier: MachineIntegerType::from_program_type(native.program_type())
+                    .expect("machine carrier"),
+                written,
+                output: Default::default(),
+            };
+        }
+        Self::Value(value)
+    }
+
+    fn leaf_output(carrier: MachineIntegerType, written: WrittenMachineLeaf) -> ExecutionValue {
+        let word = match written {
+            WrittenMachineLeaf::Literal(format, bits) => OldMachineTerm::Constant { format, bits },
+            WrittenMachineLeaf::Variable(variable) => OldMachineTerm::Variable(variable),
+            WrittenMachineLeaf::ThreadHandle(id) => KernelTerm::thread_handle(id).retained_machine_leaf().expect("thread handle"),
+        };
+        wrap_exact_machine_value(carrier, word).into()
+    }
+
+    fn value(&self) -> &ExecutionValue {
+        match self {
+            Self::MachineLeaf {
+                carrier,
+                written,
+                output,
+            } => output.get_or_init(|| Self::leaf_output(*carrier, *written)),
+            Self::Value(value) => value,
+        }
+    }
+
+    fn into_value(self) -> ExecutionValue {
+        match self {
+            Self::MachineLeaf {
+                carrier,
+                written,
+                output,
+            } => output
+                .into_inner()
+                .unwrap_or_else(|| Self::leaf_output(carrier, written)),
+            Self::Value(value) => value,
+        }
+    }
+
+    fn root(&self) -> Option<&KernelTerm> {
+        match self {
+            Self::MachineLeaf { .. } => None,
+            Self::Value(value) => value.shared(),
+        }
+    }
+
+    fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
+        match self {
+            Self::MachineLeaf { written, .. } => Some(*written),
+            Self::Value(ExecutionValue::Shared(root)) => {
+                MachineOperandView::Shared(root).written_leaf()
+            }
+            Self::Value(ExecutionValue::Native(_)) => None,
+        }
+    }
+
+    fn key(&self) -> ProgramStorageKey {
+        match self {
+            Self::MachineLeaf {
+                carrier, written, ..
+            } => ProgramStorageKey::Scalar(
+                carrier.program_type(),
+                storage_keys::ScalarStorageKey::written_leaf(*written),
+            ),
+            Self::Value(value) => ProgramStorageKey::for_value(value),
+        }
+    }
 }
 
 impl From<ProgramValue> for RetainedProgramValue {
@@ -1244,36 +1333,45 @@ impl From<ExecutionValue> for RetainedProgramValue {
     fn from(value: ExecutionValue) -> Self {
         Self(std::sync::Arc::new(RetainedProgramData {
             word_output: Default::default(),
-            value,
+            value: StoredProgramPayload::new(value),
             key: Default::default(),
         }))
     }
 }
 impl RetainedProgramValue {
     pub(crate) fn value(&self) -> &ExecutionValue {
-        &self.0.value
+        self.0.value.value()
     }
 
     pub(crate) fn program_type(&self) -> ProgramType {
-        self.value().program_type()
+        match &self.0.value {
+            StoredProgramPayload::MachineLeaf { carrier, .. } => carrier.program_type(),
+            StoredProgramPayload::Value(value) => value.program_type(),
+        }
     }
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
-        self.value().shared()
+        self.0.value.root()
+    }
+
+    pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
+        self.0.value.written_leaf()
     }
 
     pub(in crate::kernel) fn storage_key(&self) -> &ProgramStorageKey {
-        self.0
-            .key
-            .get_or_init(|| ProgramStorageKey::for_value(self.value()))
+        self.0.key.get_or_init(|| self.0.value.key())
     }
 
     pub(in crate::kernel) fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match (self.value(), other.value()) {
-            (ExecutionValue::Native(left), ExecutionValue::Native(right)) => left.cmp(right),
-            (ExecutionValue::Shared(left), ExecutionValue::Shared(right)) if left == right => {
-                std::cmp::Ordering::Equal
-            }
+        match (&self.0.value, &other.0.value) {
+            (
+                StoredProgramPayload::Value(ExecutionValue::Native(left)),
+                StoredProgramPayload::Value(ExecutionValue::Native(right)),
+            ) => left.cmp(right),
+            (
+                StoredProgramPayload::Value(ExecutionValue::Shared(left)),
+                StoredProgramPayload::Value(ExecutionValue::Shared(right)),
+            ) if left == right => std::cmp::Ordering::Equal,
             _ => self.storage_key().cmp(other.storage_key()),
         }
     }
@@ -1286,8 +1384,8 @@ impl RetainedProgramValue {
     }
     pub(crate) fn into_value(self) -> ExecutionValue {
         match std::sync::Arc::try_unwrap(self.0) {
-            Ok(data) => data.value,
-            Err(data) => data.value.clone(),
+            Ok(data) => data.value.into_value(),
+            Err(data) => data.value.value().clone(),
         }
     }
 }

@@ -36,7 +36,7 @@ enum ScalarShape {
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub(super) enum ScalarAtom {
+pub(in crate::kernel) enum ScalarAtom {
     Constant(MachineIntegerType, u128) = 0,
     Variable(Variable) = 1,
     Read(Load, LoadKind) = 9,
@@ -45,6 +45,14 @@ pub(super) enum ScalarAtom {
 }
 
 impl ScalarAtom {
+    pub(in crate::kernel) fn written(leaf: WrittenMachineLeaf) -> Self {
+        match leaf {
+            WrittenMachineLeaf::Literal(format, bits) => Self::Constant(format, bits),
+            WrittenMachineLeaf::Variable(variable) => Self::Variable(variable),
+            WrittenMachineLeaf::ThreadHandle(id) => Self::ThreadHandle(id),
+        }
+    }
+
     fn literal(literal: &KernelMachineLiteral) -> Self {
         let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)
@@ -121,6 +129,10 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    pub(in crate::kernel) fn written_leaf(leaf: WrittenMachineLeaf) -> Self {
+        Self::new(ScalarShape::Atom(ScalarAtom::written(leaf)))
+    }
+
     pub(super) fn atom(&self) -> Option<&ScalarAtom> {
         match &self.0.shape {
             ScalarShape::Atom(word) => Some(word),

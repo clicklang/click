@@ -53,6 +53,34 @@ fn memory_matrix(values: &[ProgramValue]) {
 }
 
 #[test]
+fn descriptor_leaf_keys_do_not_materialize_written_outputs() {
+    let _session = VerificationSession::enter();
+    for word in [
+        OldMachineTerm::constant(19),
+        OldMachineTerm::uint64_constant(19),
+        OldMachineTerm::Variable(Variable(998845)),
+    ] {
+        let native = ProgramValue::UInt64(word.clone());
+        let stored = RetainedProgramValue::from(native.clone());
+        let root =
+            KernelTermImport::for_exact_field_inputs().machine(MachineIntegerType::UInt64, &word);
+        let typed = RetainedProgramValue::from(ExecutionValue::Shared(root));
+        assert_eq!(stored, typed);
+        assert_eq!(
+            stored.storage_key().cmp(typed.storage_key()),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(hash(stored.storage_key()), hash(typed.storage_key()));
+        let StoredProgramPayload::MachineLeaf { output, .. } = &stored.0.value else {
+            panic!("written machine producer");
+        };
+        assert!(output.get().is_none());
+        assert_eq!(stored.old_form(), &native);
+        assert!(output.get().is_some());
+    }
+}
+
+#[test]
 fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
     use std::collections::{BTreeMap, HashMap};
     let _session = VerificationSession::enter();

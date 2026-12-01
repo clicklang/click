@@ -60,7 +60,14 @@ impl StoredMachineTerm {
         }
     }
     pub(crate) fn as_const(&self) -> Option<u32> {
-        self.operand_view().word32_constant()
+        match self.0.written_machine_leaf() {
+            Some(WrittenMachineLeaf::Literal(
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                bits,
+            )) => Some(bits as u32),
+            Some(_) => None,
+            None => self.operand_view().word32_constant(),
+        }
     }
     pub(crate) fn map_native(
         &self,
@@ -127,6 +134,12 @@ impl PartialOrd for StoredMachineTerm {
 }
 impl Ord for StoredMachineTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if let (Some(left), Some(right)) = (
+            self.0.written_machine_leaf(),
+            other.0.written_machine_leaf(),
+        ) {
+            return left.cmp(&right);
+        }
         match (self.root(), other.root()) {
             (None, None) => self.old_form().cmp(other.old_form()),
             (Some(a), Some(b)) if a == b => std::cmp::Ordering::Equal,
@@ -136,6 +149,9 @@ impl Ord for StoredMachineTerm {
 }
 impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        if let Some(leaf) = self.0.written_machine_leaf() {
+            return crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf).hash(h);
+        }
         self.old_form().hash(h);
     }
 }
