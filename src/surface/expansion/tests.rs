@@ -4333,6 +4333,39 @@ fn resource_and_theorem_name_namespaces_roundtrip_with_commented_imports() {
 }
 
 #[test]
+fn sequential_early_returns_replay_a_struct_field_guard() {
+    let c = r#"
+struct arena { int32 capacity; };
+int32 choose(struct arena *arena, int32 count) {
+    if (count <= 0) return 0;
+    if (count > arena->capacity) return 0;
+    if (count == 1) return 1;
+    return 2;
+}
+"#;
+    let source = r#"
+verifying "choose.c";
+int32 choose(struct arena* arena, int32 count) {
+    views arena->capacity;
+    ensures 0 <= result;
+}
+"#;
+    let sources = [("choose.c", c)];
+    let expanded = expand_c_claim_source_by_label(source, &sources, "choose.ensures_0")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let wrong_return = c.replace("return 2;", "return -2;");
+    assert!(
+        without_implicit_solve(|| {
+            verify_c_sources(&expanded, &[("choose.c", wrong_return.as_str())])
+        })
+        .is_err()
+    );
+}
+
+#[test]
 fn branch_transfers_cannot_claim_an_unreachable_return() {
     use crate::kernel::{program_if, program_return, program_seq, program_skip};
     let branch = |body| {

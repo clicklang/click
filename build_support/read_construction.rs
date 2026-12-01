@@ -161,8 +161,8 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::UnplacedPoint,
         1,
     ),
-    ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 7),
-    ("src/kernel/memory_history.rs", Form::UnplacedPoint, 2),
+    ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 5),
+    ("src/kernel/memory_history.rs", Form::UnplacedPoint, 1),
     ("src/kernel/primitives/load.rs", Form::UnplacedPoint, 1),
     (
         "src/kernel/primitives/machine_integer.rs",
@@ -178,11 +178,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         "src/kernel/primitives/term_operations.rs",
         Form::UnplacedPoint,
         3,
-    ),
-    (
-        "src/kernel/proof/equality_rewrite.rs",
-        Form::UnplacedPoint,
-        1,
     ),
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that

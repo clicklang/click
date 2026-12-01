@@ -18,7 +18,8 @@ fn result_values::round(x: u32) -> u32 {
 // `r?` returns `r`'s `Err` unchanged and otherwise reads `Ok`'s payload.
 fn result_values::plus_one(r: Result<u32, u8>) -> Result<u32, u8> {
     requires match r { Result::Ok(v) => v, Result::Err(e) => 0u32 } < 4294967295u32;
-    ensures result == (match r { Result::Ok(v) => Result<u32, u8>::Ok(v + 1u32), Result::Err(e) => Result<u32, u8>::Err(e) });
+    ensures forall (v: u32) { r == Result<u32, u8>::Ok(v) implies result == Result<u32, u8>::Ok(v + 1u32) };
+    ensures forall (e: u8) { r == Result<u32, u8>::Err(e) implies result == Result<u32, u8>::Err(e) };
 }
 
 fn result_values::divide(a: u32, b: u32) -> Result<u32, u8> {

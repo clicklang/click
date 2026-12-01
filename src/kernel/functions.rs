@@ -3352,18 +3352,41 @@ fn execute_verified_function_applications(
     // its resource transition. This reruns only the body-independent call
     // rule; neither the caller nor callee C body is executed again.
     if environment.allows_conditional_resource_cases() {
-        let cases = applications.iter().find_map(|application| {
-            application
-                .evidence
-                .or(application.storage)
-                .and_then(|function| {
-                    crate::kernel::api::contract_certification::contract_resource_condition_cases(
-                        caller_state,
-                        function,
-                        arguments,
-                        assumptions,
-                    )
+        // The guards are read at the callee's entry, so each argument is
+        // bound by its value: one evaluation path, as the call itself takes.
+        let argument_values = arguments
+            .iter()
+            .map(|argument| {
+                if matches!(argument, ProgramExpression::Value(_)) {
+                    return Ok(Some(argument.clone()));
+                }
+                let paths =
+                    evaluate_program_expression_paths(caller_state, argument, assumptions, budget)?;
+                Ok(match paths.as_slice() {
+                    [
+                        ExpressionPath {
+                            outcome: ExpressionOutcome::Value(value),
+                            ..
+                        },
+                    ] => Some(ProgramExpression::Value(value.clone())),
+                    _ => None,
                 })
+            })
+            .collect::<ExecutionResult<Option<Vec<_>>>>()?;
+        let cases = argument_values.and_then(|argument_values| {
+            applications.iter().find_map(|application| {
+                application
+                    .evidence
+                    .or(application.storage)
+                    .and_then(|function| {
+                        crate::kernel::api::contract_certification::contract_resource_condition_cases(
+                            caller_state,
+                            function,
+                            &argument_values,
+                            assumptions,
+                        )
+                    })
+            })
         });
         if let Some(cases) = cases.filter(|cases| cases.len() > 1) {
             let mut split_paths = Vec::new();
@@ -3963,8 +3986,25 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
                 budget,
             )?;
+            // A guarded `allocates` makes the result a new block only where
+            // the caller's facts decide its guard; an undecided guard leaves
+            // the conditional effect for the call-boundary case split.
+            let fresh = match interface.fresh_result_allocation_guard() {
+                None => interface.fresh_result_allocation(),
+                Some(guard) => {
+                    evaluate_guarded_contract_condition_with_loop_entry(
+                        guard,
+                        &entry_state,
+                        Some(&entry_state),
+                        &effective_assumptions,
+                        budget,
+                    ) == Some(true)
+                }
+            };
             let result = stated
-                .unwrap_or_else(|| symbolic_contract_result(interface, result_identity))
+                .unwrap_or_else(|| {
+                    symbolic_contract_result_with_freshness(interface, result_identity, fresh)
+                })
                 .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
                 let arguments = argument_values
@@ -5872,7 +5912,7 @@ fn source_load_state_for_proposition(
                         continue;
                     }
                     let Some((origin, _)) =
-                        crate::kernel::registered_load_origin_for_variable(variable)
+                        crate::kernel::eval::registered_load_origin_point_for_variable(variable)
                     else {
                         return Ok(None);
                     };

@@ -3005,7 +3005,8 @@ impl<'a> TermRewrite<'a> {
         // Substitution can expose another cell even when it changes only
         // a fold's bound index. Its producer state, rather than the old
         // address's projected value state, owns that new read.
-        let origin = crate::kernel::registered_load_origin_for_variable(&variable);
+        let origin = crate::kernel::eval::registered_load_origin_point_for_variable(&variable)
+            .map(|(point, pointer)| (point.shared_memory().clone(), pointer));
         let Some((memory, pointer)) =
             origin.or_else(|| crate::kernel::eval::registered_load_for_variable(&variable))
         else {
@@ -6744,7 +6745,19 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         field: &StoredConditionTerm,
     ) -> StoredConditionTerm {
-        self.rewrite_stored_overflow(field.producer_view())
+        let view = field.producer_view();
+        if self.comparison_reads.is_some()
+            && let Some((format, relation, operands)) = view.comparison()
+        {
+            // The read batch reserves sources before this visit and has no
+            // proof premises or exact-condition replacements to apply.
+            if !self.begin_condition_view_visit(view) {
+                return StoredConditionTerm::constant(false);
+            }
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            return self.rewrite_machine_comparison(format, relation, [&left, &right]);
+        }
+        self.rewrite_stored_overflow(view)
             .unwrap_or_else(|| self.condition(&field.written_for_condition_match()))
     }
 
@@ -6819,60 +6832,6 @@ impl<'a> TermRewrite<'a> {
             OldConditionTerm::Float64(condition) => {
                 OldConditionTerm::Float64(condition.map_bitvector_terms(|b| self.bits(b)))
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation,
-                left,
-                right,
-            } if self.preserves_algebraic_matches()
-                && (is_simple_int32_match(left) || is_simple_int32_match(right)) =>
-            {
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: *relation,
-                    left: Box::new(
-                        self.bits_with_match_reduction(left, !is_simple_int32_match(left)),
-                    ),
-                    right: Box::new(
-                        self.bits_with_match_reduction(right, !is_simple_int32_match(right)),
-                    ),
-                }
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: a,
-                right: b,
-            } => {
-                let left = self.bits(a);
-                let right = self.bits(b);
-                if matches!(
-                    (&left, &right),
-                    (OldMachineTerm::IntegerAddress(_, _), zero)
-                        | (zero, OldMachineTerm::IntegerAddress(_, _))
-                        if zero.uint64_as_const() == Some(0)
-                ) {
-                    // Rewriting can expose a null address after the original
-                    // comparison was constructed. Use the same relation as a
-                    // directly written zero-address comparison, then consume
-                    // only the selected conditions for that relation.
-                    self.changed = true;
-                    let canonical = StoredConditionTerm::int64_equal(left, right);
-                    let cited = match canonical.try_old_form() {
-                        Some(written) => self.cited_condition_value(written),
-                        None => self.cited_logical_value(&canonical),
-                    };
-                    return self
-                        .finish_condition(cited.map_or(canonical, StoredConditionTerm::constant));
-                } else {
-                    OldConditionTerm::Compare {
-                        format: MachineIntegerType::Int64,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(left),
-                        right: Box::new(right),
-                    }
-                }
-            }
             OldConditionTerm::PointerEqual(a, b) => {
                 let [left, right] = self.rewrite_pointer_operands((**a).clone(), (**b).clone());
                 return self.finish_condition(OldConditionTerm::pointer_equal(left, right));
@@ -6890,14 +6849,65 @@ impl<'a> TermRewrite<'a> {
                 left,
                 right,
             } => {
-                let (left, right) = (self.bits(left), self.bits(right));
-                let rebuilt = super::equality_rewrite::rebuild_machine_comparison(
-                    *format, *relation, left, right,
-                );
-                return self.finish_condition(rebuilt);
+                return self.rewrite_machine_comparison(*format, *relation, [left, right]);
             }
         };
         self.finish_condition(StoredConditionTerm::from_native_input(result))
+    }
+
+    fn rewrite_machine_comparison(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> StoredConditionTerm {
+        if format == MachineIntegerType::Int32
+            && self.preserves_algebraic_matches()
+            && (is_simple_int32_match(left) || is_simple_int32_match(right))
+        {
+            let left = self.bits_with_match_reduction(left, !is_simple_int32_match(left));
+            let right = self.bits_with_match_reduction(right, !is_simple_int32_match(right));
+            return self.finish_condition(StoredConditionTerm::from_native_input(
+                OldConditionTerm::Compare {
+                    format,
+                    relation,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            ));
+        }
+
+        let (left, right) = (self.bits(left), self.bits(right));
+        if format == MachineIntegerType::Int64 && relation == CompareRelation::Equal {
+            if matches!(
+                (&left, &right),
+                (OldMachineTerm::IntegerAddress(_, _), zero)
+                    | (zero, OldMachineTerm::IntegerAddress(_, _))
+                    if zero.uint64_as_const() == Some(0)
+            ) {
+                // Rewriting can expose a null address. Use the written
+                // zero-address relation and consult its selected facts.
+                self.changed = true;
+                let canonical = StoredConditionTerm::int64_equal(left, right);
+                let cited = match canonical.try_old_form() {
+                    Some(written) => self.cited_condition_value(written),
+                    None => self.cited_logical_value(&canonical),
+                };
+                return self
+                    .finish_condition(cited.map_or(canonical, StoredConditionTerm::constant));
+            }
+            return self.finish_condition(StoredConditionTerm::from_native_input(
+                OldConditionTerm::Compare {
+                    format,
+                    relation,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+            ));
+        }
+        self.finish_condition(super::equality_rewrite::rebuild_machine_comparison(
+            format, relation, left, right,
+        ))
     }
 
     fn reduced_pointer_comparison(&mut self, left: Pointer, right: Pointer) -> KernelTerm {

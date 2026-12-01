@@ -203,7 +203,7 @@ pub(crate) use eval::read_over_write_value;
 pub(crate) use eval::record_load_variable_defining_fact;
 pub(crate) use eval::registered_load_bytes_for_variable;
 pub(crate) use eval::registered_load_for_variable;
-pub(crate) use eval::registered_load_origin_for_variable;
+pub(crate) use eval::registered_load_origin_point_for_variable;
 #[cfg(test)]
 pub(crate) use eval::resolve_pending_heap_allocations;
 pub(crate) use eval::resolve_pending_heap_allocations_with;

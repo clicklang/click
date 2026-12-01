@@ -541,9 +541,10 @@ fn pointer_offsets_match_for_resource_check(
         return true;
     }
     let transported_matches = |offset: &AddressOffset, target: &AddressOffset| {
-        let mut memories = Vec::new();
-        collect_pointer_offset_memories(target, &mut memories);
-        memories.into_iter().any(|memory| {
+        // Transport to each point a read in the target was made at.
+        let mut points = Vec::new();
+        collect_pointer_offset_read_points(target, &mut points);
+        points.into_iter().any(|point| {
             let transported = crate::instrumentation::measure_operation(
                 "kernel",
                 "resource context equality",
@@ -551,7 +552,7 @@ fn pointer_offsets_match_for_resource_check(
                 || {
                     transport_framed_atomic_pointer_offset(
                         offset,
-                        &ProgramPoint::unplaced(&memory),
+                        &point,
                         Some((assumptions, false)),
                     )
                 },
@@ -2105,21 +2106,14 @@ impl AtomicMemoryLoadEqualityEvidence {
         // walk's own input, taken from the load registry on both the
         // construction and the checking side, not something the goal's
         // carrier decides.
+        let Proposition::ConditionIs(condition, true) = proposition else {
+            return false;
+        };
         let Some((
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            }
-            | OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            },
-            true,
-        )) = proposition.old_condition()
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            operands,
+        )) = condition.producer_view().comparison()
         else {
             return false;
         };
@@ -2141,6 +2135,8 @@ impl AtomicMemoryLoadEqualityEvidence {
             right: right_evidence,
             reason,
         } = equality;
+        let [left, right] =
+            operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
         let (
             OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
             OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
@@ -6129,16 +6125,16 @@ pub(crate) fn program_condition_fact_memories(fact: &Proposition) -> Vec<Symboli
         return Vec::new();
     };
     let mut memories = Vec::new();
-    collect_condition_operand_memories(condition.producer_view(), &mut memories);
+    collect_condition_operand_read_points(condition.producer_view(), &mut memories);
     memories
         .into_iter()
-        .map(|memory| memory.as_ref().clone())
+        .map(|point| point.memory().clone())
         .collect()
 }
 
-fn collect_condition_operand_memories(
+fn collect_condition_operand_read_points(
     condition: crate::kernel::BooleanOperandView<'_>,
-    memories: &mut Vec<SharedMemory>,
+    points: &mut Vec<ProgramPoint>,
 ) {
     condition.for_each_dependency_leaf(|leaf| {
         // Connectives were opened by the walk. A call's arguments are
@@ -6150,7 +6146,7 @@ fn collect_condition_operand_memories(
         if let Some((_, operands)) = leaf.machine_arguments() {
             let mut seen = BTreeSet::new();
             for operand in operands {
-                collect_operand_memories(operand, memories, &mut seen);
+                collect_operand_read_points(operand, points, &mut seen);
             }
         } else if let Some(values) = leaf.pointer_values() {
             for value in &values {
@@ -6158,14 +6154,14 @@ fn collect_condition_operand_memories(
                     if let AddressBase::PureFunctionApplication(call) = address.atom()
                         && let Some(bits) = call.integer_address_bits()
                     {
-                        collect_bitvector_memories(bits, memories);
+                        collect_bitvector_read_points(bits, points);
                     }
                     let mut seen = BTreeSet::new();
                     address.offset().visit_root_in_order(false, |node| {
                         if let Some(index) = node.index() {
-                            collect_operand_memories(
+                            collect_operand_read_points(
                                 crate::kernel::MachineOperandView::Shared(index),
-                                memories,
+                                points,
                                 &mut seen,
                             );
                         }
@@ -6174,21 +6170,21 @@ fn collect_condition_operand_memories(
             }
             let mut seen = BTreeSet::new();
             for count in values.iter().filter_map(|value| value.len()) {
-                collect_operand_memories(
+                collect_operand_read_points(
                     crate::kernel::MachineOperandView::Shared(count),
-                    memories,
+                    points,
                     &mut seen,
                 );
             }
         } else if let Some(addresses) = leaf.pointer_addresses() {
             for address in addresses {
-                collect_equality_address_base_memories(address.atom(), memories);
+                collect_equality_address_base_read_points(address.atom(), points);
                 let mut seen = BTreeSet::new();
                 address.offset().visit_root_in_order(false, |node| {
                     if let Some(index) = node.index() {
-                        collect_operand_memories(
+                        collect_operand_read_points(
                             crate::kernel::MachineOperandView::Shared(index),
-                            memories,
+                            points,
                             &mut seen,
                         );
                     }
@@ -6198,9 +6194,9 @@ fn collect_condition_operand_memories(
             let mut seen = BTreeSet::new();
             crate::kernel::SharedAddressOffset::visit_pair(&offsets, |node| {
                 if let Some(index) = node.index() {
-                    collect_operand_memories(
+                    collect_operand_read_points(
                         crate::kernel::MachineOperandView::Shared(index),
-                        memories,
+                        points,
                         &mut seen,
                     );
                 }
@@ -6216,7 +6212,7 @@ fn collect_condition_operand_memories(
             {
                 let mut seen = BTreeSet::new();
                 for operand in &view.operands {
-                    collect_operand_memories(operand.operand_view(), memories, &mut seen);
+                    collect_operand_read_points(operand.operand_view(), points, &mut seen);
                 }
             }
         } else {
@@ -6226,13 +6222,14 @@ fn collect_condition_operand_memories(
                     let mut seen = BTreeSet::new();
                     for term in [left, right] {
                         term.for_each_machine_operand(|view| {
-                            collect_operand_memories(view, memories, &mut seen)
+                            collect_operand_read_points(view, points, &mut seen)
                         });
                     }
                 }
                 OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
-                    float
-                        .for_each_bitvector_term(|term| collect_bitvector_memories(term, memories));
+                    float.for_each_bitvector_term(|term| {
+                        collect_bitvector_read_points(term, points)
+                    });
                 }
                 _ => {}
             }
@@ -6240,35 +6237,35 @@ fn collect_condition_operand_memories(
     });
 }
 
-fn collect_equality_address_base_memories(block: &AddressBase, memories: &mut Vec<SharedMemory>) {
+fn collect_equality_address_base_read_points(block: &AddressBase, points: &mut Vec<ProgramPoint>) {
     if let AddressBase::PureFunctionApplication(application) = block
         && let Some(bits) = application.integer_address_bits()
     {
-        collect_bitvector_memories(bits, memories);
+        collect_bitvector_read_points(bits, points);
     }
     if let AddressBase::Symbolic(variable) = block
         && let Some((origin, _)) =
-            crate::kernel::eval::registered_load_origin_for_variable(variable)
-        && !memories.contains(&origin)
+            crate::kernel::eval::registered_load_origin_point_for_variable(variable)
+        && !points.contains(&origin)
     {
-        memories.push(origin);
+        points.push(origin);
     }
 }
 
-fn collect_pointer_offset_memories(offset: &AddressOffset, memories: &mut Vec<SharedMemory>) {
+fn collect_pointer_offset_read_points(offset: &AddressOffset, points: &mut Vec<ProgramPoint>) {
     let mut seen = BTreeSet::new();
     offset.for_each_scaled_operand(|value| {
-        collect_operand_memories(value.operand_view(), memories, &mut seen)
+        collect_operand_read_points(value.operand_view(), points, &mut seen)
     });
 }
 
-fn collect_operand_memories(
+fn collect_operand_read_points(
     view: crate::kernel::MachineOperandView<'_>,
-    memories: &mut Vec<SharedMemory>,
+    points: &mut Vec<ProgramPoint>,
     seen: &mut BTreeSet<u64>,
 ) {
     use crate::kernel::MachineOperandView as V;
-    // These memories are search candidates: retain the native walk's first
+    // These points are search candidates: retain the native walk's first
     // occurrence order, while visiting shared arithmetic nodes only once.
     {
         let mut pending = vec![view];
@@ -6278,7 +6275,7 @@ fn collect_operand_memories(
                 let V::Old(term) = operand else {
                     unreachable!()
                 };
-                collect_bitvector_memories(term, memories);
+                collect_bitvector_read_points(term, points);
                 continue;
             };
             if !seen.insert(root.id()) {
@@ -6289,13 +6286,13 @@ fn collect_operand_memories(
             } else if let Some((_, _, children)) = operand.fold() {
                 pending.extend(children.into_iter().rev());
             } else if let Some(leaf) = root.machine_conversion_leaf() {
-                collect_bitvector_memories(leaf, memories);
-            } else if let Some((memory, _, _)) = operand.read() {
-                if !memories.contains(memory) {
-                    memories.push(memory.clone());
+                collect_bitvector_read_points(leaf, points);
+            } else if let Some((point, _, _)) = operand.read_point() {
+                if !points.contains(point) {
+                    points.push(point.clone());
                 }
             } else if let Some((condition, [left, right])) = operand.conditional_view() {
-                collect_condition_operand_memories(condition, memories);
+                collect_condition_operand_read_points(condition, points);
                 pending.push(right);
                 pending.push(left);
             } else if let Some((_, _, [left, right])) = operand.binary() {
@@ -6310,14 +6307,14 @@ fn collect_operand_memories(
     }
 }
 
-fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMemory>) {
+fn collect_bitvector_read_points(term: &OldMachineTerm, points: &mut Vec<ProgramPoint>) {
     match term {
         OldMachineTerm::ThreadHandle(_) => {}
         OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::IntegerAddress(_, _) => {}
-        OldMachineTerm::MemoryLoad(memory, _, _) => {
-            if !memories.contains(memory.shared_memory()) {
-                memories.push(memory.shared_memory().clone());
+        OldMachineTerm::MemoryLoad(point, _, _) => {
+            if !points.contains(point) {
+                points.push(ProgramPoint::clone(point));
             }
         }
         OldMachineTerm::If {
@@ -6325,9 +6322,9 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
             then_term,
             else_term,
         } => {
-            collect_condition_operand_memories(condition.producer_view(), memories);
-            collect_bitvector_memories(then_term, memories);
-            collect_bitvector_memories(else_term, memories);
+            collect_condition_operand_read_points(condition.producer_view(), points);
+            collect_bitvector_read_points(then_term, points);
+            collect_bitvector_read_points(else_term, points);
         }
         OldMachineTerm::RangeFold {
             start,
@@ -6336,36 +6333,36 @@ fn collect_bitvector_memories(term: &OldMachineTerm, memories: &mut Vec<SharedMe
             body,
             ..
         } => {
-            collect_bitvector_memories(start, memories);
-            collect_bitvector_memories(end, memories);
-            collect_bitvector_memories(initial, memories);
-            collect_bitvector_memories(body, memories);
+            collect_bitvector_read_points(start, points);
+            collect_bitvector_read_points(end, points);
+            collect_bitvector_read_points(initial, points);
+            collect_bitvector_read_points(body, points);
         }
         OldMachineTerm::PureFunctionApplication { arguments, .. } => {
             for argument in arguments {
-                collect_bitvector_memories(argument, memories);
+                collect_bitvector_read_points(argument, points);
             }
         }
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_) => {}
         OldMachineTerm::IntegerToMachine { .. } => {}
         OldMachineTerm::BoolCast { value, .. } => {
-            collect_condition_operand_memories(value.producer_view(), memories)
+            collect_condition_operand_read_points(value.producer_view(), points)
         }
         OldMachineTerm::AlgebraicMatch { arms, .. } => {
             for arm in arms {
-                collect_bitvector_memories(&arm.body, memories);
+                collect_bitvector_read_points(&arm.body, points);
             }
         }
         term => {
             if let Some((_, left, right)) = term.as_binary() {
-                collect_bitvector_memories(left, memories);
-                collect_bitvector_memories(right, memories);
+                collect_bitvector_read_points(left, points);
+                collect_bitvector_read_points(right, points);
             } else {
                 let (_, value) = term
                     .as_unary()
                     .expect("every other term is binary or unary");
-                collect_bitvector_memories(value, memories);
+                collect_bitvector_read_points(value, points);
             }
         }
     }
@@ -6561,8 +6558,7 @@ fn transport_framed_atomic_pointer_value(
                 // The supplied endpoint names this observation. Check its one
                 // immediate frame; discovering an older version would be a hidden
                 // history search even if a previous query happened to cache it.
-                let after = after.shared_memory().clone();
-                let mut target = Address::loaded_value(&after, &read.defining_address);
+                let mut target = Address::loaded_value_at(after, &read.defining_address);
                 target.set_offset(pointer.offset.clone());
                 return assumptions
                     .is_some_and(|(context, _)| {
@@ -8946,17 +8942,23 @@ mod retained_boolean_dependency_tests {
         ]);
         let mut native = Vec::new();
         let mut common = Vec::new();
-        collect_condition_operand_memories(BooleanOperandView::Native(&source), &mut native);
-        collect_condition_operand_memories(BooleanOperandView::Shared(&root), &mut common);
+        collect_condition_operand_read_points(BooleanOperandView::Native(&source), &mut native);
+        collect_condition_operand_read_points(BooleanOperandView::Shared(&root), &mut common);
         let cast = OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
             value: StoredConditionTerm::from_root(root.clone()).unwrap(),
         };
         let mut cast_memories = Vec::new();
-        collect_bitvector_memories(&cast, &mut cast_memories);
+        collect_bitvector_read_points(&cast, &mut cast_memories);
         assert_eq!(cast_memories, common);
         assert!(root.cached_condition_output().is_none());
-        assert_eq!(native, vec![first, second]);
+        let memories = |points: &[ProgramPoint]| {
+            points
+                .iter()
+                .map(|point| point.shared_memory().clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(memories(&native), vec![first, second]);
         assert_eq!(common, native);
     }
 }
@@ -9230,10 +9232,16 @@ mod common_boolean_read_tests {
             ),
         );
         let mut actual = Vec::new();
-        collect_condition_operand_memories(source.operand_view(), &mut actual);
+        collect_condition_operand_read_points(source.operand_view(), &mut actual);
         // The machine-read candidate contributes its own state. Its address
         // is checked separately by the load transport rule.
-        assert_eq!(actual, vec![new]);
+        assert_eq!(
+            actual
+                .iter()
+                .map(|point| point.shared_memory().clone())
+                .collect::<Vec<_>>(),
+            vec![new]
+        );
     }
 }
 

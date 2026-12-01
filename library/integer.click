@@ -1308,14 +1308,17 @@ theorem int32_nonnegative_predecessor_upper_bound(value: int32, bound: int32) {
     ensures to_integer(value - 1) <= to_integer(bound) by {
         have 0 - 1 <= to_integer(value) - 1 by {
             apply(integer::subtract_right_order(0, to_integer(value), 1));
+            close();
         }
         have -2147483648 <= to_integer(value) - 1 by {
             apply(integer::le_transitive(-2147483648, 0 - 1, to_integer(value) - 1));
+            close();
         }
         have to_integer(value) - 1 <= to_integer(value) by close();
         have to_integer(value) <= 2147483647 by close();
         have to_integer(value) - 1 <= 2147483647 by {
             apply(integer::le_transitive(to_integer(value) - 1, to_integer(value), 2147483647));
+            close();
         }
         have defined(value - 1) by close();
         apply(integer::int32_subtract_to_integer(value, 1));

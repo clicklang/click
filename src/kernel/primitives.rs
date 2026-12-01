@@ -211,6 +211,7 @@ pub(crate) use term_operations::{
 pub(in crate::kernel) use term_operations::{float_binary_bits_at, round_right_to_even};
 pub(in crate::kernel) use term_operations::{
     int64_add_interval_fits, int64_signed_order_by_width_views, int64_subtract_interval_fits,
+    word64_alignment,
 };
 pub(crate) use term_shape::{BitvectorBinaryOp, BitvectorComparisonOp, BitvectorUnaryOp};
 pub(crate) use term_width::*;
@@ -2647,7 +2648,9 @@ impl Pointer {
     }
 
     /// A complete pointer read owns an opaque domain independently of its
-    /// numeric address. Both bounds and origin cover all eight bytes.
+    /// numeric address. Both bounds and origin cover all eight bytes. Only
+    /// tests build one without the point it is read at.
+    #[cfg(test)]
     pub(in crate::kernel) fn from_read(
         pointer: Address,
         program_type: ProgramType,
@@ -15141,6 +15144,21 @@ impl KernelProposition {
         Some((format, relation, *truth))
     }
 
+    pub(crate) fn written_machine_comparison(
+        &self,
+    ) -> Option<(
+        MachineIntegerType,
+        CompareRelation,
+        [&OldMachineTerm; 2],
+        bool,
+    )> {
+        let Self::ConditionIs(condition, truth) = self else {
+            return None;
+        };
+        let (format, relation, operands) = condition.written_comparison_operands()?;
+        Some((format, relation, operands, *truth))
+    }
+
     pub(in crate::kernel) fn written_machine_equality(&self) -> Option<[&OldMachineTerm; 2]> {
         let Self::ConditionIs(stored, true) = self else {
             return None;
@@ -16765,7 +16783,9 @@ pub struct ExecutionPureFact {
     /// state, since the producer's state and pointer are the authority.
     pub(super) generated_load_binding: Option<Box<GeneratedLoadBinding>>,
     /// Checked callback-read evidence, independent of scalar-variable naming.
-    pub(super) checked_pointer_read: Option<Box<(Address, SharedMemory, Address)>>,
+    /// A checked pointer read: its value, the point it was read at, and the
+    /// cell it read.
+    pub(super) checked_pointer_read: Option<Box<(Address, ProgramPoint, Address)>>,
     pub(super) generated_load_source_events: GeneratedLoadSourceEvents,
     pub(super) reference_observation: super::source_access::ReferenceObservationSource,
 }
@@ -16828,9 +16848,10 @@ pub(crate) enum GeneratedLoadBinding {
         /// The C value produced by a completed, nonvolatile pointer read.
         /// Scalar and volatile reads have no pointer bridge.
         typed_pointer_value: Option<Address>,
-        /// The current cell read by a checked resource-index expression.
-        /// Its cached value can retain an older defining load.
-        observed_pointer_read: Option<(SharedMemory, Address)>,
+        /// The current cell read by a checked resource-index expression, and
+        /// the point it was read at. Its cached value can retain an older
+        /// defining load.
+        observed_pointer_read: Option<(ProgramPoint, Address)>,
     },
     Ambiguous {
         variable: Variable,

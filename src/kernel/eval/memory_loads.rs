@@ -158,7 +158,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     let observed = (!volatile
         && (assumptions.should_require_owned_expression_loads()
             || matches!(value_type, ProgramType::FunctionPointer(_))))
-    .then(|| (crate::kernel::intern_memory_ref(memory), pointer.clone()));
+    .then(|| (point.clone(), pointer.clone()));
     let word_storage = (!volatile
         && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64))
     .then(|| pointer.clone());
@@ -211,7 +211,8 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
             // equation. Ordinary observations do not publish this evidence.
             // The read is named by its version point, as the source place
             // lowers, so the equation states what a written read of it means.
-            let read = Address::canonical_read(&observed.0, Some(point), &observed.1);
+            let read =
+                Address::canonical_read(observed.0.shared_memory(), Some(&observed.0), &observed.1);
             path.facts.push(
                 if matches!(value.program_type(), ProgramType::FunctionPointer(_)) {
                     ExecutionPureFact::checked_pointer_read_equation(value.clone(), read)
@@ -4439,6 +4440,7 @@ pub(crate) fn registered_load_bytes_for_variable(variable: &Variable) -> Option<
 /// function that minted it. First-seen is deterministic because mint order
 /// is execution order; per-epoch because two functions in one session can
 /// mint the same variable from unconnected states.
+#[cfg(test)]
 pub(crate) fn registered_load_origin_for_variable(
     variable: &Variable,
 ) -> Option<(SharedMemory, Address)> {
@@ -4490,9 +4492,10 @@ pub(crate) fn loaded_pointer_predates_block(variable: &Variable, block: &Address
     if !block.is_local_block() && !matches!(block, AddressBase::Heap(_)) {
         return false;
     }
-    let Some((origin, _)) = registered_load_origin_for_variable(variable) else {
+    let Some((origin, _)) = registered_load_origin_point_for_variable(variable) else {
         return false;
     };
+    let origin = origin.memory();
     match block {
         AddressBase::Heap(identity) => !origin.heap_identity_allocated(*identity),
         _ => !origin.has_block(block) && !origin.forgotten.ended_local_blocks.contains(block),
@@ -6702,10 +6705,12 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
 /// An optional cell-cache reconciliation must not canonicalize a cold load
 /// by walking its unrelated memory history. Missing names give no evidence.
 pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
 ) -> Option<ProgramValue> {
+    // The cache is keyed by the read's memory; the read is made at `at`.
+    let read_point = ProgramPoint::read_at(at.shared_memory(), at);
     let (kind, wrap): (LoadKind, fn(OldMachineTerm) -> ProgramValue) = match program_type {
         // A signed byte read is its own load.
         ProgramType::Int8 => (LoadKind::Int8, ProgramValue::Int8),
@@ -6718,27 +6723,24 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::UInt64 => (LoadKind::Bits64, ProgramValue::UInt64),
         _ if program_type.is_object_pointer() => {
             let load = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory.clone()))),
+                read_point,
                 pointer.clone(),
                 LoadKind::Int32,
             );
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
                 let read = cache.borrow().get(&load)?.0.as_legacy_read().clone();
-                Some(ProgramValue::Pointer(Pointer::from_read(
+                Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
-                    &crate::kernel::intern_memory_ref(memory),
+                    at.shared_memory(),
+                    Some(at),
                     pointer,
                 )))
             });
         }
         _ => return None,
     };
-    let load = crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory.clone()))),
-        pointer.clone(),
-        kind,
-    );
+    let load = crate::kernel::OldMachineTerm::read_named(read_point, pointer.clone(), kind);
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
         .with(|cache| cache.borrow().get(&load).cloned())

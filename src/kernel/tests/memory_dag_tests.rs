@@ -254,14 +254,36 @@ fn checked_load_equality_retains_canonical_projection_derivation() {
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained load equality, got {equalities:?}");
     };
-    let Some(AtomicMemoryLoadEqualityEvidence::SameCellViaCanonicalProjection {
-        left_projection: Some(projection),
-        right_projection: None,
-        ..
-    }) = equality.memory_dag_evidence_for_test()
+    let Some(
+        evidence @ AtomicMemoryLoadEqualityEvidence::SameCellViaCanonicalProjection {
+            left_projection: Some(projection),
+            right_projection: None,
+            ..
+        },
+    ) = equality.memory_dag_evidence_for_test()
     else {
         panic!("expected canonical-projection evidence, got {equality:?}");
     };
+    let operands = [&projected, &original].map(crate::kernel::MachineOperandView::Old);
+    let comparison = |format| {
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            crate::kernel::CompareRelation::Equal,
+            operands,
+        )
+    };
+    let goal = comparison(crate::kernel::MachineIntegerType::UInt32);
+    let assumptions = PureFactContext::new();
+    assert!(evidence.checks(&Proposition::condition_is(goal.clone(), true), &assumptions));
+    assert!(!evidence.checks(
+        &Proposition::condition_is(goal.clone(), false),
+        &assumptions
+    ));
+    assert!(!evidence.checks(
+        &Proposition::condition_is(comparison(crate::kernel::MachineIntegerType::UInt64), true),
+        &assumptions,
+    ));
+    assert!(goal.root().unwrap().cached_condition_output().is_none());
     assert!(equality.checks(&PureFactContext::new()));
 
     let mut retargeted = projection.clone();

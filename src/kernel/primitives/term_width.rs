@@ -146,6 +146,14 @@ pub(crate) fn condition_variable_widths(
     collect_condition_variable_widths(|| condition_width_mismatch(condition))
 }
 
+pub(crate) fn comparison_variable_widths(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
+    collect_condition_variable_widths(|| comparison_width_mismatch(format, relation, operands))
+}
+
 pub(crate) fn overflow_variable_widths(
     format: MachineIntegerType,
     operation: OverflowOperation,
@@ -580,34 +588,37 @@ fn overflow_width_mismatch(
 }
 
 pub(crate) fn condition_width_mismatch(condition: &OldConditionTerm) -> Option<WidthMismatch> {
-    use OldConditionTerm as C;
-    // A load equation names what a load reads: a store fact `load == v` or a
-    // load variable's defining fact `x == load`. It is written with the
-    // 32-bit equality whatever the load's width, so its two sides need only
-    // agree with each other.
-    if let C::Compare {
-        format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        relation: CompareRelation::Equal,
+    let OldConditionTerm::Compare {
+        format,
+        relation,
         left,
         right,
     } = condition
-        && (matches!(left.as_ref(), OldMachineTerm::MemoryLoad(..))
-            || matches!(right.as_ref(), OldMachineTerm::MemoryLoad(..)))
+    else {
+        return None;
+    };
+    comparison_width_mismatch(*format, *relation, [left, right])
+}
+
+fn comparison_width_mismatch(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [&OldMachineTerm; 2],
+) -> Option<WidthMismatch> {
+    // A load equation written as word32 equality names the load's value
+    // at its actual width. The two sides must agree with each other.
+    if matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    ) && relation == CompareRelation::Equal
+        && (matches!(left, OldMachineTerm::MemoryLoad(..))
+            || matches!(right, OldMachineTerm::MemoryLoad(..)))
     {
         return term_width(left)
             .and_then(|left| unify("load equation", left, term_width(right)?))
             .err();
     }
-    let C::Compare {
-        format,
-        left,
-        right,
-        ..
-    } = condition
-    else {
-        return None;
-    };
-    predicate_operand_width_mismatch(*format, false, left, right)
+    predicate_operand_width_mismatch(format, false, left, right)
 }
 
 fn predicate_operand_width_mismatch(

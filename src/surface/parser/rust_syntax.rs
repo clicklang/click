@@ -1850,6 +1850,12 @@ impl Parser {
             {
                 return Ok(scalar(pointer));
             }
+            // So is a box of a value of a type parameter, `Box<T>`, as `&T` is.
+            if self.rust_abstract_type_parameters.contains(&spelling) {
+                return Ok(scalar(InterfaceType::ParameterPointer(
+                    crate::kernel::TypeParameterName::intern(&spelling),
+                )));
+            }
             return Ok(ParsedType {
                 interface_type: InterfaceType::Int32Pointer,
                 struct_name: Some(spelling),

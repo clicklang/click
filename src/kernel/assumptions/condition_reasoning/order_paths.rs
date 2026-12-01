@@ -42,17 +42,36 @@ impl PureFactContext {
         condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<bool> {
         let condition = condition.into();
+        self.decide_from_order_facts_with(condition, || match condition {
+            BooleanOperandView::Native(written) => self.decide_from_order_rules(written),
+            _ => self.decide_observed_order_rules(condition),
+        })
+    }
+
+    pub(super) fn decide_from_written_machine_order_facts(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        self.decide_from_order_facts_with(condition, || {
+            self.decide_written_machine_order_rules(condition, format, relation, operands)
+        })
+    }
+
+    fn decide_from_order_facts_with(
+        &self,
+        condition: BooleanOperandView<'_>,
+        rules: impl FnOnce() -> Option<bool>,
+    ) -> Option<bool> {
         if let Some(result) = self.decide_from_variable_chain(condition) {
             return Some(result);
         }
         if let Some(value) = self.decide_unsigned_small_bound(condition) {
             return Some(value);
         }
-        let ruled = match condition {
-            BooleanOperandView::Native(written) => self.decide_from_order_rules(written),
-            _ => self.decide_observed_order_rules(condition),
-        };
-        if let Some(value) = ruled {
+        if let Some(value) = rules() {
             return Some(value);
         }
         use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
@@ -392,25 +411,6 @@ impl PureFactContext {
                     left.blocks_proven_distinct(right).then_some(false)
                 }
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                if self.uint64_values_known_equal(left, right) {
-                    return Some(true);
-                }
-                if let Some(pointer_condition) =
-                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
-                {
-                    return self.decide_boolean_operand(pointer_condition.producer_view());
-                }
-                if let Some((pointer, alignment)) = condition.as_pointer_alignment() {
-                    return self.decide_pointer_alignment(pointer, alignment);
-                }
-                self.decide_uint64_equality_extras(left, right)
-            }
             OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 if pointer_offsets_proven_equal_for_memory_resolution(left, right, self) {
@@ -473,19 +473,55 @@ impl PureFactContext {
                 }
             }
             OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                relation: CompareRelation::Equal,
+                format,
+                relation,
                 left,
                 right,
-            } if left == right => Some(true),
-            OldConditionTerm::Compare {
-                format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => {
-                let left = left.as_ref().clone();
-                let right = right.as_ref().clone();
+            } => self.decide_written_machine_order_rules(
+                condition.into(),
+                *format,
+                *relation,
+                [left, right],
+            ),
+            _ => self.decide_observed_order_rules(condition.into()),
+        }
+    }
+
+    fn decide_written_machine_order_rules(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+        let operands = [left, right].map(MachineOperandView::Old);
+        match (format, relation) {
+            (MachineIntegerType::Int64, CompareRelation::Equal) => {
+                if self.uint64_values_known_equal(left, right) {
+                    return Some(true);
+                }
+                if let Some(pointer_condition) =
+                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
+                {
+                    return self.decide_boolean_operand(pointer_condition.producer_view());
+                }
+                if let Some((pointer, alignment)) =
+                    crate::kernel::primitives::word64_alignment(operands)
+                {
+                    return self.decide_pointer_alignment(pointer, alignment);
+                }
+                self.decide_uint64_equality_extras(left, right)
+            }
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal)
+                if left == right =>
+            {
+                Some(true)
+            }
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                let left = left.clone();
+                let right = right.clone();
                 if self.bitvector_add_terms_proven_equal(&left, &right)
                     || self.count_fold_split_terms_proven_equal(&left, &right)
                     || self.range_fold_terms_alpha_equivalent(&left, &right)
@@ -498,7 +534,7 @@ impl PureFactContext {
                 {
                     return self.decide_boolean_operand(
                         StoredConditionTerm::machine_compare(
-                            *format,
+                            format,
                             CompareRelation::Equal,
                             left,
                             right,
@@ -594,56 +630,15 @@ impl PureFactContext {
                     None
                 }
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt32,
-                relation:
-                    relation @ (crate::kernel::CompareRelation::LessThan
-                    | crate::kernel::CompareRelation::LessEqual
-                    | crate::kernel::CompareRelation::GreaterThan
-                    | crate::kernel::CompareRelation::GreaterEqual),
-                ..
-            } if *relation != CompareRelation::Equal => self.decide_unsigned32_order(condition),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::LessThan,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::GreaterThan,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } => self.decide_signed_order_views(
-                CompareRelation::GreaterEqual,
-                MachineOperandView::Old(left),
-                MachineOperandView::Old(right),
-            ),
-            _ => self.decide_observed_order_rules(condition.into()),
+            (MachineIntegerType::UInt32, _) => {
+                let (relation, [lower, upper]) =
+                    directed_machine_comparison(relation, operands, true);
+                self.decide_unsigned32_order_views(lower, upper, relation == Relation::Less)
+            }
+            (MachineIntegerType::Int32, _) => {
+                self.decide_signed_order_views(relation, operands[0], operands[1])
+            }
+            _ => self.decide_observed_order_rules(condition),
         }
     }
 
@@ -920,15 +915,6 @@ impl PureFactContext {
     /// graph's unsigned domain, the fact itself in any of its spellings, and
     /// one recorded bound of either operand ([`Self::has_unsigned32_bound_between_views`]).
     /// Each is tried for the order and for its converse, which refutes it.
-    fn decide_unsigned32_order(&self, condition: &OldConditionTerm) -> Option<bool> {
-        let (lower, upper, strict) = held_order_at(MachineIntegerType::UInt32, condition, true)?;
-        self.decide_unsigned32_order_views(
-            MachineOperandView::Old(lower),
-            MachineOperandView::Old(upper),
-            strict,
-        )
-    }
-
     fn decide_unsigned32_order_views(
         &self,
         lower: MachineOperandView<'_>,
@@ -2203,38 +2189,38 @@ pub(in crate::kernel) fn signed_uint32_term(term: OldMachineTerm) -> OldMachineT
 /// remains unsigned here. Admission and decision construct its signed reading
 /// through `signed_uint32_reading`, preserving an explicit conversion for a
 /// native unsigned value. The recognizer is a constant-size match on the
-/// condition's own shape.
+/// condition's own shape. For uint64 the corresponding signed range
+/// holds on the low word because the bound lies below its sign bit.
 pub(in crate::kernel) fn unsigned_upper_bound_below_sign_bit(
-    condition: &OldConditionTerm,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
     value: bool,
 ) -> Option<(&OldMachineTerm, u32, bool)> {
-    let (left, right, strict) = held_order_at(MachineIntegerType::UInt32, condition, value)?;
-    if left.as_const().is_some() {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    if !matches!(
+        format,
+        MachineIntegerType::UInt32 | MachineIntegerType::UInt64
+    ) {
         return None;
     }
-    let bound = right.as_const()?;
-    let bound = if strict { bound.checked_sub(1)? } else { bound };
-    (bound <= i32::MAX as u32).then_some((left, bound, strict))
-}
-
-/// The operand, inclusive bound, and source strictness of a sixty-four-bit
-/// unsigned upper bound `x <=u c` (or `x <u c + 1`) held with `value`, in
-/// either orientation or polarity, whose bound `c` lies below `2^31`.
-///
-/// Such a bound pins `x` below the sign bit of its low word: `x` is exactly
-/// its truncation `(uint32)x`, which as a signed word lies in `0..=c`. A
-/// context that assumes the bound files that range on the truncation beside
-/// it (`PureFactContext::assume_condition`), the sixty-four-bit counterpart
-/// of [`unsigned_upper_bound_below_sign_bit`]. Constant-size match.
-pub(in crate::kernel) fn uint64_upper_bound_below_sign_bit(
-    condition: &OldConditionTerm,
-    value: bool,
-) -> Option<(&OldMachineTerm, u32, bool)> {
-    let (left, right, strict) = held_order_at(MachineIntegerType::UInt64, condition, value)?;
-    if left.uint64_as_const().is_some() {
-        return None;
-    }
-    let bound = right.uint64_as_const()?;
+    let (relation, [left, right]) = directed_machine_comparison(relation, operands, value);
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        _ => return None,
+    };
+    let bound = if format == MachineIntegerType::UInt32 {
+        if left.as_const().is_some() {
+            return None;
+        }
+        u64::from(right.as_const()?)
+    } else {
+        if left.uint64_as_const().is_some() {
+            return None;
+        }
+        right.uint64_as_const()?
+    };
     let bound = if strict { bound.checked_sub(1)? } else { bound };
     (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
 }

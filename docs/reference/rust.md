@@ -1919,6 +1919,16 @@ unconditionally when it holds and drops them when it does not, in a function
 contract (where `allocates` and `consumes` may then appear) and in a resource
 body.
 
+At an abstract `T` the condition stays a guard. Under it, `allocates` makes
+the result a new block only where the guard holds, and `consumes` takes its
+resource only there; a call whose facts leave the guard open is split on it,
+one path where `T` takes bytes and one where it takes none. Every type's size
+is at most `isize::MAX`, so `sizeof(T)` fits an allocation wherever it is not
+0. A verified function's own guarded `consumes` is not held at its entry.
+[`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.click)
+verifies `fn boxed<T: Copy>(x: T) -> Box<T>` once, and refuses a generic claim
+that it always allocates, never allocates, or that `sizeof(T) > 0`.
+
 `Box::new(r)` moves the record `r` into a new allocation and returns its
 address; `Box::new(R { a, b })` builds the record in a local first.
 `allocates` makes the box a block no earlier pointer reaches, as `malloc`'s
@@ -2147,10 +2157,10 @@ otherwise yields `Some`'s payload: the exporter checks that the compiler's
 Option<T>` and `impl FromResidual<Option<!>> for Option<T>`, then lowers them
 to the `match` they define, for an option of a box too
 ([boxes](#boxes)). In the fixture `plus_one(o: Option<u32>) ->
-Option<u32>`, `let v = o?; Some(v + 1)`, verifies
-`ensures result == (match o { Option::Some(v) => Option<u32>::Some(v + 1u32), Option::None => Option<u32>::None });`
-under `requires match o { Option::Some(v) => v, Option::None => 0u32 } <
-4294967295u32;`, and the generic `same<T: Copy>(o: Option<T>)`, `let v = o?;
+Option<u32>`, `let v = o?; Some(v + 1)`, proves that `Some(v)` returns
+`Some(v + 1)` and `None` returns `None`. Its precondition
+`requires match o { Option::Some(v) => v, Option::None => 0u32 } <
+4294967295u32;` excludes overflow. The generic `same<T: Copy>(o: Option<T>)`, `let v = o?;
 Some(v)`, verifies `ensures result == o;` once with `T` abstract. A `match` on
 a local, a call's result or the option `?` reads, splits like one on a
 parameter, and its arms also learn the constructor for each value a premise
@@ -2158,8 +2168,8 @@ equates with it, so `read_passed`, a `match` on `passed(o)` whose contract is
 `ensures result == o;`, proves a postcondition written about `o`. Each of
 several `?`s in a function returns `None` through the same tail, which the
 importer lowers in each arm that reaches it, as a C early `return`: the
-fixture's `sum(a, b)`, `let x = a?; let y = b?; Some(x + y)`, verifies its
-nested `match` contract after splitting on `a` and `b`. Options of other
+fixture's `sum(a, b)`, `let x = a?; let y = b?; Some(x + y)`, proves the
+sum and both early-return cases after splitting on `a` and `b`. Options of other
 payloads and `Option` methods other than [`take`](#boxes) and
 [`unwrap_or`](#core-library-methods) remain later work.
 

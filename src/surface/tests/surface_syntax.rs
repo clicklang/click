@@ -5093,6 +5093,41 @@ fn a_contract_condition_the_types_fix_is_decided_at_parse() {
     );
 }
 
+/// A condition the types leave open, `sizeof(T) != 0` at an abstract `T`,
+/// guards the clauses under it: `allocates` makes the result fresh only
+/// where it holds, and `consumes` takes its resource only there.
+#[test]
+fn a_contract_condition_the_types_leave_open_guards_its_clauses() {
+    let file = parser::parse(
+        "verifying \"sizes.rs\"; \
+        fn make<T: Copy>(x: T) -> Box<T> { \
+        if sizeof(T) != 0 { allocates(result, sizeof(T)); } \
+        produces *result; ensures *result == x; } \
+        fn free<T: Copy>(b: Box<T>) { \
+        if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); } \
+        consumes uninitialized(*b); }",
+    )
+    .expect("guarded clauses parse");
+    let blocks = file.function_blocks();
+    assert!(blocks[0].allocates_result());
+    assert!(
+        blocks[0]
+            .ensures()
+            .iter()
+            .any(|ensure| ensure.condition().is_some()),
+        "{:?}",
+        blocks[0].ensures()
+    );
+    assert!(
+        blocks[1].requires().iter().any(|requirement| matches!(
+            requirement,
+            Requirement::Resource(ResourceClause::Conditional { .. })
+        )),
+        "{:?}",
+        blocks[1].requires()
+    );
+}
+
 /// A box of a scalar is the address of its value: `Box<u64>` in a Rust
 /// signature is `uint64*`, and an option of one the address or null.
 #[test]

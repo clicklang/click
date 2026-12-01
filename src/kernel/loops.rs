@@ -2982,9 +2982,11 @@ fn retain_proven_loop_exit_cells(
                 agrees &= held == value;
                 continue;
             }
-            let Some(load) =
-                cached_symbolic_storage_cell_value(state.memory(), &pointer, value.program_type())
-            else {
+            let Some(load) = cached_symbolic_storage_cell_value(
+                &state.program_point(),
+                &pointer,
+                value.program_type(),
+            ) else {
                 agrees = false;
                 continue;
             };

@@ -1,11 +1,12 @@
 //! Atomic observation aliases retain their original source, not a second fact.
-//! Keys inspect the selected operands only; shared arithmetic is never exported.
+//! Keys inspect the selected operands without exporting the enclosing condition.
 use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        NativeComparisonView, comparison_view, native_comparison_view, retained_operand_comparison,
+        ComparisonOperand, NativeComparisonView, machine_comparison_view, native_comparison_view,
+        retained_operand_comparison,
     },
 };
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -426,20 +427,25 @@ pub(in crate::kernel) struct ObservationComparisons {
 impl ObservationComparisons {
     pub(super) fn adjust_native_equality(
         &mut self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         truth: bool,
         source: &Proposition,
     ) {
         if !matches!(
-            condition,
-            OldConditionTerm::Compare {
-                relation: CompareRelation::Equal,
-                ..
-            }
+            condition.producer_view().comparison(),
+            Some((_, CompareRelation::Equal, _))
         ) {
             return;
         }
-        let view = comparison_view(condition, truth).expect("native equality");
+        let Some((format, relation, operands)) = condition.written_comparison_operands() else {
+            return;
+        };
+        let view = machine_comparison_view(
+            format,
+            relation,
+            operands.map(ComparisonOperand::Written),
+            truth,
+        );
         let key = key(&view);
         let sources = self
             .selected_native_equalities
@@ -844,7 +850,7 @@ mod compound_observation_lookup_tests {
                 let source_root = KernelTermImport::default().condition(native.old_form());
                 let stored =
                     crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
-                child.adjust_signed_order_bound(native.old_form(), truth, &stored);
+                child.adjust_signed_order_bound(&stored, truth);
                 let exports = KernelTermExport::machine_export_count();
                 let raw = crate::kernel::machine_integer::comparison::comparison_field_view(
                     native.producer_view(),

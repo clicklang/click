@@ -361,6 +361,15 @@ impl PureFactContext {
                 },
             );
         }
+        if let Some((format, relation, operands)) = condition.comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            return self.memoized_written_machine_comparison(
+                condition,
+                format,
+                relation,
+                written.each_ref().map(|operand| operand.as_ref()),
+            );
+        }
         let written = condition.native();
         self.memoized_condition_decision(ConditionDecisionKey::from_written(&written), || {
             self.decide_inner(&written)
@@ -434,6 +443,15 @@ impl PureFactContext {
                 field,
                 format,
                 op,
+                written.each_ref().map(|operand| operand.as_ref()),
+            );
+        }
+        if let Some((format, relation, operands)) = view.comparison() {
+            let written = operands.map(MachineOperandView::written_predicate_operand);
+            return self.decide_machine_as_written(
+                view,
+                format,
+                relation,
                 written.each_ref().map(|operand| operand.as_ref()),
             );
         }
@@ -560,174 +578,6 @@ impl PureFactContext {
         {
             return Some(value);
         }
-        // These range rules read the original comparison's operand views.
-        // Dispatch them before the native compatibility conversion so shared
-        // arithmetic does not need a boxed tree to answer a range query.
-        if let Some(value) =
-            self.decide_masked_order(crate::kernel::BooleanOperandView::Native(condition))
-        {
-            return Some(value);
-        }
-        if let Some(value) =
-            self.decide_widened_sum_bound(crate::kernel::BooleanOperandView::Native(condition))
-        {
-            return Some(value);
-        }
-        if let Some(value) =
-            self.decide_indexed_greater_equal(crate::kernel::BooleanOperandView::Native(condition))
-        {
-            return Some(value);
-        }
-        if let Some(value) =
-            super::super::observation_comparisons::constant_observation_value(condition.into())
-        {
-            return Some(value);
-        }
-        // Read native comparison classes through shared observations before
-        // the remaining arithmetic decision rules cross the boxed boundary.
-        if crate::kernel::machine_integer::comparison::native_comparison_view(
-            crate::kernel::BooleanOperandView::Native(condition),
-            true,
-        )
-        .is_some()
-            && let Some(value) = self.known_condition_value(condition)
-        {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_signed_constant_offset_order(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_shared_conditional_comparison(condition.into()) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_shared_signed_constant_order(condition) {
-            return Some(value);
-        }
-        // Equality of the operands settles order before an interval walk.
-        // Other reductions retain the legacy simplifier's later rule position.
-        if let Some(value) = self
-            .shared_word_checking_form(condition.into())
-            .and_then(|read| read.producer_view().reflexive_machine_comparison())
-        {
-            return Some(value);
-        }
-        // The compatibility decision consulted an already-built graph here,
-        // after the cheap observation rules and before the native order rules.
-        if !matches!(condition, OldConditionTerm::Compare { .. })
-            && let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-                crate::kernel::BooleanOperandView::Native(condition),
-                true,
-            )
-            && let Some(value) = self
-                .difference_graph
-                .built()
-                .and_then(|graph| graph.decide_shared_order(&view))
-        {
-            return Some(value);
-        }
-        let checked_shared_word_order = !matches!(condition, OldConditionTerm::Compare { .. })
-            && crate::kernel::machine_integer::comparison::native_comparison_view(
-                crate::kernel::BooleanOperandView::Native(condition),
-                true,
-            )
-            .is_some_and(|view| {
-                matches!(
-                    view.format,
-                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                )
-            });
-        if checked_shared_word_order && let Some(value) = self.decide_from_order_facts(condition) {
-            return Some(value);
-        }
-        // Retained comparison rules keep their compatibility dispatch order:
-        // narrow widening, wide/index bounds, then signedness readings.
-        if !matches!(condition, OldConditionTerm::Compare { .. }) {
-            if let Some(view) =
-                crate::kernel::machine_integer::comparison::structural_native_comparison_view(
-                    crate::kernel::BooleanOperandView::Native(condition),
-                    true,
-                )
-                && let Some(widened) = view.widened()
-                && let Some(value) =
-                    self.decide_boolean_operand(widened.integer_condition().operand_view())
-            {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_uint64_constant_order_bounds(condition) {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_small_uint64_index_order(condition) {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_wide_order_chain(condition) {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_unsigned_order_of_nonnegative_signed(condition) {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_by_sign_bit(condition) {
-                return Some(value);
-            }
-            if let Some(value) = self.decide_by_sign_cast_division(condition) {
-                return Some(value);
-            }
-        }
-        if let Some(value) = self.decide_wide_integer_equality(condition.into()) {
-            return Some(value);
-        }
-        // Fixed-size atoms and already-native operands can still use their
-        // native comparison rules. Shared arithmetic is never exported here.
-        if let Some(view) = crate::kernel::machine_integer::comparison::native_comparison_view(
-            crate::kernel::BooleanOperandView::Native(condition),
-            true,
-        ) && !matches!(
-            view.format,
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32
-        ) && !matches!(
-            view.relation,
-            crate::kernel::machine_integer::Relation::Less
-                | crate::kernel::machine_integer::Relation::LessEqual
-        ) && let (native, truth) = view.retained_condition()
-            && (native.producer_view().constant().is_some()
-                || matches!(
-                    native.try_old_form(),
-                    Some(OldConditionTerm::Compare { .. })
-                ))
-            && native.try_old_form() != Some(condition)
-            && let Some(value) = self.decide_boolean_operand(native.producer_view())
-        {
-            return Some(value == truth);
-        }
-        // A native 8- or 16-bit comparison has the truth of the signed
-        // `int32` comparison of its operands' widenings, which the 32-bit
-        // reasoning below decides (`narrow_comparison_as_int32`).
-        if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
-            && let Some(value) = self.decide_boolean_operand(widened.producer_view())
-        {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_uint64_constant_order_bounds(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_small_uint64_index_order(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_wide_order_chain(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_unsigned_order_of_nonnegative_signed(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_by_sign_bit(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_by_sign_cast_division(condition) {
-            return Some(value);
-        }
-        if let Some(value) = self.decide_wide_constant_comparison(condition) {
-            return Some(value);
-        }
         match condition {
             OldConditionTerm::AlgebraicEqual(left, right) => {
                 self.decide_algebraic_equality(left, right)
@@ -736,39 +586,8 @@ impl PureFactContext {
                 if let Some(value) = self.known_condition_value(condition) {
                     return Some(value);
                 }
-                if let Some(value) = self.decide_exact_signed_constant_order(condition) {
-                    return Some(value);
-                }
-                if let Some(value) = self.decide_exact_unsigned32_constant_order(condition) {
-                    return Some(value);
-                }
-                if let Some(value) = self.decide_byte_equality_from_constant_class(condition) {
-                    return Some(value);
-                }
                 if let Some(value) = self.decide_reflexive_float_comparison(condition) {
                     return Some(value);
-                }
-                if let OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, left, right } = condition
-                    && (self.int32_values_known_equal(left, right)
-                        || super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
-                            left,
-                            right,
-                            self,
-                        ))
-                {
-                    return Some(true);
-                }
-                if let OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left,
-                    right,
-                } = condition
-                    && crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                        left, right, self,
-                    )
-                {
-                    return Some(true);
                 }
                 if let OldConditionTerm::AddressEqual(left, right) = condition
                     && (crate::kernel::memory_history::pointer_read_has_stored_value(
@@ -779,11 +598,6 @@ impl PureFactContext {
                 {
                     return Some(true);
                 }
-                // Pointer conditions are already in their canonical structural
-                // form: `simplify_condition_under_assumptions` only clones
-                // them. Avoid cloning and then deeply comparing symbolic
-                // pointer terms (which may embed whole memory states)
-                // before routing to the dedicated pointer decision rules.
                 if matches!(
                     condition,
                     OldConditionTerm::AddressOffsetEqual(_, _)
@@ -810,23 +624,178 @@ impl PureFactContext {
                         .or_else(|| self.decide_from_overflow_facts(simplified))
                         .or_else(|| self.decide_from_order_facts(simplified));
                 }
-
                 self.condition_facts
                     .get(condition)
                     .copied()
                     .or_else(|| self.decide_from_overflow_facts(condition))
-                    // The retained word query above already checked these
-                    // facts. Only a changed simplification needs another
-                    // order query (handled in the branch above).
-                    .or_else(|| {
-                        if checked_shared_word_order {
-                            None
-                        } else {
-                            self.decide_from_order_facts(condition)
-                        }
-                    })
+                    .or_else(|| self.decide_from_order_facts(condition))
             }
         }
+    }
+
+    fn decide_machine_as_written(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        if left == right {
+            return Some(relation.holds(0, 0));
+        }
+        if let Some(value) = self.decide_masked_order(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_widened_sum_bound(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_indexed_greater_equal(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_signed_constant_offset_order(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_shared_conditional_comparison(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_shared_signed_constant_order(view) {
+            return Some(value);
+        }
+        if let Some(value) = self
+            .shared_word_checking_form(view)
+            .and_then(|read| read.producer_view().reflexive_machine_comparison())
+        {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_wide_integer_equality(view) {
+            return Some(value);
+        }
+        if let Some(widened) =
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(view)
+            && let Some(value) = self.decide_boolean_operand(widened.producer_view())
+        {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_uint64_constant_order_bounds(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_small_uint64_index_order(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_wide_order_chain(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_unsigned_order_of_nonnegative_signed(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_by_sign_bit(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_by_sign_cast_division(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_wide_constant_comparison(view) {
+            return Some(value);
+        }
+        if let Some(value) =
+            self.known_machine_comparison_value(view, format, relation, [left, right])
+        {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_exact_signed_constant_order(view) {
+            return Some(value);
+        }
+        if let Some(value) = self.decide_exact_unsigned32_constant_order(view) {
+            return Some(value);
+        }
+        if relation == CompareRelation::Equal {
+            match format {
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                    if let Some(value) =
+                        self.decide_byte_equality_from_constant_class([left, right])
+                    {
+                        return Some(value);
+                    }
+                    if self.int32_values_known_equal(left, right)
+                        || super::super::super::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
+                            left, right, self,
+                        )
+                    {
+                        return Some(true);
+                    }
+                }
+                MachineIntegerType::Int64
+                    if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
+                        left, right, self,
+                    ) =>
+                {
+                    return Some(true);
+                }
+                _ => {}
+            }
+        }
+        let simplified = self.shared_word_checking_form(view).unwrap_or_else(|| {
+            StoredConditionTerm::machine_compare(
+                format,
+                relation,
+                self.simplify_bitvector_under_assumptions(left),
+                self.simplify_bitvector_under_assumptions(right),
+            )
+        });
+        if let Some(value) = simplified.producer_view().constant() {
+            return Some(value);
+        }
+        let direct_value = || {
+            self.condition_facts
+                .written_comparison_fact(format, relation, left, right)
+                .map(|(_, truth)| truth)
+        };
+        let view_of_simplified = simplified.producer_view();
+        let unchanged = match view {
+            BooleanOperandView::Native(condition) => {
+                simplified.matches_written_condition(condition)
+            }
+            BooleanOperandView::Shared(_) => simplified.matches_written_field(&view.stored_field()),
+        };
+        if !unchanged {
+            if view_of_simplified.comparison().is_some() {
+                return self.decide_simplified_machine_comparison(&simplified, direct_value);
+            }
+            if let Some(written) = simplified.try_old_form() {
+                return written
+                    .reflexive_value()
+                    .or_else(direct_value)
+                    .or_else(|| self.condition_facts.get(written).copied())
+                    .or_else(|| self.decide_from_overflow_facts(written))
+                    .or_else(|| self.decide_from_order_facts(written));
+            }
+        }
+        direct_value()
+            .or_else(|| self.exact_machine_comparison_value(view, format, relation, [left, right]))
+            .or_else(|| self.decide_positive_decrement(view))
+            .or_else(|| {
+                self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
+            })
+    }
+
+    fn decide_simplified_machine_comparison(
+        &self,
+        simplified: &StoredConditionTerm,
+        original_value: impl FnOnce() -> Option<bool>,
+    ) -> Option<bool> {
+        let view = simplified.producer_view();
+        let (format, relation, operands) = view.comparison()?;
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
+        (left == right)
+            .then(|| relation.holds(0, 0))
+            .or_else(original_value)
+            .or_else(|| self.condition_facts.stored_value(simplified))
+            .or_else(|| self.exact_machine_comparison_value(view, format, relation, [left, right]))
+            .or_else(|| self.decide_positive_decrement(view))
+            .or_else(|| {
+                self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
+            })
     }
 
     /// Decides a pointer comparison false from what the context already
@@ -1205,9 +1174,8 @@ impl PureFactContext {
             root.node(),
             crate::kernel::KernelTermNode::BoolCompare { .. }
         ) {
-            // Keep the supplied output and the existing premise capture spelling.
-            if root.cached_condition_output().is_some() || implicit_consulted_premises_capturing() {
-                return self.decide(&view.native());
+            if let Some(written) = root.cached_condition_output() {
+                return self.decide(written);
             }
             // Obtain the written input before opening the decision's fuel
             // scope, as on the native entry point.
@@ -1217,10 +1185,16 @@ impl PureFactContext {
             else {
                 return None;
             };
-            return crate::instrumentation::with_decision_fuel(
+            let result = crate::instrumentation::with_decision_fuel(
                 crate::instrumentation::DECISION_FUEL_LIMIT,
-                || self.decide_written_machine_comparison(format, relation, operands),
+                || self.decide_written_machine_comparison(view, format, relation, operands),
             );
+            if let Some(value) = result
+                && implicit_consulted_premises_capturing()
+            {
+                record_implicit_consulted_premises(self, &Proposition::condition_is(field, value));
+            }
+            return result;
         }
         let is_integer = view.is_integer_comparison();
         let is_overflow = matches!(
@@ -1273,6 +1247,7 @@ impl PureFactContext {
 
     fn decide_written_machine_comparison(
         &self,
+        view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
         [left, right]: [&OldMachineTerm; 2],
@@ -1287,21 +1262,31 @@ impl PureFactContext {
         {
             return Some(value);
         }
+        self.memoized_written_machine_comparison(view, format, relation, [left, right])
+    }
+
+    fn memoized_written_machine_comparison(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
         let key = ConditionDecisionKey::from_written_comparison(
             format,
             relation,
             [left.clone(), right.clone()],
         );
         self.memoized_condition_decision(key, || {
-            if left == right {
-                return Some(relation.holds(0, 0));
-            }
-            self.decide_inner(&OldConditionTerm::Compare {
-                format,
-                relation,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
-            })
+            self.decide_machine_as_written(view, format, relation, [left, right])
+                .or_else(|| {
+                    let input = view.stored_field();
+                    let resolved = condition_after_read(&input)?;
+                    if resolved.matches_written_field(&input) {
+                        return None;
+                    }
+                    self.decide_after_read(&resolved)
+                })
         })
     }
 
@@ -1335,23 +1320,14 @@ impl PureFactContext {
     /// is one memoized class lookup, not a walk over the facts.
     fn decide_byte_equality_from_constant_class(
         &self,
-        condition: &OldConditionTerm,
+        [left, right]: [&OldMachineTerm; 2],
     ) -> Option<bool> {
-        let OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } = condition
-        else {
-            return None;
-        };
         let (term, constant) = match (
             signed_bitvector_constant(left),
             signed_bitvector_constant(right),
         ) {
-            (None, Some(constant)) => (left.as_ref(), constant),
-            (Some(constant), None) => (right.as_ref(), constant),
+            (None, Some(constant)) => (left, constant),
+            (Some(constant), None) => (right, constant),
             _ => return None,
         };
         let byte = term.signed_byte_operand().unwrap_or(term);
@@ -1508,20 +1484,12 @@ impl PureFactContext {
         }
         if let Some((format, relation, operands)) = view.comparison() {
             let written = operands.map(MachineOperandView::written_predicate_operand);
-            let operands = written.each_ref().map(|operand| operand.as_ref());
-            return self
-                .exact_machine_comparison_value(view, format, relation, operands)
-                .or_else(|| {
-                    let value = [true, false].into_iter().find(|&value| {
-                        self.equality_graph
-                            .knows_written_machine_comparison(format, relation, operands, value)
-                    })?;
-                    record_implicit_consulted_premises(
-                        self,
-                        &Proposition::condition_is(equivalent.clone(), value),
-                    );
-                    Some(value)
-                });
+            return self.known_machine_comparison_value(
+                view,
+                format,
+                relation,
+                written.each_ref().map(|operand| operand.as_ref()),
+            );
         }
         if let Some(written) = equivalent.try_old_form() {
             return self.known_condition_value(written);
@@ -1536,6 +1504,27 @@ impl PureFactContext {
             );
             Some(value)
         })
+    }
+
+    fn known_machine_comparison_value(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Option<bool> {
+        self.exact_machine_comparison_value(view, format, relation, operands)
+            .or_else(|| {
+                let value = [true, false].into_iter().find(|&value| {
+                    self.equality_graph
+                        .knows_written_machine_comparison(format, relation, operands, value)
+                })?;
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(view.stored_field(), value),
+                );
+                Some(value)
+            })
     }
 
     pub(in crate::kernel) fn has_condition_fact(
@@ -3215,6 +3204,67 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     );
     assert_eq!(context.decide(&native), Some(true));
     assert!(root.cached_condition_output().is_none());
+}
+
+#[test]
+fn stored_comparison_decision_cites_the_written_fact_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = OldMachineTerm::Variable(Variable(997_624));
+    let right = OldMachineTerm::Variable(Variable(997_625));
+    let relation = CompareRelation::Equal;
+    let fact = OldConditionTerm::Compare {
+        format: MachineIntegerType::UInt32,
+        relation,
+        left: Box::new(left.clone()),
+        right: Box::new(right.clone()),
+    };
+    let context = PureFactContext::new().assume_condition(fact, true);
+    let query = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        MachineIntegerType::Int32,
+        relation,
+        [&left, &right].map(MachineOperandView::Old),
+    );
+    let (answer, premises) = collect_consulted_premises(|| {
+        capture_implicit_consulted_premises(|| {
+            context.decide_boolean_operand(query.producer_view())
+        })
+    });
+    assert_eq!(answer, Some(true));
+    assert!(premises.iter().any(|premise| {
+        premise.machine_comparison_kind() == Some((MachineIntegerType::UInt32, relation, true))
+    }));
+    assert!(query.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
+fn simplified_machine_order_checks_written_endpoints_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let context = PureFactContext::new();
+    let word = OldMachineTerm::Variable(Variable(997_628));
+    for (format, bits) in [
+        (MachineIntegerType::Int32, i32::MAX as u32),
+        (MachineIntegerType::UInt32, u32::MAX),
+    ] {
+        let upper = OldMachineTerm::constant(bits);
+        for (relation, left, right, expected) in [
+            (CompareRelation::GreaterThan, &word, &upper, false),
+            (CompareRelation::LessThan, &upper, &word, false),
+            (CompareRelation::LessEqual, &word, &upper, true),
+            (CompareRelation::GreaterEqual, &upper, &word, true),
+        ] {
+            let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::Old),
+            );
+            assert_eq!(
+                context.decide_simplified_machine_comparison(&field, || None),
+                Some(expected),
+                "{format:?} {relation:?}",
+            );
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
+    }
 }
 
 #[test]

@@ -907,6 +907,26 @@ impl FunctionContractInterface {
         self.fresh_result_allocation
     }
 
+    /// The condition under which the result is a new allocation, when the
+    /// contract states `allocates` under one, `if sizeof(T) != 0 {
+    /// allocates(result, sizeof(T)); }`: the guard of its produced
+    /// `allocation`. `None` for an unconditional `allocates`.
+    pub(crate) fn fresh_result_allocation_guard(&self) -> Option<&SpecProposition> {
+        if !self.fresh_result_allocation {
+            return None;
+        }
+        self.resource_ensures()
+            .iter()
+            .find_map(|resource| match resource.term() {
+                ResourceTerm::Token { name, .. }
+                    if name == "allocation" && resource.role() == ResourceTransferRole::Produce =>
+                {
+                    resource.guard()
+                }
+                _ => None,
+            })
+    }
+
     pub fn return_aggregate_layout(&self) -> Option<&AggregateLayout> {
         self.return_aggregate_layout.as_ref()
     }
@@ -4395,34 +4415,34 @@ impl ExecutionEnvironment {
     }
 
     pub(crate) fn has_conditional_resource_effects(&self) -> bool {
-        self.functions.values().any(|function| {
+        // A guarded consumed resource is a conditional effect too: the call
+        // takes it exactly when its guard holds.
+        let guarded = |function: &ProgramFunction| {
             function
                 .resource_ensures()
                 .iter()
+                .chain(function.resource_requires())
                 .any(|resource| resource.guard().is_some())
-        }) || self.function_contracts.values().any(|contract| {
-            contract
-                .interface()
-                .resource_ensures()
-                .iter()
-                .any(|resource| resource.guard().is_some())
-        }) || self
-            .external_function_rules
-            .values()
-            .chain(self.cpp_virtual_rules.values())
-            .chain(self.reference_binding_rules.values())
-            .any(|rule| {
-                rule.function
+        };
+        self.functions.values().any(guarded)
+            || self.function_contracts.values().any(|contract| {
+                contract
+                    .interface()
                     .resource_ensures()
                     .iter()
+                    .chain(contract.interface().resource_requires())
                     .any(|resource| resource.guard().is_some())
             })
-            || self.verified_function_rules.values().any(|rule| {
-                rule.function
-                    .resource_ensures()
-                    .iter()
-                    .any(|resource| resource.guard().is_some())
-            })
+            || self
+                .external_function_rules
+                .values()
+                .chain(self.cpp_virtual_rules.values())
+                .chain(self.reference_binding_rules.values())
+                .any(|rule| guarded(&rule.function))
+            || self
+                .verified_function_rules
+                .values()
+                .any(|rule| guarded(&rule.function))
     }
 
     pub(in crate::kernel) fn recursion_anchor(&self) -> Option<&RecursionAnchor> {

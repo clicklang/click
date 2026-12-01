@@ -4479,7 +4479,7 @@ mod tests {
                 unreachable!()
             };
             let (memory, address) =
-                crate::kernel::registered_load_origin_for_variable(variable).unwrap();
+                crate::kernel::eval::registered_load_origin_for_variable(variable).unwrap();
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 address,

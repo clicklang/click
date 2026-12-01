@@ -699,6 +699,18 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
         Type::Vec { element } => Ok(InterfaceType::Parameter(vec_type(element)?)),
         // A box of a crate struct is its address, as a struct reference is;
         // a box of a scalar is the address of its value, `uint32*`.
+        // A box of a value of a type parameter is the address of that value,
+        // as a reference to one is.
+        Type::Box { pointee } | Type::OptionBox { pointee }
+            if matches!(pointee.as_ref(), Type::Parameter { .. }) =>
+        {
+            let Type::Parameter { name } = pointee.as_ref() else {
+                unreachable!()
+            };
+            Ok(InterfaceType::ParameterPointer(
+                crate::kernel::TypeParameterName::intern(name),
+            ))
+        }
         Type::Box { pointee } | Type::OptionBox { pointee } if pointee.is_scalar() => {
             scalar_type(pointee)?
                 .pointer_type()

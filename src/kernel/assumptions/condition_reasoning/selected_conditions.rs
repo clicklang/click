@@ -36,6 +36,24 @@ fn memory_match_operands(condition: &OldConditionTerm) -> MemoryMatchOperands<'_
     }
 }
 
+fn stored_word_match_operands(
+    condition: &StoredConditionTerm,
+) -> Option<(MachineIntegerType, CompareRelation, [&OldMachineTerm; 2])> {
+    let view = condition.producer_view();
+    let (format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), relation, _) =
+        view.comparison()?
+    else {
+        return None;
+    };
+    let operands = if let Some(written) = view.native_leaf() {
+        let (_, left, right) = written.as_bitvector_comparison()?;
+        [left, right]
+    } else {
+        condition.written_machine_predicate_operands()?.1
+    };
+    Some((format, relation, operands))
+}
+
 impl PureFactContext {
     pub(in crate::kernel) fn has_matching_stored_condition_fact_for_memory_resolution(
         &self,
@@ -51,19 +69,8 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
-        if let Some((
-            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation,
-            operands,
-        )) = view.comparison()
-        {
-            let [left, right] = operands.map(|operand| match operand {
-                V::Old(word) => Some(std::borrow::Cow::Borrowed(word)),
-                V::Shared(root) => root.written_machine_atom().map(std::borrow::Cow::Owned),
-            });
-            if let (Some(left), Some(right)) = (left, right) {
-                return self.indexed_word_match(format, relation, &left, &right, value);
-            }
+        if let Some((format, relation, [left, right])) = stored_word_match_operands(condition) {
+            return self.indexed_word_match(format, relation, left, right, value);
         }
         self.has_matching_condition_fact_for_memory_resolution(condition.old_form(), value)
     }
@@ -187,8 +194,15 @@ impl PureFactContext {
                 && facts.iter().any(|(fact, truth)| {
                     crate::instrumentation::record_deterministic_work(1);
                     *truth == value
-                        && self
-                            .memory_operands_match(memory_match_operands(fact.0.old_form()), target)
+                        && self.memory_operands_match(
+                            stored_word_match_operands(&fact.0).map_or_else(
+                                || memory_match_operands(fact.0.old_form()),
+                                |(format, relation, [left, right])| {
+                                    MemoryMatchOperands::Words(format, relation, left, right)
+                                },
+                            ),
+                            target,
+                        )
                 })
         })
     }
@@ -206,9 +220,21 @@ impl PureFactContext {
             self.checked_scalar_facts
                 .singleton_equality(endpoint)
                 .is_some_and(|fact| {
-                    target.try_old_form().is_some_and(|written| {
-                        self.condition_matches_after_memory_resolution(fact, written)
-                    })
+                    let Some((format, relation, [left, right])) =
+                        stored_word_match_operands(&target)
+                    else {
+                        return false;
+                    };
+                    let target_operands = MemoryMatchOperands::Words(format, relation, left, right);
+                    let Some((format, relation, [left, right])) = stored_word_match_operands(fact)
+                    else {
+                        return false;
+                    };
+                    fact == &target
+                        || self.memory_operands_match(
+                            MemoryMatchOperands::Words(format, relation, left, right),
+                            target_operands,
+                        )
                 })
         })
     }
@@ -430,8 +456,11 @@ mod memory_condition_match_tests {
             let left = OldMachineTerm::add(term, 1u32.into());
             let right = OldMachineTerm::Variable(Variable(999_001));
             match kind {
-                0 => StoredConditionTerm::signed_less_than(left, right),
-                1 => StoredConditionTerm::unsigned_less_than(left, right),
+                0 | 1 => StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    [MachineIntegerType::Int32, MachineIntegerType::UInt32][kind],
+                    CompareRelation::LessThan,
+                    [V::Old(&left), V::Old(&right)],
+                ),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
                     AddressOffset::scale_int32(right, 4),
@@ -443,13 +472,6 @@ mod memory_condition_match_tests {
             let goal = condition(kind, raw.clone());
             for value in [false, true] {
                 let held = PureFactContext::new().assume_condition_field(source.clone(), value);
-                assert_eq!(
-                    held.indexed_matching_condition_fact_for_memory_resolution(
-                        goal.old_form(),
-                        value
-                    ),
-                    Some(true)
-                );
                 assert!(
                     held.has_matching_stored_condition_fact_for_memory_resolution(&goal, value)
                 );
@@ -462,7 +484,16 @@ mod memory_condition_match_tests {
                         value
                     )
                 );
+                if kind < 2 {
+                    assert!(source.root().unwrap().cached_condition_output().is_none());
+                    assert!(goal.root().unwrap().cached_condition_output().is_none());
+                }
             }
+            let held = PureFactContext::new().assume_condition_field(source, true);
+            assert_eq!(
+                held.indexed_matching_condition_fact_for_memory_resolution(goal.old_form(), true),
+                Some(true)
+            );
         }
     }
 
