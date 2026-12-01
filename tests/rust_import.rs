@@ -6797,7 +6797,7 @@ fn rust_while_loop_rejects_unsupported_control_flow_and_guards() {
     for (source, diagnostic) in [
         (
             "pub fn bad(mut i:i32, n:i32) { while i + 1 < n { i += 1; } }",
-            "an unnamed compiler local requires storage with no supported identity",
+            "MIR while header requires pure scalar copies and comparisons",
         ),
         (
             "fn guard()->bool { false } pub fn bad() { while guard() {} }",
@@ -6805,7 +6805,7 @@ fn rust_while_loop_rejects_unsupported_control_flow_and_guards() {
         ),
         (
             "pub fn bad(bytes:&[u8]) { while bytes[0] != 0 {} }",
-            "an unnamed compiler local requires storage with no supported identity",
+            "MIR while header requires pure scalar copies and comparisons",
         ),
     ] {
         let p = Project::new(source);
