@@ -4305,7 +4305,9 @@ fn spec_argument_to_pure_term(
         ),
         crate::kernel::SpecPureFunctionArgument::Value(crate::kernel::SpecExpression::Value(
             value,
-        )) => Some(crate::kernel::PureFunctionArgument::Value(value.old_form().clone())),
+        )) => Some(crate::kernel::PureFunctionArgument::Value(
+            value.old_form().clone(),
+        )),
         _ => None,
     }
 }
