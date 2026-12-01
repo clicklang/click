@@ -1014,7 +1014,7 @@ impl StoredConditionTerm {
             OldMachineTerm::MemoryLoad(_, cell, _)
                 if relation == CompareRelation::Equal && cell.base.block_payload().is_none() =>
             {
-                KernelTermImport::for_exact_field_inputs().machine(format, word)
+                KernelTerm::compared_read_operand(format, word)
             }
             _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
         });
