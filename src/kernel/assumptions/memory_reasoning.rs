@@ -1596,22 +1596,7 @@ impl PureFactContext {
                 // the loadability rules already use.
                 crate::kernel::memory_range_element_count_guards(element_count, element_width)
                     .iter()
-                    .all(|guard| match guard {
-                        condition_source_0 @ Proposition::ConditionIs(_, true)
-                            if let Some((
-                                OldConditionTerm::Compare {
-                                    format: MachineIntegerType::Int32,
-                                    relation: CompareRelation::LessEqual,
-                                    left: lower,
-                                    right: upper,
-                                },
-                                _,
-                            )) = condition_source_0.old_condition() =>
-                        {
-                            self.proves_element_endpoint_order(lower, upper)
-                        }
-                        guard => self.proves_exact(guard),
-                    })
+                    .all(|guard| self.proves_element_count_guard(guard))
             }
         }
     }
@@ -1675,28 +1660,23 @@ impl PureFactContext {
         let guards = crate::kernel::memory_range_element_count_guards(count, element_width);
         guards
             .iter()
-            .all(|guard| match guard {
-                condition_source_0 @ Proposition::ConditionIs(_, true)
-                    if let Some((
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation: CompareRelation::LessEqual,
-                            left: lower,
-                            right: upper,
-                        },
-                        _,
-                    )) = condition_source_0.old_condition() =>
-                {
-                    self.proves_element_endpoint_order(lower, upper)
-                }
-                guard => self.proves_exact(guard),
-            })
+            .all(|guard| self.proves_element_count_guard(guard))
             .then(|| {
                 i64::from(crate::kernel::memory_range_element_count_limit(
                     element_width,
                 ))
                 .min(i64::from(i32::MAX))
             })
+    }
+
+    fn proves_element_count_guard(&self, guard: &Proposition) -> bool {
+        if let Proposition::ConditionIs(condition, true) = guard
+            && let Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [lower, upper])) =
+                condition.written_comparison_operands()
+        {
+            return self.proves_element_endpoint_order(lower, upper);
+        }
+        self.proves_exact(guard)
     }
 
     /// `lower <= upper` for two element endpoints, by the exact routes the
