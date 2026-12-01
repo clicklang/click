@@ -3447,11 +3447,16 @@ mod tests {
     fn stored_conditionals_print_both_narrow_literal_arms_in_their_written_format() {
         use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerType as M};
         let _session = crate::kernel::VerificationSession::enter();
-        for (format, high, expected) in [
-            (M::Int8, 0x80, "if true { -128 } else { 7 }"),
-            (M::UInt8, 0x80, "if true { 128 } else { 7 }"),
-            (M::Int16, 0xffff, "if true { -1 } else { 7 }"),
-            (M::UInt16, 0xffff, "if true { 65535 } else { 7 }"),
+        for (format, yes, no, expected) in [
+            (M::Int8, 0x80, 0x81, "if true { -128 } else { -127 }"),
+            (M::UInt8, 0x80, 0x81, "if true { 128 } else { 129 }"),
+            (M::Int16, 0xffff, 0x8000, "if true { -1 } else { -32768 }"),
+            (
+                M::UInt16,
+                0xffff,
+                0x8000,
+                "if true { 65535 } else { 32768 }",
+            ),
         ] {
             let literal = |bits| {
                 KernelTermImport::for_exact_field_inputs()
@@ -3459,7 +3464,7 @@ mod tests {
             };
             let root = KernelTerm::machine_if_shared(
                 format,
-                [KernelTerm::boolean_literal(true), literal(high), literal(7)],
+                [KernelTerm::boolean_literal(true), literal(yes), literal(no)],
             );
             let mut labels = MemoryStateLabels::default();
             let text = printer(&mut labels, Mode::Source)
