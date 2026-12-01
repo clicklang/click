@@ -1558,8 +1558,16 @@ impl Parser {
             && self.tokens.get(self.position + 1) == Some(&Token::LessThan)
         {
             let boxed = self.parse_rust_type()?;
+            // A reference to a box of a scalar, `&Box<u32>`, is a `uint32**`.
+            let interface_type = match boxed.struct_name {
+                Some(_) => InterfaceType::Int32PointerPointer,
+                None => boxed
+                    .interface_type
+                    .pointer_type()
+                    .ok_or_else(|| self.error("a reference to this box is not supported"))?,
+            };
             return Ok(ParsedType {
-                interface_type: InterfaceType::Int32PointerPointer,
+                interface_type,
                 struct_pointer: boxed.struct_name.is_some(),
                 struct_name: boxed.struct_name,
                 constant: false,

@@ -716,3 +716,30 @@ fn structural_word_read_requires_its_explicit_store_equation() {
     );
     assert_eq!(shared.machine_read_leaf(), Some(&read));
 }
+
+/// The access width recorded at an address belongs to the function being
+/// verified: a later function whose symbolic address recurs, or whose state
+/// interns to an earlier function's, reads its own cell, of its own type, and
+/// must not inherit the earlier load's width.
+#[test]
+fn a_load_width_does_not_outlive_its_function() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = memory();
+    let pointer = address(993190);
+    crate::kernel::eval::begin_load_origin_epoch();
+    crate::kernel::eval::record_load_access_width(state.memory(), &pointer, 8);
+    assert_eq!(
+        crate::kernel::eval::recorded_load_access_width(&state, &pointer),
+        Some(8)
+    );
+    crate::kernel::eval::begin_load_origin_epoch();
+    assert_eq!(
+        crate::kernel::eval::recorded_load_access_width(&state, &pointer),
+        None
+    );
+    crate::kernel::eval::record_load_access_width(state.memory(), &pointer, 4);
+    assert_eq!(
+        crate::kernel::eval::recorded_load_access_width(&state, &pointer),
+        Some(4)
+    );
+}
