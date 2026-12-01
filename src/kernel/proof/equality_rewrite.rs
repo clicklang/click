@@ -625,9 +625,13 @@ fn rewrite_with_admitted_equality_reading(
                                 results.push((Proposition::ConditionIs(condition, value), true));
                                 continue;
                             }
-                            let condition = super::term_rewrite::folded_machine_condition(
-                                condition.old_form().clone(),
-                            );
+                            let condition = if condition.producer_view().overflow().is_some() {
+                                super::term_rewrite::folded_stored_machine_condition(condition)
+                            } else {
+                                super::term_rewrite::folded_machine_condition(
+                                    condition.old_form().clone(),
+                                )
+                            };
                             // Lowering spells a comparison with exactly one Boolean
                             // literal as a truth claim on the other operand.
                             let rewritten =

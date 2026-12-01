@@ -184,7 +184,10 @@ impl KernelTerm {
         else {
             return None;
         };
-        value.try_old_form()
+        let BooleanOperandView::Native(input) = value.operand_view() else {
+            return None;
+        };
+        Some(input)
     }
 
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {

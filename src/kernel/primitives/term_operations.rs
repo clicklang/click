@@ -5588,6 +5588,9 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
     {
         return None;
     }
+    if condition.producer_view().overflow().is_some() {
+        return None;
+    }
     let mirrored = match condition.old_form() {
         OldConditionTerm::AlgebraicEqual(left, right) => {
             OldConditionTerm::AlgebraicEqual(right.clone(), left.clone())

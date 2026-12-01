@@ -32,6 +32,7 @@ trait VariableSubstitution {
     fn term(&self, term: &Term) -> Term;
     fn condition(&self, condition: &OldConditionTerm) -> StoredConditionTerm;
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm>;
+    fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm>;
     fn stored_condition(&self, condition: &StoredConditionTerm) -> StoredConditionTerm {
         if let Some(root) = condition.root().and_then(|root| self.condition_root(root)) {
             return StoredConditionTerm::from_root(root).expect("logical condition substitution");
@@ -41,7 +42,8 @@ trait VariableSubstitution {
         {
             return StoredConditionTerm::from_root(mapped).expect("Boolean variable substitution");
         }
-        self.condition(condition.old_form())
+        self.stored_overflow(condition)
+            .unwrap_or_else(|| self.condition(condition.old_form()))
     }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue;
     fn expression_value(&self, value: &ExecutionValue) -> ExecutionValue;
@@ -173,6 +175,16 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
         substitute_bitvector_variable_in_common_condition(condition, self.from, self.to)
     }
+    fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+        let (format, operation, operands) = condition.producer_view().overflow()?;
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        Some(substitute_machine_predicate(
+            crate::kernel::BitvectorComparisonOp::Overflows(format, operation),
+            written.each_ref().map(|operand| operand.as_ref()),
+            self.from,
+            self.to,
+        ))
+    }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue {
         substitute_bitvector_variable_in_program_value(value, self.from, self.to)
     }
@@ -250,6 +262,12 @@ impl VariableSubstitution for PointerSubstitution<'_> {
     }
     fn condition_root(&self, condition: &KernelTerm) -> Option<KernelTerm> {
         substitute_pointer_variable_in_common_condition(condition, self.from, self.to)
+    }
+    fn stored_overflow(&self, condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+        condition
+            .producer_view()
+            .overflow()
+            .map(|_| condition.clone())
     }
     fn program_value(&self, value: &ProgramValue) -> ProgramValue {
         substitute_pointer_variable_in_program_value(value, self.from, self.to)
@@ -6137,14 +6155,22 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
             let (op, left, right) = condition
                 .as_bitvector_comparison()
                 .expect("every other condition has its own arm");
-            let left = substitute_bitvector_variable(left, from, to);
-            let right = substitute_bitvector_variable(right, from, to);
-            if crate::kernel::proof::term_rewrite::renaming() {
-                op.build_written([&left, &right].map(MachineOperandView::Old))
-            } else {
-                op.build(left, right)
-            }
+            substitute_machine_predicate(op, [left, right], from, to)
         }
+    }
+}
+
+fn substitute_machine_predicate(
+    operator: crate::kernel::BitvectorComparisonOp,
+    operands: [&OldMachineTerm; 2],
+    from: Variable,
+    to: &OldMachineTerm,
+) -> StoredConditionTerm {
+    let [left, right] = operands.map(|operand| substitute_bitvector_variable(operand, from, to));
+    if crate::kernel::proof::term_rewrite::renaming() {
+        operator.build_written([&left, &right].map(MachineOperandView::Old))
+    } else {
+        operator.build(left, right)
     }
 }
 

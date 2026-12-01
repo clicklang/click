@@ -889,8 +889,8 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn pointer_offset_sides(&self) -> Option<(&AddressOffset, &AddressOffset)> {
-        if self.root().is_none() {
-            return self.old_form().pointer_offset_sides();
+        if let StoredCondition::Input(input) = &self.0 {
+            return input.pointer_offset_sides();
         }
         let sides = self.true_pointer_offset_sides()?;
         if let Some(PointerEquality::Pointer([a, b])) = self.pointer_equality()
@@ -905,8 +905,8 @@ impl StoredConditionTerm {
     pub(in crate::kernel) fn true_pointer_offset_sides(
         &self,
     ) -> Option<(&AddressOffset, &AddressOffset)> {
-        if self.root().is_none() {
-            return self.old_form().true_pointer_offset_sides();
+        if let StoredCondition::Input(input) = &self.0 {
+            return input.true_pointer_offset_sides();
         }
         let (left, right) = match self.pointer_equality()? {
             PointerEquality::Address([a, b]) => (a, b),
@@ -1300,15 +1300,13 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn kernel_operand(&self) -> KernelTerm {
-        self.root()
-            .cloned()
-            .unwrap_or_else(|| KernelTermImport::default().condition(self.old_form()))
+        KernelTermImport::default().stored_condition(self)
     }
 
     pub(crate) fn operand_view(&self) -> BooleanOperandView<'_> {
-        match self.root() {
-            Some(root) => BooleanOperandView::Shared(root),
-            None => BooleanOperandView::Native(self.old_form()),
+        match &self.0 {
+            StoredCondition::Shared(root) => BooleanOperandView::Shared(root),
+            StoredCondition::Input(input) => BooleanOperandView::Native(input),
         }
     }
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
