@@ -4365,6 +4365,14 @@ fn collect_pointer_offset_bound_variables(
     });
 }
 
+pub(in crate::kernel) fn substitute_bitvector_variable_in_word(
+    word: &StoredMachineTerm,
+    from: Variable,
+    to: &OldMachineTerm,
+) -> StoredMachineTerm {
+    BitvectorSubstitution::new(from, to).stored_word(word)
+}
+
 pub(in crate::kernel) fn substitute_bitvector_variable_in_term(
     term: &Term,
     from: Variable,
@@ -4375,7 +4383,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_term(
             Term::Condition(BitvectorSubstitution::new(from, to).stored_condition(condition))
         }
         Term::Bitvector32(bits) => {
-            Term::Bitvector32(BitvectorSubstitution::new(from, to).stored_word(bits))
+            Term::Bitvector32(substitute_bitvector_variable_in_word(bits, from, to))
         }
         // Variable identities are shared by all logical sorts, but a
         // machine substitution must never rewrite an Integer variable with a
