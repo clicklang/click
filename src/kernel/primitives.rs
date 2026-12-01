@@ -16830,9 +16830,10 @@ pub(crate) enum GeneratedLoadBinding {
         /// The C value produced by a completed, nonvolatile pointer read.
         /// Scalar and volatile reads have no pointer bridge.
         typed_pointer_value: Option<Address>,
-        /// The current cell read by a checked resource-index expression.
-        /// Its cached value can retain an older defining load.
-        observed_pointer_read: Option<(SharedMemory, Address)>,
+        /// The current cell read by a checked resource-index expression, and
+        /// the point it was read at. Its cached value can retain an older
+        /// defining load.
+        observed_pointer_read: Option<(ProgramPoint, Address)>,
     },
     Ambiguous {
         variable: Variable,
