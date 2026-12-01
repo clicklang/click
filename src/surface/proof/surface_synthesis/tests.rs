@@ -7215,6 +7215,7 @@ fn comparison_over_named_word_round_trip(
     local_type: MachineIntegerType,
     comparison_type: MachineIntegerType,
 ) {
+    let _session = crate::kernel::VerificationSession::enter();
     let word = OldMachineTerm::Variable(Variable(730_001));
     let state = ExecutionState::new().with_local(
         "x",
@@ -7224,17 +7225,18 @@ fn comparison_over_named_word_round_trip(
             _ => unreachable!(),
         },
     );
-    let original = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: comparison_type,
-            relation: CompareRelation::LessEqual,
-            left: Box::new(OldMachineTerm::constant(0)),
-            right: Box::new(word),
-        },
-        true,
+    let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
+    let root = crate::kernel::KernelTerm::boolean_comparison_raw(
+        comparison_type,
+        CompareRelation::LessEqual,
+        [&OldMachineTerm::constant(0), &word]
+            .map(|operand| import.machine(comparison_type, operand)),
     );
+    let original =
+        Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), true);
     let surface = synthesize_surface_proposition(&original, ParameterBinding::default(), &state)
         .expect("one current local names the only variable");
+    assert!(root.cached_condition_output().is_none());
     let text = crate::surface::printing::source_click_proposition(&surface);
     let lowered = relower_written_proposition(&surface, &state).unwrap();
     assert_eq!(lowered, original, "raised source: {text}");

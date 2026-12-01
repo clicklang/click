@@ -279,11 +279,18 @@ pub(crate) fn retains_int32_match(
 pub(crate) fn int32_fold_equality(
     condition: BooleanOperandView<'_>,
 ) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
-    let (MachineIntegerType::Int32, crate::kernel::CompareRelation::Equal, operands) =
-        condition.comparison()?
-    else {
+    let (format, relation, operands) = condition.comparison()?;
+    int32_fold_equality_operands(format, relation, operands)
+}
+
+pub(crate) fn int32_fold_equality_operands(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<[MachineOperandView<'_>; 2]> {
+    if format != MachineIntegerType::Int32 || relation != CompareRelation::Equal {
         return None;
-    };
+    }
     let is_fold = |operand: crate::kernel::MachineOperandView<'_>| operand.fold().is_some();
     operands
         .into_iter()
