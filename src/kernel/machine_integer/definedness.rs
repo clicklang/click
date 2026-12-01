@@ -28,10 +28,7 @@ pub(crate) fn defined_formats() -> impl Iterator<Item = MachineIntegerType> {
 /// read the definedness fact as these bounds
 /// ([`definedness_of_integer_bound`] checks a listed one).
 pub(crate) fn integer_bounds_of_definedness(proposition: &Proposition) -> Vec<Proposition> {
-    let Some((format, operation, operands)) = written_nonoverflow(proposition) else {
-        return Vec::new();
-    };
-    bounds_for_operation(format, operation, operands)
+    with_written_nonoverflow(proposition, bounds_for_operation)
         .into_iter()
         .flatten()
         .collect()
@@ -253,40 +250,36 @@ pub(crate) fn ordinary_arithmetic_guard_view(
 /// Read a complete ordinary range domain or an explicitly written
 /// nonoverflow condition, retaining the operand handles in either case.
 pub(crate) fn range_domain_query(proposition: &Proposition) -> Option<OverflowQueryView> {
-    ordinary_arithmetic_guard_view(proposition).or_else(|| {
-        let (format, operation, operands) = written_nonoverflow(proposition)?;
-        OverflowQueryView::from_operands(format, operation, operands)
-    })
+    ordinary_arithmetic_guard_view(proposition)
+        .or_else(|| with_written_nonoverflow(proposition, OverflowQueryView::from_operands))
 }
 
-pub(in crate::kernel) fn written_nonoverflow(
+pub(in crate::kernel) fn with_written_nonoverflow<R>(
     proposition: &Proposition,
-) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
-    use crate::kernel::BooleanOperandView;
+    read: impl FnOnce(MachineIntegerType, Operation, [MachineOperandView<'_>; 2]) -> Option<R>,
+) -> Option<R> {
     let Proposition::ConditionIs(condition, false) = proposition else {
         return None;
     };
-    // A native producer may have retained the exact written operands.
-    let view = condition
-        .root()
-        .and_then(|root| root.cached_condition_output())
-        .map(BooleanOperandView::Native)
-        .unwrap_or_else(|| condition.operand_view());
-    let (format, operation, operands) = representation::overflow_operation(view)?;
+    let (format, operation, operands) =
+        representation::overflow_operation(condition.producer_view())?;
     // Opaque operands retain their written producer or read scope. Some,
     // including conversions of opaque Integer arguments, cannot be retained
     // by the shared machine observation store.
-    let operands = if operands.iter().any(|operand| {
+    if operands.iter().any(|operand| {
         matches!(operand, MachineOperandView::Shared(root)
         if root.has_opaque_observation_boundary() || !root.is_shared_machine_operand())
     }) {
-        BooleanOperandView::Native(condition.old_form())
-            .overflow()?
-            .2
-    } else {
-        operands
-    };
-    Some((format, operation, operands))
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        return read(
+            format,
+            operation,
+            written
+                .each_ref()
+                .map(|operand| MachineOperandView::Old(operand.as_ref())),
+        );
+    }
+    read(format, operation, operands)
 }
 
 /// Private input form for the existing interval proof rules. Stored facts,
@@ -504,31 +497,42 @@ mod shared_query_tests {
     #[test]
     fn overflow_outputs_preserve_each_integer_address_class() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        use crate::kernel::{Address, AddressObjectClass, OverflowOperation, Variable};
+        use crate::kernel::{
+            Address, AddressObjectClass, KernelTerm, KernelTermImport, OverflowOperation, Variable,
+        };
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let classes = [CScalarClass::Int, CScalarClass::Char];
         let outputs = classes.map(|class| {
+            let address = OldMachineTerm::IntegerAddress(
+                Box::new(Address::symbolic(Variable(982205))),
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            );
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let left = import.machine(format, &address);
+            assert!(left.has_opaque_observation_boundary() || !left.is_shared_machine_operand());
+            let root = KernelTerm::boolean_overflow_raw(
+                format,
+                OverflowOperation::Add,
+                [
+                    left,
+                    import.machine(format, &OldMachineTerm::uint64_constant(1)),
+                ],
+            );
             let source = Proposition::condition_is(
-                OldConditionTerm::Overflows {
-                    format,
-                    op: OverflowOperation::Add,
-                    left: Box::new(OldMachineTerm::IntegerAddress(
-                        Box::new(Address::symbolic(Variable(982205))),
-                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
-                    )),
-                    right: Box::new(OldMachineTerm::uint64_constant(1)),
-                },
+                StoredConditionTerm::from_root(root.clone()).unwrap(),
                 false,
             );
-            range_domain_query(&source).unwrap().stored_condition()
+            assert!(root.cached_condition_output().is_none());
+            let output = range_domain_query(&source).unwrap().stored_condition();
+            assert!(root.cached_condition_output().is_none());
+            output
         });
         assert_eq!(outputs[0], outputs[1]);
         for (output, class) in outputs.iter().zip(classes) {
-            let OldConditionTerm::Overflows { left, .. } = output.old_form() else {
-                unreachable!()
-            };
-            let OldMachineTerm::IntegerAddress(_, annotation) = &**left else {
+            let (_, _, [left, _]) = output.operand_view().overflow().unwrap();
+            let written = left.written_predicate_operand();
+            let OldMachineTerm::IntegerAddress(_, annotation) = written.as_ref() else {
                 unreachable!()
             };
             assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));

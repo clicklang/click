@@ -2065,7 +2065,7 @@ impl PureFactStore {
     /// checks its operands through the common across-effect load authority.
     fn available_definedness_bound(&self, required: &Proposition) -> bool {
         use crate::kernel::machine_integer::definedness::{
-            defined_formats, overflow_query_of_integer_bound, written_nonoverflow,
+            defined_formats, overflow_query_of_integer_bound, with_written_nonoverflow,
         };
         let Some(query) = overflow_query_of_integer_bound(required, defined_formats()) else {
             return false;
@@ -2082,21 +2082,22 @@ impl PureFactStore {
                 if crate::instrumentation::deadline_exceeded_with_work(1) {
                     return false;
                 }
-                let Some((format, operation, operands)) = written_nonoverflow(candidate) else {
-                    return false;
-                };
-                format == query.format
-                    && operation == query.operation
-                    && operands
-                        .into_iter()
-                        .zip(&query.operands)
-                        .all(|(source, operand)| {
-                            self.assumptions.operands_equal_modulo_origin_unchanged(
-                                query.format,
-                                source,
-                                operand.operand_view(),
-                            )
-                        })
+                with_written_nonoverflow(candidate, |format, operation, operands| {
+                    Some(
+                        format == query.format
+                            && operation == query.operation
+                            && operands.into_iter().zip(&query.operands).all(
+                                |(source, operand)| {
+                                    self.assumptions.operands_equal_modulo_origin_unchanged(
+                                        query.format,
+                                        source,
+                                        operand.operand_view(),
+                                    )
+                                },
+                            ),
+                    )
+                })
+                .unwrap_or(false)
             })
         })
     }
