@@ -9024,7 +9024,9 @@ mod integer_match_substitution_scope_tests {
                 body: OldMachineTerm::add(OldMachineTerm::Variable(x), OldMachineTerm::Variable(y)),
             }],
         };
-        let replace = |term| substitute_bitvector_variable(term, x, &OldMachineTerm::Variable(y));
+        let replace = |term: &OldMachineTerm| {
+            substitute_bitvector_variable(term, x, &OldMachineTerm::Variable(y))
+        };
         assert_eq!(replace(&matched(x)), matched(x));
         let OldMachineTerm::AlgebraicMatch { arms, .. } = replace(&matched(y)) else {
             panic!("symbolic match");

@@ -5841,6 +5841,9 @@ impl<'a> TermRewrite<'a> {
                 substitute_bitvector_variable(body, from, to)
             }
         });
+        if let Some(refusal) = rewrite.refusal() {
+            panic!("machine match variable substitution refused: {refusal:?}");
+        }
         OldMachineTerm::AlgebraicMatch {
             scrutinee: Box::new(
                 crate::kernel::reasoning::substitute_bitvector_variable_in_algebraic_term(
