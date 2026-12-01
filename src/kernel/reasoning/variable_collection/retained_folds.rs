@@ -323,13 +323,31 @@ pub(super) fn common_variables(
                 );
             }
             KernelTermNode::ApplicationCount(count) => {
-                // The count depends on the exact descriptors of its call in each reader mode.
-                collect_machine_leaf(
-                    count.application.native_call(),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                );
+                let arguments = count.application.arguments();
+                let seen = &mut SeenTerms::default();
+                match mode {
+                    FoldVariableRead::IntegerFree => {
+                        collect_application_integer_variables(arguments, &mut leaf_variables, seen)
+                    }
+                    FoldVariableRead::ExpressionFree => {
+                        collect_application_connection_variables(arguments, &mut leaf_variables)
+                    }
+                    FoldVariableRead::MachineCapture => {
+                        collect_application_capture_variables(arguments, &mut leaf_variables, seen)
+                    }
+                    FoldVariableRead::IntegerBinders => collect_application_binder_variables(
+                        arguments,
+                        &mut leaf_variables,
+                        &mut BTreeSet::new(),
+                        seen,
+                    ),
+                    FoldVariableRead::MachineBinders => collect_application_binder_variables(
+                        arguments,
+                        &mut BTreeSet::new(),
+                        &mut leaf_variables,
+                        seen,
+                    ),
+                }
             }
             KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
                 collect_machine_leaf(
@@ -1864,7 +1882,7 @@ pub(super) fn collect_integer_scope_variables(
 mod float_call_tests {
     use super::*;
     #[test]
-    fn float_calls_keep_native_variable_reader_policies() {
+    fn float_calls_and_slice_counts_keep_native_variable_reader_policies() {
         let _session = crate::kernel::VerificationSession::enter();
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "float_variables".into(),
@@ -1888,6 +1906,11 @@ mod float_call_tests {
         };
         let root = crate::kernel::KernelTermImport::default()
             .float(crate::kernel::KernelFloatType::Float64, &native);
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = &native else {
+            unreachable!()
+        };
+        let application = SharedPureApplication::intern(name.clone(), arguments.clone());
+        let count = KernelTerm::application_count(&application);
         for connection in [false, true] {
             struct Restore(bool);
             impl Drop for Restore {
@@ -1910,6 +1933,14 @@ mod float_call_tests {
                     .copied()
                     .collect::<BTreeSet<_>>();
                 assert_eq!(actual, expected, "mode={mode:?} connection={connection}");
+                let counted = common_variables(&count, mode, &mut Default::default())
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(
+                    counted, expected,
+                    "count mode={mode:?} connection={connection}"
+                );
             }
         }
     }

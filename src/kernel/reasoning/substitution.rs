@@ -3961,6 +3961,15 @@ fn push_offset_indices<'a>(
     });
 }
 
+fn collect_call_bound_variables(
+    arguments: &[PureFunctionArgument],
+    variables: &mut BTreeSet<Variable>,
+) {
+    for argument in arguments {
+        collect_call_argument_bound_variables(argument, variables);
+    }
+}
+
 fn collect_call_argument_bound_variables(
     argument: &PureFunctionArgument,
     variables: &mut BTreeSet<Variable>,
@@ -4055,6 +4064,9 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     variables,
                 );
             }
+            KernelTermNode::ApplicationCount(count) => {
+                collect_call_bound_variables(count.application.arguments(), variables);
+            }
             KernelTermNode::Fold(fold) => {
                 variables.extend([fold.accumulator, fold.item]);
                 pending.extend(&fold.arguments);
@@ -4139,29 +4151,10 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             }
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
-                        collect_machine_bound_variables(value.operand_view(), variables);
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        collect_program_value_bound_variables(value, variables)
-                    }
-                    PureFunctionArgument::Algebraic(term) => {
-                        collect_algebraic_bound_variables(term, variables)
-                    }
-                    PureFunctionArgument::Integer(_) => {}
-                    PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        if let Some(point) = point {
-                            collect_memory_bound_variables(point.memory(), variables);
-                        }
-                        collect_program_value_bound_variables(pointer, variables);
-                    }
-                }
-            }
+            collect_call_bound_variables(arguments, variables);
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_bound_variables(application.native_call(), variables)
+            collect_call_bound_variables(application.arguments(), variables);
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_algebraic_bound_variables(scrutinee, variables);
@@ -7355,6 +7348,54 @@ fn stored_machine_fold_substitution_freshens_both_callback_binders() {
         free,
         BTreeSet::from([accumulator, item, fold.accumulator, fold.item])
     );
+}
+
+#[cfg(test)]
+#[test]
+fn count_argument_bound_variables_keep_both_nested_fold_binders() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let fold = |accumulator, item| OldMachineTerm::RangeFold {
+        start: Box::new(OldMachineTerm::constant(1)),
+        end: Box::new(OldMachineTerm::constant(4)),
+        initial: Box::new(OldMachineTerm::constant(0)),
+        accumulator,
+        item,
+        body: Box::new(OldMachineTerm::Variable(accumulator)),
+    };
+    let variables = [
+        Variable(84008),
+        Variable(84009),
+        Variable(84010),
+        Variable(84011),
+    ];
+    let first = fold(variables[0], variables[1]);
+    let second = fold(variables[2], variables[3]);
+    let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &second);
+    let call = SharedPureApplication::intern(
+        "rows".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(first)),
+            PureFunctionArgument::SharedMachine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    root,
+                )
+                .unwrap(),
+            ),
+        ],
+    );
+    let typed = KernelTerm::application_count(&call);
+    let native = OldMachineTerm::PureApplicationCount(call);
+    let before = KernelTermExport::machine_export_count();
+    for operand in [
+        MachineOperandView::Old(&native),
+        MachineOperandView::Shared(&typed),
+    ] {
+        let mut reserved = BTreeSet::new();
+        collect_machine_bound_variables(operand, &mut reserved);
+        assert_eq!(reserved, variables.into());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
 }
 
 #[cfg(test)]

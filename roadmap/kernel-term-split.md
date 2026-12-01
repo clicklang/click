@@ -976,6 +976,11 @@ and substitution. Length projection, resource sizes and Surface raising read
 the typed count. The old count builder and reconstructed-call helper are gone.
 [PR 4956](https://github.com/clicklang/click/pull/4956)
 
+Bound-variable collection and alpha identity read the application's ordered
+argument slots. The alpha key keeps the enclosing binder environment and the
+application name. The free-variable, capture, scope and connection readers
+also consume those slots directly.
+
 Step 18 still has a written count reader. `Pointer::len` returns
 `Option<&OldMachineTerm>`. For a pure slice application it reaches
 `PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
