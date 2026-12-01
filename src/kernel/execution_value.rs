@@ -552,7 +552,7 @@ impl std::hash::Hash for StoredMemoryValue {
         }
         if let StoredProgramPayload::Machine {
             carrier,
-            written: WrittenMachineProducer::Read(_, cell, kind),
+            written: WrittenMachineProducer::Read(read),
             ..
         } = &self.0.value
         {
@@ -560,10 +560,8 @@ impl std::hash::Hash for StoredMemoryValue {
                 &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
                 state,
             );
-            return std::hash::Hash::hash(
-                &storage_keys::ScalarAtom::Read(cell.load().clone(), *kind),
-                state,
-            );
+            let (load, kind) = read.identity();
+            return std::hash::Hash::hash(&storage_keys::ScalarAtom::Read(load, kind), state);
         }
         // Historical memory IDs include the complete C pointer word's raw hash.
         let complete_word = match self.value() {
@@ -1267,7 +1265,7 @@ enum StoredProgramPayload {
 #[derive(Debug)]
 enum WrittenMachineProducer {
     Leaf(WrittenMachineLeaf),
-    Read(ReadPoint, LoadCell, LoadKind),
+    Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
     Count(SharedPureApplication),
 }
@@ -1285,9 +1283,7 @@ impl WrittenMachineProducer {
             Self::Leaf(WrittenMachineLeaf::ThreadHandle(id)) => KernelTerm::thread_handle(*id)
                 .retained_machine_leaf()
                 .expect("thread handle"),
-            Self::Read(point, cell, kind) => {
-                OldMachineTerm::MemoryLoad(point.clone(), cell.clone(), *kind)
-            }
+            Self::Read(read) => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
             }
@@ -1300,8 +1296,9 @@ impl WrittenMachineProducer {
         use storage_keys::{ScalarAtom, ScalarStorageKey};
         match self {
             Self::Leaf(leaf) => ScalarStorageKey::written_leaf(*leaf),
-            Self::Read(_, cell, kind) => {
-                ScalarStorageKey::from_atom(ScalarAtom::Read(cell.load().clone(), *kind))
+            Self::Read(read) => {
+                let (load, kind) = read.identity();
+                ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
             Self::Count(application) => {
@@ -1322,9 +1319,9 @@ impl StoredProgramPayload {
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
         let written = match word {
-            OldMachineTerm::MemoryLoad(point, cell, kind) => {
-                WrittenMachineProducer::Read(point, cell, kind)
-            }
+            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
+                WrittenMachineRead::from_word(read).expect("matched read"),
+            ),
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
             }
