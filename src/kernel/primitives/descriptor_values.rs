@@ -1008,8 +1008,14 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> Self {
-        let operands =
-            Self::machine_predicate_operands(format, [left, right].map(MachineOperandView::Old));
+        // A load has an exact field import that can be reproduced when a
+        // fold rewrites its index. Retain its point, address and read kind.
+        let operands = [left, right].map(|word| match word {
+            OldMachineTerm::MemoryLoad(..) => {
+                KernelTermImport::for_exact_field_inputs().machine(format, word)
+            }
+            _ => Self::machine_predicate_operand(format, MachineOperandView::Old(word)),
+        });
         Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
         )))
@@ -1019,7 +1025,14 @@ impl StoredConditionTerm {
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> [KernelTerm; 2] {
-        operands.map(|operand| match operand {
+        operands.map(|operand| Self::machine_predicate_operand(format, operand))
+    }
+
+    fn machine_predicate_operand(
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> KernelTerm {
+        match operand {
             MachineOperandView::Shared(root) => root.clone(),
             MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
                 KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
@@ -1036,7 +1049,7 @@ impl StoredConditionTerm {
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
-        })
+        }
     }
 
     /// Compare the exact written operands with the folding rules of their machine format.
