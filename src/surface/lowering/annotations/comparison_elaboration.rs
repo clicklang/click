@@ -560,6 +560,9 @@ impl AnnotationLowerer<'_> {
                 then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
                 else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
             }),
+            // As the Syntax lowering reaches an inlined application: its
+            // specialized body.
+            SurfaceTerm::Specialized { body } => self.lower_surface_native(body, environment),
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -621,7 +624,6 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ToInteger { .. }
             | SurfaceTerm::Truncating { .. }
             | SurfaceTerm::Apply { .. }
-            | SurfaceTerm::Specialized { .. }
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
             | SurfaceTerm::IntegerMatch { .. }
@@ -1690,6 +1692,17 @@ impl Elaborator<'_> {
             return SurfaceTerm::NativeApply {
                 definition: Box::new(definition),
                 arguments,
+            };
+        }
+        // An application lowering inlines, because it passes a callback or
+        // returns a proposition, is its specialized body, a native term. A
+        // slice operation lowering reads first stays `Untyped`.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && !AnnotationLowerer::is_slice_operation(name)
+            && let Some(body) = self.specialized_application(name, arguments, typing)
+        {
+            return SurfaceTerm::Specialized {
+                body: Box::new(self.native_surface_term(body, typing)),
             };
         }
         // A `let` lowering does not reduce first binds an algebraic or a
