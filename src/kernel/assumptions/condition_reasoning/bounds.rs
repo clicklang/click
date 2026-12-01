@@ -287,6 +287,7 @@ impl PureFactContext {
 
     /// Whether a recorded upper bound of `left` lies at or below `right`, so
     /// `left <= right`.
+    #[cfg(test)]
     pub(in crate::kernel) fn has_upper_bound_at_or_below(
         &self,
         left: &OldMachineTerm,
@@ -659,6 +660,7 @@ impl PureFactContext {
 
     /// Whether a recorded lower bound of `left` lies at or above `right`, so
     /// `left >= right`.
+    #[cfg(test)]
     pub(in crate::kernel) fn has_lower_bound_at_or_above(
         &self,
         left: &OldMachineTerm,

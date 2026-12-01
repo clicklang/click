@@ -328,7 +328,7 @@ impl BitvectorUnaryOp {
 /// A comparison or overflow test of two machine-integer operands, at the
 /// format that reads them: the shape of [`OldConditionTerm::Compare`] and
 /// [`OldConditionTerm::Overflows`]. Equality, hashing and order read a 32-bit
-/// equality's format as `int32` (rule K6, [`OldConditionTerm::fact_format`]),
+/// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
 /// as [`OldConditionTerm`]'s do; the format itself is kept for presentation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BitvectorComparisonOp {
@@ -345,10 +345,9 @@ enum BitvectorComparisonIdentity {
 impl BitvectorComparisonOp {
     fn identity(self) -> BitvectorComparisonIdentity {
         match self {
-            Self::Compare(format, relation) => BitvectorComparisonIdentity::Compare(
-                OldConditionTerm::fact_format(format, relation),
-                relation,
-            ),
+            Self::Compare(format, relation) => {
+                BitvectorComparisonIdentity::Compare(relation.fact_format(format), relation)
+            }
             Self::Overflows(format, op) => BitvectorComparisonIdentity::Overflows(format, op),
         }
     }

@@ -11,7 +11,8 @@ use crate::kernel::SignedDefinedWidth;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::proof::arithmetic_special::{
-    SignedDefinedOperation, signed_definedness_query, signed_width_constant,
+    SignedDefinedOperation, exact_signed_equality_constant, signed_definedness_query,
+    signed_width_constant,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
@@ -122,39 +123,6 @@ fn signed_literal(value: i64) -> SyntaxTerm {
         SyntaxTerm::Negate(Box::new(magnitude))
     } else {
         magnitude
-    }
-}
-
-/// The constant an exact equality fact of `width` fixes `term` to.
-fn exact_constant_of(
-    width: SignedDefinedWidth,
-    fact: &Proposition,
-    term: &OldMachineTerm,
-) -> Option<i64> {
-    let Some((
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        }
-        | OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        },
-        true,
-    )) = fact.old_condition()
-    else {
-        return None;
-    };
-    if left.as_ref() == term {
-        signed_width_constant(width, right)
-    } else if right.as_ref() == term {
-        signed_width_constant(width, left)
-    } else {
-        None
     }
 }
 

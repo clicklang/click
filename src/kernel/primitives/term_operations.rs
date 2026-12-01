@@ -827,19 +827,6 @@ impl OldMachineTerm {
         }
     }
 
-    pub(in crate::kernel) fn subtract_one_base(&self) -> Option<Self> {
-        match self {
-            binary_term!(Int32, Subtract, left, right) if right.as_ref() == &Self::constant(1) => {
-                Some(left.as_ref().clone())
-            }
-            _ => None,
-        }
-    }
-
-    pub(in crate::kernel) fn is_subtract_one(&self) -> bool {
-        self.subtract_one_base().is_some()
-    }
-
     pub(in crate::kernel) fn add_const_base(&self, value: u32) -> Option<Self> {
         match self {
             binary_term!(Int32, Add, left, right) if right.as_ref() == &Self::constant(value) => {

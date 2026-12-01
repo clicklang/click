@@ -98,6 +98,14 @@ impl Operation {
         }
     }
 
+    pub(crate) fn overflow_kind(self) -> OverflowOperation {
+        match self {
+            Self::Add => OverflowOperation::Add,
+            Self::Subtract => OverflowOperation::Subtract,
+            Self::Multiply => OverflowOperation::Multiply,
+        }
+    }
+
     pub(crate) fn overflows(self, format: MachineIntegerType, left: BigInt, right: BigInt) -> bool {
         let exact = match self {
             Self::Add => left + right,

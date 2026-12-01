@@ -238,7 +238,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 assumptions
                     .signed_constant_bound_facts(width, summand)
                     .iter()
-                    .find_map(|fact| exact_constant_of(width, fact, summand))
+                    .find_map(|fact| exact_signed_equality_constant(width, fact, summand))
             })
             .and_then(|substituted| search_input.synthesize_machine_term_here(&substituted));
             let Some(simpler) = simpler else {

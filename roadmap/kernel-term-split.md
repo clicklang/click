@@ -659,6 +659,18 @@ equalities from borrowed operands. Both accept a fold on either side of
 the equality, including one inside an immediate addition.
 [PR 4831](https://github.com/clicklang/click/pull/4831)
 
+The difference graph accepts and decides signed overflow predicates through
+borrowed machine operands. Stored no-overflow facts keep their operation and
+word width, and only addition and multiplication can reverse the operands.
+The graph's unit, Markdown, Rust import and example checks passed.
+[PR 4833](https://github.com/clicklang/click/pull/4833)
+
+Overflow proof search reads the stored operands when consulting the difference
+graph, checking division endpoints and shift counts, and selecting decrement
+order premises. The unsimplified boxed ring-overflow constructor is now used
+only by the test oracle.
+[PR 4834](https://github.com/clicklang/click/pull/4834)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

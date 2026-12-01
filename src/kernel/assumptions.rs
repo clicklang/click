@@ -7356,15 +7356,15 @@ impl PureFactContext {
             }
             // `left != INT_MIN or right != -1` kept whole as a fact: two
             // keyed lookups (`divide_overflow_excluded_by_disjunction`).
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } => self
-                .divide_overflow_excluded_by_disjunction(left, right)
-                .then_some(false),
-            _ => None,
+            _ => {
+                let (MachineIntegerType::Int32, OverflowOperation::Divide, operands) =
+                    BooleanOperandView::Native(condition).overflow()?
+                else {
+                    return None;
+                };
+                self.divide_overflow_excluded_by_disjunction(operands)
+                    .then_some(false)
+            }
         };
         if extra.is_empty() {
             return graph
@@ -12240,11 +12240,10 @@ fn aliased_operands(
     condition: &OldConditionTerm,
 ) -> Option<bool> {
     use OldConditionTerm as C;
-    let (ty, operation, a, b) =
-        super::machine_integer::representation::overflow_operation(condition)?;
-    let (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) = (a, b) else {
-        return None;
-    };
+    let (ty, operation, [a, b]) = super::machine_integer::representation::overflow_operation(
+        BooleanOperandView::Native(condition),
+    )?;
+    let (left, right) = (a.variable()?, b.variable()?);
     if left == right
         || !crate::kernel::eval::is_load_variable(left)
         || !crate::kernel::eval::is_load_variable(right)
@@ -12283,13 +12282,8 @@ fn aliased_operands(
     {
         return None;
     }
-    let itself = super::machine_integer::representation::overflow_condition(
-        ty,
-        operation,
-        Box::new(a.clone()),
-        Box::new(a.clone()),
-    )?;
-    graph.decide(&itself)
+    let itself = StoredConditionTerm::written_overflow(ty, operation.overflow_kind(), [a, a]);
+    graph.decide_stored(&itself)
 }
 
 /// `proposition` with exact machine observations read in their native carrier.
@@ -12885,6 +12879,51 @@ mod integer_observation_tests {
         for source in [first, second] {
             let facts = PureFactContext::new().assume_proposition(source);
             assert!(facts.contains_known(&goal));
+        }
+    }
+
+    #[test]
+    fn signed_bound_selection_cites_a_stored_literal_equality() {
+        use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
+        use crate::kernel::{KernelTerm, KernelTermImport};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, width, other_width, constant) in [
+            (
+                MachineIntegerType::UInt32,
+                SignedDefinedWidth::Int32,
+                SignedDefinedWidth::Int64,
+                OldMachineTerm::uint32_constant(u32::MAX),
+            ),
+            (
+                MachineIntegerType::Int64,
+                SignedDefinedWidth::Int64,
+                SignedDefinedWidth::Int32,
+                OldMachineTerm::int64_constant(-1),
+            ),
+        ] {
+            let term = word(1816);
+            let operands = [&constant, &term]
+                .map(|operand| KernelTermImport::default().machine(format, operand));
+            let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                operands,
+            ))
+            .unwrap();
+            let source = Proposition::condition_is(condition.clone(), true);
+            assert_eq!(
+                exact_signed_equality_constant(width, &source, &term),
+                Some(-1)
+            );
+            assert_eq!(
+                exact_signed_equality_constant(other_width, &source, &term),
+                None
+            );
+            assert!(condition.available_written().is_none());
+            let facts = PureFactContext::new().assume_proposition(source);
+            let selected = facts.signed_constant_bound_facts(width, &term);
+            assert!(selected.iter().any(|fact| matches!(fact,
+                Proposition::ConditionIs(source, true) if source.root() == condition.root())));
         }
     }
 

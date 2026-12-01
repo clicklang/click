@@ -32,8 +32,8 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
  step_until(statement(2).entry);
  have prefix.len() == split by close();
  have to_integer(suffix.len()) == to_integer(bytes.len() - split) by close();
- have prefix == bytes.as_ptr() by close();
- have suffix == bytes.as_ptr() + split by close();
+ have prefix.as_ptr() == bytes.as_ptr() by close();
+ have suffix.as_ptr() == bytes.as_ptr() + split by close();
  // Read the two uint16 fields of the active accumulator.
  have load<uint16>(state) == 1 by close();
  have load<uint16>(state + 2u64) == 0 by close();
@@ -44,7 +44,7 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
       intro() {
        intro() {
         apply(integer::uint64_less_than_less_equal_transitive(k, split, bytes.len()));
-        have prefix + k == bytes.as_ptr() + k by { rewrite(prefix, bytes.as_ptr()); close(); }
+        have prefix.as_ptr() + k == bytes.as_ptr() + k by { rewrite(prefix.as_ptr(), bytes.as_ptr()); close(); }
         have k < old(bytes.len()) by close();
         have bytes.as_ptr() + k == old(bytes.as_ptr()) + k by { rewrite(bytes.as_ptr(), old(bytes.as_ptr())); close(); }
         have at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k]) by close();
@@ -104,7 +104,7 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
          at(region(26).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k));
          at(region(23).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
         };
-        rewrite(prefix + k, bytes.as_ptr() + k);
+        rewrite(prefix.as_ptr() + k, bytes.as_ptr() + k);
         rewrite(bytes.as_ptr() + k, old(bytes.as_ptr()) + k);
         have load<uint8>(old(bytes.as_ptr()) + k) == at(region(26).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         close() using {
@@ -115,7 +115,7 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
        }
       }
      }
- apply(adler_spec_extensional_u64(prefix, old(bytes.as_ptr()), split, 1, 0));
+ apply(adler_spec_extensional_u64(prefix.as_ptr(), old(bytes.as_ptr()), split, 1, 0));
  step_until(statement(3).entry);
  have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by { rewrite(1, at(initial_seed, to_integer((load<uint16>(state) as u32)))); close(); }
  have to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite(1, at(initial_seed, to_integer((load<uint16>(state) as u32)))); rewrite(0, at(initial_seed, to_integer((load<uint16>(state + 2u64) as u32)))); close(); }
@@ -151,9 +151,9 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
   intro() {
    intro() {
     have k < old(bytes.len() - split) by close();
-    have suffix == bytes.as_ptr() + split by close();
+    have suffix.as_ptr() == bytes.as_ptr() + split by close();
     have bytes.as_ptr() + split == old(bytes.as_ptr() + split) by close();
-    have suffix + k == (bytes.as_ptr() + split) + k by { rewrite(suffix, bytes.as_ptr() + split); close(); }
+    have suffix.as_ptr() + k == (bytes.as_ptr() + split) + k by { rewrite(suffix.as_ptr(), bytes.as_ptr() + split); close(); }
     have (bytes.as_ptr() + split) + k == old(bytes.as_ptr() + split) + k by { rewrite(bytes.as_ptr() + split, old(bytes.as_ptr() + split)); close(); }
     have at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) == old((bytes.as_ptr() + split)[k]) by close();
     have at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
@@ -188,13 +188,21 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
      at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
      at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
     };
-    have at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
+    have at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
+    have separate(statement(2).call(0).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), statement(2).call(0)); }
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
+     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
+    };
+    have at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(6).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(6).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(6)); }
     have at(region(6).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
      at(region(6).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
+     at(region(6).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
     };
     have at(region(23).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(6).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(23).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
@@ -236,7 +244,7 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
      at(region(53).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(48).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
      at(region(48).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
     };
-    rewrite(suffix + k, (bytes.as_ptr() + split) + k);
+    rewrite(suffix.as_ptr() + k, (bytes.as_ptr() + split) + k);
     rewrite((bytes.as_ptr() + split) + k, old(bytes.as_ptr() + split) + k);
     have load<uint8>(old(bytes.as_ptr() + split) + k) == at(region(53).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     close() using {
@@ -247,21 +255,21 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
    }
   }
  }
- apply(adler_spec_extensional_u64(suffix, old(bytes.as_ptr() + split), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32))));
+ apply(adler_spec_extensional_u64(suffix.as_ptr(), old(bytes.as_ptr() + split), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32))));
  step_until(statement(6).call(0).entry);
- have to_integer(load<uint16>(state)) == at(prefix_done, adler_spec_a_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)))) by close();
- have to_integer(load<uint16>(state + 2u64)) == at(prefix_done, adler_spec_b_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) by close();
- have at(prefix_done, adler_spec_a_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)))) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))) by close();
- have at(prefix_done, adler_spec_b_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))) by close();
+ have to_integer(load<uint16>(state)) == at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))) by close();
+ have to_integer(load<uint16>(state + 2u64)) == at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) by close();
+ have at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))) by close();
+ have at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))) by close();
  have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)))) by {
   rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((load<uint16>(state) as u32))));
-  rewrite(old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))), at(prefix_done, adler_spec_a_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)))));
+  rewrite(old(adler_spec_a_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))))), at(prefix_done, adler_spec_a_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)))));
   close();
  }
  have to_integer(load<uint16>(state + 2u64)) == old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)))) by {
   rewrite(old(adler_spec_a_u64(bytes.as_ptr(), split, 1)), at(prefix_done, to_integer((load<uint16>(state) as u32))));
   rewrite(old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))));
-  rewrite(old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))), at(prefix_done, adler_spec_b_u64(suffix, bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))));
+  rewrite(old(adler_spec_b_u64(bytes.as_ptr() + split, bytes.len() - split, at(prefix_done, to_integer((load<uint16>(state) as u32))), at(prefix_done, to_integer((load<uint16>(state + 2u64) as u32))))), at(prefix_done, adler_spec_b_u64(suffix.as_ptr(), bytes.len() - split, to_integer((load<uint16>(state) as u32)), to_integer((load<uint16>(state + 2u64) as u32)))));
   close();
  }
  have to_integer(load<uint16>(state)) == old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)) by {
@@ -323,13 +331,21 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
      at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k));
      at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
     };
-    have at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
+    have at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
+    have separate(statement(2).call(0).footprint, at(input_bytes, memory(bytes[k]))) by close();
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), statement(2).call(0)); }
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k));
+     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k));
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
+    };
+    have at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(6).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(6)); }
     have at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
      at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
+     at(region(6).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k));
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
     };
     have at(region(23).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(6).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(23).footprint, at(input_bytes, memory(bytes[k]))) by close();

@@ -6,7 +6,7 @@ use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::int32_constant;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
-use crate::kernel::{bits32_constant, constant_i64, constant_u32, int64_constant};
+use crate::kernel::{constant_i64, int64_constant};
 
 #[cfg(test)]
 thread_local! {
@@ -83,215 +83,147 @@ impl PureFactContext {
         if let Some(value) = self.exact_condition_value(condition) {
             return Some(value);
         }
-        if let Some((format, operation, left, right)) =
-            crate::kernel::machine_integer::representation::overflow_operation(condition)
+        let view = BooleanOperandView::Native(condition);
+        if let Some((format, operation, operands)) =
+            crate::kernel::machine_integer::representation::overflow_operation(view)
         {
-            return self.decide_ring_overflow(
+            return self.decide_ring_overflow(format, operation, operands);
+        }
+        if let Some((format, operation, operands)) = view.overflow() {
+            return match (format, operation) {
+                (_, OverflowOperation::Divide) => self.decide_division_overflow(format, operands),
+                (MachineIntegerType::Int32, OverflowOperation::ShiftLeft) => {
+                    self.decide_left_shift_overflow(operands)
+                }
+                _ => None,
+            };
+        }
+        let base = crate::kernel::machine_integer::comparison::positive_decrement_base(view)?;
+        let zero = OldMachineTerm::constant(0);
+        let zero = MachineOperandView::Old(&zero);
+        (self.has_written_operand_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterThan,
+            base,
+            zero,
+            true,
+        ) || self.has_lower_bound_above_views(base, zero))
+        .then_some(true)
+    }
+
+    fn decide_left_shift_overflow(
+        &self,
+        [left, right]: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        let zero = OldMachineTerm::constant(0);
+        if left.literal().as_ref() == Some(&zero) || right.literal().as_ref() == Some(&zero) {
+            return Some(false);
+        }
+        let count = right.word32_constant()?;
+        if count >= 32 {
+            return None;
+        }
+        let limit = OldMachineTerm::constant((i32::MAX >> count) as u32);
+        let (zero, limit) = (
+            MachineOperandView::Old(&zero),
+            MachineOperandView::Old(&limit),
+        );
+        let format = MachineIntegerType::Int32;
+        ((self.decide_written_operand_comparison(
+            format,
+            CompareRelation::GreaterEqual,
+            left,
+            zero,
+        ) == Some(true)
+            || self.has_lower_bound_at_or_above_views(left, zero))
+            && (self.decide_written_operand_comparison(
                 format,
-                operation,
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
+                CompareRelation::LessEqual,
+                left,
+                limit,
+            ) == Some(true)
+                || self.has_upper_bound_at_or_below_views(left, limit)))
+        .then_some(false)
+    }
+
+    fn decide_division_overflow(
+        &self,
+        format: MachineIntegerType,
+        [left, right]: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        if format == MachineIntegerType::Int64 {
+            // The 64-bit guard also includes division by zero.
+            let (a, _) = self
+                .int64_interval_view(left)
+                .unwrap_or((i64::MIN, i64::MAX));
+            let (c, d) = self
+                .int64_interval_view(right)
+                .unwrap_or((i64::MIN, i64::MAX));
+            return ((c > 0 || d < 0) && (a > i64::MIN || c > -1 || d < -1)).then_some(false);
+        }
+        if format != MachineIntegerType::Int32 {
+            return None;
+        }
+        // The 32-bit guard tests only MIN / -1. Zero is checked separately.
+        let min = OldMachineTerm::constant(i32::MIN as u32);
+        let minus_one = OldMachineTerm::constant(u32::MAX);
+        let dividend = left.literal();
+        let divisor = right.literal();
+        if divisor.as_ref() == Some(&minus_one) {
+            return self.decide_written_operand_comparison(
+                format,
+                CompareRelation::Equal,
+                left,
+                MachineOperandView::Old(&min),
             );
         }
-        match condition {
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int64,
-                op: OverflowOperation::Divide,
-                left,
+        if dividend.as_ref() == Some(&min) {
+            return self.decide_written_operand_comparison(
+                format,
+                CompareRelation::Equal,
                 right,
-            } => {
-                let (a, _) = self.int64_interval(left).unwrap_or((i64::MIN, i64::MAX));
-                let (c, d) = self.int64_interval(right).unwrap_or((i64::MIN, i64::MAX));
-                // This guard includes zero and the sole signed overflow pair MIN / -1.
-                ((c > 0 || d < 0) && (a > i64::MIN || c > -1 || d < -1)).then_some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } if right.as_ref() == &OldMachineTerm::constant((-1i32) as u32) => {
-                let int_min = OldMachineTerm::constant(i32::MIN as u32);
-                let left = left.as_ref().clone();
-                self.decide_boolean_operand(
-                    StoredConditionTerm::int32_equal(left, int_min).producer_view(),
-                )
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } if left.as_ref() == &OldMachineTerm::constant(i32::MIN as u32) => {
-                let minus_one = OldMachineTerm::constant((-1i32) as u32);
-                let right = right.as_ref().clone();
-                self.decide_boolean_operand(
-                    StoredConditionTerm::int32_equal(right, minus_one).producer_view(),
-                )
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left: _,
-                right,
-            } if matches!(right.as_ref(), bits32_constant!(value) if constant_u32(*value) != (-1i32) as u32) => {
-                Some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right: _,
-            } if matches!(left.as_ref(), bits32_constant!(value) if constant_u32(*value) != i32::MIN as u32) => {
-                Some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Divide,
-                left,
-                right,
-            } => {
-                // Both operands are symbolic here; the arms above decide every
-                // constant operand. The zero divisor is split off before this
-                // condition is asked (`apply_program_int32_division_nonzero`), and the
-                // condition is exactly `left == INT_MIN && right == -1`
-                // (`StoredConditionTerm::signed_divide_overflows`), so, as the int64
-                // arm decides from intervals, a divisor range without `-1` or
-                // a dividend range without `INT_MIN` says the division does
-                // not overflow. The ranges are each operand's own, moved past
-                // the values its exact disequalities exclude, and a recorded
-                // `right != -1` or `left != INT_MIN` is then read directly:
-                // `-1` lies inside a divisor range and no endpoint walk reaches
-                // it. Every read is keyed on the operand asked about.
-                let int_min = i64::from(i32::MIN);
-                let full_range = (int_min, i64::from(i32::MAX));
-                let (dividend_lower, dividend_upper) = self
-                    .signed_interval_past_exclusions(left)
-                    .unwrap_or(full_range);
-                let (divisor_lower, divisor_upper) = self
-                    .signed_interval_past_exclusions(right)
-                    .unwrap_or(full_range);
-                if dividend_lower > int_min || divisor_lower > -1 || divisor_upper < -1 {
-                    return Some(false);
-                }
-                if dividend_lower == dividend_upper && divisor_lower == divisor_upper {
-                    // Both operands are the one overflowing pair.
-                    return Some(true);
-                }
-                let dividend_excluded = self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(
-                        left.as_ref().clone(),
-                        OldMachineTerm::constant(i32::MIN as u32),
-                    ),
-                    false,
-                );
-                let divisor_excluded = self.has_condition_fact(
-                    StoredConditionTerm::int32_equal(
-                        right.as_ref().clone(),
-                        OldMachineTerm::constant((-1i32) as u32),
-                    ),
-                    false,
-                );
-                (dividend_excluded
-                    || divisor_excluded
-                    || self.divide_overflow_excluded_by_disjunction(left, right))
-                .then_some(false)
-            }
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left,
-                right: _,
-            } if left.as_ref() == &OldMachineTerm::constant(0) => Some(false),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left: _,
-                right,
-            } if right.as_ref() == &OldMachineTerm::constant(0) => Some(false),
-            OldConditionTerm::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::ShiftLeft,
-                left,
-                right,
-            } => {
-                let count = right.as_ref().as_const()? as i32;
-                if !(0..32).contains(&count) {
-                    return None;
-                }
-
-                let left = left.as_ref().clone();
-                let zero = OldMachineTerm::constant(0);
-                let max_safe_left = OldMachineTerm::constant((i32::MAX >> count) as u32);
-                ((self.decide_boolean_operand(
-                    StoredConditionTerm::signed_greater_equal(left.clone(), zero.clone())
-                        .producer_view(),
-                ) == Some(true)
-                    || self.has_lower_bound_at_or_above(&left, &zero))
-                    && (self.decide_boolean_operand(
-                        StoredConditionTerm::signed_less_equal(left.clone(), max_safe_left.clone())
-                            .producer_view(),
-                    ) == Some(true)
-                        || self.has_upper_bound_at_or_below(&left, &max_safe_left)))
-                .then_some(false)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } if left.as_ref().is_subtract_one()
-                && right.as_ref() == &OldMachineTerm::constant(0) =>
-            {
-                let left_before_sub = left.as_ref().subtract_one_base()?;
-                let zero = OldMachineTerm::constant(0);
-                (self.has_condition_fact(
-                    StoredConditionTerm::signed_greater_than(left_before_sub.clone(), zero.clone()),
-                    true,
-                ) || self.has_lower_bound_above(&left_before_sub, &zero))
-                .then_some(true)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } if left.as_ref() == &OldMachineTerm::constant(0)
-                && right.as_ref().is_subtract_one() =>
-            {
-                let right_before_sub = right.as_ref().subtract_one_base()?;
-                let zero = OldMachineTerm::constant(0);
-                (self.has_condition_fact(
-                    StoredConditionTerm::signed_greater_than(
-                        right_before_sub.clone(),
-                        zero.clone(),
-                    ),
-                    true,
-                ) || self.has_lower_bound_above(&right_before_sub, &zero))
-                .then_some(true)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } if left.as_ref().subtract_one_base().is_some_and(|base| {
-                &base == right.as_ref()
-                    && (self.has_condition_fact(
-                        StoredConditionTerm::signed_greater_than(
-                            base.clone(),
-                            OldMachineTerm::constant(0),
-                        ),
-                        true,
-                    ) || self.has_lower_bound_above(&base, &OldMachineTerm::constant(0)))
-            }) =>
-            {
-                Some(true)
-            }
-            _ => None,
+                MachineOperandView::Old(&minus_one),
+            );
         }
+        if dividend
+            .as_ref()
+            .and_then(OldMachineTerm::constant32)
+            .is_some_and(|word| word != i32::MIN as u32)
+            || divisor
+                .as_ref()
+                .and_then(OldMachineTerm::constant32)
+                .is_some_and(|word| word != u32::MAX)
+        {
+            return Some(false);
+        }
+        let full_range = (i64::from(i32::MIN), i64::from(i32::MAX));
+        let (a, b) = self
+            .signed_interval_past_exclusions_view(left)
+            .unwrap_or(full_range);
+        let (c, d) = self
+            .signed_interval_past_exclusions_view(right)
+            .unwrap_or(full_range);
+        if a > full_range.0 || c > -1 || d < -1 {
+            return Some(false);
+        }
+        if a == b && c == d {
+            return Some(true);
+        }
+        // A disequality can exclude -1 even in the middle of the divisor range.
+        let excluded = self.has_written_operand_comparison(
+            format,
+            CompareRelation::Equal,
+            left,
+            MachineOperandView::Old(&min),
+            false,
+        ) || self.has_written_operand_comparison(
+            format,
+            CompareRelation::Equal,
+            right,
+            MachineOperandView::Old(&minus_one),
+            false,
+        ) || self.divide_overflow_excluded_by_disjunction([left, right]);
+        excluded.then_some(false)
     }
 
     /// The original legacy premise for this shared query, selected by its
@@ -375,20 +307,18 @@ impl PureFactContext {
                 .map(MachineOperandView::Old)
                 .unwrap_or(operands[index])
         });
-        if let [
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        ] = operands
-        {
-            // Legacy producers and atomic roots keep their existing
-            // read-over-write and simplification rules.
-            let condition = crate::kernel::machine_integer::representation::overflow_condition(
+        if matches!(
+            operands,
+            [MachineOperandView::Old(_), MachineOperandView::Old(_)]
+        ) {
+            // Atomic and written inputs retain the full decision pipeline,
+            // including read-over-write and simplification when the graph is inconclusive.
+            let condition = StoredConditionTerm::written_overflow(
                 query.format,
-                query.operation,
-                Box::new(left.clone()),
-                Box::new(right.clone()),
-            )?;
-            return self.decide_unrecorded(&condition);
+                query.operation_kind(),
+                operands,
+            );
+            return self.decide_unrecorded(condition.producer_view());
         }
         if let Some(value) = self
             .difference_graph
@@ -625,23 +555,23 @@ impl PureFactContext {
     /// keyed lookups in the proposition-fact set; no case split and no scan.
     pub(in crate::kernel) fn divide_overflow_excluded_by_disjunction(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> bool {
-        let dividend_differs = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                left.clone(),
-                OldMachineTerm::constant(i32::MIN as u32),
-            ),
-            false,
-        );
-        let divisor_differs = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                right.clone(),
-                OldMachineTerm::constant((-1i32) as u32),
-            ),
-            false,
-        );
+        let differs = |term, value| {
+            Proposition::condition_is(
+                crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [
+                        term,
+                        MachineOperandView::Old(&OldMachineTerm::constant(value)),
+                    ],
+                ),
+                false,
+            )
+        };
+        let dividend_differs = differs(left, i32::MIN as u32);
+        let divisor_differs = differs(right, u32::MAX);
         crate::instrumentation::record_deterministic_work(2);
         self.contains_proposition_fact(&Proposition::Or(
             Box::new(dividend_differs.clone()),
@@ -905,6 +835,7 @@ impl PureFactContext {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn int64_interval(&self, term: &OldMachineTerm) -> Option<(i64, i64)> {
         self.int64_interval_view(MachineOperandView::Old(term))
     }
@@ -948,7 +879,7 @@ impl PureFactContext {
         width: SignedDefinedWidth,
         term: &OldMachineTerm,
     ) -> Vec<Proposition> {
-        use crate::kernel::proof::arithmetic_special::signed_width_constant;
+        use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
         let mut facts = Vec::new();
         let index = match width {
             SignedDefinedWidth::Int32 => &self.signed_order_bounds,
@@ -975,35 +906,9 @@ impl PureFactContext {
         if let Some(equalities) = self.equality_graph.exact_literal_sources(term) {
             crate::instrumentation::record_deterministic_work(equalities.len().max(1));
             for condition in equalities.keys() {
-                let Some(written) = condition.available_written() else {
-                    continue;
-                };
-                let sides = match (width, written) {
-                    (
-                        SignedDefinedWidth::Int32,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::Equal,
-                            left,
-                            right,
-                        },
-                    )
-                    | (
-                        SignedDefinedWidth::Int64,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            left,
-                            right,
-                        },
-                    ) => Some((left, right)),
-                    _ => None,
-                };
-                if let Some((left, right)) = sides
-                    && (left.as_ref() == term && signed_width_constant(width, right).is_some()
-                        || right.as_ref() == term && signed_width_constant(width, left).is_some())
-                {
-                    facts.push(Proposition::condition_is(condition.clone(), true));
+                let fact = Proposition::condition_is(condition.clone(), true);
+                if exact_signed_equality_constant(width, &fact, term).is_some() {
+                    facts.push(fact);
                 }
             }
         }
@@ -1118,6 +1023,7 @@ impl PureFactContext {
     /// and `x != 3` is `[0, 0]`. Maintained contiguous runs skip any number
     /// of written exclusions in one lookup; inferred endpoint exclusions get
     /// one fixed inference per end, without following another chain.
+    #[cfg(test)]
     pub(in crate::kernel) fn signed_interval_past_exclusions(
         &self,
         term: &OldMachineTerm,
@@ -1307,6 +1213,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_left_shift_counts_preserve_zero_and_word_boundaries() {
+        use crate::kernel::{KernelTermImport, MachineBinaryOp, MachineOperandView as V};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let facts = PureFactContext::new();
+        let mut import = KernelTermImport::default();
+        let x = OldMachineTerm::Variable(Variable(994711));
+        let one = OldMachineTerm::constant(1);
+        let sum = OldMachineTerm::Binary {
+            format,
+            op: MachineBinaryOp::Add,
+            left: Box::new(one.clone()),
+            right: Box::new(one.clone()),
+        };
+        for (left, right, expected) in [
+            (OldMachineTerm::constant(0), x.clone(), Some(false)),
+            (x.clone(), OldMachineTerm::constant(0), Some(false)),
+            (one.clone(), sum, Some(false)),
+            (one.clone(), OldMachineTerm::constant(32), None),
+            (one, OldMachineTerm::constant(u32::MAX), None),
+        ] {
+            let operands =
+                [&left, &right].map(|value| import.machine_arithmetic(format, value).unwrap());
+            assert_eq!(
+                facts.decide_left_shift_overflow(operands.each_ref().map(V::Shared)),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn shared_signed_ranges_preserve_wrapping_and_cast_rules() {
         use crate::kernel::{KernelTermImport, MachineBinaryOp, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
@@ -1417,6 +1354,24 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_spellings_of_signed_division_endpoints_leave_the_overflow_pair_possible() {
+        use MachineOperandView::Old;
+        let context = PureFactContext::new();
+        let variable = OldMachineTerm::Variable(Variable(95203));
+        let unsigned = OldMachineTerm::uint32_constant;
+        for (left, right, expected) in [
+            (variable.clone(), unsigned(u32::MAX), None),
+            (unsigned(i32::MIN as u32), variable.clone(), None),
+            (variable.clone(), unsigned(u32::MAX - 1), Some(false)),
+            (unsigned(i32::MIN as u32 + 1), variable, Some(false)),
+        ] {
+            assert_eq!(context.decide_division_overflow(
+                MachineIntegerType::Int32, [Old(&left), Old(&right)],
+            ), expected);
+        }
+    }
+
+    #[test]
     fn int32_division_overflow_is_decided_from_operand_intervals_and_disequalities() {
         let x = OldMachineTerm::Variable(Variable(95_201));
         let y = OldMachineTerm::Variable(Variable(95_202));
@@ -1492,6 +1447,16 @@ mod tests {
             either.decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
+        let (format, OverflowOperation::Divide, operands) =
+            divide.operand_view().overflow().unwrap()
+        else {
+            panic!("expected a stored division guard");
+        };
+        assert_eq!(
+            either.decide_division_overflow(format, operands),
+            Some(false)
+        );
+        assert_eq!(nonzero.decide_division_overflow(format, operands), None);
         let either_reversed = nonzero.clone().assume_proposition(Proposition::Or(
             Box::new(divisor_differs),
             Box::new(dividend_differs),
@@ -2771,6 +2736,35 @@ mod shared_overflow_query_tests {
         assert_eq!(answer, Some(false));
         assert!(bounds.iter().all(|bound| sources.contains(bound)));
         assert_eq!(parent.exact_signed_add_overflow(&a, &b), None);
+    }
+
+    #[test]
+    fn a_built_graph_decides_shared_subtraction_without_exporting_its_operands() {
+        use crate::kernel::{KernelTerm, KernelTermExport};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let product = OldMachineTerm::multiply(
+            OldMachineTerm::Variable(Variable(983721)),
+            OldMachineTerm::Variable(Variable(983722)),
+        );
+        let operand = KernelTermImport::default()
+            .machine_arithmetic(format, &product)
+            .unwrap();
+        let condition = StoredConditionTerm::from_root(KernelTerm::boolean_overflow_raw(
+            format,
+            OverflowOperation::Subtract,
+            [operand.clone(), operand],
+        ))
+        .unwrap();
+        let context = PureFactContext::new();
+        context.condition_difference_graph();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            context.decide_boolean_operand(condition.producer_view()),
+            Some(false)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(condition.available_written().is_none());
     }
 
     #[test]
