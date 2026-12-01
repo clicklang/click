@@ -22,10 +22,12 @@ void copy_pos(struct cursor *target, struct cursor *source) {
     have separate(memory(target->pos), memory(source->data)) by {
         apply(separation::separate_restrict(memory(*target), memory(*source),
             memory(target->pos), memory(source->data)));
+        close();
     }
-    have contains(memory(*source), memory(*source)) by { apply(separation::contains_refl(memory(*source))); }
+    have contains(memory(*source), memory(*source)) by { apply(separation::contains_refl(memory(*source))); close(); }
     have separate(memory(target->pos), memory(*source)) by {
         apply(separation::separate_restrict(memory(*target), memory(*source), memory(target->pos), memory(*source)));
+        close();
     }
     mark before;
     step() by { close(); }
