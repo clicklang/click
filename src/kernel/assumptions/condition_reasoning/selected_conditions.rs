@@ -43,7 +43,11 @@ impl PureFactContext {
         value: bool,
     ) -> bool {
         let view = condition.producer_view();
-        if view.constant().is_some() || view.is_bool_value_form() || view.is_integer_comparison() {
+        if view.constant().is_some()
+            || view.is_bool_value_form()
+            || view.is_integer_comparison()
+            || view.overflow().is_some()
+        {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
@@ -214,7 +218,11 @@ impl PureFactContext {
         fact: &StoredConditionTerm,
         target: BooleanOperandView<'_>,
     ) -> bool {
-        if fact.producer_view().is_integer_comparison() || target.is_integer_comparison() {
+        let view = fact.producer_view();
+        if view.overflow().is_some() || target.overflow().is_some() {
+            return view.syntax_equal(target);
+        }
+        if view.is_integer_comparison() || target.is_integer_comparison() {
             return crate::kernel::machine_integer::comparison::written_integer_comparison(
                 fact.producer_view(),
             ) == crate::kernel::machine_integer::comparison::written_integer_comparison(

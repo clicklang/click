@@ -1372,10 +1372,14 @@ impl PureFactContext {
         if let Some(known) = self.exact_written_condition_value(&field) {
             return known == value;
         }
-        let graph_knows = if let Some((op, operands)) =
+        let overflow = field.producer_view().overflow();
+        let graph_knows = if let Some((format, operation, operands)) = overflow {
+            self.knows_overflow_in_equality_graph(format, operation, operands, value)
+        } else if let Some((op, operands)) =
             crate::kernel::machine_integer::comparison::written_integer_comparison(
                 field.producer_view(),
-            ) {
+            )
+        {
             self.equality_graph
                 .knows_integer_comparison(op, operands.each_ref(), value)
         } else if let Some(condition) = field.try_old_form() {
@@ -1389,15 +1393,24 @@ impl PureFactContext {
             return true;
         }
         let view = field.producer_view();
-        let written = field.try_old_form();
-        if written.is_none() && !view.is_integer_comparison() {
-            return false;
-        }
+        let key = match overflow {
+            Some((format, operation, operands)) => {
+                crate::kernel::assumptions::overflow_condition_match_key(
+                    format, operation, operands,
+                )
+            }
+            None => {
+                let written = field.try_old_form();
+                if written.is_none() && !view.is_integer_comparison() {
+                    return false;
+                }
+                written.and_then(crate::kernel::assumptions::condition_match_key)
+            }
+        };
         // Exact canonical shape, then at most one source per explicitly
         // mentioned variable. Neither equality classes nor crowded buckets
         // are implicit premise lists.
-        let matched = written.and_then(crate::kernel::assumptions::condition_match_key)
-            .and_then(|key| self.condition_facts_by_sides.get(&key))
+        let matched = key.and_then(|key| self.condition_facts_by_sides.get(&key))
             .filter(|facts| facts.len() == 1)
             .and_then(|facts| facts.iter().next())
             .filter(|(fact, fact_value)| {
@@ -2821,13 +2834,25 @@ impl PureFactContext {
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
 fn read_over_write_condition(condition: &OldConditionTerm) -> Option<StoredConditionTerm> {
-    match crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
-    {
-        Proposition::ConditionIs(resolved, true) if resolved.try_old_form() != Some(condition) => {
-            Some(resolved)
-        }
-        _ => None,
-    }
+    let overflow = BooleanOperandView::Native(condition).overflow().is_some();
+    let input = if overflow {
+        // The fallback checks a temporary spelling of a stored predicate.
+        // Keep that spelling on this input instead of caching it on its root.
+        StoredConditionTerm::from_native_input(condition.clone())
+    } else {
+        condition.clone().into()
+    };
+    let Proposition::ConditionIs(resolved, true) =
+        crate::kernel::eval::comparison_form(&Proposition::condition_is(input, true))?
+    else {
+        return None;
+    };
+    let changed = if overflow {
+        !resolved.matches_written_condition(condition)
+    } else {
+        resolved.try_old_form() != Some(condition)
+    };
+    changed.then_some(resolved)
 }
 
 #[test]

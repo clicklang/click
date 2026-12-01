@@ -7723,6 +7723,23 @@ impl PureFactContext {
         true
     }
 
+    fn knows_overflow_in_equality_graph(
+        &self,
+        format: MachineIntegerType,
+        operation: OverflowOperation,
+        operands: [MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        if format != MachineIntegerType::Int32 || operation != OverflowOperation::Add {
+            return false;
+        }
+        // The old graph query registers reads and pointer dependencies in
+        // the written operands before looking up the ordered application.
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        self.equality_graph
+            .knows_int32_add_overflow_views([&*left, &*right].map(MachineOperandView::Old), value)
+    }
+
     fn knows_condition_or_stated_separation(
         &self,
         field: &StoredConditionTerm,
@@ -7731,6 +7748,10 @@ impl PureFactContext {
         use crate::kernel::machine_integer::comparison::{
             native_comparison_from_integer_operands, written_integer_comparison,
         };
+        let view = field.producer_view();
+        if let Some((format, operation, operands)) = view.overflow() {
+            return self.knows_overflow_in_equality_graph(format, operation, operands, value);
+        }
         let sign_bit_known = |equivalents: Vec<StoredConditionTerm>| {
             equivalents.into_iter().any(|equivalent| {
                 Self::without_sign_bit_rule(|| {
@@ -15121,6 +15142,63 @@ mod shared_load_atom_comparison_tests {
         let context = PureFactContext::new().assume_condition_field(shift.clone(), false);
         assert_eq!(context.condition_facts.stored_value(&shift), Some(false));
         assert!(shift.root().unwrap().cached_condition_output().is_none());
+    }
+
+    #[test]
+    fn stored_overflow_lookup_preserves_cited_sources_and_memory_match_rules() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable =
+            |name| KernelTerm::variable(KernelType::Program(format.program_type()), name);
+        let [a, b, alias] = [Variable(990944), Variable(990945), Variable(990946)].map(variable);
+        let overflow = |format, operation, operands: [&KernelTerm; 2]| {
+            StoredConditionTerm::written_overflow(
+                format,
+                operation,
+                operands.map(MachineOperandView::Shared),
+            )
+        };
+        let add = |operands| overflow(format, OverflowOperation::Add, operands);
+        let stated = add([&a, &b]);
+        let source = Proposition::condition_is(stated.clone(), false);
+        let facts = PureFactContext::new().assume_proposition(source.clone());
+        let reversed = add([&b, &a]);
+        let root = reversed.root().expect("stored overflow");
+        assert!(root.cached_condition_output().is_none());
+        let (known, premises) = collect_consulted_premises(|| {
+            capture_implicit_consulted_premises(|| {
+                facts.has_condition_fact(reversed.clone(), false)
+            })
+        });
+        assert!(known);
+        assert_eq!(premises, [source]);
+        assert!(root.cached_condition_output().is_none(), "fact lookup");
+        assert!(!facts.contains_known(&Proposition::condition_is(reversed.clone(), false)));
+        assert!(facts.has_matching_stored_condition_fact_for_memory_resolution(&stated, false));
+        assert!(!facts.has_matching_stored_condition_fact_for_memory_resolution(&reversed, false));
+        assert!(root.cached_condition_output().is_none(), "memory lookup");
+
+        let with_alias = facts.assume_condition_field(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::Variable(Variable(990944)),
+                OldMachineTerm::Variable(Variable(990946)),
+            ),
+            true,
+        );
+        let transported = add([&b, &alias]);
+        assert!(with_alias.has_condition_fact(transported.clone(), false));
+        assert!(
+            !with_alias
+                .has_matching_stored_condition_fact_for_memory_resolution(&transported, false)
+        );
+
+        let subtract = |format, operands| overflow(format, OverflowOperation::Subtract, operands);
+        let stated = subtract(format, [&a, &b]);
+        let facts = PureFactContext::new().assume_condition_field(stated.clone(), false);
+        assert!(facts.has_condition_fact(stated.clone(), false));
+        assert!(!facts.has_condition_fact(stated, true));
+        assert!(!facts.has_condition_fact(subtract(format, [&b, &a]), false));
+        assert!(!facts.has_condition_fact(subtract(MachineIntegerType::UInt32, [&a, &b]), false));
     }
 
     #[test]

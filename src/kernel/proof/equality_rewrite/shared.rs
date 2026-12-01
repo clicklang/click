@@ -529,13 +529,21 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
         let value = match term.node() {
             KernelTermNode::Fold(_) | KernelTermNode::Match(_) => term.clone(),
             KernelTermNode::MachineIf { arguments } => {
-                let guard = if BooleanOperandView::Shared(&arguments[0]).is_bool_value_form() {
+                let guard_view = BooleanOperandView::Shared(&arguments[0]);
+                let guard = if guard_view.is_bool_value_form() {
                     arguments[0].clone()
                 } else {
-                    let guard = OldMachineTerm::bool_cast_raw(
-                        T::UInt8,
-                        KernelTermExport::condition(&arguments[0]).ok()?,
-                    );
+                    let field = if guard_view.overflow().is_some() {
+                        guard_view.stored_field()
+                    } else {
+                        StoredConditionTerm::from_native_input(
+                            KernelTermExport::condition(&arguments[0]).ok()?,
+                        )
+                    };
+                    let guard = OldMachineTerm::BoolCast {
+                        to: T::UInt8,
+                        value: field,
+                    };
                     let rewritten = crate::kernel::eval::canonical_term(&guard);
                     if rewritten == guard {
                         arguments[0].clone()

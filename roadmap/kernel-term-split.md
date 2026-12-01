@@ -730,6 +730,11 @@ stored. Width and contradiction checks preserve exact operand order, and
 the checked signed-add index retains its commutative candidate key.
 [PR 4853](https://github.com/clicklang/click/pull/4853)
 
+Raw machine comparison rebuilds now retain the written format, relation
+and scalar read descriptors in the shared term store. Checked rewriting
+applies its existing reductions without populating the native output cache.
+[PR 4856](https://github.com/clicklang/click/pull/4856)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
