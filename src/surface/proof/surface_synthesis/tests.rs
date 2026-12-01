@@ -7977,11 +7977,16 @@ fn machine_arithmetic_round_trips_after_checked_rewrite() {
                 let Proposition::ConditionIs(condition, truth) = &produced else {
                     panic!("expected an arithmetic comparison: {produced:?}")
                 };
+                let view = condition.producer_view();
+                let actual = if view.is_integer_comparison() {
+                    crate::kernel::proof::integer_arithmetic::literal_integer_comparison_value(view)
+                } else {
+                    PureFactContext::new().decide_boolean_operand(view)
+                };
                 assert_eq!(
-                    PureFactContext::new()
-                        .decide(condition.old_form())
-                        .map(|value| value == *truth),
-                    Some(value <= bound)
+                    actual.map(|value| value == *truth),
+                    Some(value <= bound),
+                    "{format:?} {operator:?} bound={bound}: {produced:?}"
                 );
                 let Some(raised) =
                     synthesize_surface_proposition(&produced, ParameterBinding::default(), &state)
