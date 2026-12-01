@@ -433,7 +433,7 @@ enum WrittenMachineIdentity {
 }
 
 impl KernelWrittenMachine {
-    fn expression(format: MachineIntegerType, value: &OldMachineTerm) -> Self {
+    fn expression(format: MachineIntegerType, value: OldMachineTerm) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let identity = NEXT
@@ -443,7 +443,7 @@ impl KernelWrittenMachine {
             format,
             source: WrittenMachineSource::Expression {
                 identity,
-                value: Arc::new(value.clone()),
+                value: Arc::new(value),
             },
         }
     }
@@ -1710,6 +1710,13 @@ impl KernelTerm {
     pub(in crate::kernel) fn written_machine_operand(
         format: MachineIntegerType,
         value: &OldMachineTerm,
+    ) -> Self {
+        Self::owned_written_machine_operand(format, value.clone())
+    }
+
+    pub(in crate::kernel) fn owned_written_machine_operand(
+        format: MachineIntegerType,
+        value: OldMachineTerm,
     ) -> Self {
         Self::intern(
             KernelType::Program(format.program_type()),
