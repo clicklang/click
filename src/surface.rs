@@ -5316,7 +5316,7 @@ impl RecordedStates {
             }
             crate::instrumentation::record_deterministic_work(1);
             if let Some(state) = self.get_exact(selector)
-                && state.locals().holds_integer(name, term)
+                && state.locals().holds_integer(name, term.into())
             {
                 return Some((selector, name, state));
             }
@@ -5335,7 +5335,7 @@ impl RecordedStates {
             .changed_integer_holdings(self.last_locals.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
-            let key = (crate::kernel::held_term_fingerprint(term), name.clone());
+            let key = (term.fingerprint(), name.clone());
             let named = self.value_points.get(&key).is_some_and(|earlier| {
                 earlier != selector
                     && self

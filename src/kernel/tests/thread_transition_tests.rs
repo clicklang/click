@@ -279,7 +279,9 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
             "status",
             "pthread_join",
             vec![
-                ProgramExpression::Value(handle.program_value()),
+                ProgramExpression::Value(
+                    crate::kernel::ExecutionValue::Shared(handle.machine_root()).into_native(),
+                ),
                 crate::kernel::program_expression::pointer_value(Address::null()),
             ],
         )
@@ -288,7 +290,10 @@ fn modeled_pthread_join_call_consumes_only_the_named_completion() {
         .parent()
         .clone()
         .with_local("status", int32(9))
-        .with_local("copied_handle", first_handle.program_value());
+        .with_local(
+            "copied_handle",
+            crate::kernel::ExecutionValue::Shared(first_handle.machine_root()).into_native(),
+        );
     let guessed = execute_execution_statement_paths(
         &state,
         &program_call(
@@ -687,7 +692,14 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
     let success = success.expect("zero status should create a child");
     let failure = failure.expect("nonzero status should retain the parent");
     assert!(failure.locals.is_uninitialized_object("thread"));
-    assert!(success.locals.get_native("thread").as_deref().is_some());
+    assert!(matches!(
+        success
+            .locals
+            .get("thread")
+            .and_then(|value| value.shared())
+            .map(|root| root.node()),
+        Some(crate::kernel::KernelTermNode::ThreadHandle(_))
+    ));
     let premature_read = execute_execution_statement_paths(
         &failure,
         &program_assign("rc", crate::kernel::program_expression::variable("thread")),

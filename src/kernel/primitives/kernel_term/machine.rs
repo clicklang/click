@@ -12,6 +12,13 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    pub(crate) fn thread_handle(id: ThreadHandleId) -> Self {
+        Self::intern(
+            KernelType::Program(ProgramType::UInt64),
+            KernelTermNode::ThreadHandle(id),
+        )
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
@@ -461,19 +468,25 @@ impl KernelMachineLiteral {
         }
     }
 
+    pub(crate) fn written_bits(&self) -> (MachineIntegerType, u128) {
+        use MachineIntegerType as T;
+        match self {
+            Self::Word32(v) => (T::Int32, u128::from(*v)),
+            Self::UInt32(v) => (T::UInt32, u128::from(*v)),
+            Self::Int64(v) => (T::Int64, u128::from(*v as u64)),
+            Self::UInt64(v) => (T::UInt64, u128::from(*v)),
+            Self::Wide(v) => (T::of_format(v.format()), v.bits()),
+        }
+    }
+
     /// An atomic literal output, preserving its written carrier exactly.
     pub(crate) fn value_at(&self, format: MachineIntegerType) -> ProgramValue {
         wrap_exact(format, self.old_term())
     }
 
     pub(crate) fn old_term(&self) -> OldMachineTerm {
-        match self {
-            Self::Word32(bits) => OldMachineTerm::constant(*bits),
-            Self::UInt32(bits) => OldMachineTerm::uint32_constant(*bits),
-            Self::Int64(value) => OldMachineTerm::int64_constant(*value),
-            Self::UInt64(value) => OldMachineTerm::uint64_constant(*value),
-            Self::Wide(value) => OldMachineTerm::machine_constant(*value),
-        }
+        let (format, bits) = self.written_bits();
+        OldMachineTerm::Constant { format, bits }
     }
 }
 
