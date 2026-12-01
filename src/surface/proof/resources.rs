@@ -3543,8 +3543,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // exposed cell at this one rewrite's input state. Caching a read is
     // not a new program write or a new load-naming epoch.
     let naming_point = state.program_point();
-    for contained in contained_clauses {
-        let contained = instantiate_resource_clause(contained, &substitutions).map_err(|message| {
+    for contained_source in contained_clauses {
+        let contained = instantiate_resource_clause(contained_source, &substitutions).map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})`: {message}",
                 describe_resource_clause(resource)
@@ -3587,11 +3587,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             .memory_view_range()
             .or_else(|| lowered.memory_own_range())
         {
-            available_pure_facts.insert(memory_range_loadable_prop(
-                state.memory(),
-                state.memory_point(),
-                range,
-            ));
+            let loadable = memory_range_loadable_prop(state.memory(), state.memory_point(), range);
+            // Preserve the child's written range for a later checked observe.
+            // The planner may try it again after the frontier has moved.
+            if let Ok(ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) =
+                instantiate_resource_clause(contained_source, &spelling_substitutions)
+            {
+                surface_propositions
+                    .record_lowering(&SyntaxProposition::Loadable { segment }, &loadable)?;
+            }
+            available_pure_facts.insert(loadable);
         }
     }
 
