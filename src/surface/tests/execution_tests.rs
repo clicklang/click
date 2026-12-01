@@ -1528,8 +1528,8 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
                         base: SpecExpression::ProgramExpression(ProgramExpression::Variable(
                             parameter_binding.clone(),
                         )),
-                        start: SpecExpression::Value(int32(0)),
-                        end: SpecExpression::Value(int32(3)),
+                        start: SpecExpression::value(int32(0)),
+                        end: SpecExpression::value(int32(3)),
                         element_width: 4,
                     }],
                     vec![SpecProposition::Comparison {
@@ -1537,7 +1537,7 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
                             crate::kernel::CONTRACT_RESULT,
                         )),
                         operator: KernelComparisonOperator::Equal,
-                        right: SpecExpression::Value(int32(2)),
+                        right: SpecExpression::value(int32(2)),
                     }],
                     // The write footprint is not lowered: the kernel projects it
                     // from the resource clause, so the explicit list stays empty.

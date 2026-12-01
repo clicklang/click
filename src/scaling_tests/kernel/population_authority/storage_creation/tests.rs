@@ -506,7 +506,7 @@ fn count_lookup_does_not_scan_unrelated_authority_heads() {
     };
     let count = SpecExpression::CountedResourceCount {
         name: "reference".into(),
-        arguments: vec![Some(SpecExpression::Value(ProgramValue::Pointer(
+        arguments: vec![Some(SpecExpression::value(ProgramValue::Pointer(
             anchor.clone(),
         )))],
     };

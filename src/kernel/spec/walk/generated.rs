@@ -108,8 +108,8 @@ impl Gen {
 
     fn expr_leaf(&mut self) -> SpecExpression {
         match self.pick(5) {
-            0 => SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(7))),
-            1 => SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+            0 => SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(7))),
+            1 => SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                 self.variable(),
             ))),
             2 => SpecExpression::ResourceField {
@@ -127,7 +127,7 @@ impl Gen {
             0 => parameter,
             1 => SpecExpression::PointerOffset {
                 pointer: Box::new(parameter),
-                elements: Box::new(SpecExpression::Value(ProgramValue::Int32(
+                elements: Box::new(SpecExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(2),
                 ))),
                 byte_width: 4,

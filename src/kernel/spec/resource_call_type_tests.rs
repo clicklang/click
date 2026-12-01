@@ -19,14 +19,14 @@ fn clause(value: ProgramValue) -> SpecProposition {
             pointer_result: None,
             result_object_class: None,
             arguments: vec![SpecPureFunctionArgument::ObjectPointer {
-                argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::Value(
+                argument: Box::new(SpecPureFunctionArgument::Value(SpecExpression::value(
                     value,
                 ))),
                 object_class: class(),
             }],
         },
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+        right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
     }
 }
 fn lower(
@@ -115,7 +115,7 @@ fn constructor_clause(payload: ProgramValue) -> SpecProposition {
         algebraic_type: ty,
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "At".into(),
-            fields: vec![SpecAlgebraicValue::Program(SpecExpression::Value(payload))],
+            fields: vec![SpecAlgebraicValue::Program(SpecExpression::value(payload))],
         },
     };
     SpecProposition::AlgebraicComparison {

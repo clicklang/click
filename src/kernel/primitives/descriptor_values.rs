@@ -174,6 +174,11 @@ mod tests {
 /// Exact program payload storage for protocol values and native output DTOs.
 #[derive(Clone)]
 pub struct StoredProgramValue(RetainedProgramValue);
+impl From<RetainedProgramValue> for StoredProgramValue {
+    fn from(value: RetainedProgramValue) -> Self {
+        Self(value)
+    }
+}
 impl From<ProgramValue> for StoredProgramValue {
     fn from(value: ProgramValue) -> Self {
         Self(value.into())
@@ -194,6 +199,13 @@ impl From<StoredProgramValue> for ProgramValue {
     }
 }
 impl StoredProgramValue {
+    pub(crate) fn program_type(&self) -> ProgramType {
+        self.value().program_type()
+    }
+    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+        let (format, word) = self.value().written_machine()?;
+        (format == MachineIntegerType::Int32).then_some(word)
+    }
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value()
     }

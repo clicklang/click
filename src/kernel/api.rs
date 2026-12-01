@@ -6831,7 +6831,7 @@ pub fn checked_owned_resource_count_lower_bound(
             .iter()
             .map(|argument| match argument {
                 crate::kernel::ResourceFieldValue::Program(value) => {
-                    Some(Some(SpecExpression::Value(value.clone())))
+                    Some(Some(SpecExpression::value(value.clone())))
                 }
                 _ => None,
             })
@@ -7069,11 +7069,11 @@ pub fn prove_population_member_count_zero(
     let member = count(
         arguments
             .iter()
-            .map(|argument| Some(SpecExpression::Value(argument.clone())))
+            .map(|argument| Some(SpecExpression::value(argument.clone())))
             .collect(),
     )?;
     let total = count(
-        std::iter::once(Some(SpecExpression::Value(arguments[0].clone())))
+        std::iter::once(Some(SpecExpression::value(arguments[0].clone())))
             .chain(arguments[1..].iter().map(|_| None))
             .collect(),
     )?;
@@ -8196,7 +8196,7 @@ pub(crate) fn prove_executed_contract_refinement(
                     )),
                 ))
                 .chain(source_values.iter().map(|value| {
-                    SpecPredicateArgument::Value(SpecExpression::Value(value.clone()))
+                    SpecPredicateArgument::Value(SpecExpression::value(value.clone()))
                 }))
                 .collect(),
             };
@@ -8296,7 +8296,7 @@ fn pop_executed_value_pins(function: &mut ProgramFunction, values: &[ProgramValu
                 parameter.binding_name().clone(),
             )),
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(value.clone()),
+            right: SpecExpression::value(value.clone()),
         };
         if function.pop_contract_requirement()? != pin {
             return None;
@@ -9082,10 +9082,10 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::Value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(ProgramValue::Int32(
                     OldMachineTerm::Variable(Variable(999992)),
                 ))),
-                Box::new(SpecExpression::Value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),

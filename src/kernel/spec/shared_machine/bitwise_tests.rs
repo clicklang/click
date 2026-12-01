@@ -11,10 +11,10 @@ const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::UInt64,
 ];
 fn value(format: MachineIntegerType, id: u64) -> SpecExpression {
-    SpecExpression::Value(format.value_from_term(OldMachineTerm::Variable(Variable(id))))
+    SpecExpression::value(format.value_from_term(OldMachineTerm::Variable(Variable(id))))
 }
 fn literal(format: MachineIntegerType, n: i64) -> SpecExpression {
-    SpecExpression::Value(format.value_from_term(
+    SpecExpression::value(format.value_from_term(
         crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap(),
     ))
 }
@@ -122,7 +122,7 @@ fn bitwise_not_and_annotated_narrow_match_native() {
                 );
             }
             if format.format().bits() < 32 {
-                let operand = SpecExpression::Value(format.value_from_term(term));
+                let operand = SpecExpression::value(format.value_from_term(term));
                 for operation in [
                     SpecExpression::BitwiseNot(Box::new(operand.clone())),
                     SpecExpression::BitwiseAnd(
@@ -172,13 +172,13 @@ fn shared_bitwise_smart_constructors_preserve_native_component_normalization() {
     }
     let format = MachineIntegerType::UInt64;
     let mask = |n| {
-        Box::new(SpecExpression::Value(ProgramValue::UInt64(
+        Box::new(SpecExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(n),
         )))
     };
     for operand in [
         value(format, 993452),
-        SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::opaque_conversion(
+        SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::opaque_conversion(
             "opaque_bits",
             OldMachineTerm::Variable(Variable(993453)),
         ))),
@@ -234,8 +234,8 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
     .enumerate()
     {
         let expression = SpecExpression::BitwiseAnd(
-            Box::new(SpecExpression::Value(ProgramValue::UInt64(inner))),
-            Box::new(SpecExpression::Value(ProgramValue::UInt64(
+            Box::new(SpecExpression::value(ProgramValue::UInt64(inner))),
+            Box::new(SpecExpression::value(ProgramValue::UInt64(
                 OldMachineTerm::uint64_constant(!3),
             ))),
         );
@@ -261,10 +261,10 @@ fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
     let word = OldMachineTerm::Variable(Variable(993462));
     let low = OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1));
     let expression = SpecExpression::BitwiseAnd(
-        Box::new(SpecExpression::Value(ProgramValue::UInt64(
+        Box::new(SpecExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_add(word, OldMachineTerm::uint64_constant(1)),
         ))),
-        Box::new(SpecExpression::Value(ProgramValue::UInt64(
+        Box::new(SpecExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(!3),
         ))),
     );

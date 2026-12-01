@@ -2,7 +2,7 @@ use super::*;
 
 fn nonnegative_i() -> SpecProposition {
     SpecProposition::Comparison {
-        left: SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+        left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     }

@@ -85,7 +85,7 @@ fn worker() -> (VerifiedFunctionRule, VerifiedFunctionTerminationRule) {
                 exact: false,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::Value(int32(77)),
+            right: SpecExpression::value(int32(77)),
         }],
         vec![],
         vec![

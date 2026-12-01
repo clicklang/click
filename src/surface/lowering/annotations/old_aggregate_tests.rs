@@ -62,7 +62,7 @@ fn old_aggregate_binding_uses_only_the_selected_entry_place() {
     let state = entry_state();
     assert_eq!(
         lower_name(&state, "input", true).unwrap(),
-        SpecExpression::Value(ProgramValue::typed_pointer(
+        SpecExpression::value(ProgramValue::typed_pointer(
             state
                 .locals()
                 .aggregate_object_pointer("input")
@@ -117,7 +117,7 @@ fn a_recorded_aggregate_place_overrides_the_caller_image() {
     let state = entry_state();
     assert_eq!(
         lower_recorded_input(&state).0,
-        SpecExpression::Value(ProgramValue::typed_pointer(
+        SpecExpression::value(ProgramValue::typed_pointer(
             state
                 .locals()
                 .aggregate_object_pointer("input")

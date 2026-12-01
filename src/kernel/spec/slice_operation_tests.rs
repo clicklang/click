@@ -10,7 +10,7 @@ fn bytes() -> ProgramType {
 }
 
 fn value(value: ProgramValue) -> Box<SpecExpression> {
-    Box::new(SpecExpression::Value(value))
+    Box::new(SpecExpression::value(value))
 }
 
 fn thin(id: u64) -> ProgramValue {
@@ -156,7 +156,7 @@ fn a_slice_application_has_its_components() {
     let _session = VerificationSession::enter();
     let call = SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::Value(
+        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
             ProgramValue::Int32(count(968_030)),
         ))],
         result_type: bytes(),

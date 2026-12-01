@@ -4488,7 +4488,7 @@ pub(in crate::kernel) fn one_variant_field_match(
     let projection = SpecExpression::AlgebraicMatch {
         scrutinee: Box::new(SpecAlgebraicExpression {
             algebraic_type: term.algebraic_type.clone(),
-            node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::Value(
+            node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::value(
                 ProgramValue::Parameter(Box::new(term.clone())),
             ))),
         }),
@@ -4672,7 +4672,10 @@ fn guard_scalar_match_obligation(
 
 pub(crate) fn scalar_match_has_pure_int32_arms(arms: &[SpecAlgebraicMatchArm]) -> bool {
     arms.iter().all(|arm| match &arm.body {
-        SpecExpression::Value(ProgramValue::Int32(word)) => word.as_const().is_some(),
+        SpecExpression::Value(value) => value
+            .int32_word()
+            .and_then(MachineOperandView::word32_constant)
+            .is_some(),
         SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => arm
             .bindings
             .iter()
@@ -5264,9 +5267,17 @@ fn literal_float_predicate_operand(
 ) -> Option<(KernelFloatType, KernelTerm, usize)> {
     use SpecExpression as E;
     fn literal(expression: &E) -> Option<(KernelFloatType, KernelTerm)> {
-        let (E::Value(value) | E::ProgramExpression(ProgramExpression::Value(value))) = expression
-        else {
-            return None;
+        let value = match expression {
+            E::Value(value) => {
+                if let Some(root) = value.root() {
+                    let operand = FloatOperandView::from_shared(root)?;
+                    operand.literal_bits()?;
+                    return Some((operand.format(), root.clone()));
+                }
+                value.value().native_payload()?
+            }
+            E::ProgramExpression(ProgramExpression::Value(value)) => value,
+            _ => return None,
         };
         let operand = FloatOperandView::from_value(value)?;
         operand.literal_bits()?;
@@ -6862,7 +6873,7 @@ fn aggregate_projection_pointer(
         SpecExpression::ProgramExpression(ProgramExpression::Variable(name))
             if name == parameter =>
         {
-            Some(SpecExpression::Value(ProgramValue::pointer(slot.clone())))
+            Some(SpecExpression::value(ProgramValue::pointer(slot.clone())))
         }
         SpecExpression::Subobject { pointer, width } => Some(SpecExpression::Subobject {
             pointer: Box::new(aggregate_projection_pointer(pointer, parameter, slot)?),
@@ -7395,9 +7406,11 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         }
         SpecExpression::Value(value) => vec![SpecExpressionPath {
             value: if budget.machine_result_production_disabled {
-                value.clone().into()
+                value.old_form().clone().into()
             } else {
-                SpecValue::from(value.clone())
+                value
+                    .value()
+                    .clone()
                     .retain_pointer_result()
                     .retain_algebraic_result()
                     .retain_float_result()
@@ -7678,7 +7691,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 SpecScope { state, ..scope },
                 &SpecExpression::MemoryLoad {
                     point: SpecPoint::Current,
-                    pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+                    pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                         slot.clone(),
                         ProgramType::ParameterPointer(parameter),
                     ))),
@@ -7734,7 +7747,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )?
         }
         SpecExpression::Negate(right) => {
-            let left = SpecExpression::Value(int32(0));
+            let left = SpecExpression::value(int32(0));
             let right_step_width = spec_expression_pointer_step_width(state, right);
             evaluate_spec_scalar_binary_paths_in(
                 expression,
@@ -10595,8 +10608,11 @@ fn evaluate_spec_range_fold_paths_in(
 fn spec_fold_projection_candidate(body: &SpecExpression) -> bool {
     match body {
         SpecExpression::ProgramExpression(ProgramExpression::Variable(_)) => true,
-        SpecExpression::Value(ProgramValue::Int32(value))
-        | SpecExpression::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(value))) => {
+        SpecExpression::Value(value) => value
+            .int32_word()
+            .and_then(MachineOperandView::word32_constant)
+            .is_some(),
+        SpecExpression::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(value))) => {
             value.as_const().is_some()
         }
         SpecExpression::Cast(value, ProgramType::Int32) => spec_fold_projection_candidate(value),
@@ -11729,7 +11745,7 @@ mod pointer_integer_observation_tests {
         ));
         let state = ExecutionState::new().with_local("word", word.clone());
         for expression in [
-            SpecExpression::Value(word.clone()),
+            SpecExpression::value(word.clone()),
             SpecExpression::ProgramExpression(ProgramExpression::Variable("word".into())),
         ] {
             let paths = evaluate_spec_expression_paths_with_bindings(
