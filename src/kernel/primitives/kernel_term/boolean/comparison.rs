@@ -120,30 +120,35 @@ impl KernelTerm {
                     if let Some((pointer, alignment)) =
                         word.pointer_alignment(MachineOperandView::integer_address)
                     {
-                        let pointer = Self::numeric_address_term(
-                            T::UInt64,
+                        return Self::word64_pointer_alignment(
                             &pointer.export().expect("written alignment address"),
-                            AddressObjectClass::NONE,
-                        );
-                        let literal = |result: T, bits: u64| {
-                            KernelMachineLiteral::UInt64(bits).guard_operand(result)
-                        };
-                        let masked = Self::machine_binary_shared_as(
-                            T::Int64,
-                            T::UInt64,
-                            MachineBinaryOp::BitwiseAnd,
-                            [pointer, literal(T::UInt64, alignment - 1)],
-                        );
-                        return Self::boolean_comparison_raw(
-                            T::Int64,
-                            R::Equal,
-                            [masked, literal(T::Int64, 0)],
+                            alignment,
                         );
                     }
                 }
             }
         }
         Self::boolean_comparison_raw(stored_format, relation, arguments)
+    }
+
+    pub(in crate::kernel::primitives) fn word64_pointer_alignment(
+        pointer: &Address,
+        alignment: u64,
+    ) -> Self {
+        use MachineIntegerType as T;
+        let pointer = Self::numeric_address_term(T::UInt64, pointer, AddressObjectClass::NONE);
+        let literal = |format, bits| KernelMachineLiteral::UInt64(bits).guard_operand(format);
+        let masked = Self::machine_binary_shared_as(
+            T::Int64,
+            T::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            [pointer, literal(T::UInt64, alignment - 1)],
+        );
+        Self::boolean_comparison_raw(
+            T::Int64,
+            CompareRelation::Equal,
+            [masked, literal(T::Int64, 0)],
+        )
     }
 }
 
@@ -302,6 +307,7 @@ mod tests {
             (&signed, MachineIntegerType::Int32),
             (&unsigned, MachineIntegerType::UInt32),
         ] {
+            assert!(condition.available_written().is_none());
             let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
             assert_eq!((format, relation), (expected, CompareRelation::Equal));
             assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));
@@ -354,6 +360,11 @@ mod tests {
                             left.clone(),
                             right.clone(),
                         );
+                        if format.format().bits() == 64
+                            && expected.producer_view().comparison().is_some()
+                        {
+                            assert!(expected.root().is_some(), "{format:?} {relation:?}");
+                        }
                         let mut import = KernelTermImport::default();
                         let arguments =
                             [import.machine(format, left), import.machine(format, right)];

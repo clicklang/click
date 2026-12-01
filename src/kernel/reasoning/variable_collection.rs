@@ -1014,7 +1014,9 @@ fn collect_algebraic_term_bitvector_variables(
                         pointer,
                         ..
                     } => {
-                        collect_memory_bitvector_variables(memory.memory(), variables);
+                        if let Some(memory) = memory {
+                            collect_memory_bitvector_variables(memory.memory(), variables);
+                        }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
                 }
@@ -3407,7 +3409,9 @@ fn collect_integer_variables_seen(
                         pointer,
                         ..
                     } => {
-                        collect_memory_bitvector_variables(memory.memory(), variables);
+                        if let Some(memory) = memory {
+                            collect_memory_bitvector_variables(memory.memory(), variables);
+                        }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
                 }

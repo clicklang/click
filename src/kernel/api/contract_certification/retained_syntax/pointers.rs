@@ -190,7 +190,8 @@ impl<'a> Value<'a> {
 }
 
 struct Array<'a> {
-    memory: crate::kernel::program_point::ReadKey,
+    /// The state the array is read at; none for an array read at no state.
+    memory: Option<crate::kernel::program_point::ReadKey>,
     element_type: ProgramType,
     pointer: Value<'a>,
 }
@@ -202,7 +203,7 @@ impl<'a> Array<'a> {
                 pointer: ProgramValue::Pointer(pointer),
                 element_type,
             }) => Some(Self {
-                memory: point.read_key(),
+                memory: point.as_ref().map(ProgramPoint::read_key),
                 element_type: *element_type,
                 pointer: Value::Native(pointer),
             }),
@@ -216,7 +217,7 @@ impl<'a> Array<'a> {
                     return None;
                 };
                 Some(Self {
-                    memory: point.read_key(),
+                    memory: point.as_ref().map(ProgramPoint::read_key),
                     element_type: *element_type,
                     pointer: Value::Shared(pointer.pointer_payload()?),
                 })

@@ -2072,7 +2072,7 @@ fn function_array_synthesis_requires_the_exact_named_state() {
         .clone()
         .with_memory(SymbolicMemory::new().with_block("other", 4));
     let values = [crate::kernel::PureFunctionArgument::ArrayRef {
-        point: crate::kernel::ProgramPoint::of_memory(entry.memory()),
+        point: Some(crate::kernel::ProgramPoint::of_memory(entry.memory())),
         pointer,
         element_type: ProgramType::Int32,
     }];
@@ -2104,7 +2104,7 @@ fn function_array_synthesis_requires_the_exact_named_state() {
     // An unresolved historical pointer re-enters entry-state synthesis. The
     // entry slot must be free for that nested scope to clear and restore it.
     let unnamed = [crate::kernel::PureFunctionArgument::ArrayRef {
-        point: crate::kernel::ProgramPoint::of_memory(entry.memory()),
+        point: Some(crate::kernel::ProgramPoint::of_memory(entry.memory())),
         pointer: ProgramValue::pointer(Address::symbolic(Variable(9_830_001))),
         element_type: ProgramType::Int32,
     }];
@@ -2141,7 +2141,7 @@ fn function_array_argument_keeps_its_recorded_memory_after_other_writes() {
         .clone()
         .with_memory(historical.memory().clone().with_block("later-write", 4));
     let values = [crate::kernel::PureFunctionArgument::ArrayRef {
-        point: crate::kernel::ProgramPoint::of_memory(historical.memory()),
+        point: Some(crate::kernel::ProgramPoint::of_memory(historical.memory())),
         pointer,
         element_type: ProgramType::Int32,
     }];

@@ -631,6 +631,19 @@ and 59 example projects. Both written 32-bit equality formats and the 64-bit
 symbolic comparisons still used native predicates at this milestone.
 [PR 4820](https://github.com/clicklang/click/pull/4820)
 
+Quantified instantiation and fact transport now match machine predicates by
+operator and operands. Both readers preserve the signedness of orders,
+reversal of mirrored orders in transport, and the two operand pairings of
+word equality. Their explicit matches on the old comparison and overflow
+variants have been removed.
+[PR 4821](https://github.com/clicklang/click/pull/4821)
+
+Both spellings of symbolic 32-bit equality now use a shared comparison root.
+Fold substitution keeps indexed read guards in machine form. A compared read
+preserves its producing declaration and its load handle across memory arenas.
+Unit, Rust import, Markdown and example checks passed on the merged change.
+[PR 4823](https://github.com/clicklang/click/pull/4823)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

@@ -4882,7 +4882,13 @@ fn raise_kernel_term_dispatch(
             let raise = |selected: &ExecutionState| {
                 raise_call_argument(pointer, parameter_binding, selected, bound_variables)
             };
-            synthesize_at_read_origin(point, state, raise)?
+            match point {
+                Some(point) => synthesize_at_read_origin(point, state, raise)?,
+                // An array read at no state is an argument of a function
+                // that reads no memory, which lowers its plain pointer
+                // argument to no state.
+                None => raise(state)?,
+            }
         }
 
         Node::PointerRead { value, .. }

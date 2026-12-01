@@ -887,7 +887,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
             vec![
                 SpecPureFunctionArgument::Value(inner.clone()),
                 SpecPureFunctionArgument::ArrayRef {
-                    point: SpecPoint::Current,
+                    point: Some(SpecPoint::Current),
                     pointer: SpecExpression::Value(pointer),
                     element_type: ProgramType::UInt8,
                 },
@@ -919,7 +919,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         assert_eq!(
             arguments[1].written_argument(),
             Some(&PureFunctionArgument::ArrayRef {
-                point: state.program_point(),
+                point: Some(state.program_point()),
                 pointer: expected_pointer,
                 element_type: ProgramType::UInt8,
             })

@@ -120,6 +120,12 @@ pub(crate) enum SurfaceTerm {
         target_type: super::ProgramType,
         integer_mode: crate::kernel::IntegerCastMode,
     },
+    /// A program value of the enum type `enum_type` read as the algebraic
+    /// value it holds, the value elaborated as a native operand.
+    EnumValue {
+        enum_type: crate::kernel::TypeParameterName,
+        value: Box<SurfaceTerm>,
+    },
     /// The algebraic application of a Click function, at the definition
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.

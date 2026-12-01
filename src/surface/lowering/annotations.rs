@@ -8354,15 +8354,10 @@ impl AnnotationLowerer<'_> {
                         Ok(match click_array_element_type(*interface_type) {
                             Some(element_type) => {
                                 crate::kernel::SpecPureFunctionArgument::ArrayRef {
-                                    point: if memory_independent {
-                                        crate::kernel::SpecPoint::At(
-                                            crate::kernel::ProgramPoint::of_memory(
-                                                &crate::kernel::value_independent_click_memory(),
-                                            ),
-                                        )
-                                    } else {
-                                        environment.current_point.clone()
-                                    },
+                                    // A function that reads no memory reads its
+                                    // arrays at no state.
+                                    point: (!memory_independent)
+                                        .then(|| environment.current_point.clone()),
                                     pointer,
                                     element_type,
                                 }
@@ -8396,20 +8391,12 @@ impl AnnotationLowerer<'_> {
                         Ok(crate::kernel::SpecPureFunctionArgument::ArrayRef {
                             // A function that reads no memory is a function of
                             // its argument values, so its pointer arguments are
-                            // anchored to one canonical state instead of the
-                            // ambient one. Without this the same proposition is a
-                            // different term on either side of a C write, and a
-                            // `fold` cannot discharge a body fact that applies a
-                            // pure predicate to a pointer (gap 42).
-                            point: if memory_independent {
-                                crate::kernel::SpecPoint::At(
-                                    crate::kernel::ProgramPoint::of_memory(
-                                        &crate::kernel::value_independent_click_memory(),
-                                    ),
-                                )
-                            } else {
-                                array_ref.point
-                            },
+                            // read at no state instead of the ambient one.
+                            // Without this the same proposition is a different
+                            // term on either side of a C write, and a `fold`
+                            // cannot discharge a body fact that applies a pure
+                            // predicate to a pointer (gap 42).
+                            point: (!memory_independent).then_some(array_ref.point),
                             pointer: array_ref.pointer,
                             element_type: array_ref.element_type,
                         })
@@ -11112,7 +11099,9 @@ mod integer_source_quantifier_tests {
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),
             arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                point: SpecPoint::At(crate::kernel::ProgramPoint::of_memory(&memory)),
+                point: Some(SpecPoint::At(crate::kernel::ProgramPoint::of_memory(
+                    &memory,
+                ))),
                 pointer: SpecExpression::Value(ProgramValue::pointer(Address::null())),
                 element_type: ProgramType::Int32,
             }],

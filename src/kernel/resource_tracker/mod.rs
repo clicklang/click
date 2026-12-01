@@ -1810,7 +1810,8 @@ fn collect_argument_reads(argument: &PureFunctionArgument, reads: &mut Vec<Resou
             pointer,
             ..
         } => {
-            if let ProgramValue::Pointer(pointer) = pointer {
+            // An array read at no state reads no block.
+            if let (Some(memory), ProgramValue::Pointer(pointer)) = (memory, pointer) {
                 push_read(
                     reads,
                     OwnedResource::Block(pointer.address().base.clone()),

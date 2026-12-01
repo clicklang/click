@@ -189,7 +189,7 @@ fn each_unsupported_read_pattern_declines_the_whole_definition() {
                 SpecIntegerExpression::PureFunctionApplication {
                     name: "helper".into(),
                     arguments: vec![SpecPureFunctionArgument::ArrayRef {
-                        point: SpecPoint::Current,
+                        point: Some(SpecPoint::Current),
                         pointer: name("v"),
                         element_type: ProgramType::Int32,
                     }],
@@ -421,7 +421,7 @@ fn application(
         "unmarked".into(),
         vec![
             PureFunctionArgument::ArrayRef {
-                point: crate::kernel::ProgramPoint::of_memory(memory),
+                point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
                 pointer: ProgramValue::Pointer(Pointer::new(
                     base.clone(),
                     ProgramType::Int32Pointer,
@@ -1006,7 +1006,7 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
             "byte_sum".into(),
             vec![
                 PureFunctionArgument::ArrayRef {
-                    point: crate::kernel::ProgramPoint::of_memory(memory),
+                    point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
                     pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },

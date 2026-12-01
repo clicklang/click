@@ -1050,7 +1050,8 @@ enum AlphaPureFunctionArgumentKey {
     Integer(AlphaIntegerKey),
     Algebraic(AlphaAlgebraicKey),
     ArrayRef {
-        memory: AlphaStateKey,
+        /// None for an array read at no state.
+        memory: Option<AlphaStateKey>,
         pointer: AlphaProgramValueKey,
         element_type: ProgramType,
     },
@@ -2655,12 +2656,15 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
             pointer,
             element_type,
         } => AlphaPureFunctionArgumentKey::ArrayRef {
-            memory: {
-                let mut key = alpha_retained_state_key(point.shared_memory(), bindings)?;
-                if point.read_version_id().is_some() {
-                    key.key = point.read_key();
+            memory: match point {
+                Some(point) => {
+                    let mut key = alpha_retained_state_key(point.shared_memory(), bindings)?;
+                    if point.read_version_id().is_some() {
+                        key.key = point.read_key();
+                    }
+                    Some(key)
                 }
-                key
+                None => None,
             },
             pointer: alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
                 pointer,
@@ -3529,7 +3533,7 @@ mod proposition_identity_tests {
                         name: "walk".into(),
                         arguments: vec![
                             PureFunctionArgument::ArrayRef {
-                                point: crate::kernel::ProgramPoint::of_memory(&memory),
+                                point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
                                 pointer: ProgramValue::pointer(pointer.clone()),
                                 element_type: ProgramType::Int32,
                             },
