@@ -773,7 +773,9 @@ pub(crate) fn known_bridge_leaf(
             true
         }
         Proposition::ConditionIs(condition, true)
-            if let Some(wide) = condition.try_old_form().and_then(pointer_projection_source) =>
+            if condition.pointer_equality().is_some()
+                && let Some(wide) =
+                    condition.try_old_form().and_then(pointer_projection_source) =>
         {
             comparison_holds(
                 Op::LessEqual.written(
@@ -785,9 +787,12 @@ pub(crate) fn known_bridge_leaf(
             )
         }
         Proposition::ConditionIs(condition, truth)
-            if let Some(reduced) = condition
-                .try_old_form()
-                .and_then(super::reduce_known_int32_match_comparison) =>
+            if matches!(
+                condition.producer_view().comparison(),
+                Some((MachineIntegerType::Int32, _, _))
+            ) && let Some((_, relation, operands)) = condition.written_comparison_operands()
+                && let Some(reduced) =
+                    super::reduce_known_int32_match_comparison(relation, operands) =>
         {
             comparison_holds(reduced, *truth, available)
         }
