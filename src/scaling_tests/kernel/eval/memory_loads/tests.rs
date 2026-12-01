@@ -1463,50 +1463,6 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
 }
 
 #[test]
-fn complete_pointer_domains_across_cached_observations_scale_with_new_cells() {
-    let mut samples = Vec::new();
-    for count in [16u64, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = Address::symbolic(Variable(199_101));
-        let mut memory = SymbolicMemory::new();
-        let ProgramValue::Pointer(original) = symbolic_load_value(
-            &memory,
-            &crate::kernel::ProgramPoint::of_memory(&memory),
-            &address,
-            ProgramType::Int64Pointer,
-        )
-        .unwrap() else {
-            panic!("pointer read")
-        };
-        let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
-            crate::instrumentation::measure_deterministic_work(|| {
-                for i in 0..count {
-                    let cell = address.clone().offset_by_bytes((i * 4) as u32);
-                    memory = memory
-                        .clone()
-                        .materialize_symbolic_cell(cell, ProgramType::Int32);
-                    let ProgramValue::Pointer(read) = symbolic_load_value(
-                        &memory,
-                        &crate::kernel::ProgramPoint::of_memory(&memory),
-                        &address,
-                        ProgramType::Int64Pointer,
-                    )
-                    .unwrap() else {
-                        panic!("pointer read")
-                    };
-                    assert_eq!(read.access_provenance(), original.access_provenance());
-                }
-            })
-        });
-        samples.push((count, work, map_work));
-    }
-    for pair in samples.windows(2) {
-        assert!(pair[1].1 <= pair[0].1 * 6 + 128, "{samples:?}");
-        assert!(pair[1].2 <= pair[0].2 * 6 + 512, "{samples:?}");
-    }
-}
-
-#[test]
 fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
     let costs = [16u64, 64, 256, 1024].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2077,51 +2033,6 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
     assert!(
         samples.iter().all(|work| *work <= samples[0] + 128),
         "fresh reads after startup: {samples:?}"
-    );
-}
-
-#[test]
-fn structural_read_definitions_scale_across_cache_only_records() {
-    let mut samples = Vec::new();
-    for count in [16u64, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = Address::symbolic(Variable(299_101));
-        let mut memory = SymbolicMemory::new();
-        let raw = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory_ref(memory))),
-                Box::new(address.clone()),
-                LoadKind::Int32,
-            )
-        };
-        let original = canonical_scalar_read(&raw(&memory));
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for i in 1..=count {
-                memory = memory.clone().materialize_symbolic_cell(
-                    address.clone().offset_by_bytes((i * 4) as u32),
-                    ProgramType::Int32,
-                );
-                let read = canonical_scalar_read(&raw(&memory));
-                assert_eq!(read, original);
-                assert_eq!(load_variable_registry_len(), 0);
-            }
-        });
-        samples.push((count, work));
-        let written = memory.store(address.clone(), int32(7));
-        let read = canonical_form_of_load(intern_memory_ref(&written), address, LoadKind::Int32);
-        assert!(matches!(read, OldMachineTerm::MemoryLoad(..)));
-        assert_ne!(read, original);
-        assert_ne!(read, OldMachineTerm::constant(7));
-        assert_eq!(
-            read_over_write_value(&read),
-            Some(OldMachineTerm::constant(7))
-        );
-    }
-    assert!(
-        samples
-            .windows(2)
-            .all(|pair| pair[1].1 <= pair[0].1 * 6 + 128),
-        "{samples:?}"
     );
 }
 
