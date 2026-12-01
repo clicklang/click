@@ -8,7 +8,8 @@ mod casts;
 mod narrow;
 mod shifts;
 mod wide;
-pub(super) use casts::cast;
+use casts::cast;
+pub(super) use casts::cast_in_evaluation;
 #[cfg(test)]
 pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
 
