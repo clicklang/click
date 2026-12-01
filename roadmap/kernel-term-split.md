@@ -850,6 +850,10 @@ Exact pointer rewrites preserve selected reads, and narrow comparisons
 file their widened spelling directly in the maintained indexes.
 [PR 4893](https://github.com/clicklang/click/pull/4893)
 
+Surface certificates, proof search, and memory transport read stored
+comparison operands and preserve the written relation, truth, and read point.
+[PR 4896](https://github.com/clicklang/click/pull/4896)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
