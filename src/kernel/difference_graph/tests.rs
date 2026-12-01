@@ -1006,7 +1006,7 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
         right: Box::new(d.clone()),
     };
     assert_eq!(nonnegative.decide(&divide), None);
-    let zero = graph(&[(OldConditionTerm::int64_equal(d.clone(), int64(0)), true)]);
+    let zero = graph(&[(StoredConditionTerm::int64_equal(d.clone(), int64(0)), true)]);
     assert_eq!(zero.decide(&divide), None);
     let positive = graph(&[(
         crate::kernel::StoredConditionTerm::int64_signed_less_than(int64(0), d.clone()),
@@ -1018,7 +1018,7 @@ fn an_int64_division_guard_needs_a_nonzero_divisor() {
             crate::kernel::StoredConditionTerm::int64_signed_less_equal(int64(0), d.clone()),
             true,
         ),
-        (OldConditionTerm::int64_equal(d.clone(), int64(0)), false),
+        (StoredConditionTerm::int64_equal(d.clone(), int64(0)), false),
     ]);
     assert_eq!(nonzero.decide(&divide), Some(false));
     let int32 = graph(&[(le(&constant(0), &d), true)]);
@@ -2115,7 +2115,7 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
         for polarity in [false, true] {
             let facts = graph(&[(equal.clone(), polarity)]);
             assert_eq!(
-                facts.decide_stored(&OldConditionTerm::int64_equal(
+                facts.decide_stored(&StoredConditionTerm::int64_equal(
                     i.clone(),
                     OldMachineTerm::uint64_constant(1)
                 )),
@@ -2123,7 +2123,7 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
             );
         }
         let high = OldMachineTerm::uint64_constant((1u64 << 32) + 1);
-        let facts = graph(&[(OldConditionTerm::int64_equal(i.clone(), high), true)]);
+        let facts = graph(&[(StoredConditionTerm::int64_equal(i.clone(), high), true)]);
         assert_eq!(facts.decide_stored(&equal), Some(false));
         assert_eq!(
             graph(&[(equal, true)]).decide_stored(&OldConditionTerm::address_offset_equal(
@@ -2191,7 +2191,7 @@ fn cached_context_graph_tracks_shared_order_addition() {
                 true,
             )
             .unwrap();
-            let native = OldConditionTerm::machine_compare(
+            let native = StoredConditionTerm::machine_compare(
                 format,
                 relation,
                 OldMachineTerm::Binary {
@@ -2381,13 +2381,14 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
             right: Box::new(OldMachineTerm::Variable(Variable(993261))),
         };
         let y = variable(993262);
-        let native_alias = OldConditionTerm::machine_compare(
+        let native_alias = StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             native_root,
             y.clone(),
         );
-        let target = OldConditionTerm::machine_compare(format, CompareRelation::LessEqual, y, five);
+        let target =
+            StoredConditionTerm::machine_compare(format, CompareRelation::LessEqual, y, five);
         let exports = KernelTermExport::machine_export_count();
         let mut facts = DifferenceGraph::new();
         facts.assume_stored_condition(&bound, true);
@@ -2627,12 +2628,12 @@ fn nested_rounding_bounds_do_not_imply_a_strict_bound() {
     };
     let nested = round(round(length.clone()));
     let facts = graph(&[(
-        OldConditionTerm::uint64_equal(length.clone(), OldMachineTerm::uint64_constant(8)),
+        StoredConditionTerm::uint64_equal(length.clone(), OldMachineTerm::uint64_constant(8)),
         true,
     )]);
     // Both roundings of eight by four are eight, not strictly below eight.
     assert_ne!(
-        facts.decide_stored(&OldConditionTerm::uint64_less_than(
+        facts.decide_stored(&StoredConditionTerm::uint64_less_than(
             nested.clone(),
             length.clone()
         )),
@@ -2669,10 +2670,10 @@ fn shared_nested_rounding_preserves_unsigned_bounds() {
         divisor.clone(),
     );
     let positive = graph(&[(
-        OldConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor.clone()),
+        StoredConditionTerm::uint64_less_than(OldMachineTerm::uint64_constant(0), divisor.clone()),
         true,
     )]);
-    let native = OldConditionTerm::uint64_less_equal(nested.clone(), length.clone());
+    let native = StoredConditionTerm::uint64_less_equal(nested.clone(), length.clone());
     assert_eq!(positive.decide_stored(&native), Some(true));
     let root = KernelTermImport::default()
         .machine_arithmetic(MachineIntegerType::UInt64, &nested)
@@ -2686,7 +2687,7 @@ fn shared_nested_rounding_preserves_unsigned_bounds() {
     assert_eq!(positive.decide_stored(&shared), Some(true));
     assert_eq!(graph(&[]).decide_stored(&shared), None);
     let zero = graph(&[(
-        OldConditionTerm::uint64_equal(divisor, OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_equal(divisor, OldMachineTerm::uint64_constant(0)),
         true,
     )]);
     assert_ne!(zero.decide_stored(&shared), Some(true));

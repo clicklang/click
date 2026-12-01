@@ -56,7 +56,7 @@ fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
         )
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::machine_compare(
+        StoredConditionTerm::machine_compare(
             MachineIntegerType::UInt32,
             CompareRelation::Equal,
             OldMachineTerm::uint32_shift_left(OldMachineTerm::constant(1), count.clone()),

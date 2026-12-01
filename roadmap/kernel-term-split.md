@@ -611,6 +611,12 @@ written equality formats share the same word normalization and closed-expression
 evaluation. Symbolic comparisons still used the old predicate at this milestone.
 [PR 4813](https://github.com/clicklang/click/pull/4813)
 
+Symbolic signed 32-bit orders now use `KernelTermNode::BoolCompare`.
+Checking, fact lookup, path evidence and replay retain the original written
+premise and its signed relation. Closed arithmetic still evaluates at its
+written width. The old `Compare` and `Overflows` variants remain in step 6.
+[PR 4815](https://github.com/clicklang/click/pull/4815)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

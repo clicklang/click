@@ -1097,7 +1097,7 @@ fn symbolic_owned_suffix_start_checks_bounds_and_retained_authority() {
     let split = OldMachineTerm::Variable(Variable(989_001));
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition_field(
-        OldConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
+        StoredConditionTerm::uint64_less_than(split.clone(), OldMachineTerm::uint64_constant(32)),
         true,
     );
     let prefix = MemoryRange::new_wide(
@@ -1471,7 +1471,7 @@ fn ownership_queries_preserve_authority_checks_and_branches(symbolic: bool) {
             };
             let less = |a, b| {
                 if native {
-                    OldConditionTerm::uint64_less_than(a, b)
+                    StoredConditionTerm::uint64_less_than(a, b)
                 } else {
                     StoredConditionTerm::signed_less_than(a, b)
                 }

@@ -2282,7 +2282,7 @@ impl RequestedAllocationSize {
             (AllocationSizeKind::UInt64, _) => {
                 let (count, bound) =
                     crate::kernel::reasoning::uint64_size_in_elements(&self.term, u64::from(bytes));
-                OldConditionTerm::uint64_less_than(count.clone(), bound)
+                StoredConditionTerm::uint64_less_than(count.clone(), bound)
             }
             (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
                 self.term.clone(),
@@ -2302,7 +2302,7 @@ impl RequestedAllocationSize {
 /// the facts about `n` decide where the wrapping product would not.
 fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> StoredConditionTerm {
     let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size, bytes);
-    OldConditionTerm::uint64_less_equal(bound, count.clone())
+    StoredConditionTerm::uint64_less_equal(bound, count.clone())
 }
 
 /// The constant zeroed prefix of a reallocated block: the smaller of the old
@@ -2587,13 +2587,13 @@ fn uint64_allocation_size_is_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))
@@ -2619,13 +2619,13 @@ pub(in crate::kernel) fn uint64_allocation_size_bytes_are_exact(
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
     let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(OldConditionTerm::uint64_less_equal(
+        holds(StoredConditionTerm::uint64_less_equal(
             term.clone(),
             OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
         ))
     };
     let positive = |term: &OldMachineTerm| {
-        holds(OldConditionTerm::uint64_greater_than(
+        holds(StoredConditionTerm::uint64_greater_than(
             term.clone(),
             OldMachineTerm::uint64_constant(0),
         ))

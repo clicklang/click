@@ -13,7 +13,7 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
         let mut facts = PureFactContext::new();
         for i in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(1000 + i as u64)),
                     OldMachineTerm::uint64_constant(i as u64),
                 ),
@@ -26,8 +26,10 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
             "{size}: {allocations}"
         );
         let target = OldMachineTerm::Variable(Variable(1000));
-        let bound =
-            OldConditionTerm::uint64_less_equal(target.clone(), OldMachineTerm::uint64_constant(1));
+        let bound = StoredConditionTerm::uint64_less_equal(
+            target.clone(),
+            OldMachineTerm::uint64_constant(1),
+        );
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.decide_boolean_operand(bound.producer_view())
         });
@@ -37,7 +39,8 @@ fn wide_equality_bounds_use_incremental_index_and_preserve_branches() {
             "unrelated equalities inflated query work: {size}: {work}"
         );
         let original = facts.clone();
-        let equality = OldConditionTerm::uint64_equal(target, OldMachineTerm::uint64_constant(0));
+        let equality =
+            StoredConditionTerm::uint64_equal(target, OldMachineTerm::uint64_constant(0));
         let changed = facts.assume_condition_field(equality, false);
         assert!(changed.is_inconsistent());
         assert_eq!(
@@ -249,7 +252,7 @@ fn stored_pointer_bounds_ignore_unrelated_numeric_classes() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(97_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
@@ -392,7 +395,7 @@ fn unsigned_division_domain_generation_ignores_ambient_facts() {
                 _ => unreachable!(),
             };
             let known_zero = assumptions.clone().assume_condition_field(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     width,
                     CompareRelation::Equal,
                     OldMachineTerm::Variable(divisor),

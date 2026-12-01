@@ -1366,7 +1366,7 @@ mod tests {
                 right: Box::new(before_read.clone()),
             }
             .into(),
-            _ => OldConditionTerm::machine_compare(
+            _ => StoredConditionTerm::machine_compare(
                 comparison,
                 CompareRelation::Equal,
                 operand(after_read.clone()),

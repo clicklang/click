@@ -459,7 +459,7 @@ fn retained_compare_words(
     };
     // Wide equality compares words, and its established native filing
     // format is Int64 even when the literal operands are unsigned
-    // (`OldConditionTerm::int64_equal`). Narrower equality keeps its format.
+    // (`StoredConditionTerm::int64_equal`). Narrower equality keeps its format.
     let format =
         if relation == crate::kernel::CompareRelation::Equal && format.format().bits() == 64 {
             MachineIntegerType::Int64
@@ -809,7 +809,7 @@ fn condition_for_operand_views_in(
         std::array::from_fn(|index| atoms[index].as_ref().map(V::Old).unwrap_or(operands[index]));
     if let [V::Old(left), V::Old(right)] = operands {
         let condition =
-            OldConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
+            StoredConditionTerm::machine_compare(format, relation, left.clone(), right.clone());
         // Only identical or literal operands: a comparison the operands'
         // type range decides, such as `0u64 <= k`, keeps its established
         // decision.
@@ -1592,7 +1592,7 @@ pub(crate) fn narrow_comparison_as_int32(
     let widen = |term: &OldMachineTerm| {
         super::conversion::convert_term(*format, MachineIntegerType::Int32, term.clone())
     };
-    Some(OldConditionTerm::machine_compare(
+    Some(StoredConditionTerm::machine_compare(
         MachineIntegerType::Int32,
         *relation,
         widen(left),

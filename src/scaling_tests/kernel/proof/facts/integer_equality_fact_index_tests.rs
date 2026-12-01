@@ -510,7 +510,8 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
         OldMachineTerm::Variable(Variable(992_801)),
         OldMachineTerm::uint64_constant(1),
     );
-    let condition = OldConditionTerm::uint64_less_equal(sum, OldMachineTerm::uint64_constant(127));
+    let condition =
+        StoredConditionTerm::uint64_less_equal(sum, OldMachineTerm::uint64_constant(127));
     let native = Proposition::condition_is(condition.clone(), true);
     let retained_condition = retained_arithmetic_comparison(condition.old_form()).unwrap();
     let retained = Proposition::condition_is(retained_condition.clone(), true);
@@ -520,7 +521,7 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
         let unrelated: Vec<_> = (0..size)
             .map(|i| {
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         OldMachineTerm::Variable(Variable(993_000 + i)),
                         OldMachineTerm::uint64_constant(i),
                     ),

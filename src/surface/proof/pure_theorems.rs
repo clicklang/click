@@ -2,6 +2,7 @@ use super::*;
 use crate::kernel::AlgebraicValueType;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::check_program_function_contract_refinement_obligations;
 
 mod execution_theorems;
@@ -545,7 +546,7 @@ pub(super) fn pure_induction_hypothesis(
     }
     let smaller = Proposition::condition_is(
         if unsigned {
-            OldConditionTerm::uint64_less_than(
+            StoredConditionTerm::uint64_less_than(
                 value.clone(),
                 OldMachineTerm::Variable(*current_variable),
             )

@@ -1805,7 +1805,7 @@ mod retained_fold_endpoint_tests {
                 left: Box::new(OldMachineTerm::Variable(variable)),
                 right: Box::new(OldMachineTerm::Variable(variable)),
             };
-            let source = OldConditionTerm::machine_compare(
+            let source = StoredConditionTerm::machine_compare(
                 format,
                 CompareRelation::Equal,
                 native(Variable(999102)),

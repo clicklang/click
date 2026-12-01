@@ -214,7 +214,7 @@ fn retained_tag_side_facts_use_exact_bounds_without_changing_the_word() {
             true,
         );
     let clear = empty.clone().assume_condition_field(
-        OldConditionTerm::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(1)),
             OldMachineTerm::uint64_constant(0),
         ),
@@ -270,17 +270,17 @@ fn retained_tag_addition_selects_only_a_true_exact_clear_guard() {
     );
     for (guard, truth, expected) in [
         (
-            OldConditionTerm::uint64_equal(OldMachineTerm::uint64_constant(0), low.clone()),
+            StoredConditionTerm::uint64_equal(OldMachineTerm::uint64_constant(0), low.clone()),
             true,
             1,
         ),
         (
-            OldConditionTerm::uint64_equal(low.clone(), OldMachineTerm::uint64_constant(0)),
+            StoredConditionTerm::uint64_equal(low.clone(), OldMachineTerm::uint64_constant(0)),
             false,
             0,
         ),
         (
-            OldConditionTerm::uint64_equal(low, OldMachineTerm::uint64_constant(1)),
+            StoredConditionTerm::uint64_equal(low, OldMachineTerm::uint64_constant(1)),
             true,
             0,
         ),

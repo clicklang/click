@@ -1027,23 +1027,6 @@ impl StoredConditionTerm {
     }
 
     /// Compare the exact written operands with the folding rules of their machine format.
-    pub(crate) fn machine_compare(
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> Self {
-        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
-            return Self::word32_compare(format, relation, left, right);
-        }
-        let (left, right) = if format.format().bits() == 32 {
-            (left.into_word32(), right.into_word32())
-        } else {
-            (left, right)
-        };
-        Self::shared_machine_comparison(format, relation, left, right)
-    }
-
     pub(super) fn shared_machine_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,

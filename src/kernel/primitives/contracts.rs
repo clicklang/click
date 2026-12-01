@@ -3626,7 +3626,7 @@ fn collect_stated_loadable_span_guards(
                 _ => (bytes.old_form(), 1),
             };
             let guard = Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     elements.clone(),
                     OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
                 ),
@@ -3818,11 +3818,11 @@ fn wide_memory_range_span_guards(range: &MemoryRange) -> Option<Vec<Proposition>
     let limit = i64::MAX as u64 / u64::from(range.element_width());
     Some(vec![
         Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(start.clone(), end.clone()),
+            StoredConditionTerm::uint64_less_equal(start.clone(), end.clone()),
             true,
         ),
         Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 end.clone(),
                 OldMachineTerm::uint64_constant(limit),
             ),

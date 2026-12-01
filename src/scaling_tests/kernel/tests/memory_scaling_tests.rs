@@ -551,14 +551,14 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
         // The allocation's admission bound and the store's index bound.
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     count(TARGET_HEAP),
                     OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+                StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
                 true,
             );
         let allocate = |(memory, resources): (SymbolicMemory, ResourceContext), identity: u64| {
@@ -645,14 +645,14 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
         let index = OldMachineTerm::Variable(Variable(1 << 41));
         let assumptions = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     count(TARGET_HEAP),
                     OldMachineTerm::uint64_constant(i64::MAX as u64 / 8),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+                StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
                 true,
             );
         let allocate = |(memory, resources): (SymbolicMemory, ResourceContext), identity: u64| {
@@ -1799,11 +1799,11 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
         let at = |index: OldMachineTerm| base.offset_by_typed_elements(index, 4, true, true);
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_than(index.clone(), end.clone()),
+                StoredConditionTerm::uint64_less_than(index.clone(), end.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     end.clone(),
                     OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
                 ),
@@ -1812,7 +1812,7 @@ fn wide_range_membership_ignores_unrelated_index_bounds() {
         for i in 0..size {
             let unrelated = OldMachineTerm::Variable(Variable(97_000 + i));
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_less_than(unrelated, end.clone()),
+                StoredConditionTerm::uint64_less_than(unrelated, end.clone()),
                 true,
             );
         }
@@ -1955,7 +1955,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
     let four = OldMachineTerm::uint64_constant(4);
     let bounded = |facts: PureFactContext, index: &OldMachineTerm| {
         facts.assume_condition_field(
-            OldConditionTerm::uint64_less_than(index.clone(), n.clone()),
+            StoredConditionTerm::uint64_less_than(index.clone(), n.clone()),
             true,
         )
     };
@@ -1964,7 +1964,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
         let facts = (0..size).fold(
             bounded(
                 PureFactContext::new().assume_condition_field(
-                    OldConditionTerm::uint64_less_equal(n.clone(), four.clone()),
+                    StoredConditionTerm::uint64_less_equal(n.clone(), four.clone()),
                     true,
                 ),
                 &x,
@@ -1973,7 +1973,7 @@ fn wide_order_walk_ignores_uint64_bounds_of_other_indices() {
         );
         let (answer, cost) = crate::instrumentation::measure_deterministic_work(|| {
             facts.decide_boolean_operand(
-                OldConditionTerm::uint64_less_than(x.clone(), four.clone()).producer_view(),
+                StoredConditionTerm::uint64_less_than(x.clone(), four.clone()).producer_view(),
             )
         });
         assert_eq!(answer, Some(true), "the wide chain at {size}");
@@ -2071,14 +2071,14 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         );
         let mut facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     n.clone(),
                     OldMachineTerm::uint64_constant(i64::MAX as u64 / 4),
                 ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(count.clone(), n.clone()),
+                StoredConditionTerm::uint64_less_equal(count.clone(), n.clone()),
                 true,
             );
         let offset_suffix = MemoryRange::new_wide(
@@ -2089,7 +2089,7 @@ fn wide_shifted_suffix_coverage_ignores_unrelated_bounds() {
         );
         for i in 0..size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     OldMachineTerm::Variable(Variable(984_000 + i)),
                     n.clone(),
                 ),
@@ -2149,7 +2149,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             ));
             let observer = OldMachineTerm::Variable(Variable(985_002));
             let mut facts = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::uint64_equal(observer.clone(), before),
+                StoredConditionTerm::uint64_equal(observer.clone(), before),
                 true,
             );
             // Structural read-over-write matching also files observer == 3.
@@ -2158,7 +2158,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             // same union-find root shape rather than its first class merge.
             if same_value_class {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         OldMachineTerm::Variable(Variable(985_003)),
                         OldMachineTerm::uint64_constant(3),
                     ),
@@ -2167,7 +2167,7 @@ fn wide_range_observer_transport_ignores_unrelated_equalities() {
             }
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         OldMachineTerm::Variable(Variable(986_000 + index)),
                         OldMachineTerm::uint64_constant(if same_value_class {
                             3
@@ -2646,7 +2646,7 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
             )
         };
         let differ = |i: u64, j: u64| {
-            OldConditionTerm::machine_compare(format, CompareRelation::Equal, index(i), index(j))
+            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, index(i), index(j))
         };
         let mut lookups = Vec::new();
         let mut stores = Vec::new();
@@ -2660,7 +2660,7 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
                 facts = facts
                     .assume_condition_field(differ(2 * k + 1000, 2 * k + 1001), false)
                     .assume_condition_field(
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             format,
                             CompareRelation::LessThan,
                             index(3 * k + 5000),
@@ -2673,7 +2673,7 @@ fn wide_store_index_lookup_ignores_unrelated_facts_and_same_array_cells() {
             }
             let hit = facts.clone().assume_condition_field(differ(0, 1), false);
             let below = facts.clone().assume_condition_field(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
                     index(1),

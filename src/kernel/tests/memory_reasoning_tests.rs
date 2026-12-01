@@ -530,12 +530,12 @@ fn wide_offset_branches_publish_full_width_index_facts() {
                     .unwrap();
                     let element = target / stride;
                     let condition = if unsigned {
-                        OldConditionTerm::uint64_equal(
+                        StoredConditionTerm::uint64_equal(
                             index.clone(),
                             OldMachineTerm::uint64_constant(element as u64),
                         )
                     } else {
-                        OldConditionTerm::int64_equal(
+                        StoredConditionTerm::int64_equal(
                             index.clone(),
                             OldMachineTerm::int64_constant(element),
                         )
@@ -6538,7 +6538,10 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
         let wide_index = OldMachineTerm::Variable(Variable(601_103));
         let wide_read = base.with_offset(AddressOffset::scale_int64(wide_index.clone(), 4, true));
         let wide_exact = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(wide_index.clone(), OldMachineTerm::uint64_constant(3)),
+            StoredConditionTerm::uint64_equal(
+                wide_index.clone(),
+                OldMachineTerm::uint64_constant(3),
+            ),
             true,
         );
         assert_eq!(
@@ -6552,7 +6555,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
         let signed_read =
             base.with_offset(AddressOffset::scale_int64(wide_index.clone(), 4, false));
         let signed_exact = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::int64_equal(wide_index.clone(), OldMachineTerm::int64_constant(3)),
+            StoredConditionTerm::int64_equal(wide_index.clone(), OldMachineTerm::int64_constant(3)),
             true,
         );
         assert_eq!(
@@ -6564,7 +6567,7 @@ fn symbolic_run_load_selection_checks_aliases_holes_and_width() {
             Some(int32(9))
         );
         let high_word = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 wide_index.clone(),
                 OldMachineTerm::uint64_constant((1 << 32) + 3),
             ),
@@ -7138,7 +7141,7 @@ fn a_checked_parameter_partition_refuses_an_indexed_address_alias() {
             .is_some()
     );
     let aliased = context.clone().assume_condition_field(
-        OldConditionTerm::uint64_equal(
+        StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(write.clone()),
             OldMachineTerm::integer_address(q),
         ),
@@ -7190,14 +7193,14 @@ fn a_parameter_partition_follows_transitive_interior_address_aliases() {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(write.clone()),
                     OldMachineTerm::integer_address(foreign.clone()),
                 ),
                 true,
             ),
         original.clone().assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::IntegerAddress(
                     Box::new(write.clone()),
                     crate::kernel::AddressObjectClass::NONE,
@@ -7241,7 +7244,7 @@ fn a_parameter_partition_detects_exact_edges_reachable_through_numeric_aliases()
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let numeric = [
         equal(&p, &parameter(991_015)),
@@ -7329,12 +7332,12 @@ fn a_parameter_partition_detects_only_reachable_raw_coordinates() {
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let numeric = equal(&foreign, &q);
     let second_width = equal(&other_width, &Address::symbolic(Variable(991_035)));
     let raw =
-        OldConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::Variable(raw_peer));
+        StoredConditionTerm::uint64_equal(coordinate.clone(), OldMachineTerm::Variable(raw_peer));
     let bridge = equal(&p, &foreign);
     let resources = ResourceContext::new()
         .unchecked_with_fact(own_memory_fact(p.clone(), 0, 1))
@@ -7405,7 +7408,7 @@ fn a_parameter_partition_updates_populated_components_across_forks() {
                 crate::kernel::AddressObjectClass::NONE,
             )
         };
-        OldConditionTerm::uint64_equal(word(left), word(right))
+        StoredConditionTerm::uint64_equal(word(left), word(right))
     };
     let separate = PureFactContext::new()
         .assume_proposition(Proposition::ResourceComposition(resources.clone()))

@@ -671,7 +671,7 @@ mod compound_observation_lookup_tests {
             };
             let fact = |shared, second, truth| {
                 let leaf = |bound, truth| {
-                    let native = OldConditionTerm::machine_compare(
+                    let native = StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
                         sum.clone(),
@@ -805,7 +805,7 @@ mod compound_observation_lookup_tests {
                     &num_bigint::BigInt::from(5),
                 )
                 .unwrap();
-                let native = OldConditionTerm::machine_compare(
+                let native = StoredConditionTerm::machine_compare(
                     format,
                     CompareRelation::LessThan,
                     operand.clone(),

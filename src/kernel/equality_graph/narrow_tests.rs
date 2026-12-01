@@ -168,7 +168,7 @@ fn narrow_equal(
     right: &OldMachineTerm,
 ) -> bool {
     graph.knows_condition(
-        OldConditionTerm::machine_compare(
+        crate::kernel::StoredConditionTerm::machine_compare(
             format,
             CompareRelation::Equal,
             left.clone(),

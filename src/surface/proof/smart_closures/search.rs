@@ -1614,7 +1614,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     return true;
                 };
                 assumptions.decide_boolean_operand(
-                    OldConditionTerm::machine_compare(
+                    StoredConditionTerm::machine_compare(
                         machine.ty(),
                         CompareRelation::Equal,
                         machine.value().clone(),
@@ -5999,11 +5999,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     ),
                     (
                         (
-                            OldConditionTerm::uint64_less_equal(left.clone(), right.clone()),
+                            StoredConditionTerm::uint64_less_equal(left.clone(), right.clone()),
                             zero(&left),
                         ),
                         (
-                            OldConditionTerm::uint64_less_equal(right.clone(), left.clone()),
+                            StoredConditionTerm::uint64_less_equal(right.clone(), left.clone()),
                             zero(&right),
                         ),
                     ),

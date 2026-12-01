@@ -6565,7 +6565,7 @@ fn direct_constant_index_requires_written_premises_and_preserves_forks() {
         Some(8)
     );
     let wide = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::uint64_equal(a.clone(), OldMachineTerm::uint64_constant(7)),
+        StoredConditionTerm::uint64_equal(a.clone(), OldMachineTerm::uint64_constant(7)),
         true,
     );
     assert_eq!(wide.bitvector_constant_from_direct_equalities(&a), None);
@@ -6829,7 +6829,7 @@ fn wide_scaled_offset_congruence_checks_full_width_and_scale() {
     let sum = OldMachineTerm::uint64_add(index.clone(), OldMachineTerm::uint64_constant(1));
     let offset = AddressOffset::scale_int64(sum, 4, true);
     let zero = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(0)),
         true,
     ));
     let four = AddressOffset::constant(4);
@@ -6840,7 +6840,10 @@ fn wide_scaled_offset_congruence_checks_full_width_and_scale() {
     assert!(!evidence.checks(&offset.clone(), &AddressOffset::constant(0).clone(), &zero));
     assert!(!evidence.checks(&offset.clone(), &four.clone(), &PureFactContext::new()));
     let high = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(4294967296)),
+        StoredConditionTerm::uint64_equal(
+            index.clone(),
+            OldMachineTerm::uint64_constant(4294967296),
+        ),
         true,
     ));
     assert!(!evidence.checks(&offset.clone(), &four.clone(), &high));
@@ -7724,7 +7727,7 @@ fn native_loadability_prefix_coverage_retains_full_width_bounds() {
         crate::kernel::search::ProofSearch::derive_atomic_proposition(&(context), &goal).is_none()
     );
     let bound = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(requested.clone(), held.clone()),
+        StoredConditionTerm::uint64_less_equal(requested.clone(), held.clone()),
         true,
     );
     let bounded = context.clone().assume_proposition(bound);
@@ -7918,7 +7921,7 @@ fn native_loadability_window_requires_every_full_width_guard() {
         wide: true,
     };
     let le = |left, right| {
-        Proposition::condition_is(OldConditionTerm::uint64_less_equal(left, right), true)
+        Proposition::condition_is(StoredConditionTerm::uint64_less_equal(left, right), true)
     };
     let guards = [
         le(

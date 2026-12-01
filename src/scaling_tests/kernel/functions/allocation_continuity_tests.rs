@@ -240,7 +240,7 @@ fn uint64_allocation_size_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(var(index), var(index + 1)),
+                StoredConditionTerm::uint64_equal(var(index), var(index + 1)),
                 true,
             );
         }

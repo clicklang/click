@@ -1284,19 +1284,19 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
         crate::kernel::clear_machine_observation_memo();
         let mut facts = PureFactContext::new()
             .assume_proposition(Proposition::condition_is(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     x.clone(),
                     OldMachineTerm::uint64_constant(u64::MAX),
                 ),
                 true,
             ))
             .assume_proposition(Proposition::condition_is(
-                OldConditionTerm::uint64_equal(y.clone(), OldMachineTerm::uint64_constant(2)),
+                StoredConditionTerm::uint64_equal(y.clone(), OldMachineTerm::uint64_constant(2)),
                 true,
             ));
         for index in 0..size {
             facts = facts.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::Variable(Variable(991_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
@@ -1367,7 +1367,7 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
 fn wide_constant_arithmetic_work_scales_with_selected_expression() {
     let variable = OldMachineTerm::Variable(Variable(993_000));
     let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::uint64_equal(variable.clone(), OldMachineTerm::uint64_constant(9)),
+        StoredConditionTerm::uint64_equal(variable.clone(), OldMachineTerm::uint64_constant(9)),
         true,
     ));
     let mut prior = None;
@@ -1627,7 +1627,7 @@ fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
                 wide: true,
             })
             .assume_proposition(Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     requested.clone(),
                     OldMachineTerm::uint64_constant(16),
                 ),

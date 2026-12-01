@@ -5608,7 +5608,7 @@ mod machine_integer_substitution_tests {
         };
         let equation = |pointer| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
                     read(pointer),

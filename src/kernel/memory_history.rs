@@ -6135,7 +6135,7 @@ pub(super) fn store_value_equation_at(
     // Use the language comparison constructor as well as its width:
     // 64/128-bit equality has one sign-free, signed-format spelling.
     let condition =
-        OldConditionTerm::machine_compare(format, CompareRelation::Equal, read, stored_bits);
+        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, stored_bits);
     Some(Proposition::condition_is(condition, true))
 }
 
@@ -7592,7 +7592,7 @@ mod opaque_pointer_frame_tests {
         let left = Address::loaded_value(&memory, &a);
         let right = Address::loaded_value(&memory, &d);
         let address_equality = |a: &Address, b: &Address| {
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(a.clone()),
                 OldMachineTerm::integer_address(b.clone()),
             )

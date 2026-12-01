@@ -2835,8 +2835,8 @@ fn size_t_heap_allocation_with_zeroed(
 fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
     let (_, success) = size_t_heap_allocation(&[
-        OldConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
+        StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
     ]);
     let success = success.expect("a bounded count allocates");
     let local_native_output_2538 = success.locals().get_native("p");
@@ -2867,13 +2867,13 @@ fn a_bounded_size_t_element_count_makes_a_64_bit_block() {
 fn an_unbounded_size_t_element_count_is_refused() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
     for facts in [
-        vec![OldConditionTerm::uint64_greater_than(
+        vec![StoredConditionTerm::uint64_greater_than(
             n.clone(),
             OldMachineTerm::uint64_constant(0),
         )],
         vec![
-            OldConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
+            StoredConditionTerm::uint64_less_equal(
                 n.clone(),
                 OldMachineTerm::uint64_constant(1 << 62),
             ),
@@ -2895,7 +2895,7 @@ fn an_unbounded_size_t_element_count_is_refused() {
 #[test]
 fn a_wrapping_size_t_product_is_the_wrapped_block() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
-    let (_, success) = size_t_heap_allocation(&[OldConditionTerm::uint64_equal(
+    let (_, success) = size_t_heap_allocation(&[StoredConditionTerm::uint64_equal(
         n,
         OldMachineTerm::uint64_constant((1 << 62) + 1),
     )]);
@@ -2918,8 +2918,8 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
     let (_, success) = size_t_heap_allocation_with_zeroed(
         &[
-            OldConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-            OldConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
+            StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
+            StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
         ],
         true,
     );
@@ -2959,11 +2959,11 @@ fn a_bounded_size_t_calloc_count_makes_a_zeroed_64_bit_block() {
 fn a_size_t_calloc_count_whose_product_may_wrap_is_refused() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
     for facts in [
-        vec![OldConditionTerm::uint64_equal(
+        vec![StoredConditionTerm::uint64_equal(
             n.clone(),
             OldMachineTerm::uint64_constant((1 << 62) + 1),
         )],
-        vec![OldConditionTerm::uint64_greater_than(
+        vec![StoredConditionTerm::uint64_greater_than(
             n.clone(),
             OldMachineTerm::uint64_constant(0),
         )],
@@ -2990,10 +2990,10 @@ fn a_64_bit_block_reallocates_to_a_64_bit_size() {
     let n = OldMachineTerm::Variable(Variable(1 << 40));
     let m = OldMachineTerm::Variable(Variable((1 << 40) + 1));
     let facts = [
-        OldConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
-        OldConditionTerm::uint64_greater_than(m.clone(), OldMachineTerm::uint64_constant(0)),
-        OldConditionTerm::uint64_less_equal(m.clone(), OldMachineTerm::uint64_constant(200)),
+        StoredConditionTerm::uint64_greater_than(n.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(n.clone(), OldMachineTerm::uint64_constant(100)),
+        StoredConditionTerm::uint64_greater_than(m.clone(), OldMachineTerm::uint64_constant(0)),
+        StoredConditionTerm::uint64_less_equal(m.clone(), OldMachineTerm::uint64_constant(200)),
     ];
     let (_, allocated) = size_t_heap_allocation(&facts);
     let allocated = allocated

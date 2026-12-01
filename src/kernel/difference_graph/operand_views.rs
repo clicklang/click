@@ -992,19 +992,24 @@ mod tests {
             };
             let mut bounded = DifferenceGraph::new();
             for condition in [
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
                     word(0),
                     x.clone(),
                 ),
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessThan,
                     x.clone(),
                     n.clone(),
                 ),
-                OldConditionTerm::machine_compare(ty, CompareRelation::LessEqual, n, word(limit)),
+                StoredConditionTerm::machine_compare(
+                    ty,
+                    CompareRelation::LessEqual,
+                    n,
+                    word(limit),
+                ),
             ] {
                 bounded.assume_stored_condition(&condition, true);
             }
@@ -1173,7 +1178,7 @@ mod tests {
             let right = OldMachineTerm::Variable(Variable(997852));
             let mut graph = DifferenceGraph::new();
             graph.assume_stored_condition(
-                &OldConditionTerm::machine_compare(
+                &StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessThan,
                     left.clone(),
@@ -1194,7 +1199,7 @@ mod tests {
                 CompareRelation::GreaterEqual,
             ] {
                 let native =
-                    OldConditionTerm::machine_compare(ty, relation, left.clone(), right.clone());
+                    StoredConditionTerm::machine_compare(ty, relation, left.clone(), right.clone());
                 let observed = condition_for_operand_views(
                     ty,
                     relation,
@@ -1264,7 +1269,7 @@ mod tests {
                 child.assume_stored_condition(&source, truth);
                 let mut native = DifferenceGraph::new();
                 native.assume_stored_condition(
-                    &OldConditionTerm::machine_compare(
+                    &StoredConditionTerm::machine_compare(
                         ty,
                         CompareRelation::LessThan,
                         native_left.clone(),

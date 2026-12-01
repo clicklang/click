@@ -211,8 +211,10 @@ fn structural_signed_addition_keeps_its_debt_independent_of_ambient_facts() {
 #[test]
 fn logical_shift_shape_and_work_ignore_ambient_count_facts() {
     let count = OldMachineTerm::Variable(Variable(696_000));
-    let invalid =
-        OldConditionTerm::uint64_greater_equal(count.clone(), OldMachineTerm::uint64_constant(32));
+    let invalid = StoredConditionTerm::uint64_greater_equal(
+        count.clone(),
+        OldMachineTerm::uint64_constant(32),
+    );
     let lower = |context: &PureFactContext| {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::ShiftRight,
@@ -287,7 +289,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
         let mut context = PureFactContext::new();
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::int64_equal(
+                StoredConditionTerm::int64_equal(
                     OldMachineTerm::Variable(Variable(699_000 + i)),
                     OldMachineTerm::int64_constant(i as i64),
                 ),
@@ -295,7 +297,7 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
             );
         }
         context = context.assume_condition_field(
-            OldConditionTerm::int64_equal(operand.clone(), OldMachineTerm::int64_constant(0)),
+            StoredConditionTerm::int64_equal(operand.clone(), OldMachineTerm::int64_constant(0)),
             true,
         );
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| lower(&context));

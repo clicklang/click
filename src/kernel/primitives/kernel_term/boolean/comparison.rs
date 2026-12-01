@@ -87,24 +87,10 @@ impl KernelTerm {
         }
         if format == T::UInt64 && relation != R::Equal {
             let [left, right] = views.map(|view| view.uint64_constant());
-            if relation == R::LessThan
-                && let Some(bound) = right
-                && let Some((T::UInt64, MachineBinaryOp::BitwiseAnd, operands)) = views[0].binary()
-                && let Some(mask) = operands[0]
-                    .uint64_constant()
-                    .or_else(|| operands[1].uint64_constant())
-                && mask < bound
-            {
+            if relation.proved_by_unsigned_word64_mask(views[0], right) {
                 return Self::boolean_literal(true);
             }
-            let folded = match relation {
-                R::LessThan if right == Some(0) || left == Some(u64::MAX) => Some(false),
-                R::LessEqual if left == Some(0) || right == Some(u64::MAX) => Some(true),
-                R::GreaterThan if left == Some(0) || right == Some(u64::MAX) => Some(false),
-                R::GreaterEqual if right == Some(0) || left == Some(u64::MAX) => Some(true),
-                _ => None,
-            };
-            if let Some(value) = folded {
+            if let Some(value) = relation.unsigned_word64_endpoint(left, right) {
                 return Self::boolean_literal(value);
             }
         }
@@ -357,7 +343,7 @@ mod tests {
             ] {
                 for left in &values {
                     for right in &values {
-                        let expected = OldConditionTerm::machine_compare(
+                        let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),
@@ -468,6 +454,33 @@ mod tests {
     }
 
     #[test]
+    fn unsigned_word64_mask_proves_only_a_strictly_larger_bound() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = OldMachineTerm::Variable(Variable(971_115));
+        let mask = OldMachineTerm::uint64_constant(7);
+        for (left, right) in [(variable.clone(), mask.clone()), (mask.clone(), variable)] {
+            let masked = OldMachineTerm::Binary {
+                format: MachineIntegerType::UInt64,
+                op: MachineBinaryOp::BitwiseAnd,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+            let strict = StoredConditionTerm::uint64_less_than(masked.clone(), mask.clone());
+            let (format, relation, _) = strict.producer_view().comparison().unwrap();
+            assert_eq!(
+                (format, relation),
+                (MachineIntegerType::UInt64, CompareRelation::LessThan)
+            );
+            assert_eq!(
+                StoredConditionTerm::uint64_less_than(masked, OldMachineTerm::uint64_constant(8))
+                    .producer_view()
+                    .constant(),
+                Some(true)
+            );
+        }
+    }
+
+    #[test]
     fn retained_comparison_constructors_preserve_address_and_mask_rules() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = OldMachineTerm::IntegerAddress(
@@ -495,7 +508,7 @@ mod tests {
             ] {
                 for left in &values {
                     for right in &values {
-                        let expected = OldConditionTerm::machine_compare(
+                        let expected = StoredConditionTerm::machine_compare(
                             format,
                             relation,
                             left.clone(),

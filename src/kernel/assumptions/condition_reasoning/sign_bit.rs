@@ -586,7 +586,7 @@ mod tests {
                     };
                     shared_equivalents(
                         &context,
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             format,
                             mirrored,
                             right.as_ref().clone(),

@@ -3113,14 +3113,14 @@ mod tests {
             )
             .assume_condition_field(OldConditionTerm::address_equal(narrow, wide.clone()), true);
         let facts = aliases.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_than(
+            StoredConditionTerm::uint64_less_than(
                 index.clone(),
                 OldMachineTerm::uint64_constant(5552),
             ),
             true,
         );
         let facts = facts.assume_condition_field(
-            OldConditionTerm::uint64_less_than(
+            StoredConditionTerm::uint64_less_than(
                 OldMachineTerm::uint64_add(index.clone(), OldMachineTerm::uint64_constant(1)),
                 OldMachineTerm::uint64_constant(5552),
             ),
@@ -3158,13 +3158,13 @@ mod tests {
         assert!(resources.permits_memory_read(&query, 2, &facts));
         assert!(!ResourceContext::new().permits_memory_read(&query, 1, &facts));
         let last_byte = aliases.clone().assume_condition_field(
-            OldConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(5551)),
+            StoredConditionTerm::uint64_equal(index.clone(), OldMachineTerm::uint64_constant(5551)),
             true,
         );
         assert!(resources.permits_memory_read(&query, 1, &last_byte));
         assert!(!resources.permits_memory_read(&query, 2, &last_byte));
         let boundary = aliases.assume_condition_field(
-            OldConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(5552)),
+            StoredConditionTerm::uint64_equal(index, OldMachineTerm::uint64_constant(5552)),
             true,
         );
         assert!(!resources.permits_memory_read(&query, 1, &boundary));
@@ -3200,18 +3200,18 @@ mod tests {
         let bounded = PureFactContext::new()
             .assume_condition_field(OldConditionTerm::address_equal(temporary, selected), true)
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     whole.clone(),
                     OldMachineTerm::uint64_constant(5551),
                 ),
                 true,
             );
         let suffix = bounded.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(remaining.clone(), whole.clone()),
+            StoredConditionTerm::uint64_less_equal(remaining.clone(), whole.clone()),
             true,
         );
         let facts = suffix.clone().assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 OldMachineTerm::uint64_constant(1),
                 remaining.clone(),
             ),
@@ -3237,7 +3237,10 @@ mod tests {
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(1), remaining),
+                StoredConditionTerm::uint64_less_equal(
+                    OldMachineTerm::uint64_constant(1),
+                    remaining,
+                ),
                 true,
             );
         assert!(

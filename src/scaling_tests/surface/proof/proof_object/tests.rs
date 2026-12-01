@@ -411,7 +411,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
     };
     let goal = Proposition::condition_is(
-        OldConditionTerm::uint64_less_than(
+        StoredConditionTerm::uint64_less_than(
             OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
             OldMachineTerm::uint64_constant(22208),
         ),
@@ -423,7 +423,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         let mut facts = (0..size)
             .map(|index| {
                 Proposition::condition_is(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         OldMachineTerm::Variable(crate::kernel::Variable(1_000_000)),
                         OldMachineTerm::uint64_constant(22209 + u64::from(index)),
                     ),
@@ -1318,7 +1318,10 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         remaining.clone(),
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::uint64_less_equal(span, OldMachineTerm::uint64_constant(i64::MAX as u64)),
+        StoredConditionTerm::uint64_less_equal(
+            span,
+            OldMachineTerm::uint64_constant(i64::MAX as u64),
+        ),
         true,
     );
     let obligation = crate::kernel::ProofObligation::new(goal.clone());
@@ -1410,7 +1413,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
     let limit = OldMachineTerm::uint64_constant(22208);
     let bound = |length| {
         Proposition::condition_is(
-            OldConditionTerm::uint64_less_equal(length, limit.clone()),
+            StoredConditionTerm::uint64_less_equal(length, limit.clone()),
             true,
         )
     };

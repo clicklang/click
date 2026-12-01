@@ -849,7 +849,12 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
         let dividend = OldMachineTerm::Variable(Variable(970500));
         let strict_bound = |left, right| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(format, CompareRelation::LessThan, left, right),
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::LessThan,
+                    left,
+                    right,
+                ),
                 true,
             )
         };
@@ -904,7 +909,7 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
         let divisor = OldMachineTerm::Variable(Variable(975_501));
         let relation = |relation, left, right| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(ty, relation, left, right),
+                StoredConditionTerm::machine_compare(ty, relation, left, right),
                 true,
             )
         };
@@ -977,7 +982,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
         let zero = OldMachineTerm::constant(0);
         let relation = |relation, left, right, truth| {
             Proposition::condition_is(
-                OldConditionTerm::machine_compare(ty, relation, left, right),
+                StoredConditionTerm::machine_compare(ty, relation, left, right),
                 truth,
             )
         };
@@ -1046,7 +1051,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
     let item = Variable(984_004);
     let comparison = |relation, left, right| {
         Proposition::condition_is(
-            OldConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right),
+            StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right),
             true,
         )
     };
@@ -1099,8 +1104,12 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
     let ty = MachineIntegerType::UInt64;
     let input = OldMachineTerm::Variable(Variable(996_001));
     let word = OldMachineTerm::uint64_constant;
-    let guard =
-        OldConditionTerm::machine_compare(ty, CompareRelation::LessThan, input.clone(), word(10));
+    let guard = StoredConditionTerm::machine_compare(
+        ty,
+        CompareRelation::LessThan,
+        input.clone(),
+        word(10),
+    );
     let decimal_length = OldMachineTerm::logical_machine_binary(
         ty,
         MachineBinaryOp::Add,
@@ -1116,7 +1125,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
             .flat_map(|i| {
                 [
                     Proposition::condition_is(
-                        OldConditionTerm::machine_compare(
+                        StoredConditionTerm::machine_compare(
                             ty,
                             CompareRelation::LessEqual,
                             input.clone(),
@@ -1134,7 +1143,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
         let facts = PureFactStore::from_ordered(&facts);
         [2, 1].map(|bound| {
             let goal = Proposition::condition_is(
-                OldConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     ty,
                     CompareRelation::LessEqual,
                     decimal_length.clone(),
@@ -1581,7 +1590,7 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
     let payload = OldMachineTerm::Variable(Variable(986_000));
     let expected = OldMachineTerm::Variable(Variable(986_001));
     let compare = |relation, left, right| {
-        OldConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
+        StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
     };
     let conditional = |left, right, then_term| OldMachineTerm::If {
         condition: crate::kernel::StoredConditionTerm::from_native_input(
@@ -1669,7 +1678,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
         let mut premises = Vec::new();
         for i in 0..size {
             premises.push(Proposition::condition_is(
-                OldConditionTerm::uint64_less_equal(
+                StoredConditionTerm::uint64_less_equal(
                     index.clone(),
                     OldMachineTerm::uint64_constant(4_000_000_000 + i),
                 ),

@@ -1668,7 +1668,7 @@ mod tests {
                 ),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::int64_equal(x.clone(), y.clone()), true);
+            .assume_condition_field(StoredConditionTerm::int64_equal(x.clone(), y.clone()), true);
         assert_eq!(
             wide.signed_interval(&y),
             Some((i64::from(i32::MIN), i64::from(i32::MAX)))
@@ -2190,7 +2190,7 @@ mod tests {
         );
         assert_eq!(
             positive.decide_boolean_operand(
-                OldConditionTerm::int64_equal(d.clone(), constant(0)).producer_view()
+                StoredConditionTerm::int64_equal(d.clone(), constant(0)).producer_view()
             ),
             Some(false)
         );
@@ -2203,25 +2203,37 @@ mod tests {
             None
         );
         let exact = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::int64_equal(n.clone(), constant(7)), true)
-            .assume_condition_field(OldConditionTerm::int64_equal(d.clone(), constant(3)), true);
+            .assume_condition_field(
+                StoredConditionTerm::int64_equal(n.clone(), constant(7)),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::int64_equal(d.clone(), constant(3)),
+                true,
+            );
         assert_eq!(
             exact.decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
         let exceptional = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::int64_equal(n.clone(), constant(i64::MIN)),
+                StoredConditionTerm::int64_equal(n.clone(), constant(i64::MIN)),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::int64_equal(d.clone(), constant(-1)), true);
+            .assume_condition_field(
+                StoredConditionTerm::int64_equal(d.clone(), constant(-1)),
+                true,
+            );
         assert_ne!(
             exceptional.decide_boolean_operand(divide.producer_view()),
             Some(false)
         );
         assert_ne!(
             PureFactContext::new()
-                .assume_condition_field(OldConditionTerm::int64_equal(d.clone(), constant(0)), true)
+                .assume_condition_field(
+                    StoredConditionTerm::int64_equal(d.clone(), constant(0)),
+                    true
+                )
                 .decide_boolean_operand(divide.producer_view()),
             Some(false)
         );

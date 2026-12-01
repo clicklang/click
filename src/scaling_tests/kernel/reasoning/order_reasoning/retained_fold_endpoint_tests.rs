@@ -147,7 +147,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
             let mut context = PureFactContext::new();
             for index in 0..count {
                 context = context.assume_condition_field(
-                    OldConditionTerm::machine_compare(
+                    StoredConditionTerm::machine_compare(
                         format,
                         CompareRelation::Equal,
                         OldMachineTerm::Variable(anchor),

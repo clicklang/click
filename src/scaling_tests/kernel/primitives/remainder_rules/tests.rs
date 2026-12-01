@@ -10,11 +10,14 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
     let n = B::Variable(Variable(120));
     let d = B::Variable(Variable(121));
     let input = B::uint64_remainder(n.clone(), d.clone());
-    let guard = C::uint64_less_than(n.clone(), d.clone());
+    let guard = StoredConditionTerm::uint64_less_than(n.clone(), d.clone());
     for facts in [
         HashMap::new(),
         HashMap::from([(guard.clone(), false)]),
-        HashMap::from([(C::uint64_less_equal(n.clone(), d.clone()), true)]),
+        HashMap::from([(
+            StoredConditionTerm::uint64_less_equal(n.clone(), d.clone()),
+            true,
+        )]),
         HashMap::from([(
             StoredConditionTerm::signed_less_than(n.clone(), d.clone()),
             true,

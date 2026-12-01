@@ -1617,7 +1617,7 @@ fn a_uint32_order_is_named_as_unsigned() {
             "uint32 greater-or-equal",
         ),
         (
-            OldConditionTerm::uint64_less_than(x.clone(), y.clone()),
+            StoredConditionTerm::uint64_less_than(x.clone(), y.clone()),
             "uint64 less-than",
         ),
     ] {

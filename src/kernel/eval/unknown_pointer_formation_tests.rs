@@ -370,7 +370,7 @@ fn null_pointer_zero_offsets_use_scalar_evidence_and_preserve_refusals() {
         let equal = |a, b| {
             Proposition::condition_is(
                 if wide {
-                    OldConditionTerm::int64_equal(a, b)
+                    StoredConditionTerm::int64_equal(a, b)
                 } else {
                     StoredConditionTerm::int32_equal(a, b)
                 },

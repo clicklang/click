@@ -252,7 +252,7 @@ fn wide_order_frame_transport_matches_across_a_disjoint_store() {
         literal(crate::kernel::program_expression::uint8_literal(3)),
     );
     let condition = |memory: &SymbolicMemory| {
-        OldConditionTerm::uint64_less_than(
+        StoredConditionTerm::uint64_less_than(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory.clone()))),
                 Box::new(address(0)),

@@ -286,7 +286,7 @@ mod tests {
             let other = pointer(958_002);
             let field = store.offset_by_bytes(8);
             let connected = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(other.clone()),
                 ),
@@ -313,7 +313,7 @@ mod tests {
             );
             let aliased_field = other.offset_by_bytes(8);
             let overlaps = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::uint64_equal(
+                StoredConditionTerm::uint64_equal(
                     OldMachineTerm::integer_address(store.clone()),
                     OldMachineTerm::integer_address(aliased_field.clone()),
                 ),

@@ -503,7 +503,7 @@ fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
             );
         for i in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::uint64_equal(var(i), var(i + 10_000)),
+                StoredConditionTerm::uint64_equal(var(i), var(i + 10_000)),
                 true,
             );
         }

@@ -152,7 +152,7 @@ fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
             let word = OldMachineTerm::ThreadHandle(handle);
             let variable = |index| OldMachineTerm::Variable(Variable(1009000 + index));
             let equality = |left, right| {
-                Proposition::condition_is(OldConditionTerm::uint64_equal(left, right), true)
+                Proposition::condition_is(StoredConditionTerm::uint64_equal(left, right), true)
             };
             let mut facts =
                 PureFactContext::new().assume_proposition(equality(variable(0), word.clone()));

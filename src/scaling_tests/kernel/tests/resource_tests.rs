@@ -4270,8 +4270,10 @@ fn native_symbolic_partition_ignores_unrelated_fragments() {
             let p = Address::symbolic(Variable(989_972));
             let n = OldMachineTerm::Variable(Variable(989_973));
             let c = OldMachineTerm::uint64_constant;
-            let facts = PureFactContext::new()
-                .assume_condition_field(OldConditionTerm::uint64_less_than(n.clone(), c(32)), true);
+            let facts = PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::uint64_less_than(n.clone(), c(32)),
+                true,
+            );
             let range = |lo, hi| MemoryRange::new_wide(p.clone(), lo, hi, 1);
             let first = ResourceFact::own_memory(range(c(0), n.clone()));
             let start = if case == "gap" {
@@ -4386,14 +4388,14 @@ fn symbolic_fold_consumption_ignores_unselected_fragments() {
             };
             let facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         OldMachineTerm::uint64_constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         endpoint.clone(),
                         OldMachineTerm::uint64_constant(1024),
                     ),
@@ -4494,14 +4496,14 @@ fn symbolic_offset_fold_stops_at_first_gap() {
             };
             let facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         OldMachineTerm::uint64_constant(2),
                         endpoint.clone(),
                     ),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::uint64_less_than(
+                    StoredConditionTerm::uint64_less_than(
                         endpoint.clone(),
                         OldMachineTerm::uint64_constant(1024),
                     ),

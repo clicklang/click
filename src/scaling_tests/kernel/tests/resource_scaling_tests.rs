@@ -2759,14 +2759,14 @@ fn respelling_a_wide_struct_range_is_logarithmic_in_unrelated_and_same_block_ran
     let index = OldMachineTerm::Variable(Variable(1 << 42));
     let bounded = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::uint64_less_equal(
+            StoredConditionTerm::uint64_less_equal(
                 count(TARGET_HEAP),
                 OldMachineTerm::uint64_constant(100),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
+            StoredConditionTerm::uint64_less_than(index.clone(), count(TARGET_HEAP)),
             true,
         );
     let unbounded = PureFactContext::new();

@@ -13,7 +13,7 @@ fn component_read_under_unrelated_facts(size: u64) -> usize {
             panic!("a slice is a pointer value");
         };
         assumptions = assumptions.assume_condition_field(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 unrelated.len().expect("a wide pointer").clone(),
                 OldMachineTerm::uint64_constant(index),
             ),

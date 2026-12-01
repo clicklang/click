@@ -418,10 +418,9 @@ Done 2026-10-24. What changed:
   Equality reads no sign and is filed at the signed format of its width;
   a narrow comparison is filed at `int32`, whose order its canonical words
   compare exactly. So every fact keeps one spelling.
-- The per-width constructors (`signed_less_than`, `uint64_less_equal`,
-  `int64_signed_add_overflows`, ...) build the new nodes, and
-  `OldConditionTerm::machine_compare` and `machine_overflows` dispatch to them
-  by format. `as_bitvector_comparison` reports the format with the relation
+- The per-width constructors originally built the two nodes directly.
+  The current format-based entry points are `StoredConditionTerm::machine_compare`
+  and `StoredConditionTerm::machine_overflows`. `as_bitvector_comparison` reports the format with the relation
   or operation. Readers were rewritten to the new nodes; traversals that
   listed every variant (substitution, variable and load collection, the
   havoc identity, reflexivity, the width checker) read one arm per node at

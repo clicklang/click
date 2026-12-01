@@ -16,7 +16,7 @@ fn exact_memory_condition_matches_ignore_other_facts() {
             Address::symbolic(Variable(left)),
             Address::symbolic(Variable(right)),
         ),
-        2 => OldConditionTerm::uint64_less_than(var(left), var(right)),
+        2 => StoredConditionTerm::uint64_less_than(var(left), var(right)),
         3 => StoredConditionTerm::signed_less_than(
             OldMachineTerm::add(var(left), 1u32.into()),
             var(right),

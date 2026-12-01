@@ -495,7 +495,7 @@ pub(in crate::kernel) fn evaluate_indexed_read(
                 &ProgramValue::UInt128(stored),
             )
             .expect("typed unsigned 128-bit store"),
-            _ => OldConditionTerm::machine_compare(format, CompareRelation::Equal, read, stored),
+            _ => StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, stored),
         };
         facts.push(ExecutionPureFact {
             logical_read_equation: true,
@@ -11523,7 +11523,7 @@ fn symbolic_copied_run_reads_keep_the_original_source_address_and_point() {
         for wide in [false, true] {
             let assumptions = PureFactContext::new().assume_condition_field(
                 if wide {
-                    OldConditionTerm::uint64_equal(
+                    StoredConditionTerm::uint64_equal(
                         index.clone(),
                         OldMachineTerm::uint64_constant(0),
                     )

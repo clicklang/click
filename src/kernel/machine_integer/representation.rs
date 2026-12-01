@@ -226,7 +226,7 @@ pub(crate) fn is_ring_operation(value: &OldMachineTerm) -> bool {
 
 /// The native comparison `left REL right` at `ty`, with the truth it is
 /// filed at (`!=` is a false equality), built by the folding constructor
-/// (`OldConditionTerm::machine_compare`). A narrow comparison is native at its
+/// (`crate::kernel::StoredConditionTerm::machine_compare`). A narrow comparison is native at its
 /// own format.
 pub(crate) fn comparison(
     ty: MachineIntegerType,
@@ -240,7 +240,7 @@ pub(crate) fn comparison(
         Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
     };
     Some((
-        OldConditionTerm::machine_compare(ty, compare, left, right),
+        crate::kernel::StoredConditionTerm::machine_compare(ty, compare, left, right),
         relation != Relation::NotEqual,
     ))
 }

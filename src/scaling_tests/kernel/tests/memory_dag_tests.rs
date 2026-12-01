@@ -1255,7 +1255,7 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
     };
     let numeric_alias = |p: Address, q: Address| {
         Proposition::condition_is(
-            OldConditionTerm::uint64_equal(
+            StoredConditionTerm::uint64_equal(
                 OldMachineTerm::integer_address(p),
                 OldMachineTerm::integer_address(q),
             ),

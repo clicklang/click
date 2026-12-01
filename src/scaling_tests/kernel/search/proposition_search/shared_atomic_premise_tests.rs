@@ -162,7 +162,7 @@ fn native_view_prefix_retains_only_its_order_path() {
         let n = OldMachineTerm::Variable(Variable(9_340_000));
         let middle = OldMachineTerm::Variable(Variable(9_340_001));
         let le = |left, right| {
-            Proposition::condition_is(OldConditionTerm::uint64_less_equal(left, right), true)
+            Proposition::condition_is(StoredConditionTerm::uint64_less_equal(left, right), true)
         };
         let first = le(OldMachineTerm::uint64_constant(1), middle.clone());
         let second = le(middle, n.clone());
