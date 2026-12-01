@@ -10653,6 +10653,11 @@ fn apply_verified_heap_allocation_delta(
                 },
             ));
         }
+        // A zero-byte allocation holds no block: giving up its token is the
+        // whole free.
+        if bytes.bytes().as_const() == Some(0) {
+            continue;
+        }
         let allocation_range = bytes.byte_range(base.clone());
         if let Some(error) = super::mutexes::storage_retirement_refusal(
             mutex_state,
@@ -21309,6 +21314,18 @@ fn uint64_allocation_size_argument(
         && (1..=i32::MAX as u64).contains(&constant)
     {
         return Ok(int32(OldMachineTerm::constant(constant as u32)));
+    }
+    // A type's own size, `sizeof(T)` or a symbolic layout's: at most
+    // `isize::MAX`, `PTRDIFF_MAX`, and possibly 0. A zero-sized type's
+    // allocation is zero bytes, as Rust's `Box` of one allocates none
+    // (`design/abstract-types.md`, section 2).
+    if crate::kernel::TypeParameterName::of_size_term(bytes).is_some()
+        || matches!(
+            crate::kernel::SymbolicLayoutName::of_term(bytes),
+            Some((_, None))
+        )
+    {
+        return Ok(ProgramValue::UInt64(bytes.clone()));
     }
     if assumptions.should_assume_entry_clause_spans()
         || crate::kernel::eval::uint64_allocation_size_bytes_are_exact(bytes, assumptions)

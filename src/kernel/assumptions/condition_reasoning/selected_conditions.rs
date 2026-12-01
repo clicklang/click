@@ -664,7 +664,9 @@ impl SelectedFacts<'_> {
             {
                 Some(true)
             }
-            OldConditionTerm::AddressEqual(left, right) if left.blocks_proven_distinct(right) => {
+            OldConditionTerm::AddressEqual(left, right)
+                if left.addresses_proven_distinct(right) =>
+            {
                 Some(false)
             }
             OldConditionTerm::AddressEqual(left, right) if left.base == right.base => self

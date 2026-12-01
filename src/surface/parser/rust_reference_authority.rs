@@ -834,10 +834,9 @@ mod tests {
     fn a_box_moved_in_or_out_holds_its_allocation_and_record() {
         assert_eq!(
             derived("fn f(b: Box<m::Cell>) -> Box<m::Cell> { }").unwrap(),
-            "fn f ( b : Box < m :: Cell > ) -> Box < m :: Cell > { if sizeof ( m :: Cell ) \
-             BangEqual 0 { consumes allocation ( b , sizeof ( m :: Cell ) ) ; } consumes * b ; \
-             if sizeof ( m :: Cell ) BangEqual 0 { produces allocation ( result , sizeof ( m :: \
-             Cell ) ) ; } produces * result ; }"
+            "fn f ( b : Box < m :: Cell > ) -> Box < m :: Cell > { consumes allocation ( b , \
+             sizeof ( m :: Cell ) ) ; consumes * b ; produces allocation ( result , sizeof ( m \
+             :: Cell ) ) ; produces * result ; }"
         );
         let written = "fn f ( b : Box < m :: Cell > ) { consumes * b ; }";
         assert_eq!(derived(written).unwrap(), written);

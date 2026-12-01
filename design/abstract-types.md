@@ -1,10 +1,8 @@
 # Abstract types: generic code verified once for every `T`
 
-Status: approved (2026-12-01). Step 1's `alignof(T)` term and `aligned(p,
-alignof(T))`, step 2's zero-byte ranges and size-zero split at concrete
-instances, and the first half of step 3 (the split at an abstract `T` and
-`sizeof(T) <= isize::MAX`) are implemented; the rest of step 3 and steps 4-5
-are not.
+Status: approved (2026-12-01); section 2 revised the same day to zero-byte
+allocations. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
+`Box<T>` at a type parameter) are implemented; steps 4-5 are not.
 
 ## Scope
 
@@ -29,10 +27,10 @@ contract have no meaning there:
 1. `ensures aligned(result, alignof(T));` — `aligned(p, n)` takes a number,
    and an abstract type's alignment is none. The instantiation is refused at
    parse ("the alignment of an abstract type is not one number").
-2. `allocates(result, sizeof(T));` — an allocation needs `1 <= bytes <=
+2. `allocates(result, sizeof(T));` — an allocation needed `1 <= bytes <=
    PTRDIFF_MAX`, and nothing gives that for `sizeof(T)`. It is not only a
    missing fact: a zero-sized `T` has size 0, and Rust's `Box::new` of one
-   allocates nothing.
+   calls no allocator.
 
 A third problem waits behind them. A generic resource's type parameters are
 bound by `Copy` or `Clone` (`docs/reference/rust.md`, generic resources), so
@@ -89,16 +87,17 @@ are today, with its alignment the maximum of its fields'.
 
 Rust never calls the allocator with size 0: `Box`, `Vec`, `RawVec` and
 `Rc` each test `size_of::<T>() == 0` and use a dangling, aligned, non-null
-pointer instead. The library states that:
+pointer instead. Click models that as an allocation of zero bytes, so every
+box has an allocation and the library states one contract for every `T`:
 
 ```click
 type Box<T> {
-    if sizeof(T) != 0 { owns allocation(self, sizeof(T)); }
+    owns allocation(self, sizeof(T));
     owns *self;
 }
 
 fn Box::new<T>(x: T) -> Box<T> {
-    if sizeof(T) != 0 { allocates(result, sizeof(T)); }
+    allocates(result, sizeof(T));
     produces *result;
     ensures result != 0;
     ensures aligned(result, alignof(T));
@@ -106,13 +105,27 @@ fn Box::new<T>(x: T) -> Box<T> {
 }
 ```
 
-`*self` of a zero-sized `T` covers zero bytes. Owning it owns nothing,
-loading it reads the type's one value, and storing it writes nothing. This
-is the ownership model taking a zero-byte range, not a special case of
-boxes. At a concrete instance the condition is a number, so it folds away
-where the contract is read, and existing boxes of structs and scalars see
-their contracts unchanged. At an abstract `T` it is an ordinary contract
-condition (step 3).
+A zero-byte allocation holds no block: claiming it changes no memory, and
+freeing it, giving up its token, frees nothing. `*self` of a zero-sized `T`
+covers zero bytes. Owning it owns nothing, loading it reads the type's one
+value, and storing it writes nothing. This is the ownership model taking a
+zero-byte range, not a special case of boxes, and generic code over a box
+needs no case on `sizeof(T)`.
+
+A zero-byte allocation's address is not its own. Rust's dangling pointer is
+the type's alignment, so two zero-sized boxes share one address, and a
+dangling pointer may even equal a live allocation's. A new allocation is a
+block whose bytes are disjoint from every other block's, which holds
+trivially for zero bytes, but its address differs from another block's only
+when both are known nonempty. An `allocates` whose size is not a positive
+constant or a layout size its fields make positive returns a block marked
+possibly empty, and a comparison of its address with another pointer is
+decided only by the facts.
+
+Decision (2026-12-01): this replaces an earlier plan in which the library
+split on `if sizeof(T) != 0` around its allocation clauses. That split
+forced every generic proof that makes or frees a box to case on the size;
+a zero-byte allocation needs none.
 
 ### 3. What an abstract type owns, and its drop
 
@@ -126,7 +139,7 @@ Holding a value of `T` holds its `T(v)`:
 
 ```click
 type Box<T> {
-    if sizeof(T) != 0 { owns allocation(self, sizeof(T)); }
+    owns allocation(self, sizeof(T));
     owns *self;
     owns T(*self);
 }
@@ -156,8 +169,9 @@ Everything else is derived.
 A generic proof uses only facts true at every instantiation:
 
 - the layout facts of section 1 hold for every Rust type;
-- a contract's `if sizeof(T) != 0` case split covers both sizes, so a proof
-  that relies on an allocation has first shown the size is not zero;
+- an allocation may be zero bytes, so a proof never relies on a box's
+  allocation holding a byte, and an allocation not known to be nonempty is
+  never taken to have an address of its own;
 - `T(v)` is opaque: generic code cannot unfold it, so it cannot rely on what
   a particular `T` owns.
 
@@ -169,8 +183,9 @@ instance.
 
 1. `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T` verify
    once, and `unboxed(boxed(x))` at `u32` returns `x`.
-2. The same at a zero-sized type, `()` or a crate unit struct: no allocation
-   is made or freed, and the box is not null.
+2. The same at a zero-sized type, `()` or a crate unit struct: the box's
+   allocation is zero bytes, no block is made or freed, and the box is not
+   null.
 3. `Box<Box<u32>>` through the generic functions: dropping the outer box
    frees the inner one, through `T(v)` at `T = Box<u32>`.
 4. `struct Wrap<T> { value: T, count: u32 }` gets a derived type resource and
@@ -185,21 +200,14 @@ Each step is one pull request.
 1. `alignof(T)` as a layout term, and `aligned(p, a)` at a term `a`
    (implemented).
 2. Zero-byte ranges: `*p` of a zero-sized type owns nothing, and loads and
-   stores through it touch nothing. Then the size-zero split in `type Box<T>`,
-   `Box::new<T>` and `Box::drop<T>`, decided at each concrete instance
-   (implemented; `design/charon-trial/zero-sized-boxes`).
-3. `Box<T>` at a type parameter in the Rust importer and sidecars, with the
-   size-zero split as a contract condition at an abstract `T` and the fact
-   `sizeof(T) <= isize::MAX` (acceptance cases 1 and 2).
-   - 3a (implemented; `design/charon-trial/generic-boxes`): guarded
-     `allocates` and `consumes`. A call decides the guard from its facts or
-     splits on it; the result is a fresh block only where the guard holds;
-     `sizeof(T)` is recognized as at most `isize::MAX`; `*result` of a
-     returned `Box<T>` is the whole `T`. `fn boxed<T>(x: T) -> Box<T>`
-     verifies once.
-   - 3b: the type resource `Box<T>(b)` at a type parameter, so generic code
-     that drops a box (`fn unboxed<T>(b: Box<T>) -> T`) holds its guarded
-     allocation; `Box<T>` at an instantiated parameter in the importer.
+   stores through it touch nothing (implemented;
+   `design/charon-trial/zero-sized-boxes`).
+3. `Box<T>` at a type parameter: guarded contract clauses at an abstract `T`
+   (implemented as a general contract feature), `sizeof(T) <= isize::MAX`,
+   zero-byte allocations with possibly-empty identities, the type resource
+   `Box<T>(b)`, and `Box<T>` at a crate-struct type argument in the importer
+   (implemented; `design/charon-trial/generic-boxes`, acceptance cases 1 and
+   2, no written proof).
 4. Abstract type resources `T(v)` and the abstract drop; lift the `Copy` and
    `Clone` bound on generic resources and drop glue (case 3).
 5. Derived type resources and drop glue for generic structs and enums (case
@@ -218,9 +226,9 @@ Acceptance case 5 is part of every step.
   proof; nothing is searched
 - Fast: per abstract type a proof names, a constant number of layout facts;
   `aligned(p, alignof(T))` is checked by the term's identity, one lookup;
-  a zero-byte range is an empty range, no walk
-- Slow: none; a case split on `sizeof(T) != 0` is an ordinary contract
-  condition the existing splitting writes out
+  a zero-byte range is an empty range, no walk; whether a new allocation may
+  be empty is read from the contract's size term and kept in its identity
+- Slow: none
 - Fact-stable: `sizeof(T)` and `alignof(T)` are terms fixed by the type,
   never chosen by facts
 - Failure: acceptance case 5

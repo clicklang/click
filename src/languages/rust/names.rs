@@ -578,9 +578,16 @@ pub(crate) fn resource_instance_display(name: &str) -> Option<String> {
             .map(|argument| {
                 rust_display_name(argument)
                     .or_else(|| resource_instance_display(argument))
-                    // A box's type resource at a scalar, `Box<u64>`.
+                    // A box's type resource at a scalar, `Box<u64>`, or at a
+                    // type parameter, `Box<T>`.
                     .or_else(|| {
-                        (base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
+                        let type_parameter = argument
+                            .chars()
+                            .next()
+                            .is_some_and(|first| first.is_ascii_uppercase())
+                            && argument.chars().all(|c| c.is_ascii_alphanumeric());
+                        ((base == "Box" && SCALAR_NAMES.contains(&argument.as_str()))
+                            || (base == "Box" && type_parameter))
                             .then(|| argument.to_string())
                     })
             })
@@ -645,6 +652,13 @@ mod tests {
         );
         // A name whose arguments are not Rust items is kept.
         assert_eq!(display_rust_names("cell_A3_i32(p)"), "cell_A3_i32(p)");
+        // A box of a type parameter.
+        let mut generic = "Box".to_string();
+        push_type_argument(&mut generic, "T");
+        assert_eq!(
+            display_rust_names(&format!("owns {generic}(b);")),
+            "owns Box<T>(b);"
+        );
         let mut scalar = "Box".to_string();
         push_type_argument(&mut scalar, "u64");
         let mut scalar_option = "Option".to_string();
