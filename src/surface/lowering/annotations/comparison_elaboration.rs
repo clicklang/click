@@ -614,6 +614,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Specialized { .. }
             | SurfaceTerm::IntegerIf { .. }
             | SurfaceTerm::IntegerLet { .. }
+            | SurfaceTerm::IntegerMatch { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. } => {
                 unreachable!(
@@ -852,6 +853,45 @@ impl AnnotationLowerer<'_> {
                     }
                 }
                 self.lower_surface_integer(body, &body_environment)
+            }
+            // As the Syntax lowering reaches an Integer `match`: one unit of
+            // integer work, then the scrutinee, and each arm's body with its
+            // bindings bound to the variant's fields.
+            SurfaceTerm::IntegerMatch { scrutinee, arms } => {
+                check_integer_lowering_work(1)?;
+                let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
+                let mut lowered_arms = Vec::new();
+                for arm in arms {
+                    let fields = scrutinee
+                        .algebraic_type
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == arm.variant)
+                        .map(|variant| variant.fields.clone())
+                        .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
+                    let body_environment =
+                        self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                    let body = self.lower_surface_integer(&arm.body, &body_environment)?;
+                    lowered_arms.push(crate::kernel::SpecIntegerMatchArm {
+                        variant: arm.variant.clone(),
+                        bindings: arm
+                            .bindings
+                            .iter()
+                            .map(SurfaceBinder::kernel_name)
+                            .collect(),
+                        binding_types: fields.clone(),
+                        binding_variables: super::match_binding_variables(
+                            &body_environment,
+                            &arm.bindings,
+                            &fields,
+                        ),
+                        body: Box::new(body),
+                    });
+                }
+                Ok(SpecIntegerExpression::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee),
+                    arms: lowered_arms,
+                })
             }
             // As the Syntax lowering reaches an Integer conditional: one unit
             // of integer work, then its condition and its branches.
@@ -1252,6 +1292,36 @@ impl Elaborator<'_> {
                         value,
                         body,
                     }),
+                }
+            }
+            // An Integer `match` over a scrutinee of a known algebraic type,
+            // with one arm per variant: each body an Integer elaborated with
+            // its bindings at its variant's field types.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                match self.match_arm_field_types(&scrutinee, &arms, typing) {
+                    Some(field_types) => SurfaceTerm::IntegerMatch {
+                        arms: arms
+                            .into_iter()
+                            .zip(field_types)
+                            .map(|(arm, fields)| {
+                                let arm_typing = typing.with_declared_all(
+                                    arm.bindings.iter().zip(&fields).map(|(binding, field)| {
+                                        (
+                                            binding.clone(),
+                                            crate::surface::generics::click_type_from_algebraic_value_type(field),
+                                        )
+                                    }),
+                                );
+                                crate::surface::SurfaceMatchArm {
+                                    body: self.integer_surface_term(arm.body, &arm_typing),
+                                    variant: arm.variant,
+                                    bindings: arm.bindings,
+                                }
+                            })
+                            .collect(),
+                        scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
+                    },
+                    None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
                 }
             }
             // An Integer conditional: its condition a clause, its branches
@@ -1952,6 +2022,41 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// The field types each arm of `match scrutinee { arms }` binds, when
+    /// lowering reads the match: a scrutinee of a known algebraic type, and
+    /// one arm per variant, each binding one name per field. `None` for a
+    /// match lowering refuses, or one whose scrutinee's type is not known
+    /// here.
+    fn match_arm_field_types(
+        &self,
+        scrutinee: &SyntaxTerm,
+        arms: &[crate::surface::AlgebraicMatchArm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<Vec<Vec<AlgebraicValueType>>> {
+        let ClickType::Algebraic(application) =
+            self.contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+        else {
+            return None;
+        };
+        if application.rigid {
+            return None;
+        }
+        let kernel = super::algebraic_kernel_type(self.definitions.functions, &application).ok()?;
+        let mut seen = std::collections::BTreeSet::new();
+        let field_types = arms
+            .iter()
+            .map(|arm| {
+                let schema = kernel
+                    .variants
+                    .iter()
+                    .find(|schema| schema.name == arm.variant)?;
+                (seen.insert(arm.variant.clone()) && arm.bindings.len() == schema.fields.len())
+                    .then(|| schema.fields.clone())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (seen.len() == kernel.variants.len()).then_some(field_types)
     }
 
     /// The definition `name(arguments)` applies, instantiated for its

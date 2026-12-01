@@ -394,6 +394,13 @@ An Integer operand's `let` elaborates to `SurfaceTerm::IntegerLet`: an
 Integer-typed `let` binds an Integer value, and a `let` of a C value at a
 type known here binds that native value, for an Integer body elaborated
 with the name at the value's type.
+An Integer `match` over a scrutinee of a known algebraic type, with one arm
+per variant each binding one name per field, elaborates to
+`SurfaceTerm::IntegerMatch`: the scrutinee an algebraic term, and each
+arm's body an Integer elaborated with its bindings at its variant's field
+types. Lowering binds each arm's names to the variant's fields
+(`symbolic_match_scope`) as the Syntax lowering did. A match lowering
+refuses, or one whose scrutinee's type is not known here, stays `Untyped`.
 An Integer `if c { a } else { b }` elaborates to `SurfaceTerm::IntegerIf`:
 the condition elaborated as a clause where the term is, and owned, since a
 term owns its parts, and Integer branches.
