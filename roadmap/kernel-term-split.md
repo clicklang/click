@@ -127,7 +127,8 @@ for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_vi
 to borrow an observed word. A join through an alias still consults the
 path's equality graph.
 
-Step 11b removes the old thread-ID enum arm. For a still-native
+Step 11b removed the old thread-ID enum arm in [PR 4944](https://github.com/clicklang/click/pull/4944),
+verified on master at `2332aa0d37`. For a still-native
 word field, `KernelTerm::retained_machine_leaf()` returns a word containing a
 strong reference to the typed producer. `MachineOperandView::from(&word)`
 recovers the root without exporting it. The modeled store needs only that
@@ -177,8 +178,8 @@ Arithmetic proof and conversion rules use these interfaces for literal
 tests and result constants. A legacy 128-bit expression still checks
 that its carrier accepts the input before introducing the result.
 
-The constant and variable deletion probe at `a61451c5df` removed both
-old enum arms. The production library check reported errors at 583
+The Step 11c working branch, based on `dbc5d1be00`, was also compiled
+with both the constant and variable enum arms removed. The production library check reported errors at 583
 distinct source lines in 114 files. The source AST's numeric
 `ProgramValue` fields, literal-pattern macros, substitution, and
 proof readers still consume their native forms. The number of compiler
