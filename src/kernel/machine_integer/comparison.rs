@@ -264,26 +264,20 @@ pub(crate) fn retains_int32_match(
         })
 }
 
-/// Select a native equality over a retained int32 fold or its immediate sum.
+/// Select a machine equality over a retained int32 fold or its immediate sum.
 /// Surface raises these operands as explicit Integer observations because
 /// direct machine comparison syntax retains a different comparison node.
-pub(crate) fn native_int32_fold_equality(
-    condition: &OldConditionTerm,
-) -> Option<[&OldMachineTerm; 2]> {
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: crate::kernel::CompareRelation::Equal,
-        left,
-        right,
-    } = condition
+pub(crate) fn int32_fold_equality(
+    condition: BooleanOperandView<'_>,
+) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
+    let (MachineIntegerType::Int32, crate::kernel::CompareRelation::Equal, operands) =
+        condition.comparison()?
     else {
         return None;
     };
-    let operands = [left.as_ref(), right.as_ref()];
     let is_fold = |operand: crate::kernel::MachineOperandView<'_>| operand.fold().is_some();
     operands
         .into_iter()
-        .map(crate::kernel::MachineOperandView::Old)
         .any(|operand| {
             is_fold(operand)
                 || operand.binary().is_some_and(|(format, operator, terms)| {
