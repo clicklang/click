@@ -570,13 +570,28 @@ impl<'a> BooleanOperandView<'a> {
     pub(crate) fn machine_arguments(
         self,
     ) -> Option<(MachineIntegerType, [MachineOperandView<'a>; 2])> {
+        self.machine_predicate()
+            .map(|(operator, operands)| (operator.format(), operands))
+    }
+
+    pub(crate) fn machine_predicate(
+        self,
+    ) -> Option<(
+        crate::kernel::BitvectorComparisonOp,
+        [MachineOperandView<'a>; 2],
+    )> {
+        use crate::kernel::BitvectorComparisonOp;
         self.comparison()
-            .map(|(format, _, arguments)| (format, arguments))
+            .map(|(format, relation, operands)| {
+                (BitvectorComparisonOp::Compare(format, relation), operands)
+            })
             .or_else(|| {
-                self.overflow()
-                    .map(|(format, _, arguments)| (format, arguments))
+                self.overflow().map(|(format, op, operands)| {
+                    (BitvectorComparisonOp::Overflows(format, op), operands)
+                })
             })
     }
+
     pub(crate) fn overflow(
         self,
     ) -> Option<(

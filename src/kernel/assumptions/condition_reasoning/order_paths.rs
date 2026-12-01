@@ -2230,87 +2230,13 @@ pub(in crate::kernel) fn uint64_upper_bound_below_sign_bit(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<(&OldMachineTerm, u32, bool)> {
-    let (left, right, strict) = match (condition, value) {
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            },
-            false,
-        ) => (a, b, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            },
-            false,
-        ) => (a, b, true),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            },
-            false,
-        ) => (b, a, false),
-        (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            },
-            true,
-        )
-        | (
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            },
-            false,
-        ) => (b, a, true),
-        _ => return None,
-    };
+    let (left, right, strict) = held_order_at(MachineIntegerType::UInt64, condition, value)?;
     if left.uint64_as_const().is_some() {
         return None;
     }
     let bound = right.uint64_as_const()?;
     let bound = if strict { bound.checked_sub(1)? } else { bound };
-    (bound <= i32::MAX as u64).then_some((left.as_ref(), bound as u32, strict))
+    (bound <= i32::MAX as u64).then_some((left, bound as u32, strict))
 }
 
 impl PureFactContext {
@@ -2538,35 +2464,27 @@ pub(in crate::kernel) fn held_order_at(
     condition: &OldConditionTerm,
     value: bool,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
-    let OldConditionTerm::Compare {
-        format: condition_format,
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    let (condition_format, relation, operands) =
+        BooleanOperandView::Native(condition).comparison()?;
+    if condition_format != format {
+        return None;
+    }
+    let (
         relation,
-        left,
-        right,
-    } = condition
+        [
+            MachineOperandView::Old(lower),
+            MachineOperandView::Old(upper),
+        ],
+    ) = directed_machine_comparison(relation, operands, value)
     else {
         return None;
     };
-    if *condition_format != format {
-        return None;
+    match relation {
+        Relation::Less => Some((lower, upper, true)),
+        Relation::LessEqual => Some((lower, upper, false)),
+        Relation::Equal | Relation::NotEqual => None,
     }
-    let (lower_first, strict) = match relation {
-        CompareRelation::LessThan => (true, true),
-        CompareRelation::LessEqual => (true, false),
-        CompareRelation::GreaterThan => (false, true),
-        CompareRelation::GreaterEqual => (false, false),
-        CompareRelation::Equal => return None,
-    };
-    let (lower, upper) = if lower_first {
-        (left.as_ref(), right.as_ref())
-    } else {
-        (right.as_ref(), left.as_ref())
-    };
-    Some(if value {
-        (lower, upper, strict)
-    } else {
-        (upper, lower, !strict)
-    })
 }
 
 /// The formats whose order facts the format-indexed order walk

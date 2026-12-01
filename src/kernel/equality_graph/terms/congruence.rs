@@ -2209,36 +2209,33 @@ impl TermClasses {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return Some(self.pointer_equation_node(pair));
         }
-        if let C::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = condition
-        {
-            return self.machine_comparison_node(
-                *format,
-                *relation,
-                [
-                    crate::kernel::MachineOperandView::Old(left),
-                    crate::kernel::MachineOperandView::Old(right),
-                ],
+        if let Some((operator, left, right)) = condition.as_bitvector_comparison() {
+            return self.machine_predicate_node(
+                operator,
+                [left, right].map(crate::kernel::MachineOperandView::Old),
             );
         }
-        let (kind, left, right) = match condition {
-            C::AlgebraicEqual(a, b) => {
-                let (a, b) = self.algebraic_nodes(a, b)?;
-                (AlgebraicEq, a, b)
-            }
-            C::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: a,
-                right: b,
-            } => (Int32AddOverflow, self.intern_int32(a), self.intern_int32(b)),
-            _ => return None,
+        let C::AlgebraicEqual(a, b) = condition else {
+            return None;
         };
-        Some(self.intern_node(Node::Condition(kind, left, right)))
+        let (left, right) = self.algebraic_nodes(a, b)?;
+        Some(self.intern_node(Node::Condition(AlgebraicEq, left, right)))
+    }
+    fn machine_predicate_node(
+        &mut self,
+        operator: crate::kernel::BitvectorComparisonOp,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> Option<u64> {
+        use crate::kernel::BitvectorComparisonOp;
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                self.machine_comparison_node(format, relation, operands)
+            }
+            BitvectorComparisonOp::Overflows(MachineIntegerType::Int32, OverflowOperation::Add) => {
+                Some(self.int32_add_overflow_node(operands))
+            }
+            _ => None,
+        }
     }
     fn pointer_equation_node(&mut self, pair: WrittenPointerEquality<'_>) -> u64 {
         use ConditionKind::*;
@@ -2401,6 +2398,13 @@ impl TermClasses {
             && let Some((op, operands)) = integer_comparison_field(root)
         {
             return Some(self.integer_comparison_node(op, operands.each_ref()));
+        }
+        if let Some((operator, operands)) = operand.machine_predicate()
+            && operands.iter().all(|side| !matches!(side,
+                crate::kernel::MachineOperandView::Shared(root) if !root.is_shared_machine_operand()
+            ))
+        {
+            return self.machine_predicate_node(operator, operands);
         }
         self.condition_node(operand.written_predicate_field()?.as_ref())
     }
@@ -2826,22 +2830,38 @@ impl TermClasses {
             .contains(&(ConditionKind::Int32AddOverflow, value))
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_int32_add_overflow_views(
+    fn int32_add_overflow_node(
         &mut self,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
-        value: bool,
-    ) -> bool {
+    ) -> u64 {
         let [left, right] = operands.map(|operand| match operand {
             crate::kernel::MachineOperandView::Shared(term) => {
                 self.intern_shared_machine(term, W::Bits32)
             }
             crate::kernel::MachineOperandView::Old(term) => self.intern_int32(term),
         });
-        let node = self.intern_node(Node::Condition(
+        self.intern_node(Node::Condition(
             ConditionKind::Int32AddOverflow,
             left,
             right,
-        ));
+        ))
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_int32_add_overflow(
+        &mut self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) {
+        let node = self.int32_add_overflow_node(operands);
+        self.admit_bool_node(node, Some(ConditionKind::Int32AddOverflow), value);
+    }
+
+    pub(in crate::kernel::equality_graph) fn knows_int32_add_overflow_views(
+        &mut self,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        let node = self.int32_add_overflow_node(operands);
         self.register_pending_loads();
         let truth = if value { 1 } else { 2 };
         self.condition_truth
@@ -2941,105 +2961,5 @@ impl TermClasses {
             }
         }
         false
-    }
-}
-
-impl C {
-    pub(in crate::kernel::equality_graph) fn bitvector_sides_for_congruence(
-        &self,
-    ) -> Option<(&T, &T)> {
-        match self {
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: a,
-                right: b,
-            }
-            | Self::Overflows {
-                format: MachineIntegerType::Int32,
-                op: OverflowOperation::Add,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            }
-            | Self::Compare {
-                format: MachineIntegerType::UInt64,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            } => Some((a, b)),
-            _ => None,
-        }
     }
 }

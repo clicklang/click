@@ -878,9 +878,9 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     if condition.producer_view().is_bool_value_form() {
         return None;
     }
-    let widened = condition
-        .try_old_form()
-        .and_then(crate::kernel::machine_integer::comparison::narrow_comparison_as_int32);
+    let widened = crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(
+        condition.producer_view(),
+    );
     let condition = widened.as_ref().unwrap_or(condition);
     if let Some(literal) = condition.producer_view().constant() {
         return Some(SignedArithmeticClaim {

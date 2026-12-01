@@ -301,7 +301,7 @@ impl DifferenceGraph {
 
     pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
         {
             self.assume_stored_condition(&widened, value);
             return;
@@ -341,8 +341,8 @@ impl DifferenceGraph {
             if self.contradictory {
                 return;
             }
-            let lower = self.affine(domain, &lower);
-            let upper = self.affine(domain, &upper);
+            let lower = self.affine(domain, lower);
+            let upper = self.affine(domain, upper);
             // lower - upper <= -strict
             self.constrain(upper, lower, -i128::from(strict));
         }
@@ -1323,7 +1323,7 @@ impl DifferenceGraph {
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         use OldConditionTerm as C;
         if let Some(widened) =
-            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition)
+            crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
         {
             return self.decide_stored(&widened);
         }
@@ -1399,7 +1399,7 @@ impl DifferenceGraph {
         {
             return self.decide_shared_order(&view);
         }
-        let [(domain, ref lower, ref upper, strict)] = condition_orders(condition, true)[..] else {
+        let [(domain, lower, upper, strict)] = condition_orders(condition, true)[..] else {
             return None;
         };
         // An unsigned `a - b` with `b <= a` does not wrap, so it lies in
@@ -2970,149 +2970,32 @@ fn link_parts(
 fn condition_orders(
     condition: &OldConditionTerm,
     value: bool,
-) -> Vec<(Domain, OldMachineTerm, OldMachineTerm, bool)> {
-    use OldConditionTerm as C;
-    let (domain, left, right, strict) = match condition {
-        C::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: a,
-            right: b,
-        } => (Domain::Int32, a, b, true),
-        C::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessEqual,
-            left: a,
-            right: b,
-        } => (Domain::Int32, a, b, false),
-        C::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left: a,
-            right: b,
-        } => (Domain::Int32, b, a, true),
-        C::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left: a,
-            right: b,
-        } => (Domain::Int32, b, a, false),
-        C::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left: a,
-            right: b,
-        } => (Domain::Int64, a, b, true),
-        C::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessEqual,
-            left: a,
-            right: b,
-        } => (Domain::Int64, a, b, false),
-        C::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterThan,
-            left: a,
-            right: b,
-        } => (Domain::Int64, b, a, true),
-        C::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::GreaterEqual,
-            left: a,
-            right: b,
-        } => (Domain::Int64, b, a, false),
-        C::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: a,
-            right: b,
-        } => (Domain::UInt64, a, b, true),
-        C::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessEqual,
-            left: a,
-            right: b,
-        } => (Domain::UInt64, a, b, false),
-        C::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterThan,
-            left: a,
-            right: b,
-        } => (Domain::UInt64, b, a, true),
-        C::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::GreaterEqual,
-            left: a,
-            right: b,
-        } => (Domain::UInt64, b, a, false),
-        C::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::LessThan,
-            left: a,
-            right: b,
-        } => (Domain::UInt32, a, b, true),
-        C::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::LessEqual,
-            left: a,
-            right: b,
-        } => (Domain::UInt32, a, b, false),
-        C::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::GreaterThan,
-            left: a,
-            right: b,
-        } => (Domain::UInt32, b, a, true),
-        C::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::GreaterEqual,
-            left: a,
-            right: b,
-        } => (Domain::UInt32, b, a, false),
-        C::Compare {
-            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: a,
-            right: b,
-        }
-        | C::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: a,
-            right: b,
-        } if value => {
-            let domains: &[Domain] = if matches!(
-                condition,
-                C::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    ..
-                }
-            ) {
-                &[Domain::Int32]
-            } else {
-                &[Domain::Int64, Domain::UInt64]
-            };
-            let (a, b) = (a.as_ref(), b.as_ref());
-            return domains
-                .iter()
-                .flat_map(|domain| {
-                    [
-                        (*domain, a.clone(), b.clone(), false),
-                        (*domain, b.clone(), a.clone(), false),
-                    ]
-                })
-                .collect();
-        }
-        _ => return Vec::new(),
+) -> Vec<(Domain, &OldMachineTerm, &OldMachineTerm, bool)> {
+    use crate::kernel::BitvectorComparisonOp;
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+    let Some((BitvectorComparisonOp::Compare(format, relation), left, right)) =
+        condition.as_bitvector_comparison()
+    else {
+        return Vec::new();
     };
-    let (left, right) = (left.as_ref().clone(), right.as_ref().clone());
-    if value {
-        vec![(domain, left, right, strict)]
-    } else {
-        // not (l < r) is r <= l; not (l <= r) is r < l.
-        vec![(domain, right, left, !strict)]
+    if relation == CompareRelation::Equal {
+        let domains = match (format, value) {
+            (
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+                true,
+            ) => equality_domains(format),
+            _ => return Vec::new(),
+        };
+        return domains
+            .iter()
+            .flat_map(|&domain| [(domain, left, right, false), (domain, right, left, false)])
+            .collect();
     }
+    let Some(domain) = order_domain(format) else {
+        return Vec::new();
+    };
+    let (relation, [left, right]) = directed_machine_comparison(relation, [left, right], value);
+    vec![(domain, left, right, relation == Relation::Less)]
 }
 
 #[cfg(test)]
