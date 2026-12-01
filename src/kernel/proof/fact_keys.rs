@@ -1558,6 +1558,18 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             fold_keys::integer_operand_key(operand, bindings, next_binder)?,
                         )
                     }
+                    V::Shared(root) if matches!(root.node(), N::BoolCast { .. }) => {
+                        alpha_work_checkpoint(bindings, 1)?;
+                        let (destination, guard) = view.boolean_conversion()?;
+                        AlphaBitvectorKey::BoolCast(
+                            destination,
+                            Box::new(alpha_condition_view_key::<ALLOW_LOADS>(
+                                guard.producer_view(),
+                                bindings,
+                                next_binder,
+                            )?),
+                        )
+                    }
                     V::Shared(root) if root.machine_conversion_leaf().is_some() => {
                         alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
                             root.machine_conversion_leaf().expect("conversion leaf"),

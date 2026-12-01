@@ -922,6 +922,9 @@ impl KernelTermExport {
             return Ok(atom);
         }
         match term.node() {
+            KernelTermNode::BoolCast { .. } => {
+                term.written_bool_cast().ok_or("Boolean cast operand")
+            }
             KernelTermNode::MemoryLoad { .. } => {
                 Ok(term.machine_read_leaf().expect("read descriptor").clone())
             }
