@@ -12240,11 +12240,10 @@ fn aliased_operands(
     condition: &OldConditionTerm,
 ) -> Option<bool> {
     use OldConditionTerm as C;
-    let (ty, operation, a, b) =
-        super::machine_integer::representation::overflow_operation(condition)?;
-    let (OldMachineTerm::Variable(left), OldMachineTerm::Variable(right)) = (a, b) else {
-        return None;
-    };
+    let (ty, operation, [a, b]) = super::machine_integer::representation::overflow_operation(
+        BooleanOperandView::Native(condition),
+    )?;
+    let (left, right) = (a.variable()?, b.variable()?);
     if left == right
         || !crate::kernel::eval::is_load_variable(left)
         || !crate::kernel::eval::is_load_variable(right)
@@ -12283,13 +12282,8 @@ fn aliased_operands(
     {
         return None;
     }
-    let itself = super::machine_integer::representation::overflow_condition(
-        ty,
-        operation,
-        Box::new(a.clone()),
-        Box::new(a.clone()),
-    )?;
-    graph.decide(&itself)
+    let itself = StoredConditionTerm::written_overflow(ty, operation.overflow_kind(), [a, a]);
+    graph.decide_stored(&itself)
 }
 
 /// `proposition` with exact machine observations read in their native carrier.

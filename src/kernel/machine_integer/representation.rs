@@ -16,7 +16,7 @@
 
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
-use crate::kernel::{CompareRelation, OverflowOperation};
+use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
 use crate::kernel::{MachineIntegerType, OldConditionTerm, OldMachineTerm};
 
 /// The word a format's values ride in, which decides its nodes.
@@ -313,14 +313,6 @@ pub(crate) fn files_definedness(ty: MachineIntegerType) -> bool {
     matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::Int64)
 }
 
-fn overflow_operation_of(operation: Operation) -> OverflowOperation {
-    match operation {
-        Operation::Add => OverflowOperation::Add,
-        Operation::Subtract => OverflowOperation::Subtract,
-        Operation::Multiply => OverflowOperation::Multiply,
-    }
-}
-
 /// The overflow test of `left op right` at `ty`, as the unsimplified node
 /// a definedness fact files. `None` where `ty` has no overflow test
 /// ([`has_overflow_test`]).
@@ -332,7 +324,7 @@ pub(crate) fn overflow_condition(
 ) -> Option<OldConditionTerm> {
     has_overflow_test(ty).then(|| OldConditionTerm::Overflows {
         format: ty,
-        op: overflow_operation_of(operation),
+        op: operation.overflow_kind(),
         left,
         right,
     })
@@ -341,24 +333,11 @@ pub(crate) fn overflow_condition(
 /// The format, operation and operands of an overflow test of `+`, `-` or
 /// `*`.
 pub(crate) fn overflow_operation(
-    condition: &OldConditionTerm,
-) -> Option<(
-    MachineIntegerType,
-    Operation,
-    &OldMachineTerm,
-    &OldMachineTerm,
-)> {
-    let OldConditionTerm::Overflows {
-        format,
-        op,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    let operation = Operation::from_overflow(*op)?;
-    has_overflow_test(*format).then_some((*format, operation, &**left, &**right))
+    condition: BooleanOperandView<'_>,
+) -> Option<(MachineIntegerType, Operation, [MachineOperandView<'_>; 2])> {
+    let (format, op, operands) = condition.overflow()?;
+    let operation = Operation::from_overflow(op)?;
+    has_overflow_test(format).then_some((format, operation, operands))
 }
 
 /// A truncating quotient, floor right shift or remainder.

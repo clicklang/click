@@ -83,17 +83,12 @@ impl PureFactContext {
         if let Some(value) = self.exact_condition_value(condition) {
             return Some(value);
         }
-        if let Some((format, operation, left, right)) =
-            crate::kernel::machine_integer::representation::overflow_operation(condition)
+        if let Some((format, operation, operands)) =
+            crate::kernel::machine_integer::representation::overflow_operation(
+                BooleanOperandView::Native(condition),
+            )
         {
-            return self.decide_ring_overflow(
-                format,
-                operation,
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ],
-            );
+            return self.decide_ring_overflow(format, operation, operands);
         }
         match condition {
             OldConditionTerm::Overflows {
