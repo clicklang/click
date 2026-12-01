@@ -1545,6 +1545,32 @@ pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec
     integer_observations_of_native_comparison(proposition)
 }
 
+/// The base whose positivity proves `x - 1 >= 0`, `0 <= x - 1`, or
+/// `x - 1 < x`. These signed 32-bit orders require a literal decrement.
+pub(in crate::kernel) fn positive_decrement_base(
+    condition: BooleanOperandView<'_>,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::CompareRelation as R;
+    let (MachineIntegerType::Int32, relation, [left, right]) = condition.comparison()? else {
+        return None;
+    };
+    let (decrement, other) = match relation {
+        R::GreaterEqual | R::LessThan => (left, right),
+        R::LessEqual => (right, left),
+        _ => return None,
+    };
+    let (base, 1) = decrement.int32_subtract_const_parts()? else {
+        return None;
+    };
+    if relation == R::LessThan {
+        crate::kernel::machine_operand_syntax_cmp(base, other)
+            .is_eq()
+            .then_some(base)
+    } else {
+        (other.literal() == Some(OldMachineTerm::constant(0))).then_some(base)
+    }
+}
+
 /// A native 8- or 16-bit comparison as the signed `int32` comparison of its
 /// operands' widenings, which hold the same values (rule K8): `a <=_u8 b`
 /// holds exactly when `widen(a) <= widen(b)` does. Order and interval

@@ -743,49 +743,17 @@ impl SelectedFacts<'_> {
             } if self.selected_positive_offset_is_proven_above(V::Old(left), V::Old(right)) => {
                 Some(true)
             }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left,
-                right,
-            } if right.as_ref() == &OldMachineTerm::constant(0)
-                && left.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
-                        base,
-                        OldMachineTerm::constant(0),
-                    )) == Some(true)
-                }) =>
-            {
-                Some(true)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } if left.as_ref() == &OldMachineTerm::constant(0)
-                && right.as_ref().subtract_one_base().is_some_and(|base| {
-                    self.exact_written_condition_value(&StoredConditionTerm::signed_greater_than(
-                        base,
-                        OldMachineTerm::constant(0),
-                    )) == Some(true)
-                }) =>
-            {
-                Some(true)
-            }
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left,
-                right,
-            } if left.as_ref().subtract_one_base().is_some_and(|base| {
-                &base == right.as_ref()
-                    && self.exact_written_condition_value(
-                        &StoredConditionTerm::signed_greater_than(
-                            base,
-                            OldMachineTerm::constant(0),
-                        ),
-                    ) == Some(true)
+            _ if crate::kernel::machine_integer::comparison::positive_decrement_base(
+                BooleanOperandView::Native(condition),
+            )
+            .is_some_and(|base| {
+                let premise =
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [base, V::Old(&OldMachineTerm::constant(0))],
+                    );
+                self.exact_written_condition_value(&premise) == Some(true)
             }) =>
             {
                 Some(true)

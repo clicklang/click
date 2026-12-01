@@ -458,8 +458,10 @@ fn definedness_is_the_range_of_the_exact_result_at_every_format() {
             let condition =
                 condition.unwrap_or_else(|| panic!("{ty:?} {operation:?} has an overflow test"));
             assert!(
-                representation::overflow_operation(&condition)
-                    .is_some_and(|(found, op, _, _)| found == ty && op == operation),
+                representation::overflow_operation(crate::kernel::BooleanOperandView::Native(
+                    &condition
+                ))
+                .is_some_and(|(found, op, _)| found == ty && op == operation),
                 "{ty:?} {operation:?}"
             );
             let fact = Proposition::condition_is(condition, false);

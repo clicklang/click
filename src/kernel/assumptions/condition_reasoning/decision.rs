@@ -313,7 +313,7 @@ impl PureFactContext {
     pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
-            || self.decide_unrecorded(condition),
+            || self.decide_unrecorded(BooleanOperandView::Native(condition)),
         );
         if let Some(value) = result
             && implicit_consulted_premises_capturing()
@@ -326,7 +326,7 @@ impl PureFactContext {
         result
     }
 
-    pub(super) fn decide_unrecorded(&self, condition: &OldConditionTerm) -> Option<bool> {
+    pub(super) fn decide_unrecorded(&self, condition: BooleanOperandView<'_>) -> Option<bool> {
         if solve_reasoning_interrupted() {
             return None;
         }
@@ -334,16 +334,19 @@ impl PureFactContext {
         // these facts, including a fact it showed implied and so was never
         // added (`docs/internals/verification-efficiency.md`). Only a graph already built
         // is read, so a context that withdrew a fact does not rebuild one.
-        if let Some(value) = self
-            .difference_graph
-            .built()
-            .and_then(|graph| graph.decide(condition))
+        if let Some(graph) = self.difference_graph.built()
+            && let Some(value) = match condition {
+                BooleanOperandView::Native(written) => graph.decide(written),
+                BooleanOperandView::Shared(_) => graph.decide_stored(&condition.stored_field()),
+            }
         {
             return Some(value);
         }
-        self.memoized_condition_decision(ConditionDecisionKey::Written(condition.clone()), || {
-            self.decide_inner(condition)
-        })
+        let written = condition.native();
+        self.memoized_condition_decision(
+            ConditionDecisionKey::Written(written.as_ref().clone()),
+            || self.decide_inner(&written),
+        )
     }
 
     fn memoized_condition_decision(
@@ -1106,12 +1109,19 @@ impl PureFactContext {
             return self.decide(view.native_leaf()?);
         };
         let is_integer = view.is_integer_comparison();
-        if !is_integer && !view.is_bool_value_form() {
+        let is_overflow = matches!(
+            root.node(),
+            crate::kernel::KernelTermNode::BoolOverflow { .. }
+        );
+        if !is_integer && !is_overflow && !view.is_bool_value_form() {
             return self.decide(&view.native());
         }
         let result = crate::instrumentation::with_decision_fuel(
             crate::instrumentation::DECISION_FUEL_LIMIT,
             || {
+                if is_overflow {
+                    return self.decide_unrecorded(view);
+                }
                 if solve_reasoning_interrupted() {
                     return None;
                 }

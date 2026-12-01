@@ -659,6 +659,12 @@ equalities from borrowed operands. Both accept a fold on either side of
 the equality, including one inside an immediate addition.
 [PR 4831](https://github.com/clicklang/click/pull/4831)
 
+The difference graph accepts and decides signed overflow predicates through
+borrowed machine operands. Stored no-overflow facts keep their operation and
+word width, and only addition and multiplication can reverse the operands.
+The graph's unit, Markdown, Rust import and example checks passed.
+[PR 4833](https://github.com/clicklang/click/pull/4833)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
