@@ -116,6 +116,25 @@ fn contract_interface_argument_views(
     state
 }
 
+/// Bind the checked exit value without crossing a native representation.
+/// These are the same unqualified local rules used by the contract view before.
+pub(in crate::kernel) fn bind_contract_exit_value(
+    state: &mut ExecutionState,
+    name: crate::kernel::BindingName,
+    value: &StoredExecutionValue,
+    ty: ProgramType,
+) {
+    state.locals.set_retained_typed_with_all_qualifiers(
+        name,
+        value.clone(),
+        ty,
+        false,
+        false,
+        false,
+        false,
+    );
+}
+
 pub(super) fn set_function_result(
     state: &mut ExecutionState,
     function: &ProgramFunction,

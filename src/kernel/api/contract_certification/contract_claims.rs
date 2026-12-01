@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::functions::bind_contract_exit_value;
 use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
 mod publication;
@@ -671,7 +672,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
                 value,
                 ..
             } if pointer.base.is_local_block()
-                || store_is_self_materialization(base, pointer, value.native()) =>
+                || store_is_self_materialization(base, pointer, value.value()) =>
             {
                 Some(base)
             }
@@ -691,25 +692,21 @@ pub(crate) fn matching_recomputed_call_havoc_views(
     fn store_is_self_materialization(
         base: &SharedMemory,
         pointer: &Address,
-        value: &ProgramValue,
+        value: &crate::kernel::ExecutionValue,
     ) -> bool {
-        let (ProgramValue::Int8(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int16(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int32(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt8(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt16(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt32(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::Int64(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))
-        | ProgramValue::UInt64(OldMachineTerm::MemoryLoad(load_memory, load_pointer, kind))) =
-            value
-        else {
+        let Some((format, operand)) = value.machine() else {
             return false;
         };
-        // Storing a read back is a no-op only when it is the cell's own read:
-        // a narrower or differently signed read changes the cell.
-        load_pointer.as_ref() == pointer
-            && kind.reads_value(value)
-            && intern_memory_ref(load_memory.memory()).arena_id() == base.arena_id()
+        if format.format().bits() > 64 {
+            return false;
+        }
+        let Some((point, load_pointer, kind)) = operand.written_read_point() else {
+            return false;
+        };
+        // Storing a read back is a no-op only for the same cell and read kind.
+        load_pointer == pointer
+            && LoadKind::of_type(format.program_type()) == Some(kind)
+            && point.shared_memory().arena_id() == base.arena_id()
     }
     fn match_inner(
         left: &SymbolicMemory,
@@ -2290,25 +2287,6 @@ fn contract_view_of_entry(
         }
     }
     entry_state
-}
-
-/// Bind the checked exit value without crossing a native representation.
-/// These are the same unqualified local rules used by the contract view before.
-fn bind_contract_exit_value(
-    state: &mut ExecutionState,
-    name: crate::kernel::BindingName,
-    value: &StoredExecutionValue,
-    ty: ProgramType,
-) {
-    state.locals.set_retained_typed_with_all_qualifiers(
-        name,
-        value.clone(),
-        ty,
-        false,
-        false,
-        false,
-        false,
-    );
 }
 
 /// Failure to prepare the goal for a declared postcondition at an outcome.
