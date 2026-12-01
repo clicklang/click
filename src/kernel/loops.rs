@@ -1171,13 +1171,14 @@ fn execute_modeled_pthread_create_paths(
                             }
                             let failure = prepared.failure();
                             let (success, handle) = prepared.success();
+                            let handle = handle.machine_root();
                             let checked_failure_value =
                                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(0));
                             let slot = &path.values[0];
                             let checked_success = modeled_pthread_handle_store(
                                 success.parent(),
                                 slot,
-                                handle.program_value(),
+                                ExecutionValue::Shared(handle.clone()).into_native(),
                                 &current,
                                 environment,
                                 budget,
@@ -1239,7 +1240,7 @@ fn execute_modeled_pthread_create_paths(
                                         Some(super::threads::PendingThreadCreate::new(
                                             status,
                                             output_slot.clone(),
-                                            handle.program_value(),
+                                            handle,
                                             &success,
                                             &failure,
                                         ));
@@ -1289,7 +1290,7 @@ fn execute_modeled_pthread_join_paths(
         )]);
     }
     let mut paths = Vec::new();
-    for mut path in super::functions::evaluate_program_arguments_paths(
+    for mut path in super::functions::evaluate_retained_program_arguments_paths(
         state,
         arguments,
         assumptions,
@@ -1309,10 +1310,13 @@ fn execute_modeled_pthread_join_paths(
                 FunctionOutcome::RuntimeError(error) => StatementOutcome::RuntimeError(error),
                 _ => refusal("modeled-pthread join argument did not evaluate"),
             }
-        } else if !matches!(&path.values[1], ProgramValue::Pointer(pointer) if pointer.is_null()) {
+        } else if !path.values[1]
+            .pointer()
+            .is_some_and(|pointer| pointer.is_null())
+        {
             refusal("modeled-pthread join requires a null result slot")
         } else if let Some(handle) =
-            super::threads::ThreadHandle::resolve_program_value(&path.values[0], &current)
+            super::threads::ThreadHandle::resolve_value(&path.values[0], &current)
         {
             let joined = super::threads::ThreadContext::new(state.clone()).and_then(|context| {
                 context

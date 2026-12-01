@@ -485,7 +485,10 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
             MachineIntegerOperand::Shared { term, .. }
-                if matches!(term.node(), KernelTermNode::Call { .. }) =>
+                if matches!(
+                    term.node(),
+                    KernelTermNode::Call { .. } | KernelTermNode::ThreadHandle(_)
+                ) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -510,6 +513,21 @@ pub(crate) struct MachineMatchArmView<'a> {
 }
 
 impl<'a> MachineOperandView<'a> {
+    /// Identity of an opaque pthread word, independent of its observation format.
+    pub(crate) fn thread_handle(self) -> Option<ThreadHandleId> {
+        let written = match self {
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::ThreadHandle(id) => return Some(*id),
+                _ => root.retained_machine_input()?,
+            },
+            Self::Old(written) => written,
+        };
+        match written {
+            OldMachineTerm::ThreadHandle(id) => Some(*id),
+            _ => None,
+        }
+    }
+
     /// The exact address supplied by a numeric pointer observation.
     pub(crate) fn integer_address(self) -> Option<&'a SharedAddress> {
         let native = match self {

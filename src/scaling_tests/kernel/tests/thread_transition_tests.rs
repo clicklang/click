@@ -24,7 +24,7 @@ fn pending_status_resolution_scales_with_explicit_intervening_work() {
         let mut pending = PendingThreadCreate::new(
             status.clone(),
             Address::null(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
+            ThreadHandle(890_001).machine_root(),
             &base,
             &base,
         );

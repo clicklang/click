@@ -12,6 +12,13 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    pub(crate) fn thread_handle(id: ThreadHandleId) -> Self {
+        Self::intern(
+            KernelType::Program(ProgramType::UInt64),
+            KernelTermNode::ThreadHandle(id),
+        )
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
