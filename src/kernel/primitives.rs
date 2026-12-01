@@ -16765,7 +16765,9 @@ pub struct ExecutionPureFact {
     /// state, since the producer's state and pointer are the authority.
     pub(super) generated_load_binding: Option<Box<GeneratedLoadBinding>>,
     /// Checked callback-read evidence, independent of scalar-variable naming.
-    pub(super) checked_pointer_read: Option<Box<(Address, SharedMemory, Address)>>,
+    /// A checked pointer read: its value, the point it was read at, and the
+    /// cell it read.
+    pub(super) checked_pointer_read: Option<Box<(Address, ProgramPoint, Address)>>,
     pub(super) generated_load_source_events: GeneratedLoadSourceEvents,
     pub(super) reference_observation: super::source_access::ReferenceObservationSource,
 }

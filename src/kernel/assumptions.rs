@@ -4577,16 +4577,7 @@ impl PureFactContext {
     /// Reconcile a retained, checked pointer read with a cached alias value.
     /// Only spellings in its checked address class are queried in this exact
     /// state. Logical term construction does not perform this cell search.
-    pub(in crate::kernel) fn register_checked_pointer_read(
-        &self,
-        value: &Address,
-        memory: &SharedMemory,
-        address: &Address,
-    ) {
-        self.register_checked_pointer_read_at(value, memory, None, address);
-    }
-
-    /// [`Self::register_checked_pointer_read`] of a read made at `site`.
+    /// The read was made at `site`.
     pub(in crate::kernel) fn register_checked_pointer_read_at(
         &self,
         value: &Address,
@@ -11620,8 +11611,13 @@ impl ExecutionPureFact {
         if !self.is_certified() {
             return;
         }
-        if let Some((value, memory, address)) = self.checked_pointer_read.as_deref() {
-            context.register_checked_pointer_read(value, memory, address);
+        if let Some((value, point, address)) = self.checked_pointer_read.as_deref() {
+            context.register_checked_pointer_read_at(
+                value,
+                point.shared_memory(),
+                Some(point),
+                address,
+            );
         }
         if self.is_logical_read_equation() {
             match self.proposition() {
@@ -11743,13 +11739,10 @@ impl ExecutionPureFact {
         value: Pointer,
         observed: Address,
     ) -> Self {
-        let evidence = value.address().as_loaded_value().map(|read| {
-            Box::new((
-                value.address().clone(),
-                read.defining_memory,
-                read.defining_address,
-            ))
-        });
+        let evidence = value
+            .address()
+            .as_loaded_value()
+            .map(|read| Box::new((value.address().clone(), read.point, read.defining_address)));
         Self {
             checked_pointer_read: evidence,
             ..Self::logical_read_equation(value, observed)
