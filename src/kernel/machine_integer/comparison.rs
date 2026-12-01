@@ -1557,10 +1557,17 @@ pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec
 pub(in crate::kernel) fn positive_decrement_base(
     condition: BooleanOperandView<'_>,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::CompareRelation as R;
-    let (MachineIntegerType::Int32, relation, [left, right]) = condition.comparison()? else {
+    let (MachineIntegerType::Int32, relation, operands) = condition.comparison()? else {
         return None;
     };
+    positive_decrement_base_of_operands(relation, operands)
+}
+
+pub(in crate::kernel) fn positive_decrement_base_of_operands(
+    relation: CompareRelation,
+    [left, right]: [crate::kernel::MachineOperandView<'_>; 2],
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::CompareRelation as R;
     let (decrement, other) = match relation {
         R::GreaterEqual | R::LessThan => (left, right),
         R::LessEqual => (right, left),

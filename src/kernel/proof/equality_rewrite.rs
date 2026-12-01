@@ -204,22 +204,27 @@ fn same_comparison_with_named_store_reads(left: &Proposition, right: &Propositio
                         && named.names_detached_store_read(detached, address, *kind))
     }
 
-    let Some((
-        OldConditionTerm::Compare {
-            format,
-            relation,
-            left: lhs,
-            right: rhs,
-        },
-        truth,
-    )) = left.old_condition()
+    let (Proposition::ConditionIs(left, truth), Proposition::ConditionIs(right, other_truth)) =
+        (left, right)
     else {
         return false;
     };
-    matches!(right.old_condition(),
-        Some((OldConditionTerm::Compare { format: other_format, relation: other_relation, left, right }, other_truth))
-            if format == other_format && relation == other_relation && truth == other_truth
-                && same_operand(lhs, left) && same_operand(rhs, right))
+    if truth != other_truth {
+        return false;
+    }
+    let (Some((format, relation, left)), Some((other_format, other_relation, right))) = (
+        left.producer_view().comparison(),
+        right.producer_view().comparison(),
+    ) else {
+        return false;
+    };
+    (format, relation) == (other_format, other_relation)
+        && left.into_iter().zip(right).all(|(left, right)| {
+            same_operand(
+                &left.written_predicate_operand(),
+                &right.written_predicate_operand(),
+            )
+        })
 }
 
 impl PureFactStore {
@@ -4643,6 +4648,59 @@ mod tests {
         assert!(result.try_present_as(&equality(y.clone(), load(memory.clone()))));
         let (obligation, _) = result.into_obligation((), None::<()>);
         assert_eq!(obligation.proposition(), &equality(y, load(memory)));
+    }
+
+    #[test]
+    fn stored_comparison_presentation_accepts_only_the_selected_store_receipt() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let written = entry.clone().with_memory(entry.memory().clone().store(
+            pointer.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(42)),
+        ));
+        let point = written
+            .program_point()
+            .ordinary_typed_version(&pointer, ProgramType::Int32)
+            .expect("defining store receipt");
+        let load = |point| {
+            OldMachineTerm::read_named(point, pointer.clone(), crate::kernel::LoadKind::Int32)
+        };
+        let detached = load(ProgramPoint::at(point.shared_memory()));
+        let indexed = load(point);
+        let other = load(ProgramPoint::at(entry.program_point().shared_memory()));
+        assert_ne!(detached, indexed);
+        let value = OldMachineTerm::Variable(Variable(979235));
+        let comparison = |format, left, right| {
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [left, right].map(MachineOperandView::Old),
+            )
+        };
+        let initial = comparison(MachineIntegerType::Int32, &value, &detached);
+        let matching = comparison(MachineIntegerType::Int32, &value, &indexed);
+        let source = Proposition::condition_is(initial.clone(), true);
+        let target = Proposition::condition_is(matching.clone(), true);
+        assert!(same_comparison_with_named_store_reads(&source, &target));
+        assert!(!same_comparison_with_named_store_reads(&target, &source));
+        assert!(!same_comparison_with_named_store_reads(
+            &source,
+            &Proposition::condition_is(matching.clone(), false)
+        ));
+        for field in [
+            comparison(MachineIntegerType::Int32, &indexed, &value),
+            comparison(MachineIntegerType::UInt32, &value, &indexed),
+            comparison(MachineIntegerType::Int32, &value, &other),
+        ] {
+            assert!(!same_comparison_with_named_store_reads(
+                &source,
+                &Proposition::condition_is(field, true)
+            ));
+        }
+        for field in [initial, matching] {
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
     }
 
     #[test]

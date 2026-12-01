@@ -228,31 +228,29 @@ impl super::ProofSearch<PureFactContext> {
                     )
             }
             Proposition::ConditionIs(condition, value) => {
-                context.decide_boolean_operand(condition.producer_view()) == Some(*value)
-                    // The memory DAG answers first where it can: a bounded
-                    // walk over named derivation edges, ahead of the deep
-                    // canonicalization below.
+                let view = condition.producer_view();
+                context.decide_boolean_operand(view) == Some(*value)
                     || *value
-                        && matches!(
-                            condition.old_form(),
-                            OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, left, right }
-                                if atomic_loads_equal_along_memory_derivations(
-                                    left, right, context,
-                                )
-                        )
-                    // Two terms for one value that differ only
-                    // representationally (memory states embedded in loads,
-                    // including under folds and conditionals) are equal by
-                    // deep canonicalization; both calls use complete,
-                    // input-linear worklists.
-                    || *value
-                        && matches!(
-                            condition.old_form(),
-                            OldConditionTerm::Compare { format: MachineIntegerType::Int32 | MachineIntegerType::UInt32, relation: CompareRelation::Equal, left, right }
-                                if canonicalize_atomic_loads(left)
-                                        == canonicalize_atomic_loads(right)
-                        )
-                    || context.proves_condition_from_facts(SearchPermission::new(), condition.producer_view(), *value)
+                        && view
+                            .comparison()
+                            .is_some_and(|(format, relation, operands)| {
+                                if !matches!(
+                                    format,
+                                    MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                                ) || relation != CompareRelation::Equal
+                                {
+                                    return false;
+                                }
+                                let [left, right] = operands.map(
+                                    crate::kernel::MachineOperandView::written_predicate_operand,
+                                );
+                                // Try the bounded memory derivation before walking
+                                // both operands to canonicalize every load.
+                                atomic_loads_equal_along_memory_derivations(&left, &right, context)
+                                    || canonicalize_atomic_loads(&left)
+                                        == canonicalize_atomic_loads(&right)
+                            })
+                    || context.proves_condition_from_facts(SearchPermission::new(), view, *value)
             }
             Proposition::And(left, right) => {
                 crate::kernel::search::ProofSearch::proves(context, left)
@@ -942,18 +940,12 @@ impl super::ProofSearch<PureFactContext> {
             // a positive answer still needs selected premises and a fresh
             // restricted kernel query before it can become evidence.
             if extended_rules
-                && matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(
-                        _,
-                        _
-                    ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::Equal,
-                            ..
-                        } | OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            ..
-                        } | OldConditionTerm::AddressOffsetEqual(..), _))))
+                && matches!(&proposition, Proposition::ConditionIs(condition, _) if {
+                    let view = condition.producer_view();
+                    view.pointer_offsets().is_some() || matches!(view.comparison(),
+                        Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+                            CompareRelation::Equal, _)))
+                })
                 && crate::kernel::SelectedFacts::for_search(context, SearchPermission::new())
                     .proves_atomic_for_derivation_with_id(proposition, extended_rules)
                     .0
