@@ -46,7 +46,6 @@ pub(crate) fn structural_machine_comparison_view(
             }
             crate::kernel::MachineOperandView::Shared(root)
                 if format.format().bits() == 32
-                    && relation != crate::kernel::CompareRelation::Equal
                     && let Some(atom) = root.written_machine_atom() =>
             {
                 return Some(ComparisonOperand::Owned(atom));
@@ -872,15 +871,15 @@ fn condition_for_operand_views_in(
 pub(crate) fn retained_arithmetic_comparison(
     condition: &OldConditionTerm,
 ) -> Option<StoredConditionTerm> {
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
+    let (format, relation, operands) = BooleanOperandView::Native(condition).comparison()?;
+    retained_operand_comparison(format, relation, operands)
+}
+
+pub(crate) fn retained_operand_comparison(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    operands: [crate::kernel::MachineOperandView<'_>; 2],
+) -> Option<StoredConditionTerm> {
     if !matches!(
         format,
         MachineIntegerType::Int32
@@ -891,7 +890,6 @@ pub(crate) fn retained_arithmetic_comparison(
         return None;
     }
     use crate::kernel::{KernelTerm, MachineBinaryOp as O, MachineOperandView as V};
-    let operands = [V::Old(left), V::Old(right)];
     let roots = operands.map(|operand| {
         operand
             .binary()
@@ -907,14 +905,14 @@ pub(crate) fn retained_arithmetic_comparison(
                         | O::ShiftRight
                 )
             })
-            .map(|_| KernelTerm::retained_machine_operand(*format, operand))
+            .map(|_| KernelTerm::retained_machine_operand(format, operand))
     });
     if roots.iter().all(Option::is_none) {
         return None;
     }
     Some(condition_for_operand_views(
-        *format,
-        *relation,
+        format,
+        relation,
         std::array::from_fn(|i| roots[i].as_ref().map(V::Shared).unwrap_or(operands[i])),
     ))
 }

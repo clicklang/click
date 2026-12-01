@@ -302,6 +302,7 @@ mod tests {
             (&signed, MachineIntegerType::Int32),
             (&unsigned, MachineIntegerType::UInt32),
         ] {
+            assert!(condition.available_written().is_none());
             let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
             assert_eq!((format, relation), (expected, CompareRelation::Equal));
             assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));

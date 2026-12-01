@@ -1002,7 +1002,20 @@ impl StoredConditionTerm {
         )
     }
 
-    pub(super) fn machine_predicate_operands(
+    pub(super) fn written_word32_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Self {
+        let operands =
+            Self::machine_predicate_operands(format, [left, right].map(MachineOperandView::Old));
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format, relation, operands,
+        )))
+    }
+
+    fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> [KernelTerm; 2] {
