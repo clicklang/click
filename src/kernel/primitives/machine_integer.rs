@@ -499,35 +499,9 @@ impl MachineIntegerType {
         self,
         value: &OldMachineTerm,
     ) -> Option<MachineIntegerConstant> {
-        match (self, value) {
-            (
-                Self::Int8
-                | Self::UInt8
-                | Self::Int16
-                | Self::UInt16
-                | Self::Int128
-                | Self::UInt128,
-                native_constant!(format, bits),
-            ) if *format == self => {
-                Some(MachineIntegerConstant::from_term_bits(self.format(), *bits))
-            }
-            (Self::Int32, bits32_constant!(value)) => MachineIntegerConstant::from_signed(
-                self.format(),
-                i128::from(constant_u32(*value) as i32),
-            ),
-            (Self::UInt32, bits32_constant!(value)) => MachineIntegerConstant::from_unsigned(
-                self.format(),
-                u128::from(constant_u32(*value)),
-            ),
-            (Self::Int64, int64_constant!(value)) => {
-                MachineIntegerConstant::from_signed(self.format(), i128::from(constant_i64(*value)))
-            }
-            (Self::UInt64, uint64_constant!(value)) => MachineIntegerConstant::from_unsigned(
-                self.format(),
-                u128::from(constant_u64(*value)),
-            ),
-            _ => None,
-        }
+        super::MachineOperandView::from(value)
+            .written_literal()?
+            .constant_at(self)
     }
 
     pub(crate) fn constant_from_value(

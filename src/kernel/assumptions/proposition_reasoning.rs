@@ -1337,14 +1337,10 @@ impl SelectedFacts<'_> {
                     };
                     self.signed_order_bound_views(MachineOperandView::Old(&base))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
-                            let candidate_literal = candidate.literal()?;
-                            let bits32_constant!(candidate_bits) = &candidate_literal else {
-                                return None;
-                            };
+                            let candidate_bits = candidate.written_word32()?;
                             (!strict
                                 && forward
-                                && (constant_u32(*candidate_bits) as i32)
-                                    < (constant_u32(*goal_bits) as i32))
+                                && (candidate_bits as i32) < (constant_u32(*goal_bits) as i32))
                                 .then(|| {
                                     self.exact_direct_operand_order_step(
                                         fact_endpoint,
@@ -1517,14 +1513,10 @@ impl SelectedFacts<'_> {
                     bits32_constant!(goal_bits) => self
                         .signed_order_bound_views(MachineOperandView::Old(value))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
-                            let candidate_literal = candidate.literal()?;
-                            let bits32_constant!(candidate_bits) = &candidate_literal else {
-                                return None;
-                            };
+                            let candidate_bits = candidate.written_word32()?;
                             (!strict
                                 && !forward
-                                && (constant_u32(*goal_bits) as i32)
-                                    < (constant_u32(*candidate_bits) as i32))
+                                && (constant_u32(*goal_bits) as i32) < (candidate_bits as i32))
                                 .then(|| {
                                     self.exact_direct_operand_order_step(
                                         candidate,

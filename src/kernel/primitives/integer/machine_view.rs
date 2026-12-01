@@ -1074,6 +1074,19 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// Literal payload only, without descending through an operation.
+    /// The literal at this root, keeping its written width and signedness.
+    pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
+        if let Self::Shared(root) = self
+            && let KernelTermNode::MachineLiteral(literal) = root.node()
+        {
+            return Some(literal.clone());
+        }
+        let WrittenMachineLeaf::Literal(format, bits) = self.written_leaf()? else {
+            return None;
+        };
+        (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
+    }
+
     pub(crate) fn literal(self) -> Option<OldMachineTerm> {
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).literal();
@@ -1322,6 +1335,42 @@ impl<'a> MachineOperandView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn written_literals_read_each_carrier_without_exporting_or_folding() {
+        use MachineIntegerType::*;
+        let formats = [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+        ];
+        let _session = crate::kernel::VerificationSession::enter();
+        for source in formats {
+            let bits = source.format().mask();
+            let native = OldMachineTerm::Constant {
+                format: source,
+                bits,
+            };
+            let typed = KernelTerm::machine_word(source, bits);
+            let before = KernelTermExport::machine_export_count();
+            for view in [
+                MachineOperandView::from(&native),
+                MachineOperandView::Shared(&typed),
+            ] {
+                let literal = view.written_literal().unwrap();
+                assert_eq!(literal.written_bits(), (source, bits));
+                for destination in formats {
+                    let expected = (destination == source
+                        || destination.format().bits() == 32 && source.format().bits() == 32)
+                        .then_some(bits);
+                    assert_eq!(literal.constant_at(destination).map(|v| v.bits()), expected);
+                }
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
+        let one = KernelTerm::int32_literal(1);
+        let sum =
+            KernelTerm::machine_binary_shared(Int32, MachineBinaryOp::Add, [one.clone(), one]);
+        assert_eq!(MachineOperandView::Shared(&sum).written_literal(), None);
+    }
 
     #[test]
     fn conversion_observations_preserve_numeric_identity_and_wide_refusals() {

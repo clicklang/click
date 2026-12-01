@@ -10622,7 +10622,7 @@ fn evaluate_spec_range_fold_body_path_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
-    let constant = |value: &SpecValue| value.machine()?.1.literal()?.as_const();
+    let constant = |value: &SpecValue| value.machine()?.1.written_word32();
     let endpoints = (constant(&start), constant(&end));
     let same_bound = || {
         int32_fold_operand(&start)
