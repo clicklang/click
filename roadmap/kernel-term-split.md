@@ -605,6 +605,12 @@ four directions on `StoredConditionTerm`. It evaluates closed word
 expressions and keeps symbolic premises in their original representation.
 [PR 4806](https://github.com/clicklang/click/pull/4806) · [PR 4810](https://github.com/clicklang/click/pull/4810)
 
+All ten 32-bit machine comparison constructors now enter through
+`StoredConditionTerm`. Four signed orders, four unsigned orders and the two
+written equality formats share the same word normalization and closed-expression
+evaluation. Symbolic comparisons still used the old predicate at this milestone.
+[PR 4813](https://github.com/clicklang/click/pull/4813)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
