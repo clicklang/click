@@ -6783,7 +6783,7 @@ fn uint32_order_axioms_hold_at_the_wrapping_boundaries() {
             let Proposition::ConditionIs(condition, true) = proposition else {
                 panic!("a uint32 order axiom relates conditions");
             };
-            PureFactContext::decide_intrinsically(condition.old_form())
+            PureFactContext::decide_intrinsic_operand(condition.producer_view())
                 .expect("a condition over constants is decided")
         };
         // One premise, or two for a transitivity, then the conclusion.
@@ -6880,7 +6880,7 @@ fn uint32_order_axioms_hold_at_the_wrapping_boundaries() {
         let Proposition::ConditionIs(condition, true) = conclusion else {
             panic!("a uint32 order axiom relates conditions");
         };
-        PureFactContext::decide_intrinsically(condition.old_form())
+        PureFactContext::decide_intrinsic_operand(condition.producer_view())
             .expect("a condition over constants is decided")
     };
     assert!(!conclusion_holds(&prove_uint32_le_lt_transitive(

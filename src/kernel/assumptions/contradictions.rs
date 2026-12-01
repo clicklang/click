@@ -634,9 +634,9 @@ mod tests {
                             .iter_stored()
                             .enumerate()
                             .filter(|(index, _)| *index != dropped)
-                            .map(|(_, (condition, value))| (condition.old_form().clone(), *value))
+                            .map(|(_, (condition, value))| (condition.clone(), *value))
                             .collect::<Vec<_>>();
-                        latest.restricted_to_facts(&kept, &[])
+                        latest.restricted_to_stored_facts(&kept, &[])
                     }
                     _ => latest,
                 };
