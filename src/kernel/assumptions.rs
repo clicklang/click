@@ -4514,8 +4514,8 @@ impl PureFactContext {
         else {
             return;
         };
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        self.equality_graph.add_uint64_equality(&left, &right);
+        let [left, right] = operands;
+        self.equality_graph.add_uint64_equality_views(left, right);
     }
 
     pub(in crate::kernel) fn uint64_values_known_equal(

@@ -2152,13 +2152,17 @@ impl TermClasses {
         self.root(left) == self.root(right)
     }
 
-    pub(super) fn add_uint64_equality(
+    pub(super) fn add_machine_equality(
         &mut self,
-        left: &crate::kernel::OldMachineTerm,
-        right: &crate::kernel::OldMachineTerm,
+        width: crate::kernel::CarrierWidth,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> bool {
-        let left = self.intern_uint64(left);
-        let right = self.intern_uint64(right);
+        let [left, right] = operands.map(|view| match view {
+            crate::kernel::MachineOperandView::Old(term) => self.intern_typed_machine(term, width),
+            crate::kernel::MachineOperandView::Shared(root) => {
+                self.intern_shared_machine(root, width)
+            }
+        });
         self.register_pending_loads();
         left != right && self.close(vec![(left, right)])
     }
@@ -2347,15 +2351,16 @@ impl TermClasses {
         left == right || self.root(left) == self.root(right)
     }
 
+    #[cfg(test)]
     pub(super) fn add_int32_equality(
         &mut self,
         left: &crate::kernel::OldMachineTerm,
         right: &crate::kernel::OldMachineTerm,
     ) -> bool {
-        let left = self.intern_int32(left);
-        let right = self.intern_int32(right);
-        self.register_pending_loads();
-        left != right && self.close(vec![(left, right)])
+        self.add_machine_equality(
+            crate::kernel::CarrierWidth::Bits32,
+            [left, right].map(crate::kernel::MachineOperandView::Old),
+        )
     }
 
     /// Retain a root-local word identity established by the comparison form.
