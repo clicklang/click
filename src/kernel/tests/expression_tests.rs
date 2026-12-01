@@ -227,7 +227,7 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition.old_form()),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
             );
             assert!(obligation.context().unwrap().starts_with("int32 narrowing"));
@@ -255,8 +255,21 @@ fn wide_to_int_narrowing_checks_signed_and_unsigned_boundaries() {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition.old_form()),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
+            );
+            let (format, relation, [left, right]) = condition.producer_view().comparison().unwrap();
+            assert_eq!(
+                (format, relation),
+                (MachineIntegerType::UInt64, CompareRelation::LessEqual)
+            );
+            assert_eq!(
+                left.written_predicate_operand().as_ref(),
+                &OldMachineTerm::uint64_constant(value),
+            );
+            assert_eq!(
+                right.written_predicate_operand().as_ref(),
+                &OldMachineTerm::uint64_constant(i32::MAX as u64),
             );
             assert_eq!(obligation.context(), Some("int32 narrowing upper bound"));
         }
@@ -3881,7 +3894,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
                 panic!("narrowing owes an explicit range comparison");
             };
             assert_eq!(
-                PureFactContext::decide_intrinsically(condition.old_form()),
+                PureFactContext::decide_intrinsic_operand(condition.producer_view()),
                 Some(false)
             );
             assert!(obligation.context().unwrap().starts_with("int8 narrowing"));
