@@ -852,6 +852,33 @@ impl MemoryStateLabels {
             || self.integer_names.values().any(|source| source == name)
     }
 
+    /// Choose a name outside the existing binders and named free variables.
+    fn push_binder(
+        &self,
+        scope: &mut Vec<(Variable, String)>,
+        variable: Variable,
+        written: Option<&str>,
+    ) -> String {
+        let available = |name: &str| {
+            !scope.iter().any(|(_, bound)| bound == name) && !self.names_a_variable(name)
+        };
+        let name = match written.filter(|name| available(name)) {
+            Some(name) => name.to_owned(),
+            None => (scope.len()..)
+                .map(|index| {
+                    if index == 0 {
+                        "k".into()
+                    } else {
+                        format!("k{index}")
+                    }
+                })
+                .find(|name| available(name))
+                .expect("finite binder scope"),
+        };
+        scope.push((variable, name.clone()));
+        name
+    }
+
     fn source_name_for(&self, variable: Variable) -> Option<&str> {
         self.source_names
             .get(&variable)
@@ -2450,7 +2477,13 @@ impl Renderer<'_> {
             }
             IntegerTerm::Machine(value) => {
                 self.fmt(format_args!("machine-integer<{:?}>(", value.ty()));
-                self.bitvector(value.value());
+                if let Some(root) = value.shared_operand()
+                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
+                {
+                    self.bitvector_operand(MachineOperandView::Shared(root));
+                } else {
+                    self.bitvector(value.value());
+                }
                 self.push(")");
             }
             IntegerTerm::Negate(value) => {
@@ -2588,6 +2621,27 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         let operand = Self::written_machine_view(operand);
+        if let Some((accumulator, item, [start, end, initial, body])) = operand.fold() {
+            self.push("fold(");
+            self.bitvector_operand(start);
+            self.push("..");
+            self.bitvector_operand(end);
+            self.push(", init=");
+            self.bitvector_operand(initial);
+            let accumulator =
+                self.labels
+                    .push_binder(&mut self.bound_names, accumulator, Some("acc"));
+            let item = self
+                .labels
+                .push_binder(&mut self.bound_names, item, Some("item"));
+            self.fmt(format_args!(", acc={accumulator}, item={item}, body="));
+            self.bitvector_operand(body);
+            self.bound_names.pop();
+            self.bound_names.pop();
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
         if let Some((spelling, _, destination, child)) = operand.cast() {
             self.push(if spelling == MachineCastSpelling::Generic {
                 destination.name()
@@ -2699,28 +2753,7 @@ impl Renderer<'_> {
             binary_term!(Int32, Subtract, a, b) => self.binary_bv("-", a, b),
             binary_term!(Int32, Multiply, a, b) => self.binary_bv("*", a, b),
             _ if self.machine_operation(v) => {}
-            OldMachineTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                self.push("fold(");
-                self.bitvector(start);
-                self.push("..");
-                self.bitvector(end);
-                self.push(", init=");
-                self.bitvector(initial);
-                self.push(", acc=acc, item=item, body=");
-                self.bound_names.push((*accumulator, "acc".into()));
-                self.bound_names.push((*item, "item".into()));
-                self.bitvector(body);
-                self.bound_names.pop();
-                self.bound_names.pop();
-                self.push(")");
-            }
+            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
             OldMachineTerm::PureFunctionApplication { name, arguments }
                 if let Some(spelled) =
                     crate::kernel::layout_term_spelling(name, arguments.len()) =>
@@ -3707,6 +3740,48 @@ mod tests {
         assert!(rendered.contains("fold("));
         assert!(rendered.contains("acc=acc, item=item"), "{rendered}");
         assert!(rendered.contains("body=value A"), "{rendered}");
+    }
+
+    #[test]
+    fn a_machine_fold_observation_renders_without_boxing_its_callback() {
+        use crate::kernel::{KernelTermImport, SharedMachineIntegerTerm, VerificationSession};
+        let _session = VerificationSession::enter();
+        let (acc, item) = (Variable(30101), Variable(30102));
+        let (inner_acc, inner_item) = (Variable(30103), Variable(30104));
+        let inner = OldMachineTerm::RangeFold {
+            start: Box::new(OldMachineTerm::Variable(item)),
+            end: Box::new(OldMachineTerm::constant(6)),
+            initial: Box::new(OldMachineTerm::Variable(acc)),
+            accumulator: inner_acc,
+            item: inner_item,
+            body: Box::new(OldMachineTerm::add(
+                OldMachineTerm::Variable(acc),
+                OldMachineTerm::Variable(inner_item),
+            )),
+        };
+        let fold = OldMachineTerm::RangeFold {
+            start: Box::new(OldMachineTerm::constant(1)),
+            end: Box::new(OldMachineTerm::constant(4)),
+            initial: Box::new(OldMachineTerm::constant(9)),
+            accumulator: acc,
+            item,
+            body: Box::new(inner),
+        };
+        let format = MachineIntegerType::Int32;
+        let root = KernelTermImport::default().machine(format, &fold);
+        let word = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let term = IntegerTerm::Machine(word.clone());
+        let source = render_integer_term(&term);
+        assert!(source.contains("(1..4).fold(9, |acc, k|"), "{source}");
+        assert!(source.contains("(k..6).fold(acc, |k2, k3|"), "{source}");
+        assert!(source.contains("acc + k3"), "{source}");
+        assert!(!word.has_boxed_operand());
+        let diagnostic = render_proposition(&Proposition::Equal(
+            Term::Integer(term.into()),
+            Term::Integer(IntegerTerm::from(0).into()),
+        ));
+        assert!(diagnostic.contains("fold("), "{diagnostic}");
+        assert!(!word.has_boxed_operand());
     }
 
     fn loadable_at(memory: SymbolicMemory) -> Proposition {

@@ -1276,6 +1276,13 @@ pub(in crate::kernel) fn evaluate_program_expression_paths(
     )
 }
 
+/// A wide scalar carries either a variable or a value produced at its own
+/// 128-bit format. This also applies to literals substituted into a program.
+pub(super) fn valid_expression_carrier(value: &ProgramValue) -> bool {
+    !matches!(value, ProgramValue::Int128(_) | ProgramValue::UInt128(_))
+        || value.program_type().accepts(value)
+}
+
 pub(super) fn evaluate_native_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -1876,10 +1883,8 @@ pub(super) fn evaluate_native_expression_paths(
     // A wide wrapper cannot reinterpret a legacy word or arithmetic node.
     // Inspect the root only, including values read from locals or call results.
     for path in &mut paths {
-        if let ExpressionOutcome::Value(
-            value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)),
-        ) = &path.outcome
-            && !value.program_type().accepts(value)
+        if let ExpressionOutcome::Value(value) = &path.outcome
+            && !valid_expression_carrier(value)
         {
             path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
         }

@@ -127,7 +127,8 @@ for current and recorded local lookup. Use `SharedMachineIntegerTerm::operand_vi
 to borrow an observed word. A join through an alias still consults the
 path's equality graph.
 
-Step 11b removes the old thread-ID enum arm. For a still-native
+Step 11b removed the old thread-ID enum arm in [PR 4944](https://github.com/clicklang/click/pull/4944),
+verified on master at `2332aa0d37`. For a still-native
 word field, `KernelTerm::retained_machine_leaf()` returns a word containing a
 strong reference to the typed producer. `MachineOperandView::from(&word)`
 recovers the root without exporting it. The modeled store needs only that
@@ -164,6 +165,25 @@ A signature that promises `OldMachineTerm`, `&OldMachineTerm` or the
 legacy `ProgramValue` still requires its declared output. Move the consuming
 boundary to the retained result before removing the corresponding exporter.
 The shared-result test covers both families and checks zero machine exports.
+
+Step 11c introduces integer program-expression leaves directly into
+execution's typed result path. The producer keeps the written literal
+format separately from its carrier, including all 128 payload bits.
+A registered load variable follows the selected read at execution
+admission. A variable in a bound Surface expression retains its binder.
+Use `MachineOperandView::written_word32()` for the exact bits of a
+written signed or unsigned 32-bit literal and
+`KernelTerm::machine_word(format, bits)` to produce a computed word.
+Arithmetic proof and conversion rules use these interfaces for literal
+tests and result constants. A legacy 128-bit expression still checks
+that its carrier accepts the input before introducing the result.
+
+The Step 11c working branch, based on `dbc5d1be00`, was also compiled
+with both the constant and variable enum arms removed. The production library check reported errors at 583
+distinct source lines in 114 files. The source AST's numeric
+`ProgramValue` fields, literal-pattern macros, substitution, and
+proof readers still consume their native forms. The number of compiler
+messages includes repeated macro expansions.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
@@ -977,6 +997,19 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Step 18 remaining written count reader
+
+The slice data and count retain the same written application through checking
+and substitution. Length projection, resource sizes and Surface raising read
+the typed count. The old count builder and reconstructed-call helper are gone.
+[PR 4956](https://github.com/clicklang/click/pull/4956)
+
+Step 18 still has a written count reader. `Pointer::len` returns
+`Option<&OldMachineTerm>`. For a pure slice application it reaches
+`PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
+`KernelTermExport::machine`. That exporter must currently construct
+`OldMachineTerm::PureApplicationCount` for the typed count.
+
 ### Step 19 remaining machine export
 
 Symbolic int32 range folds lower to `KernelFold`. Checking and scoped
@@ -992,7 +1025,19 @@ Native callers that return the rewritten word also need this output:
 `TermRewrite::bits`, `substitute_bitvector_variable` and Surface
 `normalize_bitvector`. The old range-fold builder has been removed.
 Fold reduction and variable substitution both operate on `KernelFold`.
-Retire those return paths before deleting the variant.
+The program evaluator's native path, `evaluate_program_expression_paths`,
+maps each retained result through `ExecutionValue::into_native`. Returning
+a stored word works for resource substitution through `StoredMachineTerm::from_root`.
+The native evaluator and rewrite signatures still require the boxed output.
+[PR 4933](https://github.com/clicklang/click/pull/4933)
+
+After the Step 11 handoff, disabling only the machine exporter's fold arm
+still breaks `pure_short_int32_range_folds_keep_structure.md`.
+`retained_integer_comparison` calls `stored_machine_spelling`, which asks
+`NativeComparisonView::boxed_condition` for the canonical native comparison.
+Its `ComparisonOperand::boxed_value` exports the observed fold, including one
+beneath arithmetic. Replacing that comparison must preserve its written
+format, polarity and smart-constructor reductions.
 
 ## Validation for closure
 

@@ -21,6 +21,48 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
     match expression {
+        ProgramExpression::SliceLength(slice) => {
+            budget.consume_expression_step()?;
+            let mut paths = evaluate_expression_value_paths(state, slice, assumptions, budget)?;
+            for path in &mut paths {
+                if let ExpressionOutcome::Value(value) = &path.outcome {
+                    path.outcome = match value.slice_length() {
+                        Some(count) => ExpressionOutcome::Value(count),
+                        None => ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
+                            operation: "`.len()`",
+                        }),
+                    };
+                }
+            }
+            budget.check_path_width(paths.len())?;
+            return Ok(paths);
+        }
+        ProgramExpression::Value(value @ (crate::kernel::integer_c_value!(word)))
+            if MachineOperandView::from(word).written_leaf().is_some()
+                && super::expression::valid_expression_carrier(value) =>
+        {
+            budget.consume_expression_step()?;
+            budget.check_path_width(1)?;
+            let format =
+                MachineIntegerType::from_program_type(value.program_type()).expect("machine value");
+            crate::kernel::debug_assert_widths(
+                "an evaluated expression",
+                || crate::kernel::value_mismatch(value),
+                value,
+            );
+            let root = KernelTermImport::default().machine(format, word);
+            let mut facts = ExecutionFacts::new();
+            super::expression::add_narrow_integer_range_execution_pure_facts(
+                &mut facts,
+                assumptions,
+                value,
+            );
+            return Ok(vec![ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(root.into()),
+                facts,
+                obligations: vec![],
+            }]);
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -1081,6 +1123,51 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn machine_leaf_paths_preserve_written_bits_format_and_variable() {
+        use crate::kernel::{KernelType, WrittenMachineLeaf};
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(991107);
+        for format in [
+            Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int128, UInt128,
+        ] {
+            let bits = format.format().mask();
+            for (value, expected) in [
+                (
+                    format.value_from_term(OldMachineTerm::Constant { format, bits }),
+                    WrittenMachineLeaf::Literal(format, bits),
+                ),
+                (
+                    format.value_from_term(OldMachineTerm::Variable(variable)),
+                    WrittenMachineLeaf::Variable(variable),
+                ),
+            ] {
+                let paths = evaluate(&ProgramExpression::Value(value.clone()));
+                let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                    panic!("expected integer value");
+                };
+                let root = result.shared().expect("machine leaf producer");
+                assert_eq!(root.ty(), &KernelType::Program(value.program_type()));
+                assert_eq!(result.machine().unwrap().1.written_leaf(), Some(expected));
+                let exports = crate::kernel::KernelTermExport::machine_export_count();
+                assert_eq!(result.clone().into_native(), value);
+                assert_eq!(
+                    crate::kernel::KernelTermExport::machine_export_count(),
+                    exports
+                );
+            }
+        }
+        // A stored unsigned word can retain the signed spelling of its bits.
+        let value = ProgramValue::UInt32(OldMachineTerm::constant(u32::MAX));
+        let result = ExecutionValue::retain_native(value.clone());
+        assert_eq!(
+            result.machine().unwrap().1.written_leaf(),
+            Some(WrittenMachineLeaf::Literal(Int32, u128::from(u32::MAX))),
+        );
+        assert_eq!(result.into_native(), value);
+    }
+
     #[test]
     fn retained_execution_unsigned_operators_match_native_roots() {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {

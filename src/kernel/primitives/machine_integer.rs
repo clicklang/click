@@ -15,6 +15,32 @@ use crate::kernel::{
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
+/// The operands of a completed machine read. The private fields keep the
+/// selected point and the load created for that address together during replay.
+#[derive(Clone, Debug)]
+pub(crate) struct WrittenMachineRead {
+    point: super::ReadPoint,
+    cell: super::LoadCell,
+    kind: super::LoadKind,
+}
+
+impl WrittenMachineRead {
+    pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
+        match value {
+            OldMachineTerm::MemoryLoad(point, cell, kind) => Ok(Self { point, cell, kind }),
+            other => Err(other),
+        }
+    }
+
+    pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
+        (self.cell.load().clone(), self.kind)
+    }
+
+    pub(crate) fn into_word(self) -> OldMachineTerm {
+        OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
+    }
+}
+
 /// Closed set of supported representation widths. No zero or oversized shifts
 /// can be introduced through a caller-supplied numeric width.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -587,7 +613,7 @@ impl OldMachineTerm {
         // key, re-interned for every address a rewrite builds; the point
         // stays the producer's selection (`design/loads.md`, step 3a).
         let (point, cell) = crate::kernel::read_operands(point, pointer);
-        Self::MemoryLoad(point, cell, kind)
+        WrittenMachineRead { point, cell, kind }.into_word()
     }
 
     /// The `signed char` value of the byte whose `unsigned char` value is

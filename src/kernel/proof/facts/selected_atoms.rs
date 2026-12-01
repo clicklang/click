@@ -31,6 +31,9 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                     }
                     atoms
                 }
+                KernelTermNode::ApplicationCount(count) => PersistentSet::default().with_value(
+                    BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
+                ),
                 KernelTermNode::MemoryLoad { .. } => PersistentSet::default().with_value(
                     bitvector_equality_atom_key(term.machine_read_leaf().expect("read leaf"))
                         .expect("read atom"),
@@ -192,6 +195,9 @@ pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqua
     match operand {
         MachineOperandView::Old(term) => bitvector_equality_atom_key(term),
         MachineOperandView::Shared(root) => match root.node() {
+            KernelTermNode::ApplicationCount(count) => Some(
+                BitvectorEqualityAtomKey::PureApplicationCount(count.application.clone()),
+            ),
             KernelTermNode::Variable(variable) => {
                 Some(BitvectorEqualityAtomKey::Variable(*variable))
             }

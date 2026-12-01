@@ -81,3 +81,29 @@ fn nested_slice_rebuilds_grow_linearly() {
         assert!(pair[1] <= pair[0] * 5, "{costs:?}");
     }
 }
+
+#[test]
+fn reading_a_typed_application_count_does_not_walk_its_arguments() {
+    let costs = [8, 32, 128].map(|size| {
+        let _session = VerificationSession::enter();
+        let application = SharedPureApplication::intern(
+            "bytes_of".into(),
+            (0..size)
+                .map(|id| PureFunctionArgument::Value(ProgramValue::Int32(count(id))))
+                .collect(),
+        );
+        let pointer = pure_slice_application_value(&application, SliceElement::UInt8, bytes());
+        let value = SpecValue::Shared(KernelTerm::shared_pointer_value(pointer.shared().clone()));
+        let exports = KernelTermExport::machine_export_count();
+        let (length, work) =
+            crate::instrumentation::measure_deterministic_work(|| value.slice_length().unwrap());
+        let Some(KernelTermNode::ApplicationCount(count)) = length.shared().map(KernelTerm::node)
+        else {
+            panic!("expected the producer's count");
+        };
+        assert_eq!(count.application.payload_id(), application.payload_id());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        work
+    });
+    assert_eq!(costs, [costs[0]; 3]);
+}

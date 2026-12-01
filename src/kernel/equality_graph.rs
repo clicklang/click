@@ -2034,6 +2034,7 @@ impl EqualityGraph {
                         }
                         N::IntegerToMachine { .. }
                         | N::MachineObservationInput { .. }
+                        | N::ApplicationCount(_)
                         | N::WrittenMachine(_)
                         | N::Call { .. }
                         | N::IntegerAddress { .. } => pending.push(Work::Machine(
