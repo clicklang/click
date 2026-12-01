@@ -2526,7 +2526,7 @@ impl EqualityGraph {
             };
             state.close(Vec::new());
             supported
-        });
+        })
     }
 
     pub(in crate::kernel) fn add_integer_comparison(

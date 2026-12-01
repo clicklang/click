@@ -2395,13 +2395,9 @@ impl TermClasses {
             return Some(self.integer_comparison_node(op, operands.each_ref()));
         }
         if let Some((operator, operands)) = operand.machine_predicate() {
-            let written = super::super::graph_written_predicate_operands(operands);
-            let operands = written.as_ref().map_or(operands, |written| {
-                written
-                    .each_ref()
-                    .map(|value| crate::kernel::MachineOperandView::Old(value))
+            return super::super::with_graph_machine_operands(operands, |operands| {
+                self.machine_predicate_node(operator, operands)
             });
-            return self.machine_predicate_node(operator, operands);
         }
         self.condition_node(operand.written_predicate_field()?.as_ref())
     }
