@@ -40,7 +40,7 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
         }
         let state = entry
             .clone()
-            .with_memory(entry.memory.clone().without_local_block(&slot.base));
+            .with_memory(entry.memory().clone().without_local_block(&slot.base));
         let resolve = |expression: &mut ProgramExpression| {
             resolve_retained_aggregate_fields(
                 &entry,
@@ -88,7 +88,7 @@ fn retained_resource_fields_preserve_lvalues_and_scale_with_expression() {
             matches!(&expression, ProgramExpression::Load(inner) if retained(inner)),
             "{expression:?}"
         );
-        assert!(!state.memory.has_block(&slot.base));
+        assert!(!state.memory().has_block(&slot.base));
         assert!(state.resources().facts().is_empty());
     }
     assert!(work.windows(2).all(|pair| pair[0] == pair[1]), "{work:?}");

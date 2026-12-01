@@ -35,7 +35,7 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         }
         let state = entry
             .clone()
-            .with_memory(entry.memory.clone().without_local_block(&slot.base));
+            .with_memory(entry.memory().clone().without_local_block(&slot.base));
         let evaluate = |expression: &SpecExpression| {
             evaluate_spec_expression_paths_with_loop_entry_in(
                 &state,

@@ -4604,7 +4604,7 @@ impl ExecutionEnvironment {
             };
             let state_matches = active_borrows(&rule.symbolic_entry_state) == active_borrows(state)
                 && rule.symbolic_entry_state.locals == state.locals
-                && rule.symbolic_entry_state.memory == state.memory
+                && rule.symbolic_entry_state.at.memory == state.at.memory
                 && crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
                     &rule.composite_resource_definitions,
                     &rule.symbolic_entry_state.program_point(),

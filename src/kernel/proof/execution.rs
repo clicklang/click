@@ -835,7 +835,9 @@ impl CheckedPopulationAuthorityRewrite {
     }
 
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
-        if !state.memory.same_storage_roots(&self.before_state.memory)
+        if !state
+            .memory()
+            .same_storage_roots(&self.before_state.memory())
             || !state.shares_non_memory_storage_with(&self.before_state)
         {
             return None;
@@ -922,8 +924,8 @@ fn checks_population_member_exchange(
             crate::kernel::OffsetTree::view(&anchor.offset),
             crate::kernel::OffsetView::Constant(0)
         ) || !(matches!(&anchor.base, crate::kernel::AddressBase::Heap(_))
-            && before.memory.live_heap_block_size(anchor).is_some()
-            || anchor.base.is_local_block() && before.memory.has_block(&anchor.base)))
+            && before.memory().live_heap_block_size(anchor).is_some()
+            || anchor.base.is_local_block() && before.memory().has_block(&anchor.base)))
     {
         return Err("population member rewrite requires live base storage".into());
     }
@@ -983,7 +985,7 @@ fn checks_population_member_exchange(
             .bindings
             .shares_root_with(&after.locals.bindings)
         || !before.locals.slots.shares_root_with(&after.locals.slots)
-        || before.memory.diagnostic_identity() != after.memory.diagnostic_identity()
+        || before.memory().diagnostic_identity() != after.memory().diagnostic_identity()
         || before.borrow_ledger != after.borrow_ledger
         || before.borrow_participant != after.borrow_participant
         || before.borrow_bindings != after.borrow_bindings
@@ -1571,7 +1573,7 @@ impl CheckedResourceRewrite {
         let mut unchanged = after_state.clone();
         Arc::make_mut(&mut unchanged.population_effects).creation =
             before_state.population_effects.creation.clone();
-        unchanged.memory = before_state.memory.clone();
+        *unchanged.memory_mut() = before_state.memory().clone();
         unchanged.resources = before_state.resources.clone();
         unchanged.population_access = before_state.population_access.clone();
         if unchanged != *before_state {
@@ -2431,7 +2433,8 @@ impl CheckedResourceRewrite {
                 // each added cell must hold the canonical load form of its own
                 // pointer at the pre-rewrite state. That is a definitional
                 // identity, checked here per added cell with no search.
-                if let Err(detail) = memory_only_adds_named_cells(before_state, &after_state.memory)
+                if let Err(detail) =
+                    memory_only_adds_named_cells(before_state, &after_state.memory())
                 {
                     return Err(if unfold {
                         format!(
@@ -2445,7 +2448,7 @@ inconsistently; it {detail}; this is a Click implementation error, not an invali
                 if !unfold {
                     return Err("a fold may not change the memory state".to_string());
                 }
-                unchanged.memory = before_state.memory.clone();
+                *unchanged.memory_mut() = before_state.memory().clone();
                 if unchanged != *before_state {
                     return Err(format!(
                         "instance rewrite changed {} outside its own resources",
@@ -2702,7 +2705,9 @@ impl CheckedViewRelease {
     }
 
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
-        (state.memory.same_storage_roots(&self.before_state.memory)
+        (state
+            .memory()
+            .same_storage_roots(&self.before_state.memory())
             && state.shares_non_memory_storage_with(&self.before_state))
         .then_some(&self.after_state)
     }
@@ -2799,8 +2804,8 @@ impl CheckedResourceObservation {
             let ResourceObservationInput::Legacy(after_state) = input else {
                 return Err("count observation requires the ledger observation rule");
             };
-            let unchanged = before_state.memory.diagnostic_identity()
-                == after_state.memory.diagnostic_identity()
+            let unchanged = before_state.memory().diagnostic_identity()
+                == after_state.memory().diagnostic_identity()
                 && before_state.shares_non_memory_storage_with(after_state)
                 && Arc::ptr_eq(
                     &before_state.population_effects,
@@ -10990,8 +10995,8 @@ impl ExecutionProofCore {
         let before_state = self.reached_state();
         let state = &*self.state;
         let same_pending_steps = match (
-            &before_state.memory.pending_steps,
-            &state.memory.pending_steps,
+            &before_state.memory().pending_steps,
+            &state.memory().pending_steps,
         ) {
             (None, None) => true,
             (Some(left), Some(right)) => Arc::ptr_eq(left, right),

@@ -30,8 +30,8 @@ fn scalar_initialization_freezes_storage_and_preserves_lifetime() {
     );
     let state = normal_state(&execute(&ExecutionState::new(), &declaration));
     let pointer = state.locals.slot("x").unwrap().clone();
-    assert!(state.memory.is_read_only_block(&pointer.base));
-    assert!(state.memory.requires_explicit_scalar_ownership(&pointer));
+    assert!(state.memory().is_read_only_block(&pointer.base));
+    assert!(state.memory().requires_explicit_scalar_ownership(&pointer));
     assert_eq!(state.locals.get_native("x").as_deref(), Some(&int32(7)));
     assert!(matches!(
         execute(

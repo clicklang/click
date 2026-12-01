@@ -77,19 +77,19 @@ fn destination<'a>(
     let end = offset.checked_add(layout.size_bytes())?;
     let constructor = interface.construction_parameter().is_some();
     let exact_raw_object = state
-        .memory
+        .memory()
         .heap
         .uninitialized_objects
         .get(&selected.pointer)
         == Some(&layout.size_bytes());
     let base = selected.pointer.with_offset(AddressOffset::constant(0));
     let within_raw_parent = state
-        .memory
+        .memory()
         .heap
         .uninitialized_objects
         .get(&base)
         .is_some_and(|size| end <= *size);
-    let storage_matches = match state.memory.block_size(&selected.pointer.base) {
+    let storage_matches = match state.memory().block_size(&selected.pointer.base) {
         Some(size) => {
             let size = size.as_const()?;
             if !constructor && (offset != 0 || size != layout.size_bytes()) {
@@ -110,10 +110,10 @@ fn destination<'a>(
         || !storage_matches
         || selected.pointer.is_in_null_block()
         || state
-            .memory
+            .memory()
             .is_deallocated_heap_address(&selected.pointer, &PureFactContext::new())
-        || state.memory.is_ended_local_address(&selected.pointer)
-        || state.memory.is_read_only_block(&selected.pointer.base)
+        || state.memory().is_ended_local_address(&selected.pointer)
+        || state.memory().is_read_only_block(&selected.pointer.base)
         || registered_block_alignment(&selected.pointer.base).unwrap_or(1)
             < u64::from(layout.alignment_bytes())
     {
@@ -253,7 +253,7 @@ pub(super) fn complete(
     {
         return Err(AggregateReturnRefusal::InvalidValue);
     }
-    if aggregate_copy_reads_uninitialized(&state.memory, &selected.pointer, &selected.layout) {
+    if aggregate_copy_reads_uninitialized(&state.memory(), &selected.pointer, &selected.layout) {
         return Err(AggregateReturnRefusal::UninitializedRead);
     }
     Ok(value)
@@ -270,7 +270,7 @@ pub(super) fn complete_parameter(
             "constructor destination is no longer live".into(),
         ));
     };
-    aggregate_copy_reads_uninitialized(&state.memory, &selected.pointer, &selected.layout).then(
+    aggregate_copy_reads_uninitialized(&state.memory(), &selected.pointer, &selected.layout).then(
         || RuntimeError::FunctionContract("constructor must initialize every value field".into()),
     )
 }
@@ -300,7 +300,7 @@ pub(super) fn initialize_summary(state: &mut ExecutionState, entry: &ExecutionSt
         let pointer = selected.pointer.offset_by_layout(field.offset());
         state.stage_memory(
             state
-                .memory
+                .memory()
                 .clone()
                 .with_initialized_object(&pointer, field.program_type().byte_width()),
         );

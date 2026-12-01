@@ -1957,7 +1957,7 @@ mod tests {
             };
             assert_eq!(
                 stored
-                    .memory
+                    .memory()
                     .known_retained_value(&address)
                     .unwrap()
                     .shared(),
@@ -2062,7 +2062,7 @@ mod tests {
         );
         let address = SymbolicMemory::local_pointer("pointer_step_cell");
         let stored = after
-            .memory
+            .memory()
             .clone()
             .with_block(address.base.clone(), 8)
             .store_retained(address.clone(), value.clone());

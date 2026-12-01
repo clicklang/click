@@ -7249,7 +7249,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             // the contract retains the value from entry, never its permission.
             // Contract validation separately refuses current reads of fields
             // modified by the body, as for ordinary by-value parameter claims.
-            let selected = if state.memory.has_block(&slot.base) {
+            let selected = if state.memory().has_block(&slot.base) {
                 state
             } else {
                 entry

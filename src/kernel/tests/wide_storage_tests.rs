@@ -67,7 +67,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].outcome, ExpressionOutcome::Value(value.clone()));
         assert!(result[0].obligations.is_empty());
-        assert_eq!(after.memory.known_value(&address(0)), Some(value));
+        assert_eq!(after.memory().known_value(&address(0)), Some(value));
     }
 }
 

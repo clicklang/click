@@ -41,7 +41,7 @@ impl<'a> LoopHeadLocals<'a> {
             let slot = entry
                 .locals
                 .slot(&name)
-                .filter(|pointer| entry.memory.has_block(&pointer.base))
+                .filter(|pointer| entry.memory().has_block(&pointer.base))
                 .cloned();
             values.push(LoopHeadLocal {
                 name,
@@ -96,18 +96,18 @@ mod tests {
         .unwrap();
         assert_eq!(entry, before);
         let mut head = description.prepare();
-        head.set_loop_head_memory(head.memory.clone());
+        head.set_loop_head_memory(head.memory().clone());
         assert_eq!(entry, before);
         assert_ne!(head.locals.get("changed"), entry.locals.get("changed"));
         assert_ne!(head.locals.get("logical"), entry.locals.get("logical"));
         assert_eq!(head.locals.get("retained"), entry.locals.get("retained"));
         assert_eq!(
-            head.memory.load(&slot),
+            head.memory().load(&slot),
             ExpressionOutcome::Value(head.locals.get("changed").unwrap().native().into_owned())
         );
         assert!(
             !head
-                .memory
+                .memory()
                 .has_block(&SymbolicMemory::local_pointer("logical").base)
         );
         assert!(head.locals.get("absent").is_none());

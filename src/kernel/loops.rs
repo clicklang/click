@@ -929,7 +929,7 @@ fn execute_modeled_pthread_mutex_paths(
                         1,
                     );
                     let identity = budget.allocate_kernel_variable()?;
-                    let memory = next.memory.clone().with_storage_memory_havoc(
+                    let memory = next.memory().clone().with_storage_memory_havoc(
                         identity,
                         &[storage_range],
                         &current,
@@ -1013,7 +1013,7 @@ fn modeled_pthread_indeterminate_handle(
         8,
     );
     let marker = budget.allocate_kernel_variable()?;
-    state.set_memory(state.memory.clone().with_call_memory_havoc(
+    state.set_memory(state.memory().clone().with_call_memory_havoc(
         marker,
         &[range],
         assumptions,
@@ -2945,9 +2945,9 @@ fn retain_proven_loop_exit_cells(
         .skip(1)
         .flat_map(|state| {
             states[0]
-                .memory
+                .memory()
                 .cells
-                .differing_cells(&state.memory.cells)
+                .differing_cells(&state.memory().cells)
                 .pointers
         })
         .collect::<BTreeSet<_>>();
@@ -2955,7 +2955,7 @@ fn retain_proven_loop_exit_cells(
     for pointer in candidates {
         let Some(value) = states
             .iter()
-            .find_map(|state| state.memory.known_value(&pointer))
+            .find_map(|state| state.memory().known_value(&pointer))
         else {
             continue;
         };
@@ -2970,7 +2970,7 @@ fn retain_proven_loop_exit_cells(
         let mut agrees = true;
         for (index, state) in states.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(held) = state.memory.known_value(&pointer) {
+            if let Some(held) = state.memory().known_value(&pointer) {
                 agrees &= held == value;
                 continue;
             }
@@ -3761,7 +3761,7 @@ fn join_loop_exit_storage_bookkeeping(
     crate::instrumentation::record_deterministic_work(exits.len());
     let forgotten_differ = exits
         .iter()
-        .any(|state| state.memory.forgotten != successor.memory.forgotten);
+        .any(|state| state.memory().forgotten != successor.memory().forgotten);
     let counter = exits
         .iter()
         .map(|state| state.next_local_lifetime)
@@ -3780,7 +3780,7 @@ fn join_loop_exit_storage_bookkeeping(
         .any(|state| state.next_local_frame != successor.next_local_frame);
     let mut marker_delta = BTreeSet::new();
     for state in exits {
-        for change in state.memory.blocks.diff(&successor.memory.blocks) {
+        for change in state.memory().blocks.diff(&successor.memory().blocks) {
             crate::instrumentation::record_deterministic_work(1);
             if is_loop_exit_state_marker(change.key()) {
                 marker_delta.insert(change.key().clone());
@@ -3794,19 +3794,19 @@ fn join_loop_exit_storage_bookkeeping(
     successor.next_local_lifetime = counter;
     successor.next_local_frame = frame_counter;
     if forgotten_differ || markers_differ {
-        let mut memory = successor.memory.clone();
+        let mut memory = successor.memory().clone();
         for key in marker_delta {
             std::sync::Arc::make_mut(&mut memory.blocks).remove(&key);
         }
         let ended = exits
             .iter()
-            .flat_map(|state| state.memory.forgotten.ended_local_blocks.iter().cloned())
+            .flat_map(|state| state.memory().forgotten.ended_local_blocks.iter().cloned())
             .collect::<crate::kernel::HashedOrdSet<_>>();
         let ended_addressable = exits
             .iter()
             .flat_map(|state| {
                 state
-                    .memory
+                    .memory()
                     .forgotten
                     .ended_addressable_local_blocks
                     .iter()
@@ -3823,7 +3823,7 @@ fn join_loop_exit_storage_bookkeeping(
             // checks, and no old epoch may stand for this joined memory.
             let prefix = if exits
                 .iter()
-                .any(|state| state.memory.has_call_memory_havoc())
+                .any(|state| state.memory().has_call_memory_havoc())
             {
                 "call-havoc"
             } else {
@@ -3840,8 +3840,8 @@ fn join_loop_exit_storage_bookkeeping(
         memory.mark_forgotten_from(&minted);
         memory.record_diagnostic_transform(
             "join loop exit markers",
-            std::iter::once(successor.memory.clone())
-                .chain(exits.iter().map(|state| state.memory.clone()))
+            std::iter::once(successor.memory().clone())
+                .chain(exits.iter().map(|state| state.memory().clone()))
                 .collect(),
             Vec::new(),
         );
@@ -4076,8 +4076,8 @@ fn abstract_loop_exit_memory(
         }
         memory.record_diagnostic_transform(
             "abstract loop exit cells",
-            std::iter::once(successor.memory.clone())
-                .chain(exits.iter().map(|state| state.memory.clone()))
+            std::iter::once(successor.memory().clone())
+                .chain(exits.iter().map(|state| state.memory().clone()))
                 .collect(),
             Vec::new(),
         );
@@ -4242,27 +4242,27 @@ fn loop_exit_residual_difference(
     if bookkeeping {
         witness.next_local_frame = seated.next_local_frame;
         witness.next_local_lifetime = seated.next_local_lifetime;
-        let diagnostic_base = witness.memory.clone();
-        witness.memory.forgotten = seated.memory.forgotten.clone();
+        let diagnostic_base = witness.memory().clone();
+        witness.memory_mut().forgotten = seated.memory().forgotten.clone();
         let changes = witness
-            .memory
+            .memory()
             .blocks
-            .diff(&seated.memory.blocks)
+            .diff(&seated.memory().blocks)
             .map(|change| change.key().clone())
             .filter(is_loop_exit_state_marker)
             .collect::<Vec<_>>();
         for key in changes {
             crate::instrumentation::record_deterministic_work(1);
-            let blocks = std::sync::Arc::make_mut(&mut witness.memory.blocks);
-            if let Some(block) = seated.memory.blocks.get(&key) {
+            let blocks = std::sync::Arc::make_mut(&mut witness.memory_mut().blocks);
+            if let Some(block) = seated.memory().blocks.get(&key) {
                 blocks.insert(key, block.clone());
             } else {
                 blocks.remove(&key);
             }
         }
-        witness.memory.record_diagnostic_transform(
+        witness.memory_mut().record_diagnostic_transform(
             "align loop exit markers",
-            vec![diagnostic_base, seated.memory.clone()],
+            vec![diagnostic_base, seated.memory().clone()],
             Vec::new(),
         );
     }
@@ -4304,12 +4304,12 @@ fn loop_exit_residual_difference(
         }
         memory.record_diagnostic_transform(
             "restore loop exit cells",
-            vec![witness.memory.clone(), seated.memory.clone()],
+            vec![witness.memory().clone(), seated.memory().clone()],
             cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
         exit_memory.record_diagnostic_transform(
             "abstract unmatched loop exit cells",
-            vec![seated.memory.clone(), witness.memory.clone()],
+            vec![seated.memory().clone(), witness.memory().clone()],
             cells.iter().cloned().map(ProgramValue::pointer).collect(),
         );
         witness = witness.with_memory_relative_to(memory, successor.memory());
@@ -4373,7 +4373,7 @@ fn loop_exit_state_difference(
     // fresh names: a local one exit created and retired leaves none behind.
     if same_memory {
         // Reuse the already compared memory in the state equality check.
-        aligned.memory = left.memory.clone();
+        *aligned.memory_mut() = left.memory().clone();
         if left.equal_up_to_creation_ledger_identity(&aligned) {
             return None;
         }
@@ -4413,9 +4413,9 @@ fn loop_exit_state_difference(
         aggregate_step_objects,
         literal_values,
         locals,
-        memory: _,
-        // Where a state was reached is not part of what it holds.
-        point: _,
+        // Where a state was reached is not part of what it holds; its
+        // memory is compared above.
+        at: _,
         resources: _,
     } = left;
     let mut differences = Vec::new();
@@ -9184,7 +9184,7 @@ pub(super) fn havoc_loop_modified_locals(
         // by the borrow itself; erasing them would only lose borrow-supported
         // framing, never authority.
         state
-            .memory
+            .memory()
             .clone()
             .with_loop_memory_havoc_preserving_locals(
                 variables.next_in(budget)?,
@@ -9194,7 +9194,7 @@ pub(super) fn havoc_loop_modified_locals(
                 kept_by_function,
             )
     } else {
-        state.memory.clone()
+        state.memory().clone()
     };
     state.set_loop_head_memory(memory);
     Ok(state)
@@ -9522,12 +9522,12 @@ pub(super) fn address_escaped_scalar_locals(
     // A private scalar slot is only read through its local binding, whose
     // pointer value was checked above. Memory can supply another pointer
     // only from storage C can address.
-    for value in state.memory.cells.caught_up_pointer_reachable().values() {
+    for value in state.memory().cells.caught_up_pointer_reachable().values() {
         record_pointer(value.native(), &mut escaped);
     }
     // A run's slots hold values of its element type, so only a run of
     // pointers holds a pointer to visit.
-    for run in state.memory.cells.runs() {
+    for run in state.memory().cells.runs() {
         crate::instrumentation::record_deterministic_work(1);
         if run.element_type().is_pointer() {
             for index in run.live_indexes() {
@@ -9535,7 +9535,7 @@ pub(super) fn address_escaped_scalar_locals(
             }
         }
     }
-    for value in state.memory.union_cells.values() {
+    for value in state.memory().union_cells.values() {
         record_pointer(value.native(), &mut escaped);
     }
     escaped

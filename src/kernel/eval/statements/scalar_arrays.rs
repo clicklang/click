@@ -101,7 +101,7 @@ pub(super) fn execute(
                 ));
                 continue;
             }
-            if bytes != 0 && state.memory.is_read_only_block(&target.base) {
+            if bytes != 0 && state.memory().is_read_only_block(&target.base) {
                 paths.push(path(
                     StatementOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory),
                     facts,
@@ -211,7 +211,7 @@ pub(super) fn execute(
             let source_point =
                 (copy && bytes != 0).then(|| copy_source.get_or_init(|| state.program_point()));
             let fresh_assumptions = fresh.then(PureFactContext::new);
-            let memory = state.memory.clone().write_scalar_array_region_at(
+            let memory = state.memory().clone().write_scalar_array_region_at(
                 target,
                 element_type,
                 count,
@@ -226,7 +226,7 @@ pub(super) fn execute(
                     let mut next = state.clone();
                     next.set_memory(memory);
                     if bytes != 0
-                        && let ExpressionOutcome::Value(value) = next.memory.load(target)
+                        && let ExpressionOutcome::Value(value) = next.memory().load(target)
                     {
                         refresh_scalar_local_after_memory_store(
                             &mut next, target, &value, &selected,
@@ -283,7 +283,7 @@ pub(super) fn construct_const(
         )]);
     };
     if declared
-        .memory
+        .memory()
         .block_size(&slot.base)
         .and_then(OldMachineTerm::as_const)
         != Some(bytes)
@@ -377,7 +377,7 @@ pub(super) fn construct_const(
                 match build_runs() {
                     Some(runs) => {
                         let memory = declared
-                            .memory
+                            .memory()
                             .clone()
                             .seed_fresh_declared_runs(slot, &runs)
                             .with_initialized_object(slot, bytes)

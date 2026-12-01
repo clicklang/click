@@ -17,7 +17,7 @@ fn construction_destination_binding_work_ignores_unrelated_caller_objects() {
         caller = caller.with_aggregate_return_destination(at, node_layout());
         for index in 0..count {
             let unrelated = SymbolicMemory::frame_local_pointer(10, format!("unrelated{index}"));
-            caller.memory = caller.memory.with_block(unrelated.base.clone(), 4);
+            *caller.memory_mut() = caller.memory().clone().with_block(unrelated.base.clone(), 4);
             caller.resources = caller
                 .resources
                 .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
@@ -250,7 +250,7 @@ fn materialized_return_storage_ignores_unrelated_local_declarations() {
         );
         assert_eq!(
             state
-                .memory
+                .memory()
                 .known_value(&pointer(&returned).offset_by_bytes(8)),
             Some(int32(37))
         );
