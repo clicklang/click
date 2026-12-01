@@ -2950,7 +2950,7 @@ mod native_observation_guard_tests {
         let alias =
             OldConditionTerm::AddressOffsetEqual(Box::new(left.offset), Box::new(right.offset));
         let empty = PureFactContext::new();
-        let context = empty.clone().assume_condition_field(alias.clone(), true);
+        let context = empty.clone().assume_condition(alias.clone(), true);
         let guard =
             StoredConditionTerm::signed_subtract_overflows(left_named.clone(), right_named.clone());
         let changed =
