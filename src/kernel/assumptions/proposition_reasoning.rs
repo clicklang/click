@@ -183,7 +183,7 @@ fn exact_predecessor_equal_zero_base(
 }
 
 pub(super) fn normalized_contradiction_condition(
-    condition: &OldConditionTerm,
+    condition: &StoredConditionTerm,
 ) -> Option<StoredConditionTerm> {
     fn ordered<T: Ord + Clone>(left: &T, right: &T) -> (T, T) {
         if left <= right {
@@ -193,16 +193,22 @@ pub(super) fn normalized_contradiction_condition(
         }
     }
 
-    Some(match condition {
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => {
-            let (left, right) = ordered(left.as_ref(), right.as_ref());
-            StoredConditionTerm::machine_compare(*format, CompareRelation::Equal, left, right)
-        }
+    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
+        return Some(match (format, relation) {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                let (left, right) = ordered(left, right);
+                StoredConditionTerm::machine_compare(format, CompareRelation::Equal, left, right)
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
+                StoredConditionTerm::signed_less_than(right.clone(), left.clone())
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
+                StoredConditionTerm::signed_less_equal(right.clone(), left.clone())
+            }
+            _ => return None,
+        });
+    }
+    Some(match condition.try_old_form()? {
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             let (left, right) = ordered(left.as_ref(), right.as_ref());
             crate::kernel::WrittenPointerEquality::Offset([&left, &right])
@@ -230,28 +236,13 @@ pub(super) fn normalized_contradiction_condition(
                     StoredConditionTerm::constant,
                 )
         }
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterThan,
-            left,
-            right,
-        } => StoredConditionTerm::signed_less_than(right.as_ref().clone(), left.as_ref().clone()),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::GreaterEqual,
-            left,
-            right,
-        } => StoredConditionTerm::signed_less_equal(right.as_ref().clone(), left.as_ref().clone()),
         _ => return None,
     })
 }
 
 #[cfg(test)]
 fn canonical_contradiction_condition(condition: &StoredConditionTerm) -> StoredConditionTerm {
-    condition
-        .try_old_form()
-        .and_then(normalized_contradiction_condition)
-        .unwrap_or_else(|| condition.clone())
+    normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone())
 }
 
 /// Lazily instantiate a constant-bounded universal. Each requested instance

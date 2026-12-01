@@ -38,8 +38,8 @@ use crate::kernel::equality_graph::scalar_evidence_pair;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
-        NativeComparisonView, comparison_view, native_comparison_from_integer_operands,
-        written_integer_comparison,
+        ComparisonOperand, NativeComparisonView, machine_comparison_view,
+        native_comparison_from_integer_operands, written_integer_comparison,
     },
 };
 use crate::kernel::primitives::WrittenConditionKey;
@@ -160,30 +160,38 @@ impl Contradictions {
             }
             return;
         }
-        let written = condition.written_for_condition_match();
-        let written = written.as_ref();
         // Sorted comparison operands are local index keys. Importing that
         // synthesized spelling could populate another producer's output cache.
         self.adjust_polarity(
-            normalized_contradiction_condition(written).unwrap_or_else(|| condition.clone()),
+            normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone()),
             value,
         );
-        let condition = written;
+        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+            let view = machine_comparison_view(
+                format,
+                relation,
+                operands.map(ComparisonOperand::Written),
+                value,
+            );
+            if matches!(view.relation, Relation::Less | Relation::LessEqual) {
+                self.adjust_order(view);
+            } else {
+                self.adjust_equalities(view, false);
+            }
+            return;
+        }
+        let Some(condition) = condition.try_old_form() else {
+            return;
+        };
         if value && let OldConditionTerm::PointerEqual(left, right) = condition {
             // Full pointer equality entails address equality, while its
             // negation makes no claim about addresses.
             let address =
                 OldConditionTerm::address_equal(left.address().clone(), right.address().clone());
             self.adjust_polarity(
-                address
-                    .try_old_form()
-                    .and_then(normalized_contradiction_condition)
-                    .unwrap_or(address),
+                normalized_contradiction_condition(&address).unwrap_or(address),
                 true,
             );
-        }
-        if let Some(view) = comparison_view(condition, value) {
-            self.adjust_equalities(view, false);
         }
         if condition.true_pointer_offset_sides().is_some()
             && let Some((left, right)) = scalar_evidence_pair(condition, value)
@@ -192,9 +200,6 @@ impl Contradictions {
                 &Key::new(left.operand_view()),
                 &Key::new(right.operand_view()),
             );
-        }
-        if let Some(view) = super::retained_order_bounds::order_view(condition, value) {
-            self.adjust_order(view);
         }
     }
 
