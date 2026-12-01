@@ -8957,17 +8957,11 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
     if let Some(unsigned) = describe_unsigned_comparison(condition, ParameterBinding::default()) {
         return unsigned;
     }
+    if let Some(overflow) = describe_overflow_condition(condition.into()) {
+        return overflow;
+    }
     if let Some((operator, left, right)) = condition.as_bitvector_comparison() {
-        return if operator.is_overflow() {
-            format!(
-                "overflow({} {} {})",
-                describe_bitvector(left),
-                operator.program_symbol(),
-                describe_bitvector(right)
-            )
-        } else {
-            describe_binary_condition(left, operator.program_symbol(), right)
-        };
+        return describe_binary_condition(left, operator.program_symbol(), right);
     }
     match condition {
         OldConditionTerm::PointerEqual(left, right) => format!(
@@ -8999,6 +8993,17 @@ pub(super) fn describe_condition(condition: &OldConditionTerm) -> String {
     }
 }
 
+fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+    let (_, operation, operands) = view.written_overflow()?;
+    let [left, right] = operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
+    Some(format!(
+        "overflow({} {} {})",
+        describe_bitvector(&left),
+        operation.program_symbol(),
+        describe_bitvector(&right)
+    ))
+}
+
 fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
     if let Some(literal) = view.constant() {
         return Some(literal.to_string());
@@ -9011,6 +9016,9 @@ fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Op
     }
     if let Some(comparison) = describe_integer_comparison(view) {
         return Some(comparison);
+    }
+    if let Some(overflow) = describe_overflow_condition(view) {
+        return Some(overflow);
     }
     let child = |operand: crate::kernel::BooleanOperandView<'_>| {
         describe_logical_condition(operand)

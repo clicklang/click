@@ -175,12 +175,12 @@ impl ConditionStorageKey {
                 )))
             }
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
-                let view = root
-                    .cached_condition_output()
-                    .map(BooleanOperandView::Native)
-                    .unwrap_or(BooleanOperandView::Shared(root));
+                if let Some(written) = root.cached_condition_output() {
+                    return Self::native(written);
+                }
                 Self::new(ConditionShape::Atom(
-                    AtomicConditionKey::machine_predicate(view).expect("machine predicate key"),
+                    AtomicConditionKey::machine_predicate(BooleanOperandView::Shared(root))
+                        .expect("machine predicate key"),
                 ))
             }
             _ => Self::native(&BooleanOperandView::Shared(root).native()),
