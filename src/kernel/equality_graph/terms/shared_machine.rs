@@ -106,7 +106,7 @@ impl TermClasses {
                 continue;
             }
             let class = match term.node() {
-                N::Fold(_) | N::Match(_) | N::FloatConvert { .. } => {
+                N::ThreadHandle(_) | N::Fold(_) | N::Match(_) | N::FloatConvert { .. } => {
                     let format = match width {
                         W::Bits8 => MachineIntegerType::UInt8,
                         W::Bits16 => MachineIntegerType::UInt16,
@@ -499,8 +499,7 @@ impl TermClasses {
                         .1;
                     self.intern_observation_round_trip(*destination, word)
                 }
-                N::ThreadHandle(_)
-                | N::IntegerToMachine { .. }
+                N::IntegerToMachine { .. }
                 | N::BoolCast { .. }
                 | N::IntegerAddress { .. }
                 | N::MachineObservationInput { .. }

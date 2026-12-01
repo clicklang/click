@@ -799,7 +799,7 @@ impl ContractExitObligations {
             crate::kernel::functions::unreturned_allocation_with_checked_returned_resources(
                 &context.caller,
                 &outcome.state,
-                &outcome.result.native(),
+                &outcome.result,
                 &context.function,
                 &context.arguments,
                 &returned,
@@ -810,7 +810,7 @@ impl ContractExitObligations {
             crate::kernel::functions::unreturned_allocation_at_function_exit(
                 &context.caller,
                 &outcome.state,
-                &outcome.result.native(),
+                &outcome.result,
                 &context.function,
                 &context.arguments,
                 assumptions,

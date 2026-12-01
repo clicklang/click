@@ -679,6 +679,21 @@ impl StoredConditionTerm {
     }
 }
 
+impl BooleanOperandView<'_> {
+    /// Exact lookup of a selected float predicate in a legacy premise index.
+    pub(in crate::kernel) fn cited_float_value(
+        self,
+        facts: &std::collections::HashMap<OldConditionTerm, bool>,
+    ) -> Option<bool> {
+        match self {
+            Self::Native(written) => facts.get(written).copied(),
+            Self::Shared(root) => root.with_float_condition_identity(|identity| {
+                facts.get(&identity as &dyn BorrowedConditionKey).copied()
+            }),
+        }
+    }
+}
+
 impl ConditionFacts {
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
@@ -823,6 +838,21 @@ impl PointerEquality<'_> {
     }
 }
 impl<'a> MachineOperandView<'a> {
+    /// Compare the operands as written inside machine predicates, preserving
+    /// the argument carriers of nested calls.
+    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+        let key = |operand| match operand {
+            Self::Old(word) => ScalarStorageKey::native(word),
+            Self::Shared(root) => root.scalar_storage_key(),
+        };
+        match (self, other) {
+            (Self::Old(a), Self::Old(b)) => a == b,
+            (Self::Shared(a), Self::Shared(b)) if a == b => true,
+            _ => key(self) == key(other),
+        }
+    }
+
     /// The exact operand spelling for a consumer of a written machine predicate.
     pub(crate) fn written_predicate_operand(self) -> std::borrow::Cow<'a, OldMachineTerm> {
         match self {

@@ -373,12 +373,10 @@ count. The checked examples are listed under
 
 A guard with `&&` or `||` leaves the loop by one path per operand that can end
 it. `while (a != 0 && p[0] != 0)` exits when `a` is zero, and also when `a` is
-nonzero and `p[0]` is zero; the second path never evaluates the first operand
-away. Every one of those paths reaches the same exit state, so the loop rule
-certifies them together and the exit states their join: everything they all
-state — which includes every invariant — plus the disjunction of what each
-states alone, here `a == 0 or p[0] == 0`. A proof that needs to know which
-operand failed splits on that disjunction with `cases`:
+nonzero and `p[0]` is zero. The loop checks both exits and keeps the facts
+they share, including the invariants. An `otherwise` block can use the guard
+failure to prove `a == 0 or p[0] == 0`. A proof after the loop can split that
+established disjunction with `cases`:
 
 <!-- verified-example: mdtests/loop_conjunctive_guard_exit_join.md -->
 ```click
@@ -464,15 +462,12 @@ maintain by {
 A `break` is an *exit*. The invariants are not closed on it — a `break` leaves
 the loop with whatever that path established — and no measure is required to
 decrease on it. Its facts join the guard-false exit and the other `break`
-exits into the loop's single successor, on the same terms as the exits of a
-short-circuit guard: everything the exits all state, plus the disjunction of
-what each states alone. A `while (true)` has no guard-false exit, so its
-successor is the join of its `break` exits alone, and a claim after the loop
-reads that disjunction
-(`mdtests/loop_body_break_exit.md`). Dropping a `break` path
-instead would prove claims the C never reaches, which is why `result == 0` is
-refused for a loop that can break out with the guard still true
-(`mdtests/loop_body_break_exit_claim_rejected.md`).
+exits into the loop's single successor. A fact carries forward if each exit
+established it and the outer proof can express it. If the exits use different
+values, Click compares the facts in terms of the joined values. A loop with
+`while (true)` has only its `break` exits. To use a disjunction after the loop, prove
+that same disjunction on each exit that reaches the continuation
+(`mdtests/loop_body_break_exit.md`).
 
 Both work inside a proof `if` and a proof `match` arm
 (`mdtests/loop_body_break_in_match_arm.md`), which is how a body's `if (...)
@@ -502,15 +497,14 @@ state. Execution resumes at the label, where returns, postconditions, and
 undefined behavior are checked. The implicit tail after `loop` runs the code at
 that label and closes the contract, so the script needs nothing after `loop`
 unless the label's code needs proof work of its own. Several checked edges to the same label retain
-the disjunction of their exit facts rather than discarding an edge
+the facts established on every edge
 (`mdtests/natural_goto_forward_exit_state.md` and
 `mdtests/natural_goto_forward_exit_multiple_edges_state.md`). A natural
 cycle with both terminal returns and continuing forward goto paths closes
 each returned outcome in its preservation arm; expansion retains those
 arm-local closers (`mdtests/natural_goto_forward_exit_and_return.md`). When
-exit edges assign different local values, the join also exports a disjunction
-of equations for the successor values. This lets the proof name the possible
-values without naming forgotten loop-iteration guards
+exit edges assign different local values, each edge can establish the same
+claim about its own value. The join retains the claim about the successor value
 (`mdtests/natural_goto_forward_exit_differing_states.md`).
 
 ### `do ... while`
@@ -538,9 +532,9 @@ loops](#modeled-instances-in-loops), applied at the exits:
   (`mdtests/loop_break_exit_missing_binder_rejected.md`);
 - every component the exits disagree about becomes one fresh name — a binder's
   model or arguments, a local, a cell one exit wrote differently;
-- each exit contributes, as its own disjunct, what it established about those
-  fresh names, so the successor states exactly "this is what one of the exits
-  reached" and nothing more.
+- every exit can contribute a fact about those fresh names. The successor
+  keeps a fact when every exit establishes it and the enclosing proof can
+  name it.
 
 A binder argument declared as a current local, such as `owns c: cursor(cur,
 anchor);`, shares that local's joined value when every exit holds the instance
@@ -640,11 +634,9 @@ fact about another binder is not restated about the renamed one
 (`mdtests/loop_break_exit_fact_about_another_binder_is_not_restated.md`).
 Identity is of the kernel's propositions, so two exits whose facts about
 their own arm bindings print alike state different facts, and neither is
-kept. A claim that does distinguish them
-is read off the exported disjunction with `cases`. The disjunct also uses
-the successor's model name inside pure getters, so a fact such as
-`pending(x.model) == 0` does not require naming an instance left inside
-the loop (`mdtests/loop_exit_restates_model_getters.md`):
+kept. Restatement also works inside pure getters, so a shared fact such as
+`pending(x.model) == 0` can use the successor's model name
+(`mdtests/loop_exit_restates_model_getters.md`).
 
 <!-- verified-example: mdtests/loop_break_exit_binder_model_join.md -->
 ```click
@@ -659,15 +651,10 @@ rebound `c`. A local the exits disagree on works the same way
 supports still fails
 (`mdtests/loop_body_break_exit_joined_state_rejected.md`).
 
-A guard-false exit stands at the loop head, where the locals the body writes
-are fresh names of their own. Its own facts are therefore restated about the
-successor's names before they are disjoined — valid because that exit's own
-disjunct is the equation saying the two are the same value — so the disjunction
-speaks in names a proof after the loop can write. A `break` exit's facts about
-the *head's* values are left as they are; they are true, but a proof after the
-loop cannot name what they are about, so a `cases` over such a disjunction is
-out of reach.
-
+The checker restates a guard-false path's facts about the loop head in terms
+of the successor's values. On a `break` path, the loop head's values and the
+values at the exit can differ. Only facts about values available in the
+enclosing proof can survive the join.
 
 When exit states cannot form a common successor, the diagnostic names the
 components that still differ after the loop's permitted abstractions. It

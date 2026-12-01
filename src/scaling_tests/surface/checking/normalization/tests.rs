@@ -84,3 +84,44 @@ fn normalization_preserves_undecided_address_comparisons_without_export() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn normalize_integer_conversion_keeps_its_operand_at_every_depth() {
+    use crate::kernel::{KernelIntegerOperator, KernelTerm, KernelTermExport, MachineCastSpelling};
+    use MachineIntegerType as Ty;
+    let mut samples = Vec::new();
+    for depth in [8, 32, 96] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut integer = KernelTerm::integer_literal(1.into());
+        for _ in 0..depth {
+            integer = KernelTerm::integer_operation(
+                KernelIntegerOperator::Add,
+                vec![integer.clone(), integer],
+            )
+            .unwrap();
+        }
+        let word = KernelTerm::integer_to_machine(Ty::UInt32, integer.clone()).unwrap();
+        let wide = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::UInt64From32,
+            Ty::UInt32,
+            Ty::UInt64,
+            word.clone(),
+        );
+        let term = Term::Bitvector32(StoredMachineTerm::from_value(wide.clone().into()).unwrap());
+        let exports = KernelTermExport::machine_export_count();
+        let (result, work) =
+            crate::instrumentation::measure_deterministic_work(|| normalize_term(&term));
+        let Term::Bitvector32(result) = result else {
+            panic!("word result")
+        };
+        assert_eq!(result.root(), Some(&wide));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!word.has_cached_machine_leaf());
+        assert!(!integer.has_cached_native_argument());
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[0] == pair[1]),
+        "{samples:?}"
+    );
+}

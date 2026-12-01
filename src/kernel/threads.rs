@@ -189,7 +189,7 @@ struct PendingThreadCreateStorage {
     identity: u64,
     status: OldMachineTerm,
     handle_slot: Address,
-    handle_value: ProgramValue,
+    handle_value: super::KernelTerm,
     success_memory: SymbolicMemory,
     /// Where the success memory was made: the point a created thread's
     /// outcome continues from when the status is decided to be success.
@@ -221,7 +221,7 @@ impl PendingThreadCreate {
     pub(super) fn new(
         status: OldMachineTerm,
         handle_slot: Address,
-        handle_value: ProgramValue,
+        handle_value: super::KernelTerm,
         success: &ExecutionState,
         failure: &ExecutionState,
     ) -> Self {
@@ -326,7 +326,7 @@ impl PendingThreadCreate {
                 identity: Self::fresh_identity(),
                 status: status(&storage.status),
                 handle_slot: pointer(&storage.handle_slot),
-                handle_value: value(&storage.handle_value),
+                handle_value: storage.handle_value.clone(),
                 success_memory: success_memory.clone(),
                 success_point: storage
                     .success_point
@@ -402,9 +402,9 @@ impl PendingThreadCreate {
                     },
                 ) = binding
                 {
-                    selected.locals.set_typed_with_all_qualifiers(
+                    selected.locals.set_retained_typed_with_all_qualifiers(
                         name,
-                        self.storage.handle_value.clone(),
+                        super::ExecutionValue::Shared(self.storage.handle_value.clone()),
                         program_type,
                         volatile,
                         pointee_volatile,
@@ -708,8 +708,22 @@ impl ThreadLedger {
 }
 
 impl ThreadHandle {
-    pub(super) fn program_value(self) -> ProgramValue {
-        ProgramValue::UInt64(OldMachineTerm::ThreadHandle(self))
+    pub(super) fn machine_root(self) -> super::KernelTerm {
+        super::KernelTerm::thread_handle(self)
+    }
+
+    pub(super) fn resolve_value(
+        value: &super::ExecutionValue,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        if let Some((MachineIntegerType::UInt64, operand)) = value.machine()
+            && let Some(id) = operand.thread_handle()
+        {
+            return Some(id);
+        }
+        // The graph selects exact reads before looking up an alias. Keep that
+        // preparation at the lookup boundary for an indirectly forwarded word.
+        Self::resolve_program_value(&value.native(), assumptions)
     }
 
     pub(super) fn resolve_program_value(
@@ -724,7 +738,7 @@ impl ThreadHandle {
 
     pub(super) fn from_program_value(value: &ProgramValue) -> Option<Self> {
         match value.numeric_value() {
-            ProgramValue::UInt64(OldMachineTerm::ThreadHandle(handle)) => Some(*handle),
+            ProgramValue::UInt64(term) => super::MachineOperandView::Old(term).thread_handle(),
             _ => None,
         }
     }
@@ -743,7 +757,20 @@ mod handle_tests {
         let _session = super::super::VerificationSession::enter();
         let id = ThreadHandle(42);
         let native = OldMachineTerm::ThreadHandle(id);
-        let shared = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
+        let shared = id.machine_root();
+        assert_eq!(
+            KernelTermImport::default().machine(MachineIntegerType::UInt64, &native),
+            shared
+        );
+        let observed = super::super::SharedMachineIntegerTerm::from_shared(
+            MachineIntegerType::UInt64,
+            shared.clone(),
+        )
+        .unwrap();
+        assert!(
+            matches!(observed.operand_view(), super::super::MachineOperandView::Shared(root) if root == &shared)
+        );
+        assert_eq!(observed.operand_view().thread_handle(), Some(id));
         assert!(matches!(shared.node(), KernelTermNode::ThreadHandle(actual) if *actual == id));
         assert_eq!(shared.written_machine_atom().as_ref(), Some(&native));
         assert!(shared.children().is_empty());
@@ -832,7 +859,7 @@ mod handle_tests {
     #[test]
     fn handle_identity_survives_symbolic_variable_substitution() {
         let handle = ThreadHandle(42);
-        let value = handle.program_value();
+        let value = crate::kernel::ExecutionValue::Shared(handle.machine_root()).into_native();
         let substituted = super::super::reasoning::substitute_bitvector_variable_in_program_value(
             &value,
             super::super::Variable(42),
@@ -840,7 +867,10 @@ mod handle_tests {
         );
         assert_eq!(substituted, value);
         assert_eq!(ThreadHandle::from_program_value(&substituted), Some(handle));
-        assert_ne!(substituted, ThreadHandle(43).program_value());
+        assert_ne!(
+            substituted,
+            crate::kernel::ExecutionValue::Shared(ThreadHandle(43).machine_root()).into_native()
+        );
     }
 }
 

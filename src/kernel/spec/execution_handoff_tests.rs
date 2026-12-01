@@ -143,18 +143,70 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
             .pop()
             .unwrap()
         };
-        let native = evaluate(true);
         let exports = KernelTermExport::machine_export_count();
-        let retained = evaluate(false);
+        for disabled in [false, true] {
+            let path = evaluate(disabled);
+            let root = path.value.shared().expect("retained conversion");
+            let KernelTermNode::IntegerToMachine {
+                destination: actual,
+                operand,
+            } = root.node()
+            else {
+                panic!("expected Integer conversion")
+            };
+            assert_eq!(*actual, destination);
+            assert!(matches!(
+                operand.node(),
+                KernelTermNode::Variable(name) if *name == Variable(999996)
+            ));
+            let (lower, upper) = integer_machine_bounds(destination);
+            assert_eq!(path.obligations.len(), 2);
+            for (debt, (op, bound)) in path.obligations.iter().zip([
+                (IntegerComparisonOperator::GreaterEqual, lower),
+                (IntegerComparisonOperator::LessEqual, upper),
+            ]) {
+                let (actual, [source, limit], true) =
+                    debt.proposition().written_integer_comparison().unwrap()
+                else {
+                    panic!("expected positive range bound")
+                };
+                assert_eq!(actual, op);
+                assert_eq!(source.root(), operand);
+                assert_eq!(limit.as_ref(), &bound);
+            }
+            assert!(path.facts.is_empty());
+        }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
-        let root = retained.value.shared().expect("retained conversion");
+    }
+}
+
+#[test]
+fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let guard = KernelTerm::checked_call(KernelType::Bool, "bool_cast_input".into(), vec![]);
+    let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+    let boolean = SpecExpression::Value(ProgramValue::of_stored_bool(condition));
+    let expression = SpecExpression::Cast(Box::new(boolean), ProgramType::UInt64);
+    for disabled in [false, true] {
+        let mut budget = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut budget);
+        evaluation.machine_result_production_disabled = disabled;
+        let path = evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut evaluation,
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        let root = path.value.shared().expect("retained Boolean cast");
         assert!(
-            matches!(root.node(), KernelTermNode::IntegerToMachine { destination: actual, .. } if *actual == destination)
+            matches!(root.node(), KernelTermNode::BoolCast { destination: MachineIntegerType::UInt64, operand } if operand == &guard)
         );
-        assert_eq!(retained.facts, native.facts);
-        assert_eq!(retained.obligations, native.obligations);
-        assert!(!retained.obligations.is_empty());
-        assert_eq!(retained.value.into_native(), native.value.into_native());
+        assert!(path.obligations.is_empty());
+        assert!(path.facts.is_empty());
     }
 }
 
@@ -753,6 +805,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             pointer.clone(),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::Value(int32(7))),
+        SpecPureFunctionArgument::ArrayRef {
+            point: Some(SpecPoint::Current),
+            pointer: SpecExpression::Value(int32(42)),
+            element_type: ProgramType::UInt8,
+        },
     ];
     for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
         let expression = SpecExpression::PureFunctionApplication {
@@ -785,7 +842,15 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let KernelTermNode::Call { arguments, .. } = actual.value.shared().unwrap().node() else {
             panic!("common call")
         };
-        assert_eq!(arguments.len(), 8);
+        assert_eq!(arguments.len(), 9);
+        assert!(matches!(
+            arguments[8].written_argument(),
+            Some(PureFunctionArgument::ArrayRef {
+                point: Some(_),
+                pointer: ProgramValue::Int32(_),
+                element_type: ProgramType::UInt8,
+            })
+        ));
         assert!(matches!(
             arguments[1].node(),
             KernelTermNode::FloatBinary { .. }
@@ -832,7 +897,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),
         ))];
-        assert!(common_call_arguments(&arguments).is_none());
+        let operands = SpecCallArgument::call_operands(arguments.clone());
+        assert_eq!(
+            KernelTermExport::default().argument(&operands[0]).unwrap(),
+            PureFunctionArgument::Value(value.clone())
+        );
         assert_eq!(
             call_arguments(arguments),
             vec![PureFunctionArgument::Value(value)]

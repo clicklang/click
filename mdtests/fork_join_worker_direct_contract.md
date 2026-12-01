@@ -219,6 +219,13 @@ void *fill_range(void *argument) {
             }
             close();
         }
+        otherwise {
+            have index == job->end by close();
+            have forall (k: int32) { job->begin <= k and k < job->end implies job->output[k] == job->value } by {
+                rewrite(job->end, index);
+                close();
+            }
+        }
     }
     step();
     close();

@@ -12,8 +12,8 @@ impl PartialEq for KernelMemoryRead {
     fn eq(&self, other: &Self) -> bool {
         match (&self.observation, &other.observation) {
             (None, None) => {
-                // Equal storage locations can carry different declarations when raised.
-                self.point.read_key() == other.point.read_key()
+                // Preserve the point and declaration the producer wrote.
+                self.point.written_read_key() == other.point.written_read_key()
                     && self.address == other.address
                     && self.address.atom().block_payload() == other.address.atom().block_payload()
             }
@@ -30,7 +30,7 @@ impl Hash for KernelMemoryRead {
             self.point.hash(state);
             address.hash(state);
         } else {
-            self.point.read_key().hash(state);
+            self.point.written_read_key().hash(state);
             self.address.hash(state);
             self.address.atom().block_payload().hash(state);
         }
@@ -133,6 +133,25 @@ impl KernelTerm {
             root.0.machine_leaf.get_or_init(|| value.clone());
         }
         root
+    }
+
+    /// The selected read descriptor without populating its compatibility leaf.
+    /// Compared reads can carry the producer's original spelling.
+    pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
+        let KernelTermNode::MemoryLoad {
+            point,
+            address,
+            kind,
+        } = self.node()
+        else {
+            return None;
+        };
+        if let Some(MachineLeaf::Old(OldMachineTerm::MemoryLoad(point, address, kind))) =
+            self.0.machine_leaf.0.get()
+        {
+            return Some((point.point(), address.address().clone(), *kind));
+        }
+        Some((point, address.export().ok()?, *kind))
     }
 
     /// Selected native read leaf for consumers still using the native atom
