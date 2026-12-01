@@ -54,14 +54,14 @@ fn shallow_scalar_decision_uses_only_registered_loads_in_one_state() {
     );
     let changed = load(&after, &address(2), 4);
     let context = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(var(1), var(2)), true);
+        .assume_condition_field(StoredConditionTerm::int32_equal(var(1), var(2)), true);
     assert_eq!(
         context.decide_bitvector_equality_shallow(&left, &right),
         Some(true)
     );
     assert_eq!(
         context.decide_boolean_operand(
-            OldConditionTerm::equal(left.clone(), right.clone()).producer_view()
+            StoredConditionTerm::int32_equal(left.clone(), right.clone()).producer_view()
         ),
         Some(true)
     );
@@ -70,7 +70,9 @@ fn shallow_scalar_decision_uses_only_registered_loads_in_one_state() {
         Some(true)
     );
     assert_ne!(
-        context.decide_boolean_operand(OldConditionTerm::equal(left, changed).producer_view()),
+        context.decide_boolean_operand(
+            StoredConditionTerm::int32_equal(left, changed).producer_view()
+        ),
         Some(true)
     );
 }
@@ -110,7 +112,7 @@ fn int32_load_congruence_is_branch_local() {
     let memory = memory();
     let left = load(&memory, &address(1), 4);
     let right = load(&memory, &address(2), 4);
-    let equality = OldConditionTerm::equal(var(1), var(2));
+    let equality = StoredConditionTerm::int32_equal(var(1), var(2));
     let parent = PureFactContext::new();
     assert!(!parent.equality_graph.are_int32_equal(&left, &right));
     let sibling = parent.clone();
@@ -211,8 +213,8 @@ fn explicit_cross_state_load_equality_composes_without_merging_states() {
     let new_j = load(&after, &address(2), 4);
     // This edge represents a separately checked transport conclusion. The
     // graph must compose it, but must not itself infer that a store is disjoint.
-    let bridge = OldConditionTerm::equal(old_i.clone(), new_i.clone());
-    let indices = OldConditionTerm::equal(var(1), var(2));
+    let bridge = StoredConditionTerm::int32_equal(old_i.clone(), new_i.clone());
+    let indices = StoredConditionTerm::int32_equal(var(1), var(2));
     let parent = PureFactContext::new().assume_condition_field(indices.clone(), true);
     assert!(parent.equality_graph.are_int32_equal(&old_i, &old_j));
     assert!(!parent.equality_graph.are_int32_equal(&old_j, &new_j));
@@ -352,7 +354,8 @@ fn a_late_zero_index_alias_transfers_an_admitted_read_order() {
     let target = StoredConditionTerm::signed_less_than(next, direct);
     let root = PureFactContext::new().assume_condition_field(known, true);
     assert_eq!(root.decide_boolean_operand(target.producer_view()), None);
-    let zero = Proposition::condition_is(OldConditionTerm::equal(index, 0u32.into()), true);
+    let zero =
+        Proposition::condition_is(StoredConditionTerm::int32_equal(index, 0u32.into()), true);
     let equal = root.assume_proposition(zero.clone());
     assert_eq!(
         equal.decide_boolean_operand(target.producer_view()),

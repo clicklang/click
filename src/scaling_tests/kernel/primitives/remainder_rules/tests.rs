@@ -30,7 +30,10 @@ fn uint64_small_remainder_requires_the_strict_full_width_guard() {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(2000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(2000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }
@@ -74,7 +77,10 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
             .collect();
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(1000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(1000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }
@@ -141,7 +147,10 @@ fn remainder_guard_lookup_ignores_unrelated_conditions() {
         let mut facts = HashMap::from([(guard.clone(), true)]);
         for i in 0..count {
             facts.insert(
-                C::equal(B::Variable(Variable(1000 + i)), B::constant(i as u32)),
+                StoredConditionTerm::int32_equal(
+                    B::Variable(Variable(1000 + i)),
+                    B::constant(i as u32),
+                ),
                 true,
             );
         }

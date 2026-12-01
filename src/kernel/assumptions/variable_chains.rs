@@ -385,7 +385,7 @@ mod memory_tests {
         }
         for (index, variable) in variables.iter().enumerate() {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(*variable),
                     OldMachineTerm::constant(index as u32 + 1),
                 ),

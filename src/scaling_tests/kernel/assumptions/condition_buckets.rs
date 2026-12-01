@@ -34,7 +34,7 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
             let var = |id| OldMachineTerm::Variable(Variable(950_000 + id));
             let order = |a, b| {
                 if unsigned {
-                    OldConditionTerm::unsigned_less_equal(a, b)
+                    StoredConditionTerm::unsigned_less_equal(a, b)
                 } else {
                     StoredConditionTerm::signed_less_equal(a, b)
                 }
@@ -207,9 +207,13 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
         let var = |id| OldMachineTerm::Variable(Variable(972_000 + id));
         let mut facts = PureFactContext::new();
         for index in 1..=size {
-            facts = facts.assume_condition_field(OldConditionTerm::equal(var(0), var(index)), true);
+            facts = facts
+                .assume_condition_field(StoredConditionTerm::int32_equal(var(0), var(index)), true);
         }
-        facts = facts.assume_condition_field(OldConditionTerm::equal(var(size), 7u32.into()), true);
+        facts = facts.assume_condition_field(
+            StoredConditionTerm::int32_equal(var(size), 7u32.into()),
+            true,
+        );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
                 assert_eq!(facts.signed_constant_known_equal(&var(0)), Some(7));
@@ -253,10 +257,12 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
             );
         // Insert the two halves in opposite orders, joining the runs at the end.
         for value in (0..size / 2).chain((size / 2 + 1..size).rev()) {
-            halves = halves
-                .assume_condition_field(OldConditionTerm::equal(x.clone(), value.into()), false);
+            halves = halves.assume_condition_field(
+                StoredConditionTerm::int32_equal(x.clone(), value.into()),
+                false,
+            );
         }
-        let joining = OldConditionTerm::equal(x.clone(), (size / 2).into());
+        let joining = StoredConditionTerm::int32_equal(x.clone(), (size / 2).into());
         let facts = halves.clone().assume_condition_field(joining, false);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..4 {
@@ -283,8 +289,8 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
 fn excluded_runs_keep_widths_separate() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = OldMachineTerm::Variable(Variable(974_000));
-    let forward = OldConditionTerm::equal(x.clone(), 0u32.into());
-    let reverse = OldConditionTerm::equal(0u32.into(), x.clone());
+    let forward = StoredConditionTerm::int32_equal(x.clone(), 0u32.into());
+    let reverse = StoredConditionTerm::int32_equal(0u32.into(), x.clone());
     let mut index = checked_scalar_facts::CheckedScalarFacts::default();
     index.adjust(&forward, false);
     index.adjust(&reverse, false);

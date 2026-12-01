@@ -68,8 +68,8 @@ impl OrderKind {
     ) -> crate::kernel::StoredConditionTerm {
         match (self, strict) {
             (Self::Signed32, _) => order_condition(lower, upper, strict),
-            (Self::Unsigned32, true) => OldConditionTerm::unsigned_less_than(lower, upper),
-            (Self::Unsigned32, false) => OldConditionTerm::unsigned_less_equal(lower, upper),
+            (Self::Unsigned32, true) => StoredConditionTerm::unsigned_less_than(lower, upper),
+            (Self::Unsigned32, false) => StoredConditionTerm::unsigned_less_equal(lower, upper),
         }
     }
 }
@@ -1102,11 +1102,17 @@ mod shared_bound_tests {
         let operand = SharedMachineIntegerTerm::from_shared(ty, root).unwrap();
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::equal(OldMachineTerm::Variable(a), OldMachineTerm::constant(1)),
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::Variable(a),
+                    OldMachineTerm::constant(1),
+                ),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::equal(OldMachineTerm::Variable(b), OldMachineTerm::constant(2)),
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::Variable(b),
+                    OldMachineTerm::constant(2),
+                ),
                 true,
             );
         for (limit, expected) in [(4, true), (3, false)] {
@@ -1192,7 +1198,7 @@ mod shared_bound_tests {
             }
             if op == Op::Subtract {
                 let excluded = parent.clone().assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(variable),
                         OldMachineTerm::constant(i32::MIN as u32),
                     ),
@@ -1225,7 +1231,7 @@ mod shared_bound_tests {
             );
             assert!(!term.has_boxed_operand());
             let overflowing = parent.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(variable),
                     OldMachineTerm::constant(endpoint as u32),
                 ),

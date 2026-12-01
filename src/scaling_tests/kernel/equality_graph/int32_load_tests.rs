@@ -198,8 +198,8 @@ fn zero_index_read_condition_ignores_unrelated_read_predicates() {
         );
         let target = StoredConditionTerm::signed_less_than(next, direct);
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let context =
-                context.assume_condition_field(OldConditionTerm::equal(index, 0u32.into()), true);
+            let context = context
+                .assume_condition_field(StoredConditionTerm::int32_equal(index, 0u32.into()), true);
             crate::kernel::reasoning::decide_stored_with_facts(
                 &context,
                 &ExecutionFacts::new(),

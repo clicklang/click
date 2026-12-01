@@ -1,5 +1,6 @@
 use super::super::tests::bound_return_producer;
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{OldConditionTerm, OldMachineTerm, Variable};
 
 #[test]
@@ -8,7 +9,7 @@ fn return_producer_ignores_unrelated_history_and_facts() {
         let (mut core, _, mut facts) = bound_return_producer();
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(1000 + index)),
                     OldMachineTerm::constant(0),
                 ),

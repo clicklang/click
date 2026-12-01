@@ -51,7 +51,7 @@ fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
     let count = word(879001);
     let bound = |value, limit| {
         Proposition::condition_is(
-            OldConditionTerm::unsigned_less_than(value, OldMachineTerm::constant(limit)),
+            StoredConditionTerm::unsigned_less_than(value, OldMachineTerm::constant(limit)),
             true,
         )
     };

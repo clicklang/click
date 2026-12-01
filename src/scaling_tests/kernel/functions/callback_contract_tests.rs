@@ -373,7 +373,7 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
     let variable = |index| OldMachineTerm::Variable(Variable(index));
     let bound =
         StoredConditionTerm::signed_less_than(variable(70_001), OldMachineTerm::constant(10));
-    let equality = OldConditionTerm::equal(variable(70_002), variable(70_003));
+    let equality = StoredConditionTerm::int32_equal(variable(70_002), variable(70_003));
     let refuted =
         StoredConditionTerm::signed_less_than(variable(70_005), OldMachineTerm::constant(0));
     let integer = |index| IntegerTerm::Variable(Variable(index));

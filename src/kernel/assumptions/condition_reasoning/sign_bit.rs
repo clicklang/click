@@ -706,14 +706,14 @@ mod tests {
                 StoredConditionTerm::signed_less_than(converted, OldMachineTerm::constant(0));
             assert!(shared_equivalents(&PureFactContext::new(), query.old_form()).is_none());
             let source = Proposition::condition_is(
-                OldConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
+                StoredConditionTerm::unsigned_less_equal(operand, OldMachineTerm::constant(max)),
                 true,
             );
             let facts = PureFactContext::new().assume_proposition(source.clone());
             assert!(shared_equivalents(&facts, query.old_form()).is_some());
             // Use an independently weaker context for the missing-bound control.
             let weak = PureFactContext::new().assume_condition_field(
-                OldConditionTerm::unsigned_less_equal(
+                StoredConditionTerm::unsigned_less_equal(
                     sum(Ty::Int32),
                     OldMachineTerm::constant(max + 1),
                 ),

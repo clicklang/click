@@ -1426,7 +1426,8 @@ fn arithmetic_comparison_memos_are_bounded_and_session_local() {
                 OldMachineTerm::constant(0),
             );
         }
-        let goal = Proposition::condition_is(OldConditionTerm::equal(expression, variable), true);
+        let goal =
+            Proposition::condition_is(StoredConditionTerm::int32_equal(expression, variable), true);
         let measure = || {
             crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::arithmetic_comparison_form(&goal)

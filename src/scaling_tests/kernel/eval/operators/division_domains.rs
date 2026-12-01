@@ -13,7 +13,7 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
             let mut facts = PureFactContext::new();
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(971_000 + index)),
                         OldMachineTerm::constant(index as u32),
                     ),
@@ -58,7 +58,7 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
         word.clone(),
         OldMachineTerm::constant(1),
     );
-    let zero = OldConditionTerm::equal(divisor.clone(), OldMachineTerm::constant(0));
+    let zero = StoredConditionTerm::int32_equal(divisor.clone(), OldMachineTerm::constant(0));
     for related in [false, true] {
         let samples = [4u32, 16, 64, 256].map(|size| {
             let facts = (0..size).fold(PureFactContext::new(), |facts, index| {
@@ -103,14 +103,14 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
         word.clone(),
         positive.clone(),
     );
-    let zero = OldConditionTerm::equal(xor.clone(), OldMachineTerm::constant(0));
-    let or_zero = OldConditionTerm::equal(or.clone(), OldMachineTerm::constant(0));
+    let zero = StoredConditionTerm::int32_equal(xor.clone(), OldMachineTerm::constant(0));
+    let or_zero = StoredConditionTerm::int32_equal(or.clone(), OldMachineTerm::constant(0));
     let path = ExecutionFacts::new();
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::equal(word.clone(), literal.clone()),
+                    StoredConditionTerm::int32_equal(word.clone(), literal.clone()),
                     false,
                 )
                 .assume_condition_field(

@@ -60,14 +60,7 @@ impl KernelTerm {
             && let Some(bound) = views[1].word32_constant()
         {
             let upper = views[0].unsigned32_upper_bound();
-            let folded = match relation {
-                R::LessThan if upper < bound => Some(true),
-                R::LessEqual if upper <= bound => Some(true),
-                R::GreaterThan if upper <= bound => Some(false),
-                R::GreaterEqual if upper < bound => Some(false),
-                _ => None,
-            };
-            if let Some(value) = folded {
+            if let Some(value) = relation.holds_for_unsigned_upper_bound(upper, bound) {
                 return Self::boolean_literal(value);
             }
         }
@@ -286,6 +279,31 @@ mod tests {
                     .is_some()
             );
         }
+    }
+
+    #[test]
+    fn unsigned_word_orders_keep_mask_boundaries_and_equality_keeps_its_format() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = OldMachineTerm::Variable(Variable(971_111));
+        let masked = OldMachineTerm::bitwise_and(x.clone(), OldMachineTerm::uint32_constant(255));
+        let bound = |bits| OldMachineTerm::uint32_constant(bits);
+        let below = StoredConditionTerm::unsigned_less_than(masked.clone(), bound(256));
+        assert_eq!(below.operand_view().constant(), Some(true));
+        let above = StoredConditionTerm::unsigned_greater_than(masked.clone(), bound(255));
+        assert_eq!(above.operand_view().constant(), Some(false));
+        let boundary = StoredConditionTerm::unsigned_less_than(masked, bound(255));
+        assert!(boundary.producer_view().comparison().is_some());
+        let signed = StoredConditionTerm::int32_equal(x.clone(), bound(u32::MAX));
+        let unsigned = StoredConditionTerm::uint32_equal(x, bound(u32::MAX));
+        for (condition, expected) in [
+            (&signed, MachineIntegerType::Int32),
+            (&unsigned, MachineIntegerType::UInt32),
+        ] {
+            let (format, relation, [_, right]) = condition.producer_view().comparison().unwrap();
+            assert_eq!((format, relation), (expected, CompareRelation::Equal));
+            assert_eq!(right.literal(), Some(OldMachineTerm::constant(u32::MAX)));
+        }
+        assert_eq!(signed, unsigned);
     }
 
     #[test]

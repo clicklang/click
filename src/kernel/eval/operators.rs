@@ -2218,10 +2218,12 @@ fn uint32_order_condition(
     operator: ComparisonOperator,
 ) -> StoredConditionTerm {
     match operator {
-        ComparisonOperator::LessThan => OldConditionTerm::unsigned_less_than(left, right),
-        ComparisonOperator::LessEqual => OldConditionTerm::unsigned_less_equal(left, right),
-        ComparisonOperator::GreaterThan => OldConditionTerm::unsigned_greater_than(left, right),
-        ComparisonOperator::GreaterEqual => OldConditionTerm::unsigned_greater_equal(left, right),
+        ComparisonOperator::LessThan => StoredConditionTerm::unsigned_less_than(left, right),
+        ComparisonOperator::LessEqual => StoredConditionTerm::unsigned_less_equal(left, right),
+        ComparisonOperator::GreaterThan => StoredConditionTerm::unsigned_greater_than(left, right),
+        ComparisonOperator::GreaterEqual => {
+            StoredConditionTerm::unsigned_greater_equal(left, right)
+        }
         ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
             unreachable!("uint32 order condition received equality operator")
         }
@@ -2444,7 +2446,7 @@ fn pointer_subtraction_same_array(left: &Pointer, right: &Pointer) -> SameArray 
                 // the same subobject only if both parts agree.
                 return SameArray::When(vec![
                     OldConditionTerm::address_equal(left.start().clone(), right.start().clone()),
-                    OldConditionTerm::equal(left.width().clone(), right.width().clone()),
+                    StoredConditionTerm::int32_equal(left.width().clone(), right.width().clone()),
                 ]);
             }
             SameArray::When(vec![OldConditionTerm::address_equal(
@@ -3046,7 +3048,7 @@ fn pointer_offset_by_elements_paths(
         if wide {
             OldConditionTerm::int64_equal(offset.clone(), zero_term)
         } else {
-            OldConditionTerm::equal(offset.clone(), zero_term)
+            StoredConditionTerm::int32_equal(offset.clone(), zero_term)
         },
         true,
     );
@@ -4535,7 +4537,7 @@ fn apply_program_int32_division_like(
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
     let zero = OldMachineTerm::constant(0);
-    let divides_by_zero = OldConditionTerm::equal(right.clone(), zero);
+    let divides_by_zero = StoredConditionTerm::int32_equal(right.clone(), zero);
     match division_domains::decide_zero(&right, &divides_by_zero, assumptions, &facts) {
         Some(true) => {
             return vec![ExpressionPath {
@@ -5439,7 +5441,7 @@ fn apply_program_int32_with_nonnegative_shift_count(
     apply_valid_count: ValidShiftCountEvaluator,
 ) -> Vec<ExpressionPath> {
     let too_large_count = if unsigned_count {
-        OldConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
+        StoredConditionTerm::unsigned_greater_equal(right.clone(), OldMachineTerm::constant(32))
     } else {
         StoredConditionTerm::signed_greater_equal(right.clone(), OldMachineTerm::constant(32))
     };
@@ -5936,7 +5938,7 @@ fn apply_program_equality(
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::uint32_equal(left, right),
+                StoredConditionTerm::uint32_equal(left, right),
                 facts,
                 obligations,
                 assumptions,
@@ -5955,7 +5957,7 @@ fn apply_program_equality(
                 return Vec::new();
             };
             condition_as_program_int32_paths_valued(
-                OldConditionTerm::equal(left, right),
+                StoredConditionTerm::int32_equal(left, right),
                 facts,
                 obligations,
                 assumptions,
@@ -6416,7 +6418,7 @@ fn pointer_at_block_end_condition(
             (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
         _ => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(OldConditionTerm::equal(offset, size)),
+            Some(offset) => Some(StoredConditionTerm::int32_equal(offset, size)),
             None => Some(StoredConditionTerm::constant(true)),
         },
     }
@@ -6432,7 +6434,10 @@ fn pointer_at_object_start_condition(pointer: &Address) -> Option<StoredConditio
         Some(0) => Some(StoredConditionTerm::constant(true)),
         Some(_) => None,
         None => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(OldConditionTerm::equal(offset, OldMachineTerm::constant(0))),
+            Some(offset) => Some(StoredConditionTerm::int32_equal(
+                offset,
+                OldMachineTerm::constant(0),
+            )),
             None => Some(StoredConditionTerm::constant(true)),
         },
     }

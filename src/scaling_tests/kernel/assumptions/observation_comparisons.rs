@@ -27,7 +27,7 @@ fn native_order_sources_do_not_add_native_query_work() {
         }
         let operand = operand_at(0);
         let native = StoredConditionTerm::signed_less_than(operand.clone(), bound.clone());
-        let equality = OldConditionTerm::equal(operand.clone(), bound.clone());
+        let equality = StoredConditionTerm::int32_equal(operand.clone(), bound.clone());
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             // Native premises already have their own lookup. This bucket
@@ -236,7 +236,8 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
             right: OldMachineTerm::constant(1).into(),
         };
         let leaf = |bound| {
-            let native = OldConditionTerm::equal(sum.clone(), OldMachineTerm::constant(bound));
+            let native =
+                StoredConditionTerm::int32_equal(sum.clone(), OldMachineTerm::constant(bound));
             Proposition::condition_is(
                 if shared {
                     retained_arithmetic_comparison(native.old_form()).unwrap()
@@ -292,10 +293,12 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
                 }
             })
         };
-        let source =
-            Proposition::condition_is(OldConditionTerm::equal(sum(996_000), sum(996_001)), true);
+        let source = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(sum(996_000), sum(996_001)),
+            true,
+        );
         let reduced = Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(996_000)),
                 OldMachineTerm::Variable(Variable(996_001)),
             ),

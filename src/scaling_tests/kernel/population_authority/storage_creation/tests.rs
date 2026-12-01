@@ -51,7 +51,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
         .import_observable_contract_population(&description, 0)
         .unwrap();
     let facts = PureFactContext::new().assume_condition_field(
-        crate::kernel::OldConditionTerm::equal(
+        crate::kernel::StoredConditionTerm::int32_equal(
             entry.observe_symbolic(&description).unwrap().entry_count,
             OldMachineTerm::constant(0),
         ),
@@ -581,7 +581,7 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
                 )
                 .unwrap();
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(991_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -598,7 +598,10 @@ fn exact_symbolic_births_use_numeric_custody_and_scale() {
             )
             .unwrap();
         facts = facts.assume_condition_field(
-            OldConditionTerm::equal(quantity.clone(), OldMachineTerm::constant(1_000_000_000)),
+            StoredConditionTerm::int32_equal(
+                quantity.clone(),
+                OldMachineTerm::constant(1_000_000_000),
+            ),
             true,
         );
         PureFactContext::reset_exact_constant_fact_visits();
@@ -693,7 +696,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 )
                 .unwrap();
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(993_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),

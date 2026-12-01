@@ -462,7 +462,7 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
     };
     assert_ne!(
         PureFactContext::new().decide_boolean_operand(
-            OldConditionTerm::equal(changed_sign, OldMachineTerm::constant(u32::MAX))
+            StoredConditionTerm::int32_equal(changed_sign, OldMachineTerm::constant(u32::MAX))
                 .producer_view()
         ),
         Some(true)
@@ -477,7 +477,7 @@ fn machine_observation_round_trip_keeps_equality_scope_and_format() {
     };
     assert_ne!(
         PureFactContext::new().decide_boolean_operand(
-            OldConditionTerm::equal(narrowed, OldMachineTerm::constant(0)).producer_view()
+            StoredConditionTerm::int32_equal(narrowed, OldMachineTerm::constant(0)).producer_view()
         ),
         Some(true)
     );

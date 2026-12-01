@@ -86,7 +86,7 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
         let mut assumptions = PureFactContext::new().assume_condition_field(guard.clone(), true);
         for index in 0..size as u32 {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(u64::from(500_000 + index))),
                     OldMachineTerm::constant(index),
                 ),
@@ -264,7 +264,7 @@ fn statement_theorems_do_not_list_the_context_they_executed_under() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(1_910_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),

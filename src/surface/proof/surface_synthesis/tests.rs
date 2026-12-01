@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineIntegerType, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
@@ -3093,11 +3094,11 @@ fn unsigned_comparison_is_spelled_over_uint32_operands() {
     let state = ExecutionState::new().with_local("x", ProgramValue::UInt32(x.clone()));
     for (condition, spelling) in [
         (
-            OldConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
+            StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
             "x < 4",
         ),
         (
-            OldConditionTerm::unsigned_greater_equal(x.clone(), OldMachineTerm::constant(4)),
+            StoredConditionTerm::unsigned_greater_equal(x.clone(), OldMachineTerm::constant(4)),
             "x >= 4",
         ),
     ] {
@@ -3121,7 +3122,7 @@ fn unsigned_comparison_is_spelled_over_uint32_operands() {
     let signed = ExecutionState::new().with_local("y", ProgramValue::Int32(x.clone()));
     // The signed local's unsigned reading is σ, a node of its own.
     let fact = Proposition::condition_is(
-        OldConditionTerm::unsigned_less_than(
+        StoredConditionTerm::unsigned_less_than(
             OldMachineTerm::sign_cast32(MachineIntegerType::Int32, MachineIntegerType::UInt32, x),
             OldMachineTerm::constant(4),
         ),
@@ -3175,7 +3176,7 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
             right: Box::new(unsigned(result)),
         }
         .into(),
-        OldConditionTerm::unsigned_less_equal(unsigned(x), quotient),
+        StoredConditionTerm::unsigned_less_equal(unsigned(x), quotient),
     ] {
         for polarity in [true, false] {
             let fact = Proposition::condition_is(condition.clone(), polarity);
@@ -7270,7 +7271,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
     let parent = PureFactContext::new();
     assert!(!parent.contains_assumed_exact(&raw_signed_bound));
     let small = parent.clone().assume_condition_field(
-        OldConditionTerm::unsigned_less_equal(word.clone(), OldMachineTerm::constant(256)),
+        StoredConditionTerm::unsigned_less_equal(word.clone(), OldMachineTerm::constant(256)),
         true,
     );
     assert!(!small.contains_assumed_exact(&raw_signed_bound));
@@ -7301,7 +7302,7 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
         );
     }
     let beyond_sign_bit = parent.assume_condition_field(
-        OldConditionTerm::unsigned_less_equal(word, OldMachineTerm::constant(0x8000_0000)),
+        StoredConditionTerm::unsigned_less_equal(word, OldMachineTerm::constant(0x8000_0000)),
         true,
     );
     assert!(!beyond_sign_bit.contains_assumed_exact(&raw_signed_bound));
@@ -7317,7 +7318,7 @@ fn unsigned_small_bound_recovers_an_already_converted_signed_source() {
         signed.clone(),
     );
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::unsigned_less_equal(unsigned, OldMachineTerm::constant(256)),
+        StoredConditionTerm::unsigned_less_equal(unsigned, OldMachineTerm::constant(256)),
         true,
     );
     assert!(facts.contains_assumed_exact(&raw_signed_nonnegative(signed)));

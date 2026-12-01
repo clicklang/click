@@ -204,7 +204,7 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(93_800 + index as u64)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -1164,14 +1164,14 @@ fn parameter_validity_still_refuses_related_overlaps() {
     // the two roots, and the endpoints then decide the overlap.
     let pinned = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(other)),
                 OldMachineTerm::constant(7),
             ),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(target)),
                 OldMachineTerm::constant(7),
             ),

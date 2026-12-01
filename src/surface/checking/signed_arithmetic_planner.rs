@@ -2865,7 +2865,7 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
+    use crate::kernel::{StoredConditionTerm, Variable};
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(
@@ -3066,7 +3066,7 @@ mod tests {
         let next = binary_node!(Int32, Add, Box::new(i.clone()), Box::new(constant(1)));
         let bound = |limit: i32| {
             proposition(
-                OldConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
+                StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
                 true,
             )
         };

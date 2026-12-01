@@ -22,7 +22,7 @@ fn graph_overflow_queries_visit_shared_dag_nodes_once() {
                 .unwrap();
         let mut graph = DifferenceGraph::new();
         graph.assume_stored_condition(
-            &OldConditionTerm::equal(OldMachineTerm::Variable(variable), zero),
+            &StoredConditionTerm::int32_equal(OldMachineTerm::Variable(variable), zero),
             true,
         );
         let before = KernelTermExport::machine_export_count();
@@ -80,7 +80,7 @@ fn check_changing_context_prefixes(bounded: bool) {
                     [root.clone(), zero.clone()],
                 );
                 graph.assume_stored_condition(
-                    &OldConditionTerm::equal(
+                    &StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(998400 + i as u64)),
                         (i as u32).into(),
                     ),

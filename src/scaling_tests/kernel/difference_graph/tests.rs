@@ -47,7 +47,7 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
     let (i, n) = (variable(0), variable(1));
     let unbounded_divisor = variable(2);
     let unsigned_lt = |a: &OldMachineTerm, b: &OldMachineTerm| {
-        OldConditionTerm::unsigned_less_than(a.clone(), b.clone())
+        StoredConditionTerm::unsigned_less_than(a.clone(), b.clone())
     };
     let mut samples = Vec::new();
     for size in [64, 128, 512] {
@@ -68,7 +68,7 @@ fn unsigned_work_is_flat_beside_values_bounded_by_its_hub() {
         // Every extra value also supplies a strict unsigned predecessor of
         // this divisor. Equality uses its maintained bound, not those edges.
         let (answer, nonzero) = graph_work(|| {
-            graph.decide_stored(&OldConditionTerm::uint32_equal(
+            graph.decide_stored(&StoredConditionTerm::uint32_equal(
                 unbounded_divisor.clone(),
                 constant(0),
             ))
@@ -148,7 +148,7 @@ fn many_names_for_one_value_stay_one_node() {
             let alias = variable(1 + index);
             let ((), work) = graph_work(|| {
                 graph.assume_stored_condition(
-                    &OldConditionTerm::equal(root.clone(), alias.clone()),
+                    &StoredConditionTerm::int32_equal(root.clone(), alias.clone()),
                     true,
                 );
             });

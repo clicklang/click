@@ -909,7 +909,7 @@ mod tests {
         let named = OldMachineTerm::Variable(name);
         let lower = OldMachineTerm::Variable(Variable(998_302));
         let upper = OldMachineTerm::Variable(Variable(998_303));
-        let equal = OldConditionTerm::equal(named.clone(), lower.clone());
+        let equal = StoredConditionTerm::int32_equal(named.clone(), lower.clone());
         let bound = StoredConditionTerm::signed_less_than(lower.clone(), upper.clone());
         for facts in [
             [equal.clone(), bound.clone()],

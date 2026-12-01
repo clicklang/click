@@ -6732,7 +6732,7 @@ mod shared_range_index_tests {
             true,
         );
         let truncated = empty.clone().assume_condition_field(
-            OldConditionTerm::unsigned_less_equal(
+            StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::uint32_from_64(wide.clone()),
                 OldMachineTerm::constant(i32::MAX as u32 - 1),
             ),

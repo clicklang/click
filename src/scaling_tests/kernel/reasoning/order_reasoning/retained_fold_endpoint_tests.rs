@@ -177,7 +177,7 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
                 ));
                 if format == MachineIntegerType::UInt64 {
                     let low_word = PureFactContext::new().assume_condition_field(
-                        OldConditionTerm::equal(
+                        StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(anchor),
                             OldMachineTerm::Variable(Variable(1001500)),
                         ),

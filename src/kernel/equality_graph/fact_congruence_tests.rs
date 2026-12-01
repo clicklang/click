@@ -36,7 +36,7 @@ fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Int32(term))
 }
 fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::equal(a, b), true)
+    Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
 }
 fn pointer(name: &str) -> Address {
     Address::new(name.into(), AddressOffset::constant(0))
@@ -569,7 +569,7 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
         ),
         full(batch, at_first.clone()),
         address(at_first.address().offset_by_bytes(5552), at_sum),
-        Proposition::condition_is(OldConditionTerm::equal(count, sum), true),
+        Proposition::condition_is(StoredConditionTerm::int32_equal(count, sum), true),
         address(target.address().clone(), at_count),
     ];
     let goal = full(cursor, target);

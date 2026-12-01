@@ -59,7 +59,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                     KernelTerm::machine_binary_shared(format, Op::Add, [root.clone(), zero.clone()])
                 };
                 context = context.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(997640 + n as u64)),
                         (n as u32).into(),
                     ),

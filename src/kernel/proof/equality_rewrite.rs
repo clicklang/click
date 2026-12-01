@@ -2919,8 +2919,10 @@ mod tests {
                 StoredConditionTerm::signed_less_equal(read, 7u32.into()),
                 true,
             );
-            let equality =
-                Proposition::condition_is(OldConditionTerm::equal(index, 0u32.into()), true);
+            let equality = Proposition::condition_is(
+                StoredConditionTerm::int32_equal(index, 0u32.into()),
+                true,
+            );
             let rewritten = rewrite_with_admitted_equality(&goal, &equality).unwrap();
             let Some((OldConditionTerm::Compare { left, .. }, true)) = rewritten.old_condition()
             else {
@@ -3113,7 +3115,7 @@ mod tests {
                 right: Box::new(right),
             }
             .into(),
-            (UInt32, 1) => OldConditionTerm::unsigned_less_equal(left, right),
+            (UInt32, 1) => StoredConditionTerm::unsigned_less_equal(left, right),
             (UInt64, 1) => OldConditionTerm::Compare {
                 format: MachineIntegerType::UInt64,
                 relation: CompareRelation::LessEqual,
@@ -3135,7 +3137,7 @@ mod tests {
                 right: Box::new(right),
             }
             .into(),
-            (UInt32, 2) => OldConditionTerm::unsigned_less_than(left, right),
+            (UInt32, 2) => StoredConditionTerm::unsigned_less_than(left, right),
             (UInt64, 2) => OldConditionTerm::Compare {
                 format: MachineIntegerType::UInt64,
                 relation: CompareRelation::LessThan,
@@ -3688,7 +3690,7 @@ mod tests {
             x.clone(),
         );
         let goal = Proposition::condition_is(
-            OldConditionTerm::unsigned_less_equal(
+            StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::add_at(MachineIntegerType::UInt32, tag, sigma_x.clone()),
                 OldMachineTerm::uint32_constant(2000),
             ),
@@ -3699,11 +3701,11 @@ mod tests {
         };
         for equality in [
             Proposition::condition_is(
-                OldConditionTerm::uint32_equal(sigma_x.clone(), x.clone()),
+                StoredConditionTerm::uint32_equal(sigma_x.clone(), x.clone()),
                 true,
             ),
             Proposition::condition_is(
-                OldConditionTerm::uint32_equal(x.clone(), sigma_x.clone()),
+                StoredConditionTerm::uint32_equal(x.clone(), sigma_x.clone()),
                 true,
             ),
             equality(x.clone(), sigma_x.clone()),
@@ -3857,9 +3859,9 @@ mod tests {
             let cited = equality(source.clone(), divisor.clone());
             let facts = PureFactStore::default().with_fact(cited.clone());
             for make in [
-                OldConditionTerm::unsigned_less_than
+                StoredConditionTerm::unsigned_less_than
                     as fn(OldMachineTerm, OldMachineTerm) -> StoredConditionTerm,
-                OldConditionTerm::unsigned_less_equal,
+                StoredConditionTerm::unsigned_less_equal,
             ] {
                 for truth in [false, true] {
                     let condition = make(value.clone(), source.clone());
@@ -4445,7 +4447,7 @@ mod tests {
                         }
                         .into()
                     } else {
-                        OldConditionTerm::equal(a, b)
+                        StoredConditionTerm::int32_equal(a, b)
                     },
                     true,
                 )
@@ -4760,7 +4762,10 @@ mod wide_range_reader_tests {
         assert_eq!(range.kind(), crate::kernel::RangeIndexKind::UInt64);
         assert_eq!(range.bound_terms(), wide.bound_terms());
         let scalar_eq = Proposition::condition_is(
-            OldConditionTerm::equal(OldMachineTerm::Variable(Variable(984_700)), 0u32.into()),
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::Variable(Variable(984_700)),
+                0u32.into(),
+            ),
             true,
         );
         let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &scalar_eq).unwrap();

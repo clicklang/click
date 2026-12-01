@@ -474,7 +474,7 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
             ProofBranch::new(
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
-                        crate::kernel::OldConditionTerm::equal(
+                        crate::kernel::StoredConditionTerm::int32_equal(
                             OldMachineTerm::Variable(Variable(1)),
                             OldMachineTerm::Variable(Variable(1)),
                         ),
@@ -1454,7 +1454,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let _session = crate::kernel::VerificationSession::enter();
         let clause = |id: u64, shared| {
             let leaf = |bound| {
-                let native = OldConditionTerm::equal(
+                let native = StoredConditionTerm::int32_equal(
                     OldMachineTerm::Binary {
                         format: crate::kernel::MachineIntegerType::Int32,
                         op: crate::kernel::MachineBinaryOp::Add,

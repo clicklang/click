@@ -15,7 +15,7 @@ fn rewritten_load_store_witness_binds_value_address_and_state() {
         AddressOffset::scale_int32(index.clone(), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(index, OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(1)),
         true,
     );
     let memory = SymbolicMemory::new()
@@ -435,7 +435,10 @@ fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
     )
     .expect("the atomic query retains the same typed walk");
     assert!(constant_atomic.checks(
-        &Proposition::condition_is(OldConditionTerm::equal(constant_left, constant_right), true,),
+        &Proposition::condition_is(
+            StoredConditionTerm::int32_equal(constant_left, constant_right),
+            true,
+        ),
         &PureFactContext::new(),
     ));
 
@@ -446,7 +449,7 @@ fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
     // An `int32` element read. A width-less load would stand in eight bytes
     // and reach into the next element, which `i != j` cannot separate.
     crate::kernel::eval::declare_load_access_width(&symbolic_read, 4);
-    let inequality = OldConditionTerm::equal(write_index, read_index);
+    let inequality = StoredConditionTerm::int32_equal(write_index, read_index);
     let assumptions = PureFactContext::new().assume_condition_field(inequality.clone(), false);
     let after_symbolic = base.store(
         symbolic_write,
@@ -499,8 +502,10 @@ fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
     let symbolic_atomic =
         atomic_memory_load_equality_evidence(&symbolic_left, &symbolic_right, &assumptions)
             .expect("the atomic query retains the exact inequality proof");
-    let symbolic_goal =
-        Proposition::condition_is(OldConditionTerm::equal(symbolic_left, symbolic_right), true);
+    let symbolic_goal = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(symbolic_left, symbolic_right),
+        true,
+    );
     assert!(symbolic_atomic.checks(&symbolic_goal, &assumptions));
     assert!(
         !symbolic_atomic.checks(&symbolic_goal, &PureFactContext::new()),
@@ -578,7 +583,10 @@ fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
             hop.justification
         );
     };
-    assert_eq!(condition, &OldConditionTerm::equal(write_index, read_index));
+    assert_eq!(
+        condition,
+        &StoredConditionTerm::int32_equal(write_index, read_index)
+    );
     assert_eq!(
         path.iter()
             .map(OrderDerivationStep::premise)
@@ -983,11 +991,11 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
     let length = OldMachineTerm::Variable(Variable(70_021));
     let range = MemoryRange::new(arc_pointer(0), OldMachineTerm::constant(0), length.clone());
     let empty = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(length.clone(), OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(length.clone(), OldMachineTerm::constant(0)),
         true,
     );
     let positive = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::equal(length, OldMachineTerm::constant(1)),
+        StoredConditionTerm::int32_equal(length, OldMachineTerm::constant(1)),
         true,
     );
     let make_call = |context: &PureFactContext| {
@@ -1475,7 +1483,7 @@ fn sibling_states_resolve_one_cell_to_a_common_ancestor() {
     assert_eq!(cached, first);
     assert!(first.is_fully_typed());
     let goal = Proposition::condition_is(
-        OldConditionTerm::equal(load_in(&left), load_in(&right)),
+        StoredConditionTerm::int32_equal(load_in(&left), load_in(&right)),
         true,
     );
     assert!(first.checks(&goal, &PureFactContext::new()));
@@ -1575,7 +1583,10 @@ fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
         }
     );
     assert!(evidence.is_fully_typed());
-    let goal = Proposition::condition_is(OldConditionTerm::equal(load(&called), load(&base)), true);
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(load(&called), load(&base)),
+        true,
+    );
     assert!(evidence.checks(&goal, &assumptions));
     assert!(
         !evidence.checks(&goal, &PureFactContext::new()),
@@ -1743,7 +1754,7 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
     let after = before.clone().with_block("call-havoc:1", 0);
     let loaded = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let condition = |memory: &SymbolicMemory| {
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(77)),
             OldMachineTerm::add(
                 OldMachineTerm::read_named(
@@ -1799,7 +1810,7 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
 
     // Framing never relaxes the structure: a different condition stays
     // different however well the states are framed.
-    let other = OldConditionTerm::equal(
+    let other = StoredConditionTerm::int32_equal(
         OldMachineTerm::Variable(Variable(78)),
         OldMachineTerm::add(
             OldMachineTerm::read_named(
@@ -2049,8 +2060,10 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
         atomic_memory_load_equality_evidence(&load(&separated), &load(&base), &ordered)
     })
     .expect("the current path's strict order proves preservation");
-    let goal =
-        Proposition::condition_is(OldConditionTerm::equal(load(&separated), load(&base)), true);
+    let goal = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(load(&separated), load(&base)),
+        true,
+    );
     assert!(evidence.checks(&goal, &ordered));
     assert!(!evidence.checks(&goal, &PureFactContext::new()));
 
@@ -2512,7 +2525,7 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
             );
             assert!(
                 !bare.proves_atomic_without_search(&Proposition::condition_is(
-                    OldConditionTerm::equal(load_in(&base), load_in(&after)),
+                    StoredConditionTerm::int32_equal(load_in(&base), load_in(&after)),
                     true
                 )),
                 "the canonical-form comparison answers to that history"
@@ -2742,11 +2755,11 @@ fn constant_normalization_bridges_a_load_across_a_call() {
     let copy = OldMachineTerm::Variable(Variable(930_102));
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::equal(load_in(&base), OldMachineTerm::constant(5)),
+            StoredConditionTerm::int32_equal(load_in(&base), OldMachineTerm::constant(5)),
             true,
         )
         .assume_condition_field(
-            OldConditionTerm::equal(copy.clone(), load_in(&after_call)),
+            StoredConditionTerm::int32_equal(copy.clone(), load_in(&after_call)),
             true,
         );
 
@@ -3451,8 +3464,10 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
             crate::kernel::LoadKind::Int32,
         )
     };
-    let equality =
-        Proposition::condition_is(OldConditionTerm::equal(load(&after), load(&base)), true);
+    let equality = Proposition::condition_is(
+        StoredConditionTerm::int32_equal(load(&after), load(&base)),
+        true,
+    );
     let evidence = with_extended_dag_bridging(|| {
         atomic_memory_load_equality_evidence(&load(&after), &load(&base), &assumptions)
     })
@@ -3476,7 +3491,7 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
     );
     assert!(!evidence.checks(
         &Proposition::condition_is(
-            OldConditionTerm::equal(load(&overwritten), load(&base)),
+            StoredConditionTerm::int32_equal(load(&overwritten), load(&base)),
             true
         ),
         &assumptions
@@ -4203,7 +4218,7 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
     let proof =
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(&new, &old, &context))
             .expect("equal object origins preserve the neighboring eight-byte field");
-    let goal = Proposition::condition_is(OldConditionTerm::equal(new, old), true);
+    let goal = Proposition::condition_is(StoredConditionTerm::int32_equal(new, old), true);
     assert!(proof.checks(&goal, &context));
     for remaining in [first, second] {
         let partial = PureFactContext::new().assume_proposition(remaining);
@@ -4285,8 +4300,10 @@ fn stated_separation_frames_equal_model_and_program_origins() {
             atomic_memory_load_equality_evidence(&load(&after), &load(&before), &context)
         })
         .expect("stated separation follows checked origin equality");
-        let goal =
-            Proposition::condition_is(OldConditionTerm::equal(load(&after), load(&before)), true);
+        let goal = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(load(&after), load(&before)),
+            true,
+        );
         assert!(proof.checks(&goal, &context));
         assert!(typed_read_has_same_memory_source(
             before.memory(),

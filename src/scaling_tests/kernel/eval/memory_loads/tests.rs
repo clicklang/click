@@ -23,7 +23,7 @@ fn logical_cached_pointer_read_carries_its_current_cell_equation() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(956_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(958_000 + i)),
                     OldMachineTerm::constant(7),
                 ),
@@ -521,7 +521,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         let mut context = facts.clone();
         for index in 0..count {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(960_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -541,9 +541,10 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         work[3] <= work[0] * 4 + 64,
         "ambient alias-equality scan: {work:?}"
     );
-    let retained = facts
-        .clone()
-        .assume_condition_field(OldConditionTerm::equal(right.clone(), 42u32.into()), true);
+    let retained = facts.clone().assume_condition_field(
+        StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
+        true,
+    );
     for value in [ProgramValue::Int32(7u32.into()), crate::kernel::uint8(7u32)] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
@@ -719,7 +720,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 context
                     .condition_facts
-                    .stored_value(&OldConditionTerm::equal(
+                    .stored_value(&StoredConditionTerm::int32_equal(
                         read.clone(),
                         OldMachineTerm::constant(7)
                     ))
@@ -1202,7 +1203,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             .expect("an explicit complete-pointer frame across this fresh heap store");
             context = context.assume_proposition(equality);
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(97_000 + index)),
                     OldMachineTerm::constant(7),
                 ),
@@ -1940,7 +1941,7 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         );
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(947_000 + i)),
                     (i as u32).into(),
                 ),
@@ -2021,7 +2022,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
         for i in 0..size {
             memory = memory.store(Address::symbolic(Variable(990_000 + i)), int32(7));
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(992_000 + i)),
                     7u32.into(),
                 ),

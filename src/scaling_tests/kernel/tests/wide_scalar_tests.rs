@@ -241,7 +241,7 @@ fn selected_wide_read_congruence_preserves_history_width_and_scales() {
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(u64::from(index))),
             );
             selected = selected.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(82_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),

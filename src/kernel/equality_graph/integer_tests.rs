@@ -298,7 +298,10 @@ fn integer_residue_consequence_needs_its_source() {
         I::constant_i64(0),
     );
     let goal = Proposition::condition_is(
-        OldConditionTerm::equal(OldMachineTerm::subtract(x, y), OldMachineTerm::constant(0)),
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::subtract(x, y),
+            OldMachineTerm::constant(0),
+        ),
         true,
     );
     let context = PureFactContext::new().assume_proposition(source.clone());

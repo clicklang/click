@@ -352,7 +352,7 @@ fn return_proposition_context_validation_scales_with_introductions() {
         let premises: Vec<_> = (0..size)
             .map(|i| {
                 Proposition::condition_is(
-                    crate::kernel::OldConditionTerm::equal(
+                    crate::kernel::StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(i)),
                         OldMachineTerm::constant(i as u32),
                     ),
@@ -553,7 +553,7 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
             .collect_return_resource_rewrites(&core, size / 2)
             .unwrap();
         let extra = Proposition::condition_is(
-            crate::kernel::OldConditionTerm::equal(
+            crate::kernel::StoredConditionTerm::int32_equal(
                 OldMachineTerm::Variable(Variable(1000)),
                 OldMachineTerm::constant(9),
             ),
@@ -919,7 +919,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         for index in 0..count {
             memory = memory.store(owner.offset_by_bytes((index + 1) * 8), int32(index));
             parent = parent.with_fact(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(952_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),

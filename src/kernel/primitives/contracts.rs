@@ -3499,7 +3499,7 @@ pub(crate) fn memory_range_byte_count_span(
     // the count's own `int32` order is not (it wraps past `2^31 - 1`, which
     // the one-byte limit exceeds).
     let element_count = canonical_subtract(end, start);
-    let fits = OldConditionTerm::unsigned_less_equal(
+    let fits = StoredConditionTerm::unsigned_less_equal(
         OldMachineTerm::sign_cast32(
             MachineIntegerType::Int32,
             MachineIntegerType::UInt32,

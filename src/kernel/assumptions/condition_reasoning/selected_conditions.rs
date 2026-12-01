@@ -166,7 +166,7 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        let target = OldConditionTerm::equal(left.clone(), right.clone());
+        let target = StoredConditionTerm::int32_equal(left.clone(), right.clone());
         if self.exact_written_condition_value(&target) == Some(true) {
             return true;
         }
@@ -334,11 +334,13 @@ mod memory_condition_match_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let var = |id| OldMachineTerm::Variable(Variable(id));
         let sum = OldMachineTerm::add(var(996_000), var(996_001));
-        let base = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(var(996_001), 0u32.into()), true);
-        let goal = OldConditionTerm::unsigned_less_than(var(996_000), var(996_002));
+        let base = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::int32_equal(var(996_001), 0u32.into()),
+            true,
+        );
+        let goal = StoredConditionTerm::unsigned_less_than(var(996_000), var(996_002));
         for value in [false, true] {
-            let source = OldConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
+            let source = StoredConditionTerm::unsigned_less_than(sum.clone(), var(996_002));
             let held = base.clone().assume_condition_field(source.clone(), value);
             assert_eq!(
                 held.indexed_matching_condition_fact_for_memory_resolution(goal.old_form(), value),
@@ -385,7 +387,7 @@ mod memory_condition_match_tests {
             let right = OldMachineTerm::Variable(Variable(999_001));
             match kind {
                 0 => StoredConditionTerm::signed_less_than(left, right),
-                1 => OldConditionTerm::unsigned_less_than(left, right),
+                1 => StoredConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
                     AddressOffset::scale_int32(right, 4),
@@ -429,7 +431,7 @@ mod memory_condition_match_tests {
             let right = var(999_012);
             match kind {
                 0 => StoredConditionTerm::signed_less_than(left, right),
-                1 => OldConditionTerm::unsigned_less_than(left, right),
+                1 => StoredConditionTerm::unsigned_less_than(left, right),
                 _ => OldConditionTerm::address_offset_equal(
                     AddressOffset::scale_int32(left, 4),
                     AddressOffset::scale_int32(right, 4),
@@ -442,7 +444,7 @@ mod memory_condition_match_tests {
             for value in [false, true] {
                 let facts = PureFactContext::new()
                     .assume_condition_field(
-                        OldConditionTerm::equal(var(999_010), var(999_011)),
+                        StoredConditionTerm::int32_equal(var(999_010), var(999_011)),
                         true,
                     )
                     .assume_condition_field(source.clone(), value);
@@ -839,8 +841,10 @@ impl SelectedFacts<'_> {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        self.exact_written_condition_value(&OldConditionTerm::equal(left.clone(), right.clone()))
-            == Some(false)
+        self.exact_written_condition_value(&StoredConditionTerm::int32_equal(
+            left.clone(),
+            right.clone(),
+        )) == Some(false)
             || self
                 .condition_facts
                 .stored_explicit_input()
@@ -1282,7 +1286,7 @@ mod retained_order_tests {
     fn derived_shared_bounds_require_the_selected_guard() {
         let _session = crate::kernel::VerificationSession::enter();
         let [a, b] = [root(993511), root(993512)];
-        let guard = OldConditionTerm::equal(
+        let guard = StoredConditionTerm::int32_equal(
             OldMachineTerm::Variable(Variable(993513)),
             OldMachineTerm::constant(7),
         );

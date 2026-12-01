@@ -266,7 +266,7 @@ fn wide_block_bounds_keep_signed_extension_and_opaque_offset_refusals() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     for n in [-1, 0, 16, 17] {
         let context = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::equal(index.clone(), OldMachineTerm::constant(n as u32)),
+            StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(n as u32)),
             true,
         );
         assert_eq!(

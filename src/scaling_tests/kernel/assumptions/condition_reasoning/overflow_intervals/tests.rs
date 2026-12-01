@@ -31,7 +31,7 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
                         true,
                     )
                     .assume_condition_field(
-                        OldConditionTerm::equal(root.clone(), alias.clone()),
+                        StoredConditionTerm::int32_equal(root.clone(), alias.clone()),
                         true,
                     );
                 assert_eq!(facts.signed_interval(&alias), Some((0, 100)));
@@ -546,7 +546,10 @@ fn widened_source_selection_is_bounded_in_related_bounds() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::unsigned_less_equal(value.clone(), (100 + index as u32).into()),
+                StoredConditionTerm::unsigned_less_equal(
+                    value.clone(),
+                    (100 + index as u32).into(),
+                ),
                 true,
             );
         }
@@ -655,7 +658,7 @@ fn signed_ranges_keep_shared_prefixes_and_memoize_refusals() {
                 );
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(995600 + i)),
                         OldMachineTerm::constant(3),
                     ),
@@ -745,7 +748,7 @@ fn shared_overflow_queries_keep_prefixes_across_context_changes() {
                     "prefix {index}"
                 );
                 context = context.clone().assume_condition_field(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(Variable(996800 + index)),
                         OldMachineTerm::constant(3),
                     ),

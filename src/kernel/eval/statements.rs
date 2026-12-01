@@ -2265,7 +2265,7 @@ impl RequestedAllocationSize {
     fn at_least(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => uint64_size_at_least(&self.term, u64::from(bytes)),
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_equal(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
             ),
@@ -2284,7 +2284,7 @@ impl RequestedAllocationSize {
                     crate::kernel::reasoning::uint64_size_in_elements(&self.term, u64::from(bytes));
                 OldConditionTerm::uint64_less_than(count.clone(), bound)
             }
-            (AllocationSizeKind::Int32, true) => OldConditionTerm::unsigned_less_than(
+            (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
                 self.term.clone(),
                 OldMachineTerm::constant(bytes),
             ),
@@ -2329,7 +2329,7 @@ fn realloc_zeroed_prefix(
         (None, Some(new)) => {
             let new = u32::try_from(new).ok()?;
             let shrinks = match old_prefix.kind() {
-                AllocationSizeKind::Int32 => OldConditionTerm::unsigned_less_equal(
+                AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(
                     OldMachineTerm::constant(new),
                     old_prefix.bytes().clone(),
                 ),
@@ -2538,7 +2538,7 @@ fn allocation_size_is_positive(
     assumptions: &PureFactContext,
 ) -> bool {
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
+        StoredConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     } else {
         StoredConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
     };
@@ -2556,7 +2556,10 @@ fn allocation_size_fits_element_width(
 ) -> bool {
     let maximum = i32::MAX as u32 / element_width;
     let condition = if size.unsigned {
-        OldConditionTerm::unsigned_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
+        StoredConditionTerm::unsigned_less_equal(
+            size.term.clone(),
+            OldMachineTerm::constant(maximum),
+        )
     } else {
         StoredConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
     };
@@ -5226,7 +5229,10 @@ fn execute_execution_statement_leaf_paths(
             let value = OldMachineTerm::Variable(budget.allocate_kernel_variable()?);
             let equals = |constant| {
                 Box::new(Proposition::condition_is(
-                    OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(constant)),
+                    StoredConditionTerm::int32_equal(
+                        value.clone(),
+                        OldMachineTerm::constant(constant),
+                    ),
                     true,
                 ))
             };
@@ -5937,9 +5943,9 @@ fn execute_program_switch_dispatch_paths(
     // A case label holds its 32-bit pattern after conversion to the promoted
     // selector type, including -1 becoming UINT_MAX for an unsigned selector.
     let condition = if selector_type == MachineIntegerType::UInt32 {
-        OldConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
+        StoredConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
     } else {
-        OldConditionTerm::equal(selector.clone(), OldMachineTerm::constant(value))
+        StoredConditionTerm::int32_equal(selector.clone(), OldMachineTerm::constant(value))
     };
     let mut paths = Vec::new();
     for condition_path in

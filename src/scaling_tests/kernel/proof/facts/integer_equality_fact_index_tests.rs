@@ -621,7 +621,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
         };
         let fact = |term| {
             Proposition::condition_is(
-                OldConditionTerm::equal(term, OldMachineTerm::constant(0)),
+                StoredConditionTerm::int32_equal(term, OldMachineTerm::constant(0)),
                 true,
             )
         };

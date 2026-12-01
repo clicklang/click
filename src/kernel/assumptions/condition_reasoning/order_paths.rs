@@ -177,9 +177,9 @@ impl PureFactContext {
         let target = OldMachineTerm::constant(target);
         has_unsigned_bound
             && self.difference_graph_proves_stored(&if walk_strict {
-                OldConditionTerm::unsigned_less_than(term.clone(), target)
+                StoredConditionTerm::unsigned_less_than(term.clone(), target)
             } else {
-                OldConditionTerm::unsigned_less_equal(term.clone(), target)
+                StoredConditionTerm::unsigned_less_equal(term.clone(), target)
             })
     }
 
@@ -511,13 +511,13 @@ impl PureFactContext {
                     return Some(equal);
                 }
 
-                if self
-                    .has_condition_fact(OldConditionTerm::equal(left.clone(), right.clone()), true)
-                    || self.has_condition_fact(
-                        OldConditionTerm::equal(right.clone(), left.clone()),
-                        true,
-                    )
-                    || self.memory_loads_proven_equal(&left, &right)
+                if self.has_condition_fact(
+                    StoredConditionTerm::int32_equal(left.clone(), right.clone()),
+                    true,
+                ) || self.has_condition_fact(
+                    StoredConditionTerm::int32_equal(right.clone(), left.clone()),
+                    true,
+                ) || self.memory_loads_proven_equal(&left, &right)
                     || self.has_condition_fact(
                         StoredConditionTerm::signed_less_equal(left.clone(), right.clone()),
                         true,
@@ -543,13 +543,13 @@ impl PureFactContext {
                     || self.range_facts_force_equal(&left, &right)
                 {
                     Some(true)
-                } else if self
-                    .has_condition_fact(OldConditionTerm::equal(left.clone(), right.clone()), false)
-                    || self.has_condition_fact(
-                        OldConditionTerm::equal(right.clone(), left.clone()),
-                        false,
-                    )
-                    || bitvector_same_base_nonzero_const_offset(&left, &right)
+                } else if self.has_condition_fact(
+                    StoredConditionTerm::int32_equal(left.clone(), right.clone()),
+                    false,
+                ) || self.has_condition_fact(
+                    StoredConditionTerm::int32_equal(right.clone(), left.clone()),
+                    false,
+                ) || bitvector_same_base_nonzero_const_offset(&left, &right)
                 {
                     Some(false)
                 } else if (self.has_condition_fact(
@@ -4180,13 +4180,13 @@ mod memory_order_view_tests {
         let narrowed = OldMachineTerm::uint32_from_64(wide.clone());
         let cases = [
             (
-                vec![OldConditionTerm::equal(x.clone(), 2u32.into())],
+                vec![StoredConditionTerm::int32_equal(x.clone(), 2u32.into())],
                 le(square.clone(), 4u32.into()),
                 true,
                 true,
             ),
             (
-                vec![OldConditionTerm::equal(x.clone(), 2u32.into())],
+                vec![StoredConditionTerm::int32_equal(x.clone(), 2u32.into())],
                 le(square.clone(), 3u32.into()),
                 true,
                 false,
@@ -4246,19 +4246,19 @@ mod memory_order_view_tests {
             (vec![], le(square, maximum), true, true),
             (
                 vec![lower, le(x.clone(), 15u32.into())],
-                OldConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
+                StoredConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
                 true,
                 true,
             ),
             (
                 vec![le(x, 15u32.into())],
-                OldConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
+                StoredConditionTerm::unsigned_less_equal(sum.clone(), 17u32.into()),
                 true,
                 false,
             ),
             (
                 vec![],
-                OldConditionTerm::unsigned_less_than(sum, zero),
+                StoredConditionTerm::unsigned_less_than(sum, zero),
                 true,
                 false,
             ),
@@ -4547,7 +4547,7 @@ mod unsigned_signed_range_tests {
                 word.clone()
             };
             let signed = signed_uint32_term(unsigned.clone());
-            let query = OldConditionTerm::unsigned_less_equal(
+            let query = StoredConditionTerm::unsigned_less_equal(
                 unsigned.clone(),
                 OldMachineTerm::constant(256),
             );

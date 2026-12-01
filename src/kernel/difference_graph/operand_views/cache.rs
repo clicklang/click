@@ -157,7 +157,7 @@ mod tests {
         range(&mut child, &x, 0, 4);
         assert_eq!(interval(&child, &sum), (1, 5));
         assert_eq!(interval(&parent, &sum), (1, 11));
-        child.assume_stored_condition(&OldConditionTerm::equal(x, 2u32.into()), true);
+        child.assume_stored_condition(&StoredConditionTerm::int32_equal(x, 2u32.into()), true);
         assert_eq!(interval(&child, &sum), (3, 3));
     }
     #[test]

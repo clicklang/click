@@ -1147,10 +1147,10 @@ impl PureFactContext {
         };
         let terms_equal = |x: &OldMachineTerm, y: &OldMachineTerm| {
             x == y
-                || self.decide_boolean_operand(OldConditionTerm::equal(x.clone(), y.clone()).producer_view()) == Some(true)
+                || self.decide_boolean_operand(StoredConditionTerm::int32_equal(x.clone(), y.clone()).producer_view()) == Some(true)
                 || self
                     .condition_facts
-                    .stored_value(&OldConditionTerm::equal(x.clone(), y.clone()))
+                    .stored_value(&StoredConditionTerm::int32_equal(x.clone(), y.clone()))
                     == Some(true)
                 // Antisymmetry: mutual non-strict bounds prove equality.
                 || (le_holds(x, y) && le_holds(y, x))
@@ -1398,7 +1398,7 @@ impl SelectedFacts<'_> {
                     true,
                 );
                 let not_equal = Proposition::condition_is(
-                    OldConditionTerm::equal(left.as_ref().clone(), right.as_ref().clone()),
+                    StoredConditionTerm::int32_equal(left.as_ref().clone(), right.as_ref().clone()),
                     false,
                 );
                 (self.contains_assumed_exact(&less_equal)
@@ -2686,7 +2686,7 @@ impl SelectedFacts<'_> {
                 true,
             );
             let not_equal = Proposition::condition_is(
-                OldConditionTerm::equal(left.as_ref().clone(), right.as_ref().clone()),
+                StoredConditionTerm::int32_equal(left.as_ref().clone(), right.as_ref().clone()),
                 false,
             );
             return evidence.less_equal == less_equal
@@ -5607,7 +5607,10 @@ mod guided_condition_instantiation_tests {
 
     fn body() -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(array_read(variable(998_100), LoadKind::Int32), 0u32.into()),
+            StoredConditionTerm::int32_equal(
+                array_read(variable(998_100), LoadKind::Int32),
+                0u32.into(),
+            ),
             true,
         )
     }
@@ -5615,8 +5618,10 @@ mod guided_condition_instantiation_tests {
     #[test]
     fn guided_condition_instantiation_keeps_matching_cell_index() {
         let _session = crate::kernel::VerificationSession::enter();
-        let target =
-            OldConditionTerm::equal(array_read(variable(998_101), LoadKind::Int32), 0u32.into());
+        let target = StoredConditionTerm::int32_equal(
+            array_read(variable(998_101), LoadKind::Int32),
+            0u32.into(),
+        );
         assert_eq!(
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
@@ -5625,8 +5630,10 @@ mod guided_condition_instantiation_tests {
             ),
             BTreeSet::from([variable(998_101)])
         );
-        let wrong_kind =
-            OldConditionTerm::equal(array_read(variable(998_101), LoadKind::UInt8), 0u32.into());
+        let wrong_kind = StoredConditionTerm::int32_equal(
+            array_read(variable(998_101), LoadKind::UInt8),
+            0u32.into(),
+        );
         assert!(
             PureFactContext::guided_forall_condition_candidates(
                 Variable(998_100),
@@ -5789,10 +5796,14 @@ mod comparison_operand_order_tests {
         let x = OldMachineTerm::Variable(Variable(9_991_001));
         let bound = OldMachineTerm::Variable(Variable(9_991_002));
         let limit = OldMachineTerm::constant(2147483646);
-        let value_alias =
-            Proposition::condition_is(OldConditionTerm::equal(value.clone(), x.clone()), true);
-        let bound_alias =
-            Proposition::condition_is(OldConditionTerm::equal(bound.clone(), limit.clone()), true);
+        let value_alias = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(value.clone(), x.clone()),
+            true,
+        );
+        let bound_alias = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(bound.clone(), limit.clone()),
+            true,
+        );
         let fact = StoredConditionTerm::signed_less_equal(value, limit);
         let parent = PureFactContext::new().assume_condition_field(fact.clone(), true);
         let child = parent

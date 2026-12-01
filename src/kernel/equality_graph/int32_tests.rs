@@ -7,7 +7,7 @@ fn var(id: u64) -> OldMachineTerm {
 }
 
 fn eq(left: &OldMachineTerm, right: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
-    OldConditionTerm::equal(left.clone(), right.clone())
+    StoredConditionTerm::int32_equal(left.clone(), right.clone())
 }
 
 fn unsigned_composition(value: OldMachineTerm) -> OldMachineTerm {

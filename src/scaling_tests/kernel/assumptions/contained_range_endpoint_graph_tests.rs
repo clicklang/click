@@ -10,7 +10,7 @@ fn signed_containment_order_graph_queries_scale_without_fact_index() {
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(variable(index), variable(index + 1)),
+                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -48,7 +48,7 @@ fn recorded_order_fact_graph_matches_scale_without_fact_index() {
             );
         for index in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(variable(index), variable(index + 1)),
+                StoredConditionTerm::int32_equal(variable(index), variable(index + 1)),
                 true,
             );
         }
@@ -92,7 +92,7 @@ fn retained_memory_bound_candidates_do_not_export_shared_endpoints() {
         let mut context = PureFactContext::new().assume_condition_field(source, true);
         for n in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     variable(9_340_000 + n),
                     OldMachineTerm::constant(n as u32),
                 ),

@@ -1479,8 +1479,10 @@ mod tests {
     fn retained_rust_shift_discharges_only_established_count_domains() {
         let _session = crate::kernel::VerificationSession::enter();
         let count = OldMachineTerm::Variable(Variable(998302));
-        let bound =
-            OldConditionTerm::unsigned_less_than(count.clone(), OldMachineTerm::uint32_constant(8));
+        let bound = StoredConditionTerm::unsigned_less_than(
+            count.clone(),
+            OldMachineTerm::uint32_constant(8),
+        );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::Value(ProgramValue::Int8(
                 OldMachineTerm::Variable(Variable(998303)),

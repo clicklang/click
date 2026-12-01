@@ -2533,7 +2533,7 @@ mod tests {
             OldMachineTerm::Variable(Variable(1005290)),
             OldMachineTerm::constant(2),
         );
-        let native = OldConditionTerm::equal(remainder, OldMachineTerm::constant(0));
+        let native = StoredConditionTerm::int32_equal(remainder, OldMachineTerm::constant(0));
         let shared = retained_arithmetic_comparison(native.old_form()).unwrap();
         let written = Proposition::condition_is(native, false);
         let retained = Proposition::condition_is(shared.clone(), false);
@@ -2743,7 +2743,7 @@ mod tests {
     fn quantified_structural_matching_preserves_scope_and_rejects_logic() {
         let eq = |a, b| {
             Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(a)),
                     OldMachineTerm::Variable(Variable(b)),
                 ),
@@ -2839,7 +2839,7 @@ mod tests {
                 Variable(1),
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(load, OldMachineTerm::Variable(Variable(1))),
+                    StoredConditionTerm::int32_equal(load, OldMachineTerm::Variable(Variable(1))),
                     true,
                 ),
             )
@@ -2892,7 +2892,7 @@ mod tests {
                 binder,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::Variable(load),
                         OldMachineTerm::constant(7),
                     ),
@@ -3181,7 +3181,7 @@ mod tests {
                 Variable(binder),
                 Sort::Algebraic(ty.clone()),
                 Proposition::condition_is(
-                    OldConditionTerm::equal(
+                    StoredConditionTerm::int32_equal(
                         OldMachineTerm::ClickFunctionApplication {
                             name: "observe".into(),
                             arguments: vec![PureFunctionArgument::Algebraic(AlgebraicTerm {
@@ -3285,7 +3285,7 @@ mod tests {
                 index,
                 Sort::ProgramInt32,
                 Proposition::condition_is(
-                    OldConditionTerm::equal(fold, OldMachineTerm::constant(0)),
+                    StoredConditionTerm::int32_equal(fold, OldMachineTerm::constant(0)),
                     true,
                 ),
             )
@@ -4736,7 +4736,7 @@ mod annotated_address_condition_tests {
 
     fn choice(condition: crate::kernel::StoredConditionTerm, value: bool) -> Proposition {
         Proposition::condition_is(
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::If {
                     condition,
                     then_term: Box::new(OldMachineTerm::constant(1)),

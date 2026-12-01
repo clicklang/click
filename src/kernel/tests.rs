@@ -145,7 +145,7 @@ pub(in crate::kernel) fn explicit_frame_between(
             OldConditionTerm::pointer_equal(a.clone(), b.clone())
         }
         (ProgramValue::Int32(a), ProgramValue::Int32(b)) => {
-            OldConditionTerm::equal(a.clone(), b.clone())
+            StoredConditionTerm::int32_equal(a.clone(), b.clone())
         }
         (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => OldConditionTerm::machine_compare(
             MachineIntegerType::UInt8,

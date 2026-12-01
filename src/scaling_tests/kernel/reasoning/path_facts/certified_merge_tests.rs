@@ -24,7 +24,7 @@ fn certified_fact_merge_work(
     let produced: ExecutionFacts = (0..additions)
         .map(|i| {
             ExecutionPureFact::certified(Proposition::condition_is(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(1025100 + i as u64)),
                     OldMachineTerm::constant(7),
                 ),

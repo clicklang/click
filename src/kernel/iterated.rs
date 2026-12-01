@@ -563,7 +563,8 @@ fn every_guard(
         Ok(guard_holds_for(&hypotheses, iterated, &value))
     } else {
         Ok((hypotheses.decide_boolean_operand(
-            OldConditionTerm::equal(value, iterated.guard().value().clone()).producer_view(),
+            StoredConditionTerm::int32_equal(value, iterated.guard().value().clone())
+                .producer_view(),
         ) == Some(true))
         .then_some(!iterated.guard().holds_when_equal()))
     }

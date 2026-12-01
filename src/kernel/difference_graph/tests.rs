@@ -582,14 +582,16 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
             let fact = match next(6) {
                 0 => lt(a, &constants[next(constants.len())]),
                 1 => le(&constants[next(constants.len())], a),
-                2 => {
-                    OldConditionTerm::equal(variables[next(3)].clone(), constants[next(5)].clone())
-                }
+                2 => StoredConditionTerm::int32_equal(
+                    variables[next(3)].clone(),
+                    constants[next(5)].clone(),
+                ),
                 // A `uint32` order between pool terms or against a constant.
-                3 => {
-                    OldConditionTerm::unsigned_less_than(a.clone(), pool[next(pool.len())].clone())
-                }
-                4 => OldConditionTerm::unsigned_less_equal(
+                3 => StoredConditionTerm::unsigned_less_than(
+                    a.clone(),
+                    pool[next(pool.len())].clone(),
+                ),
+                4 => StoredConditionTerm::unsigned_less_equal(
                     constants[next(constants.len())].clone(),
                     a.clone(),
                 ),
@@ -725,28 +727,37 @@ fn a_disequality_at_a_range_end_tightens_it() {
     };
     assert_eq!(graph(&[]).decide(&divide), None);
     let not_min = graph(&[(
-        OldConditionTerm::equal(x.clone(), constant(i32::MIN)),
+        StoredConditionTerm::int32_equal(x.clone(), constant(i32::MIN)),
         false,
     )]);
     assert_eq!(not_min.decide(&negate), Some(false));
     assert_eq!(not_min.decide(&divide), Some(false));
-    let not_minus_one = graph(&[(OldConditionTerm::equal(y.clone(), constant(-1)), false)]);
+    let not_minus_one = graph(&[(
+        StoredConditionTerm::int32_equal(y.clone(), constant(-1)),
+        false,
+    )]);
     assert_eq!(not_minus_one.decide(&divide), Some(false));
     assert_eq!(
-        not_minus_one.decide_stored(&OldConditionTerm::equal(y.clone(), constant(-1))),
+        not_minus_one.decide_stored(&StoredConditionTerm::int32_equal(y.clone(), constant(-1))),
         Some(false)
     );
     // An exclusion recorded inside the interval takes effect once a bound
     // reaches it.
     let later = graph(&[
-        (OldConditionTerm::equal(x.clone(), constant(3)), false),
+        (
+            StoredConditionTerm::int32_equal(x.clone(), constant(3)),
+            false,
+        ),
         (le(&constant(3), &x), true),
     ]);
     assert_eq!(later.decide_stored(&lt(&constant(3), &x)), Some(true));
     let pinned = graph(&[
         (le(&constant(3), &x), true),
         (le(&x, &constant(3)), true),
-        (OldConditionTerm::equal(x.clone(), constant(3)), false),
+        (
+            StoredConditionTerm::int32_equal(x.clone(), constant(3)),
+            false,
+        ),
     ]);
     assert!(pinned.is_contradictory());
     // A dead path answers only that an overflow is absent.
@@ -762,7 +773,7 @@ fn tightening_bounds_skips_exclusion_runs_in_each_fork() {
         let mut parent = DifferenceGraph::new();
         for value in -size..=size {
             parent.assume_stored_condition(
-                &OldConditionTerm::equal(x.clone(), constant(value)),
+                &StoredConditionTerm::int32_equal(x.clone(), constant(value)),
                 false,
             );
         }
@@ -860,7 +871,10 @@ fn overflow_facts_shifts_and_products_are_read() {
             .into(),
             false,
         ),
-        (OldConditionTerm::equal(alias.clone(), x.clone()), true),
+        (
+            StoredConditionTerm::int32_equal(alias.clone(), x.clone()),
+            true,
+        ),
     ]);
     assert_eq!(
         renamed.decide(&OldConditionTerm::Overflows {
@@ -902,7 +916,7 @@ fn an_unsigned_order_bounds_both_readings() {
     let (a, b) = (variable(0), variable(1));
     let graph = graph(&[
         (
-            OldConditionTerm::unsigned_less_than(a.clone(), b.clone()),
+            StoredConditionTerm::unsigned_less_than(a.clone(), b.clone()),
             true,
         ),
         (le(&constant(0), &b), true),
@@ -914,14 +928,14 @@ fn an_unsigned_order_bounds_both_readings() {
     // A negative word is above every non-negative one as unsigned.
     let negative = graph_of_negative(&a);
     assert_eq!(
-        negative.decide_stored(&OldConditionTerm::unsigned_less_than(
+        negative.decide_stored(&StoredConditionTerm::unsigned_less_than(
             constant(i32::MAX),
             a.clone()
         )),
         Some(true)
     );
     assert_eq!(
-        negative.decide_stored(&OldConditionTerm::unsigned_less_equal(
+        negative.decide_stored(&StoredConditionTerm::unsigned_less_equal(
             a.clone(),
             constant(7)
         )),
@@ -941,9 +955,12 @@ fn a_remainder_by_a_constant_is_bounded() {
     let x = variable(0);
     let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let remainder = |k: i32| binary_node!(Int32, Remainder, boxed(&x), boxed(&constant(k)));
-    let zero = graph(&[(OldConditionTerm::equal(x.clone(), constant(0)), true)]);
+    let zero = graph(&[(
+        StoredConditionTerm::int32_equal(x.clone(), constant(0)),
+        true,
+    )]);
     assert_eq!(
-        zero.decide_stored(&OldConditionTerm::equal(remainder(2), constant(0))),
+        zero.decide_stored(&StoredConditionTerm::int32_equal(remainder(2), constant(0))),
         Some(true)
     );
     let nonnegative = graph(&[(le(&constant(0), &x), true)]);
@@ -1057,7 +1074,10 @@ fn pointer_offsets_of_int32_elements_compare_as_indices() {
         ordered.decide(&offsets_equal(scaled(&i), scaled(&j))),
         Some(false)
     );
-    let pinned = graph(&[(OldConditionTerm::equal(i.clone(), constant(3)), true)]);
+    let pinned = graph(&[(
+        StoredConditionTerm::int32_equal(i.clone(), constant(3)),
+        true,
+    )]);
     assert_eq!(
         pinned.decide(&offsets_equal(scaled(&i), O::constant(12))),
         Some(true)
@@ -1779,7 +1799,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
                 (le(&constant(low as i32), &v), true),
                 (le(&v, &constant(high as i32)), true),
                 (
-                    OldConditionTerm::equal(cast.clone(), constant(known as i32)),
+                    StoredConditionTerm::int32_equal(cast.clone(), constant(known as i32)),
                     true,
                 ),
             ]);
@@ -1787,9 +1807,10 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
                 .filter(|value| cast_value(*value, destination) == known)
                 .collect::<Vec<_>>();
             for x in [low, -56, 0, actual, 200, high] {
-                let Some(answer) =
-                    graph.decide_stored(&OldConditionTerm::equal(v.clone(), constant(x as i32)))
-                else {
+                let Some(answer) = graph.decide_stored(&StoredConditionTerm::int32_equal(
+                    v.clone(),
+                    constant(x as i32),
+                )) else {
                     continue;
                 };
                 decided += 1;
@@ -1805,7 +1826,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
         (le(&constant(0), &v), true),
         (le(&v, &constant(255)), true),
         (
-            OldConditionTerm::equal(
+            StoredConditionTerm::int32_equal(
                 OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
                     value: Box::new(v.clone()),
@@ -1818,12 +1839,12 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
         ),
     ]);
     assert_eq!(
-        unsigned.decide_stored(&OldConditionTerm::equal(v.clone(), constant(200))),
+        unsigned.decide_stored(&StoredConditionTerm::int32_equal(v.clone(), constant(200))),
         Some(true)
     );
     // Without the operand's range, the cast says nothing about it.
     let unbounded = graph(&[(
-        OldConditionTerm::equal(
+        StoredConditionTerm::int32_equal(
             OldMachineTerm::Cast {
                 spelling: MachineCastSpelling::Generic,
                 value: Box::new(v.clone()),
@@ -1835,7 +1856,7 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
         true,
     )]);
     assert_eq!(
-        unbounded.decide_stored(&OldConditionTerm::equal(v.clone(), constant(200))),
+        unbounded.decide_stored(&StoredConditionTerm::int32_equal(v.clone(), constant(200))),
         None
     );
 }
@@ -1989,7 +2010,7 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
     };
     let graph = graph(&[
         (overflows(&l).into(), false),
-        (OldConditionTerm::equal(v.clone(), l.clone()), true),
+        (StoredConditionTerm::int32_equal(v.clone(), l.clone()), true),
     ]);
     assert_eq!(graph.decide(&overflows(&v)), Some(false));
     let other = graph_of_other(&l, &r);
@@ -2038,16 +2059,19 @@ fn direct_order_fact_survives_a_high_degree_source() {
 fn word_equality_uses_unsigned_strict_bounds_without_losing_signed_evidence() {
     let (value, divisor) = (variable(993), variable(994));
     let strict = graph(&[(
-        OldConditionTerm::unsigned_less_than(value.clone(), divisor.clone()),
+        StoredConditionTerm::unsigned_less_than(value.clone(), divisor.clone()),
         true,
     )]);
     let non_strict = graph(&[(
-        OldConditionTerm::unsigned_less_equal(value.clone(), divisor.clone()),
+        StoredConditionTerm::unsigned_less_equal(value.clone(), divisor.clone()),
         true,
     )]);
     let signed_zero = graph(&[
         (lt(&value, &divisor), true),
-        (OldConditionTerm::equal(divisor.clone(), constant(0)), true),
+        (
+            StoredConditionTerm::int32_equal(divisor.clone(), constant(0)),
+            true,
+        ),
     ]);
     let signed_negative = graph(&[
         (le(&constant(-1), &divisor), true),

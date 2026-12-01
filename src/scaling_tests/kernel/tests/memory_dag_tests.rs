@@ -376,7 +376,7 @@ fn named_state_alias_equality_does_not_depend_on_sibling_observation_origins() {
             .assume_condition_field(second.clone(), true);
         for index in 0..unrelated {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(978_100 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
@@ -1144,7 +1144,7 @@ fn preliminary_byte_gap_uses_only_stated_endpoint_order() {
         let mut context = PureFactContext::new();
         for extra in 0..size {
             context = context.assume_condition_field(
-                OldConditionTerm::equal(
+                StoredConditionTerm::int32_equal(
                     OldMachineTerm::Variable(Variable(97_400 + extra)),
                     (extra as u32).into(),
                 ),

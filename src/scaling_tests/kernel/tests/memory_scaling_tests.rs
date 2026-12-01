@@ -1315,7 +1315,10 @@ fn unrelated_condition_facts(count: usize) -> PureFactContext {
                 ),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::equal(variable(1), variable(2)), true)
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(variable(1), variable(2)),
+                true,
+            )
     })
 }
 
@@ -1349,7 +1352,10 @@ fn condition_fact_queries_ignore_unrelated_facts() {
                 StoredConditionTerm::signed_less_than(low.clone(), high.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::equal(alias.clone(), low.clone()), true)
+            .assume_condition_field(
+                StoredConditionTerm::int32_equal(alias.clone(), low.clone()),
+                true,
+            )
             .assume_condition_field(
                 OldConditionTerm::address_equal(symbolic.clone(), argument.clone()),
                 true,
@@ -2275,7 +2281,7 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
             let assumptions = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(composition))
                 .assume_condition_field(
-                    OldConditionTerm::equal(unrelated, OldMachineTerm::constant(7)),
+                    StoredConditionTerm::int32_equal(unrelated, OldMachineTerm::constant(7)),
                     true,
                 );
             let mut memory = SymbolicMemory::new();
@@ -2366,7 +2372,7 @@ fn open_sided_condition_queries_read_only_their_variables_facts() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let mut facts = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::equal(a.clone(), x.clone()), true)
+            .assume_condition_field(StoredConditionTerm::int32_equal(a.clone(), x.clone()), true)
             .assume_condition_field(
                 StoredConditionTerm::signed_less_than(successor(a.clone()), y.clone()),
                 true,
@@ -2418,7 +2424,7 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                     "unrelated" => (var(2 * i), var(2 * i + 1)),
                     _ => (var(0), var(i)),
                 };
-                facts = facts.assume_condition_field(OldConditionTerm::equal(a, b), true);
+                facts = facts.assume_condition_field(StoredConditionTerm::int32_equal(a, b), true);
             }
             if shape != "unpinned" {
                 let endpoint = if shape == "unrelated" {
@@ -2426,8 +2432,10 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                 } else {
                     var(size)
                 };
-                facts = facts
-                    .assume_condition_field(OldConditionTerm::equal(endpoint, 7u32.into()), true);
+                facts = facts.assume_condition_field(
+                    StoredConditionTerm::int32_equal(endpoint, 7u32.into()),
+                    true,
+                );
             }
             let query = if shape == "folded" {
                 OldMachineTerm::add(var(0), 1u32.into())
@@ -2452,8 +2460,10 @@ fn direct_literal_checks_do_not_walk_related_equality_classes() {
                         &pointer(query.clone()), &pointer(9u32.into()), &facts);
                 }
             });
-            let explicit = facts
-                .assume_condition_field(OldConditionTerm::equal(query.clone(), 7u32.into()), true);
+            let explicit = facts.assume_condition_field(
+                StoredConditionTerm::int32_equal(query.clone(), 7u32.into()),
+                true,
+            );
             // A folded term was already pinned to 8; do not use a contradictory
             // branch as evidence for the successful literal path.
             if shape != "folded" {
@@ -2590,8 +2600,8 @@ fn store_distinctness_does_not_search_same_block_range_candidates() {
             )), "a store entered general distinctness or range search at size {size}");
             measured.push(work);
         }
-        let distinct =
-            facts.assume_condition_field(OldConditionTerm::equal(index(0), index(1)), false);
+        let distinct = facts
+            .assume_condition_field(StoredConditionTerm::int32_equal(index(0), index(1)), false);
         assert!(
             memory
                 .without_possible_aliasing_cells(&pointer(0), 4, &distinct)

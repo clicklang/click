@@ -2122,7 +2122,10 @@ mod separated_range_frame_tests {
                 left: Box::new(Resource::Memory(backing)),
                 right: Box::new(Resource::Memory(descriptor)),
             },
-            Proposition::condition_is(OldConditionTerm::equal(loaded_start, start.clone()), true),
+            Proposition::condition_is(
+                StoredConditionTerm::int32_equal(loaded_start, start.clone()),
+                true,
+            ),
             Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(start.clone(), model_index.clone()),
                 true,

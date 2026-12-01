@@ -991,8 +991,10 @@ fn consuming_a_whole_range_drops_state_equivalent_prefix_residues() {
         OldMachineTerm::constant(0),
         length,
     ));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::equal(held_start, required_start), true);
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(held_start, required_start),
+        true,
+    );
     let remaining = ResourceContext::new()
         .unchecked_with_fact(held)
         .without_fact(&required, &assumptions)
@@ -2313,7 +2315,7 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::equal(value.clone(), OldMachineTerm::constant(7)),
+        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(7)),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(
