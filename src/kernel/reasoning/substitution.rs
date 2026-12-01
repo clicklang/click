@@ -6143,7 +6143,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
                             [&left, &right].map(MachineOperandView::Old),
                         )
                     }
-                    _ => op.build_raw(left, right).into(),
+                    crate::kernel::BitvectorComparisonOp::Compare(format, relation) => {
+                        OldConditionTerm::raw_machine_comparison(format, relation, left, right)
+                            .into()
+                    }
                 }
             } else {
                 op.build(left, right)

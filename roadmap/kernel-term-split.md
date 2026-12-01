@@ -714,6 +714,11 @@ indexing and width validation now read the stored overflow predicate.
 Read canonicalization keeps the outer overflow operation and polarity.
 [PR 4848](https://github.com/clicklang/click/pull/4848)
 
+Diagnostics, recorded-value memory proofs and havoc identities now read
+stored predicate operands. Rendering retains the written integer format,
+and havoc retains the original overflow operation and operand order.
+[PR 4850](https://github.com/clicklang/click/pull/4850)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |

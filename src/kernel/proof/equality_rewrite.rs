@@ -31,19 +31,20 @@ pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
 /// comparisons read words: selecting an unsigned literal arm must use the
 /// same root encoding as logical lowering. Nested arithmetic stays intact.
 pub(super) fn rebuild_machine_comparison(
-    operator: BitvectorComparisonOp,
+    format: MachineIntegerType,
+    relation: CompareRelation,
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldConditionTerm {
     let (left, right) = if matches!(
-        operator,
-        BitvectorComparisonOp::Compare(MachineIntegerType::Int32 | MachineIntegerType::UInt32, _)
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
     ) {
         (left.into_word32(), right.into_word32())
     } else {
         (left, right)
     };
-    operator.build_raw(left, right)
+    OldConditionTerm::raw_machine_comparison(format, relation, left, right)
 }
 
 /// Rebuild a rewritten top-level goal comparison as specification lowering
@@ -58,14 +59,17 @@ fn rebuild_goal_machine_comparison(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> StoredConditionTerm {
-    if let BitvectorComparisonOp::Overflows(format, operation) = operator {
-        return StoredConditionTerm::written_overflow(
-            format,
-            operation,
-            [&left, &right].map(MachineOperandView::Old),
-        );
-    }
-    let rebuilt = rebuild_machine_comparison(operator, left, right);
+    let (format, relation) = match operator {
+        BitvectorComparisonOp::Overflows(format, operation) => {
+            return StoredConditionTerm::written_overflow(
+                format,
+                operation,
+                [&left, &right].map(MachineOperandView::Old),
+            );
+        }
+        BitvectorComparisonOp::Compare(format, relation) => (format, relation),
+    };
+    let rebuilt = rebuild_machine_comparison(format, relation, left, right);
     if let OldConditionTerm::Compare {
         format,
         relation,
