@@ -82,6 +82,11 @@ pub(super) trait TypeScope {
     fn call_result_point(&self) -> Option<&ProgramPointSelector>;
     /// Whether bare `result` names the contract's return value here.
     fn contract_result_in_scope(&self) -> bool;
+    /// The pointee of the contract result's value, where it is bound to a
+    /// pointer.
+    fn contract_result_pointee_type(&self) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -167,6 +172,14 @@ impl TypeScope for SpecElaborationContext {
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
+    }
+    fn contract_result_pointee_type(&self) -> Option<ProgramType> {
+        match self.contract_result.as_deref() {
+            Some(SpecExpression::Value(ProgramValue::Pointer(pointer))) => {
+                pointer.program_type().pointee_type()
+            }
+            _ => None,
+        }
     }
 }
 
@@ -483,6 +496,12 @@ impl<'a> TypingEnvironment<'a> {
     /// Whether bare `result` names the contract's return value here.
     pub(super) fn contract_result_in_scope(&self) -> bool {
         self.outer.contract_result_in_scope()
+    }
+
+    /// The pointee of the contract result's value, where the outer scope
+    /// binds it to a pointer.
+    pub(super) fn contract_result_pointee_type(&self) -> Option<ProgramType> {
+        self.outer.contract_result_pointee_type()
     }
 
     /// The type of a name read as a program binding. Lowering keeps an
