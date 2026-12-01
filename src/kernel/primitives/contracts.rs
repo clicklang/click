@@ -927,6 +927,52 @@ impl FunctionContractInterface {
             })
     }
 
+    /// Whether the allocation an `allocates(result, n)` contract returns may
+    /// be zero bytes: its size `n` is not a positive constant or a layout
+    /// size its fields make positive. `sizeof(T)` may be 0, and a Rust box
+    /// of a zero-sized type is a dangling pointer that other such boxes
+    /// share, so such a result is a new block whose address is not known to
+    /// differ from others' (`AddressBase::possibly_empty_heap`). Read from
+    /// the contract's text, so it is fact-stable.
+    pub(crate) fn fresh_result_allocation_possibly_empty(&self) -> bool {
+        if !self.fresh_result_allocation {
+            return false;
+        }
+        let Some(bytes) =
+            self.resource_ensures()
+                .iter()
+                .find_map(|resource| match resource.term() {
+                    ResourceTerm::Token {
+                        name, arguments, ..
+                    } if name == "allocation"
+                        && resource.role() == ResourceTransferRole::Produce =>
+                    {
+                        arguments.get(1)
+                    }
+                    _ => None,
+                })
+        else {
+            return false;
+        };
+        let ProgramExpression::Value(value) = bytes else {
+            return true;
+        };
+        match value.numeric_value() {
+            ProgramValue::Int32(term) => term.as_const().is_none_or(|bytes| bytes == 0),
+            ProgramValue::UInt64(term) => {
+                if let Some(bytes) = term.uint64_as_const() {
+                    bytes == 0
+                } else {
+                    !matches!(
+                        crate::kernel::SymbolicLayoutName::of_term(&term),
+                        Some((layout, None)) if layout.size_is_positive()
+                    )
+                }
+            }
+            _ => true,
+        }
+    }
+
     pub fn return_aggregate_layout(&self) -> Option<&AggregateLayout> {
         self.return_aggregate_layout.as_ref()
     }

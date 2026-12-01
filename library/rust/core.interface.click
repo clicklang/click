@@ -122,20 +122,21 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
 // What holding a `Box<T>` holds: its allocation, `sizeof(T)` bytes, and the
 // `T` in it. `self` is the box, its address. A box moved into a function is
 // consumed from the caller, and one moved out is produced for it. A box of a
-// zero-sized `T` has no allocation, as Rust's has none, and its `*self` is
-// the empty range.
+// zero-sized `T` owns a zero-byte allocation, and its `*self` is the empty
+// range.
 type Box<T> {
-    if sizeof(T) != 0 { owns allocation(self, sizeof(T)); }
+    owns allocation(self, sizeof(T));
     owns *self;
 }
 
 // A `Box<T>` owns its allocation, `sizeof(T)` bytes, and the value in it,
 // and it is never null. `Box::new(x)` moves `x` into a new allocation the
 // box owns. Allocation failure aborts the program rather than returning.
-// Rust never allocates for a zero-sized `T`: the box is a dangling, aligned,
-// non-null pointer.
+// For a zero-sized `T` Rust calls no allocator and returns a dangling,
+// aligned, non-null pointer; the box's allocation is then zero bytes, which
+// owns nothing and whose address may be another zero-sized box's.
 fn Box::new<T>(x: T) -> Box<T> {
-    if sizeof(T) != 0 { allocates(result, sizeof(T)); }
+    allocates(result, sizeof(T));
     produces *result;
     ensures result != 0;
     ensures aligned(result, alignof(T));
@@ -146,6 +147,6 @@ fn Box::new<T>(x: T) -> Box<T> {
 // was dropped or moved out: it needs the storage, initialized or not, and
 // no alignment, which a free does not read.
 fn Box::drop<T>(b: Box<T>) {
-    if sizeof(T) != 0 { consumes allocation(b, sizeof(T)); }
+    consumes allocation(b, sizeof(T));
     consumes uninitialized(*b);
 }

@@ -1333,9 +1333,11 @@ impl Adapter<'_> {
         matches!(ty.kind(), a::TyKind::Adt(p)
             if self.records.contains_key(&p.id) || self.generic_records.contains_key(&p.id))
             // A scalar, or a type parameter, which a call's signature may
-            // give a scalar: `Box<T>` of `boxed::<u32>`.
+            // give a scalar or a crate struct: `Box<T>` of `boxed::<u32>` or
+            // of `boxed::<Marker>`.
             || matches!(self.ty(ty), Ok(resolved)
-                if resolved.is_scalar() || matches!(resolved, Type::Parameter { .. }))
+                if resolved.is_scalar()
+                    || matches!(resolved, Type::Parameter { .. } | Type::Record { .. }))
     }
     /// The crate struct a `Box<R>` or an `Option<Box<R>>` holds.
     fn boxed_record<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {

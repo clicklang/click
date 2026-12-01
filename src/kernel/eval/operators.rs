@@ -6362,7 +6362,8 @@ fn apply_pointer_adjacency_guard(
     assumptions: &PureFactContext,
     apply: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    if !left.blocks_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block() {
+    if !left.addresses_proven_distinct(right) || left.is_in_null_block() || right.is_in_null_block()
+    {
         return apply(facts, obligations);
     }
     let mut guards = Vec::new();

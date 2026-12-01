@@ -234,6 +234,10 @@ pub(in crate::surface) fn program_value_matches_click_type(
         | (ProgramValue::UInt128(_), InterfaceType::UInt128)
         | (ProgramValue::Float32(_), InterfaceType::Float32)
         | (ProgramValue::Float64(_), InterfaceType::Float64) => true,
+        // A pointer to a value of an abstract type, `*mut T`.
+        (ProgramValue::Pointer(pointer), InterfaceType::ParameterPointer(_)) => {
+            pointer.program_type() == interface_type.to_kernel_type()
+        }
         (ProgramValue::Pointer(pointer), interface_type) if interface_type.is_pointer() => pointer
             .program_type()
             .pointer_types_compatible(interface_type.to_kernel_type()),

@@ -8174,6 +8174,28 @@ mod tests {
         assert!(!loaded.proven_distinct(&storage));
     }
 
+    /// Two new allocations hold disjoint bytes, but one that may be zero
+    /// bytes, a Rust box of a zero-sized type, may share its address with
+    /// another: its blocks are distinct, its addresses not known to differ.
+    #[test]
+    fn a_possibly_empty_allocation_may_share_its_address() {
+        let address = |base| Address::new(base, AddressOffset::constant(0));
+        let empty = address(AddressBase::Heap(
+            AddressBase::possibly_empty_heap_identity(8720),
+        ));
+        let other_empty = address(AddressBase::Heap(
+            AddressBase::possibly_empty_heap_identity(8721),
+        ));
+        let nonempty = address(AddressBase::Heap(8722));
+        let other_nonempty = address(AddressBase::Heap(8723));
+        assert!(empty.base.is_possibly_empty_heap());
+        assert!(!nonempty.base.is_possibly_empty_heap());
+        assert!(empty.blocks_proven_distinct(&other_empty));
+        assert!(!empty.addresses_proven_distinct(&other_empty));
+        assert!(!empty.addresses_proven_distinct(&nonempty));
+        assert!(nonempty.addresses_proven_distinct(&other_nonempty));
+    }
+
     #[test]
     fn unknown_pointer_in_fresh_storage_does_not_inherit_storage_provenance() {
         for block in [AddressBase::Heap(8700), AddressBase::Temporary(8701)] {

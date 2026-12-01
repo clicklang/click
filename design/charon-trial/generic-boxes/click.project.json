@@ -11,7 +11,9 @@
         "features": [],
         "roots": [
           "generic_boxes::boxed",
-          "generic_boxes::boxed_word"
+          "generic_boxes::unboxed",
+          "generic_boxes::round_trip",
+          "generic_boxes::marker_trip"
         ],
         "files": [
           "boxes.rs"

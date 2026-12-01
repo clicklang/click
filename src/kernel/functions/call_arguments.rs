@@ -517,8 +517,13 @@ pub(super) fn symbolic_contract_result_with_freshness(
     // it does `malloc`'s. Identities come from the kernel's one variable
     // allocator, so no other block has this one.
     if fresh && interface.return_type().is_pointer() {
+        let identity = if interface.fresh_result_allocation_possibly_empty() {
+            AddressBase::possibly_empty_heap_identity(variable.0)
+        } else {
+            variable.0
+        };
         return ProgramValue::typed_pointer(
-            Address::new(AddressBase::Heap(variable.0), AddressOffset::constant(0)),
+            Address::new(AddressBase::Heap(identity), AddressOffset::constant(0)),
             interface.return_type(),
         )
         .with_pointer_declared_object_class(interface.return_pointee_class());

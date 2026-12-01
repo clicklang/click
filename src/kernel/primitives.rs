@@ -3042,6 +3042,10 @@ impl std::fmt::Display for StringLiteralId {
     }
 }
 
+/// The bit of a heap identity that marks a block which may be zero bytes
+/// ([`AddressBase::possibly_empty_heap_identity`]).
+const POSSIBLY_EMPTY_HEAP: u64 = 1 << 62;
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum AddressBase {
     Concrete(String),
@@ -3325,6 +3329,20 @@ impl AddressBase {
     /// [`Self::Heap`], a trusted fresh allocation, and [`Self::Temporary`], an
     /// object the verifier introduced for a value the C abstract machine
     /// creates without naming it.
+    /// The heap identity of a new allocation that may be zero bytes, from
+    /// the variable that names it: one reserved bit marks it, so whether a
+    /// block may be empty is read from its identity alone.
+    pub(in crate::kernel) fn possibly_empty_heap_identity(identity: u64) -> u64 {
+        debug_assert_eq!(identity & POSSIBLY_EMPTY_HEAP, 0);
+        identity | POSSIBLY_EMPTY_HEAP
+    }
+
+    /// Whether this is a heap block that may be zero bytes
+    /// ([`Self::possibly_empty_heap_identity`]).
+    pub(in crate::kernel) fn is_possibly_empty_heap(&self) -> bool {
+        matches!(self, Self::Heap(identity) if identity & POSSIBLY_EMPTY_HEAP != 0)
+    }
+
     pub(in crate::kernel) fn proven_distinct(&self, other: &Self) -> bool {
         // A local whose address the function never takes is reachable by no
         // pointer value at all: no symbolic, external, or function pointer

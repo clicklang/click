@@ -408,7 +408,7 @@ impl PureFactContext {
                         .try_old_form()?,
                     )
                 } else {
-                    left.blocks_proven_distinct(right).then_some(false)
+                    left.addresses_proven_distinct(right).then_some(false)
                 }
             }
             OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),

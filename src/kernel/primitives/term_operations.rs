@@ -4560,6 +4560,16 @@ impl Address {
     pub(in crate::kernel) fn blocks_proven_distinct(&self, other: &Self) -> bool {
         self.base.proven_distinct(&other.base)
     }
+
+    /// Whether the two addresses are proven to differ because their blocks
+    /// do. Distinct blocks hold disjoint bytes, but a block that may be
+    /// empty, a Rust box of a zero-sized type, can share its address with
+    /// another: only nonempty blocks' addresses differ.
+    pub(in crate::kernel) fn addresses_proven_distinct(&self, other: &Self) -> bool {
+        self.blocks_proven_distinct(other)
+            && !self.base.is_possibly_empty_heap()
+            && !other.base.is_possibly_empty_heap()
+    }
     pub(in crate::kernel) fn offset_by_int32_elements(&self, elements: OldMachineTerm) -> Self {
         self.offset_by_elements(elements, 4)
     }
