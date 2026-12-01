@@ -1345,6 +1345,7 @@ fn qualified_object_access(side: &SyntaxTerm) -> Option<&SyntaxTerm> {
 #[cfg(test)]
 mod store_source_tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
 
     #[test]
     fn store_source_lookup_requires_the_exact_equation() {

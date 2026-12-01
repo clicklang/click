@@ -2865,7 +2865,7 @@ fn interval_proves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::Variable;
+    use crate::kernel::{StoredConditionTerm, Variable};
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
         proposition(

@@ -315,6 +315,7 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::StoredConditionTerm;
     use crate::kernel::{
         KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, KernelType,
         MachineBinaryOp, MachineOperandView as V, ProgramPoint,

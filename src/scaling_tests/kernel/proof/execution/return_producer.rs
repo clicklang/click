@@ -1,5 +1,6 @@
 use super::super::tests::bound_return_producer;
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{OldConditionTerm, OldMachineTerm, Variable};
 
 #[test]

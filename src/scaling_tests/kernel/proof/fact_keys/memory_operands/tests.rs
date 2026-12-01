@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{
     KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView as V,
 };
