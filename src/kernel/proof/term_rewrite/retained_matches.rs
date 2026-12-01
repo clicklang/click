@@ -200,8 +200,9 @@ impl TermRewrite<'_> {
                 return None;
             }
         };
-        if (self.preserves_algebraic_matches()
-            && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
+        if (renaming() && matches!(matched.result_type, KernelType::Program(_)))
+            || (self.preserves_algebraic_matches()
+                && matches!(&matched.result_type, KernelType::Algebraic(ty) if !ty.rigid))
             || (retain_integer_match && matched.retains_known_integer_comparison())
         {
             return Some(matched.into_term());
@@ -352,32 +353,23 @@ impl TermRewrite<'_> {
         let mut arms = Vec::with_capacity(matched.arms.len());
         let mut import = KernelTermImport::default();
         for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
-            let saved_scope_id = self.scope_id;
-            let saved_shadowed = self.integer_shadowed;
-            let mut changes = Vec::new();
-            let result = (|| {
-                let original = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
-                let mut bindings = original.clone();
-                if !self.rewrite_match_bindings(&mut bindings, &mut changes) {
-                    return None;
-                }
-                let body = if self.conditions.is_some() {
-                    body.clone()
+            let original = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
+            let (bindings, body) = self.in_match_arm(&original, |rewrite| {
+                if rewrite.conditions.is_some() {
+                    Some(body.clone())
                 } else {
-                    self.rewrite_retained_match_child(body)?
-                };
-                let mut retained = arm.clone();
-                for ((child, before), after) in
-                    retained.bindings.iter_mut().zip(&original).zip(&bindings)
-                {
-                    if before != after {
-                        *child = import.match_field(after);
-                    }
+                    rewrite.rewrite_retained_match_child(body)
                 }
-                Some((retained, body))
-            })();
-            self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-            arms.push(result?);
+            })?;
+            let mut retained = arm.clone();
+            for ((child, before), after) in
+                retained.bindings.iter_mut().zip(&original).zip(&bindings)
+            {
+                if before != after {
+                    *child = import.match_field(after);
+                }
+            }
+            arms.push((retained, body));
             if self.checked_work_exhausted() {
                 return None;
             }
@@ -500,22 +492,21 @@ mod tests {
 
     #[test]
     fn common_numeric_match_reduction_agrees_with_native_checked_fields() {
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
             let ty = format.program_type();
-            let binding = AlgebraicValue::Program(if format == MachineIntegerType::Int32 {
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(7)))
-            } else {
-                ProgramValue::UInt64(OldMachineTerm::Variable(Variable(7)))
-            });
+            let binding = AlgebraicValue::Program(
+                format.value_from_term(OldMachineTerm::Variable(Variable(7))),
+            );
             let mut scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![AlgebraicValue::Program(
-                    if format == MachineIntegerType::Int32 {
-                        ProgramValue::Int32(OldMachineTerm::Variable(Variable(8)))
-                    } else {
-                        ProgramValue::UInt64(OldMachineTerm::Variable(Variable(8)))
-                    },
+                    format.value_from_term(OldMachineTerm::Variable(Variable(8))),
                 )],
             };
             let native = OldMachineTerm::AlgebraicMatch {
