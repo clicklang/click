@@ -11722,7 +11722,7 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
         [leaf(to), leaf(other)],
     );
     let proposition = Proposition::Equal(source[0].clone(), source[1].clone());
-    let Proposition::Equal(Term::Bitvector32(word), Term::ProgramValue(value)) =
+    let Proposition::Equal(Term::Bitvector32(word), Term::ProgramValue(program_value)) =
         crate::kernel::substitute_int32_variable_in_proposition(
             &proposition,
             from,
@@ -11734,7 +11734,7 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
     let replaced =
         KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [replacement, leaf(other)]);
     assert_eq!(word.root(), Some(&replaced));
-    assert_eq!(value.value().shared(), Some(&replaced));
+    assert_eq!(program_value.value().shared(), Some(&replaced));
     for term in source {
         let rewritten =
             substitute_bitvector_variable_in_term(&term, from, &OldMachineTerm::Variable(to));
