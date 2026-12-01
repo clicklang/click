@@ -11452,8 +11452,7 @@ mod structural_read_connective_tests {
             .with_memory(entry.memory().clone().with_block("other-float-cell", 8));
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let kind = format.load_kind();
-            let name =
-                load_variable_for_cell(entry.program_point().shared_memory(), &address, kind);
+            let name = load_variable_for_cell(&entry.program_point(), &address, kind);
             let prior = registered_load_term_for_variable(&name).unwrap();
             let named = OldMachineTerm::Variable(name);
             let current = scalar_read_for_exact_cell_at(
