@@ -23291,7 +23291,10 @@ pub(super) fn function_outcome_from_body(
             )
         }
         StatementOutcome::Throw { value, state } => {
-            if !function.exceptional_signature().permits(&value.native()) {
+            if !function
+                .exceptional_signature()
+                .permits(value.program_type())
+            {
                 return (
                     FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                         "{} produced an exceptional outcome not declared by its signature",
@@ -23408,7 +23411,10 @@ fn exceptional_outcome_declaration_error(
     let StatementOutcome::Throw { value, .. } = outcome else {
         return None;
     };
-    (!function.exceptional_signature().permits(&value.native())).then(|| {
+    (!function
+        .exceptional_signature()
+        .permits(value.program_type()))
+    .then(|| {
         RuntimeError::FunctionContract(format!(
             "{} produced an exceptional outcome not declared by its signature",
             function.name()
