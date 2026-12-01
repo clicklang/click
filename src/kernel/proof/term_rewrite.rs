@@ -6607,7 +6607,9 @@ impl<'a> TermRewrite<'a> {
     ) -> Option<bool> {
         self.conditions
             .and_then(|facts| {
-                StoredConditionTerm::cited_machine_comparison_value(facts, format, relation, operands)
+                StoredConditionTerm::cited_machine_comparison_value(
+                    facts, format, relation, operands,
+                )
             })
             .or_else(|| {
                 let graph = self.cited_conditions?;
