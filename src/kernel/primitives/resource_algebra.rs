@@ -10832,14 +10832,13 @@ pub(in crate::kernel) fn population_quantity_sum(
     {
         return Some(OldMachineTerm::add(left.clone(), right.clone()));
     }
-    let no_overflow = OldConditionTerm::Overflows {
-        format: MachineIntegerType::Int32,
-        op: OverflowOperation::Add,
-        left: Box::new(left.clone()),
-        right: Box::new(right.clone()),
-    };
+    let no_overflow = StoredConditionTerm::written_overflow(
+        MachineIntegerType::Int32,
+        OverflowOperation::Add,
+        [left, right].map(MachineOperandView::Old),
+    );
     (assumptions.proves_exact(&Proposition::condition_is(no_overflow.clone(), false))
-        || assumptions.decide(&no_overflow) == Some(false))
+        || assumptions.decide_boolean_operand(no_overflow.producer_view()) == Some(false))
     .then(|| OldMachineTerm::add(left.clone(), right.clone()))
 }
 
