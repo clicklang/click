@@ -103,12 +103,11 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
         );
     }
     Some(Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: Box::new(value),
-            right: Box::new(assembled),
-        },
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [&value, &assembled],
+        ),
         true,
     ))
 }

@@ -15132,10 +15132,8 @@ impl KernelProposition {
         let (_, CompareRelation::Equal, _) = stored.producer_view().comparison()? else {
             return None;
         };
-        let OldConditionTerm::Compare { left, right, .. } = stored.old_form() else {
-            return None;
-        };
-        Some([left, right])
+        let (_, operands) = stored.written_machine_predicate_operands()?;
+        Some(operands)
     }
 
     pub(crate) fn written_algebraic_sides(&self) -> Option<(&AlgebraicTerm, &AlgebraicTerm)> {

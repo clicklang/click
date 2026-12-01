@@ -1042,6 +1042,19 @@ impl StoredConditionTerm {
         )))
     }
 
+    /// Keep raw load descriptors with their producer's written address and state.
+    pub(in crate::kernel) fn written_machine_comparison_with_raw_reads(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [&OldMachineTerm; 2],
+    ) -> Self {
+        Self(StoredCondition::Shared(KernelTerm::boolean_comparison_raw(
+            format,
+            relation,
+            Self::machine_predicate_operands(format, operands.map(MachineOperandView::Old)),
+        )))
+    }
+
     fn machine_predicate_operands(
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
