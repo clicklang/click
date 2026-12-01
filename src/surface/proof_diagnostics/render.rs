@@ -2380,15 +2380,12 @@ impl Renderer<'_> {
         self.push(")");
     }
     fn comparison_bitvector(&mut self, value: MachineOperandView<'_>, signed: bool) {
-        if value.cast().is_some() {
-            self.bitvector_operand(value);
-            return;
-        }
-        let written = value.written_predicate_operand();
-        if signed && let bits32_constant!(bits) = written.as_ref() {
-            self.fmt(format_args!("{}", constant_u32(*bits) as i32));
+        if signed && let Some(literal) = value.literal()
+            && let Some(bits) = literal.constant32()
+        {
+            self.fmt(format_args!("{}", bits as i32));
         } else {
-            self.bitvector(&written);
+            self.bitvector_operand(value);
         }
     }
     fn overflow_condition_bv(
@@ -2583,12 +2580,10 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        let written = operand.written_predicate_operand();
-        let v = written.as_ref();
         // Rule C1: a specification `Bool` travels as its cast to `uint8`,
         // which reads as the `Bool` itself.
-        if let OldMachineTerm::BoolCast { to, value } = v {
-            if *to == crate::kernel::MachineIntegerType::UInt8 {
+        if let Some((to, value)) = operand.boolean_conversion() {
+            if to == crate::kernel::MachineIntegerType::UInt8 {
                 self.condition_operand(value.producer_view());
             } else {
                 self.push("(");
@@ -2598,6 +2593,8 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
+        let written = operand.written_predicate_operand();
+        let v = written.as_ref();
         if let OldMachineTerm::MemoryLoad(retained_state, pointer, kind) = v {
             // `memory` prints its own memory label.
             if self.trace_facts {

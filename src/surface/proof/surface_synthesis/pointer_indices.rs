@@ -32,31 +32,13 @@ pub(super) fn source_index(
     value: &SharedMachineIntegerTerm,
     unsigned: bool,
 ) -> SharedMachineIntegerTerm {
-    fn widened(view: V<'_>) -> Option<SharedMachineIntegerTerm> {
-        match view {
-            V::Shared(root) => match root.node() {
-                N::MachineCast {
-                    encoding: MachineCastSpelling::UInt64From32,
-                    source: MachineIntegerType::UInt32,
-                    operand,
-                    ..
-                } => Some(V::Shared(operand).retain(MachineIntegerType::UInt32)),
-                N::MachineObservationInput { .. } | N::WrittenMachine(_) => {
-                    widened(V::Old(root.machine_conversion_leaf()?))
-                }
-                _ => None,
-            },
-            V::Old(cast_term!(UInt64From32, index)) => {
-                Some(V::Old(index).retain(MachineIntegerType::UInt32))
-            }
-            _ => None,
-        }
+    if unsigned
+        && let Some((MachineCastSpelling::UInt64From32, MachineIntegerType::UInt32, _, index)) =
+            value.operand_view().cast()
+    {
+        return index.retain(MachineIntegerType::UInt32);
     }
-    if unsigned {
-        widened(value.operand_view()).unwrap_or_else(|| value.clone())
-    } else {
-        value.clone()
-    }
+    value.clone()
 }
 
 /// Inspect a literal without asking opaque common calls for a native adapter.
