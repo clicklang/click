@@ -778,6 +778,10 @@ Condition canonicalization returns stored predicates. The memory walkers
 read written operands directly and retain their existing load policies.
 [PR 4866](https://github.com/clicklang/click/pull/4866)
 
+Cited normalization, guarded rewriting, and framed transport now read
+stored overflow operands. Proposition classification skips overflow output.
+[PR 4867](https://github.com/clicklang/click/pull/4867)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
