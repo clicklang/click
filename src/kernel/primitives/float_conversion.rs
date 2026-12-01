@@ -316,6 +316,19 @@ fn constant_conversion(name: &str, operand: &OldMachineTerm) -> Option<OldMachin
         return None;
     }
     let (source, target) = numeric_float_conversion_types(name)?;
+    fold_numeric_conversion(source, target, operand)
+}
+
+/// Fold a literal argument after the producer's numeric signature is known.
+/// A symbolic or out-of-range argument keeps the written conversion.
+pub(in crate::kernel) fn fold_numeric_conversion(
+    source: ProgramType,
+    target: ProgramType,
+    operand: &OldMachineTerm,
+) -> Option<OldMachineTerm> {
+    if !matches!(operand, OldMachineTerm::Constant { .. }) {
+        return None;
+    }
     match (source, target) {
         (ProgramType::Float32, ProgramType::Float64) => Some(OldMachineTerm::uint64_constant(
             float32_to_float64_bits(operand.float32_as_const()?),
