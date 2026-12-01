@@ -987,7 +987,17 @@ impl KernelTermExport {
             Node::ThreadHandle(id) => Old::ThreadHandle(*id),
             Node::MachineLiteral(value) => value.old_term(),
             Node::Variable(variable) => Old::Variable(*variable),
-            Node::MemoryLoad { .. } => term.machine_read_leaf().expect("read descriptor").clone(),
+            Node::MemoryLoad {
+                point,
+                address,
+                kind,
+            } => {
+                if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
+                    value.clone()
+                } else {
+                    Old::read_named(point.clone(), address.export()?, *kind)
+                }
+            }
             Node::BoolCast {
                 destination,
                 operand,
