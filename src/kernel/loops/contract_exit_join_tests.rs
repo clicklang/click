@@ -274,6 +274,54 @@ fn numeric_float_equality_does_not_materialize_positive_zero_bits() {
 }
 
 #[test]
+fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
+    use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
+    use crate::persistent::PersistentMap;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Address::new("exit-read".into(), AddressOffset::constant(0));
+    let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("exit-read", 4));
+    let load = symbolic_storage_cell_value(
+        state.memory(),
+        &state.program_point(),
+        &pointer,
+        ProgramType::Int32,
+        true,
+    )
+    .unwrap();
+    let ProgramValue::Int32(read) = &load else {
+        panic!("expected a word read");
+    };
+    let mut context = PureFactContext::new();
+    assert_eq!(
+        indexed_loop_exit_load_equality(&context, &load, &int32(8)),
+        None
+    );
+
+    let source = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [&OldMachineTerm::constant(7), read].map(MachineOperandView::Old),
+    );
+    // Install only the exact-source index entry to exercise the constant
+    // fallback without a corresponding whole-condition fact or graph edge.
+    context.equality_graph.admitted.exact_constant_equalities = PersistentMap::default()
+        .with_inserted(
+            ScalarOperandKey::new(MachineOperandView::Old(read)),
+            PersistentMap::default().with_inserted(source.clone(), 7),
+        );
+    assert_eq!(
+        indexed_loop_exit_load_equality(&context, &load, &int32(8)),
+        Some(false)
+    );
+    assert_eq!(
+        indexed_loop_exit_load_equality(&context, &load, &int32(7)),
+        Some(true)
+    );
+    assert!(source.root().unwrap().cached_condition_output().is_none());
+}
+
+#[test]
 fn joined_call_epochs_do_not_transport_uncached_loads_or_hide_real_blocks() {
     let _session = crate::kernel::VerificationSession::enter();
     let exits = marker_exits(2, 4);
