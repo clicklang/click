@@ -64,9 +64,13 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
             .collect::<Vec<_>>();
         definitions.push(population());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let expanded =
-                expand_composites_for_frame(&root("wrapper-0000"), &definitions, &at, &assumptions)
-                    .unwrap();
+            let expanded = expand_composites_for_frame(
+                &root("wrapper-0000"),
+                &definitions,
+                Some(&at),
+                &assumptions,
+            )
+            .unwrap();
             assert!(owned_memory_ranges_of(&expanded).is_empty());
             assert_eq!(expanded.facts().len(), 1);
         });
@@ -83,9 +87,13 @@ fn independent_body_expansion_indexes_definitions_and_walks_depth_once() {
             .collect::<Vec<_>>();
         definitions.push(population());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let expanded =
-                expand_composites_for_frame(&root("z-count"), &definitions, &at, &assumptions)
-                    .unwrap();
+            let expanded = expand_composites_for_frame(
+                &root("z-count"),
+                &definitions,
+                Some(&at),
+                &assumptions,
+            )
+            .unwrap();
             assert!(owned_memory_ranges_of(&expanded).is_empty());
         });
         frame_samples.push(work);

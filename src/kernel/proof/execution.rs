@@ -2946,7 +2946,7 @@ impl CheckedResourceObservation {
                     &temporary,
                     &definition_authority,
                     function.composite_resource_definitions(),
-                    &observed_at,
+                    Some(&observed_at),
                     assumptions,
                 )
                 .ok_or("the observed composite body could not be instantiated")?;
@@ -7087,15 +7087,13 @@ fn retain_return_context(
             }
             let authority = ResourceFact::own(held.resource().clone());
             // Immutable argument facts of an ordinary held resource
-            // survive a return. Instantiate with no memory, resources,
-            // or ambient read premises so this cannot import a mutable
+            // survive a return. Instantiate at no state, with no resources
+            // or ambient read premises, so this cannot import a mutable
             // invariant from an unchecked current state.
             if !definition[0].is_authorized()
-                && let Some(facts) =
-                    crate::kernel::functions::evaluate_composite_resource_fact_propositions(
+                && let Some(facts) = crate::kernel::functions::evaluate_composite_resource_fact_propositions_at_no_state(
                         &authority,
                         definition,
-                        &SymbolicMemory::new(),
                         &ResourceContext::new(),
                         &PureFactContext::new().require_owned_expression_loads(),
                     )

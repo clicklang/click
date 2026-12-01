@@ -4432,7 +4432,7 @@ fn install_borrowed_contract_inputs(
                     &singleton,
                     &viewed,
                     function.composite_resource_definitions(),
-                    &state.program_point(),
+                    Some(&state.program_point()),
                     assumptions,
                 )
                 .map_err(ContractEntryRefusal::into_runtime_error)?;
