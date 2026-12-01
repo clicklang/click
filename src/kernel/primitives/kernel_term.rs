@@ -1435,7 +1435,8 @@ impl KernelTerm {
     pub(in crate::kernel::primitives) fn intern(ty: KernelType, node: KernelTermNode) -> Self {
         crate::instrumentation::record_deterministic_work(match &node {
             KernelTermNode::IntegerOperation { arguments, .. } => arguments.len() + 1,
-            KernelTermNode::Call { name, arguments } => name.len() + arguments.len() + 1,
+            KernelTermNode::MachineWordCall { name, arguments }
+            | KernelTermNode::Call { name, arguments } => name.len() + arguments.len() + 1,
             KernelTermNode::IntegerLiteral(value) => value.bits() as usize + 1,
             _ => 1,
         });
