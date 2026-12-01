@@ -2692,23 +2692,17 @@ impl EqualityGraph {
         if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
             return self.knows_pointer_equation(pair, value);
         }
-        if value {
-            match condition {
-                OldConditionTerm::AlgebraicEqual(a, b) => return self.are_algebraic_equal(a, b),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                    relation: CompareRelation::Equal,
-                    left: a,
-                    right: b,
-                } => return self.are_int32_equal(a, b),
-                OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::Equal,
-                    left: a,
-                    right: b,
-                } => return self.are_uint64_equal(a, b),
-                _ => {}
-            }
+        if let OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        } = condition
+        {
+            return self.knows_written_machine_comparison(*format, *relation, [left, right], value);
+        }
+        if value && let OldConditionTerm::AlgebraicEqual(a, b) = condition {
+            return self.are_algebraic_equal(a, b);
         }
         let mut state = self.state.lock().expect("equality graph");
         if !state.terms.may_know_condition(condition, value) {
@@ -2716,6 +2710,40 @@ impl EqualityGraph {
         }
         self.prepare_condition(&mut state, condition);
         let known = state.terms.knows_condition(condition, value);
+        state.close(Vec::new());
+        known
+    }
+
+    pub(in crate::kernel) fn knows_written_machine_comparison(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [&OldMachineTerm; 2],
+        value: bool,
+    ) -> bool {
+        if relation == CompareRelation::Equal && value {
+            match format {
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                    return self.are_int32_equal(left, right);
+                }
+                MachineIntegerType::Int64 => return self.are_uint64_equal(left, right),
+                _ => {}
+            }
+        }
+        let operands = [left, right].map(MachineOperandView::Old);
+        let mut state = self.state.lock().expect("equality graph");
+        if !state
+            .terms
+            .may_know_machine_comparison(format, relation, operands, value)
+        {
+            return false;
+        }
+        if BitvectorComparisonOp::Compare(format, relation).registers_pointer_operands() {
+            self.register_machine_operands(&mut state, left, right);
+        }
+        let known = state
+            .terms
+            .knows_machine_comparison(format, relation, operands, value);
         state.close(Vec::new());
         known
     }

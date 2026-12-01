@@ -709,24 +709,10 @@ pub(in crate::kernel) fn condition_match_key(
     condition: &OldConditionTerm,
 ) -> Option<crate::kernel::primitives::ConditionMatchKey> {
     use crate::kernel::primitives::ConditionMatchKey;
-    // A native 8- or 16-bit comparison is keyed as the `int32` comparison
-    // of its operands' widenings: the two are one fact (rule K8), so both
-    // spellings share a bucket.
-    if let Some(widened) =
-        crate::kernel::machine_integer::comparison::narrow_comparison_as_int32(condition.into())
-    {
-        return match widened.try_old_form()? {
-            written @ OldConditionTerm::Compare { .. } => condition_match_key(written),
-            _ => None,
-        };
+    if let Some((format, relation, operands)) = BooleanOperandView::Native(condition).comparison() {
+        return machine_comparison_match_key(format, relation, operands);
     }
     Some(match condition {
-        OldConditionTerm::Compare {
-            format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
-            relation,
-            left,
-            right,
-        } => word_comparison_match_key(*format, *relation, left, right),
         OldConditionTerm::Overflows {
             format,
             op,
@@ -753,6 +739,32 @@ pub(in crate::kernel) fn condition_match_key(
         }
         _ => return None,
     })
+}
+
+fn machine_comparison_match_key(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<crate::kernel::primitives::ConditionMatchKey> {
+    if format.format().bits() > 32 {
+        return None;
+    }
+    let written = operands.map(MachineOperandView::written_predicate_operand);
+    let [left, right] = written.each_ref().map(|operand| operand.as_ref());
+    if format.format().bits() == 32 {
+        return Some(word_comparison_match_key(format, relation, left, right));
+    }
+    // Narrow comparisons and the signed order of their widened operands
+    // use the same bucket (K8). Apply the written widening constructor so
+    // a folded result has no word comparison key.
+    let widened = crate::kernel::machine_integer::comparison::widen_written_narrow_comparison(
+        format,
+        relation,
+        [left, right],
+    );
+    let (format, relation, operands) = widened.producer_view().comparison()?;
+    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+    Some(word_comparison_match_key(format, relation, &left, &right))
 }
 
 fn overflow_condition_match_key(

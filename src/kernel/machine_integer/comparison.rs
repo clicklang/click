@@ -9,9 +9,9 @@ pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 
 use super::{Relation, identity, range, representation};
 use crate::kernel::{
-    BooleanOperandView, IntegerComparisonOperator, IntegerTerm, KernelTerm, KernelTermNode,
-    MachineIntegerType, OldConditionTerm, OldMachineTerm, Proposition, SharedIntegerTerm,
-    SharedMachineIntegerTerm, StoredConditionTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
+    KernelTermNode, MachineIntegerType, OldConditionTerm, OldMachineTerm, Proposition,
+    SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
@@ -1598,11 +1598,10 @@ pub(crate) fn narrow_comparison_as_int32(
     let widen =
         |term: &OldMachineTerm| super::conversion::convert_term(format, destination, term.clone());
     if let [V::Old(left), V::Old(right)] = operands {
-        return Some(StoredConditionTerm::machine_compare(
-            destination,
+        return Some(widen_written_narrow_comparison(
+            format,
             relation,
-            widen(left),
-            widen(right),
+            [left, right],
         ));
     }
     let [left, right] = operands.map(|operand| {
@@ -1624,6 +1623,17 @@ pub(crate) fn narrow_comparison_as_int32(
         relation,
         [left?, right?],
     ))
+}
+
+pub(in crate::kernel) fn widen_written_narrow_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [&OldMachineTerm; 2],
+) -> StoredConditionTerm {
+    let destination = MachineIntegerType::Int32;
+    let [left, right] =
+        operands.map(|term| super::conversion::convert_term(format, destination, term.clone()));
+    StoredConditionTerm::machine_compare(destination, relation, left, right)
 }
 
 #[test]

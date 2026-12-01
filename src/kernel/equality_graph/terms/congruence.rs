@@ -2555,14 +2555,27 @@ impl TermClasses {
         condition: &C,
         value: bool,
     ) -> bool {
-        Self::condition_kind(condition).is_some_and(|kind| {
+        Self::condition_kind(condition).is_some_and(|kind| self.may_know_kind(kind, value))
+    }
+
+    pub(in crate::kernel::equality_graph) fn may_know_machine_comparison(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+        value: bool,
+    ) -> bool {
+        Self::machine_comparison_kind(format, relation).is_some_and(|kind| {
             self.may_know_kind(kind, value)
-                // A narrow equation is false when its sides' classes hold
-                // two constants (`knows_condition`).
+                // Separate narrow constant classes can refute an equation
+                // without a disequality at this comparison's format.
                 || (!value
                     && kind == ConditionKind::Int32Eq
                     && !self.narrow_constants.is_empty()
-                    && self.narrow_equation(condition))
+                    && matches!(
+                        Self::machine_comparison_width(format, relation, operands),
+                        W::Bits8 | W::Bits16
+                    ))
         })
     }
 
@@ -2653,27 +2666,6 @@ impl TermClasses {
         self.register_pending_loads();
         self.retain_condition_truth(node, if value { 1 } else { 2 });
         true
-    }
-
-    fn narrow_equation(&self, condition: &C) -> bool {
-        let C::Compare {
-            format,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } = condition
-        else {
-            return false;
-        };
-        use crate::kernel::MachineOperandView as V;
-        matches!(
-            Self::machine_comparison_width(
-                *format,
-                CompareRelation::Equal,
-                [V::Old(left), V::Old(right)]
-            ),
-            W::Bits8 | W::Bits16
-        )
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_observation_comparison(
