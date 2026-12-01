@@ -6703,10 +6703,12 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
 /// An optional cell-cache reconciliation must not canonicalize a cold load
 /// by walking its unrelated memory history. Missing names give no evidence.
 pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
-    memory: &SymbolicMemory,
+    at: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
 ) -> Option<ProgramValue> {
+    // The cache is keyed by the read's memory; the read is made at `at`.
+    let read_point = ProgramPoint::read_at(at.shared_memory(), at);
     let (kind, wrap): (LoadKind, fn(OldMachineTerm) -> ProgramValue) = match program_type {
         // A signed byte read is its own load.
         ProgramType::Int8 => (LoadKind::Int8, ProgramValue::Int8),
@@ -6719,27 +6721,24 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::UInt64 => (LoadKind::Bits64, ProgramValue::UInt64),
         _ if program_type.is_object_pointer() => {
             let load = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory.clone()))),
+                read_point,
                 pointer.clone(),
                 LoadKind::Int32,
             );
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
                 let read = cache.borrow().get(&load)?.0.as_legacy_read().clone();
-                Some(ProgramValue::Pointer(Pointer::from_read(
+                Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
-                    &crate::kernel::intern_memory_ref(memory),
+                    at.shared_memory(),
+                    Some(at),
                     pointer,
                 )))
             });
         }
         _ => return None,
     };
-    let load = crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory.clone()))),
-        pointer.clone(),
-        kind,
-    );
+    let load = crate::kernel::OldMachineTerm::read_named(read_point, pointer.clone(), kind);
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
         .with(|cache| cache.borrow().get(&load).cloned())
