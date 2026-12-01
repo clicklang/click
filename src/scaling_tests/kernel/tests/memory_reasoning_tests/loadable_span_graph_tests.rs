@@ -158,7 +158,10 @@ fn filing_a_load_condition_in_a_fork_shares_every_other_load() {
         let [(candidate, true)] = candidates.as_slice() else {
             panic!("expected the admitted load premise")
         };
-        assert!(std::ptr::eq(candidate.root().unwrap().node(), admitted.root().unwrap().node()));
+        assert!(std::ptr::eq(
+            candidate.root().unwrap().node(),
+            admitted.root().unwrap().node()
+        ));
     }
     assert!(
         parent
