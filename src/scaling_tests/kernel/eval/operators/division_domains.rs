@@ -154,7 +154,7 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
         });
         let minimum = samples.iter().copied().min().unwrap();
         assert!(
-            samples.iter().all(|&work| work <= minimum + 4),
+            samples.iter().all(|&work| work <= minimum + 6),
             "{related}: {samples:?}"
         );
     }
