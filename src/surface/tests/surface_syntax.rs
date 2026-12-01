@@ -5046,6 +5046,26 @@ trait bags::Bag<T> { function last(self) -> T; fn insert(&mut self, x: T) { ensu
     }
 }
 
+/// A box of a scalar is the address of its value: `Box<u64>` in a Rust
+/// signature is `uint64*`, and an option of one the address or null.
+#[test]
+fn a_rust_box_of_a_scalar_is_a_pointer_to_it() {
+    let rust = "verifying \"cells.rs\"; \
+        fn make(x: u64) -> Box<u64> { ensures *result == x; } \
+        fn maybe(o: Option<Box<u32>>) -> u32 { ensures result == 0u32; }";
+    let c = "verifying \"cells.c\"; \
+        uint64* make(uint64 x) { ensures *result == x; } \
+        uint32 maybe(uint32* o) { ensures result == 0u32; }";
+    assert_eq!(
+        parser::parse(rust)
+            .expect("the Rust spelling parses")
+            .function_blocks(),
+        parser::parse(c)
+            .expect("the C spelling parses")
+            .function_blocks(),
+    );
+}
+
 /// A reference to a box is a `struct S**`: in a Rust sidecar `*b` is the
 /// box's address and `b.value` reads the field of the struct the box holds,
 /// through one load of `b`, and prints back as written.

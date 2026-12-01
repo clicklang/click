@@ -4931,6 +4931,54 @@ fn charon_struct_local_drop_needs_the_resource_its_glue_consumes() {
     );
 }
 
+const SCALAR_BOX_SIDECAR: &str = include_str!("../design/charon-trial/scalar-boxes/scalar.click");
+
+// A box of a scalar is the address of its value: made, read, written,
+// passed and returned by value, held in an option, and freed.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust scalar box fixture"]
+fn charon_scalar_boxes_hold_their_value() {
+    let p = Project::from_fixture("design/charon-trial/scalar-boxes");
+    fs::write(p.root.join("borrow.click"), SCALAR_BOX_SIDECAR).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(SCALAR_BOX_SIDECAR, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    for (before, after, expected) in [
+        (
+            "    ensures result == x + 1u32;",
+            "    ensures result == x + 2u32;",
+            "scalar_boxes::boxed.ensures_0",
+        ),
+        (
+            "    ensures result == old(*b);",
+            "    ensures result == old(*b) + 1u64;",
+            "scalar_boxes::unbox.ensures_0",
+        ),
+        (
+            "    ensures make implies result == x;",
+            "    ensures make implies result == 0u32;",
+            "scalar_boxes::maybe.ensures_0",
+        ),
+    ] {
+        assert!(SCALAR_BOX_SIDECAR.contains(before), "{before}");
+        let invalid = SCALAR_BOX_SIDECAR.replacen(before, after, 1);
+        let error = ProgramVerificationSession::new_program_prepared(&invalid, &prepared)
+            .err()
+            .expect("a claim the scalar-box program does not meet must fail");
+        let rendered = format!("{error:?} {error}");
+        let rendered = click::languages::rust::names::display_rust_names(&rendered);
+        assert!(rendered.contains(expected), "{rendered}");
+    }
+    // `unbox` frees the box it is given: it must consume its value too.
+    let viewed = SCALAR_BOX_SIDECAR.replacen("    consumes *b;", "    views *b;", 1);
+    assert_ne!(viewed, SCALAR_BOX_SIDECAR);
+    assert!(
+        ProgramVerificationSession::new_program_prepared(&viewed, &prepared).is_err(),
+        "a free of a box whose value the callee does not own must be refused"
+    );
+}
+
 const BORROWED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
 

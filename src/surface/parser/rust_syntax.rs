@@ -1814,8 +1814,9 @@ impl Parser {
             self.position += 1;
             return Ok(scalar(InterfaceType::Parameter(enum_type)));
         }
-        // A box of a crate struct, `Box<crate::S>`, is its address, and an
-        // option of one, `Option<Box<crate::S>>`, the address or null.
+        // A box of a crate struct, `Box<crate::S>`, or of a scalar is its
+        // address, and an option of one, `Option<Box<crate::S>>`, the
+        // address or null.
         let word = |offset: usize, expected: &str| matches!(self.tokens.get(self.position + offset), Some(Token::Ident(w)) if w == expected);
         let less =
             |offset: usize| self.tokens.get(self.position + offset) == Some(&Token::LessThan);
@@ -1835,6 +1836,11 @@ impl Parser {
                 } else {
                     self.expect(Token::GreaterThan)?;
                 }
+            }
+            // A box of a scalar, `Box<u32>`, is the address of its value.
+            if let Some(pointer) = rust_scalar_type(&spelling).and_then(InterfaceType::pointer_type)
+            {
+                return Ok(scalar(pointer));
             }
             return Ok(ParsedType {
                 interface_type: InterfaceType::Int32Pointer,
