@@ -98,6 +98,59 @@ impl ExecutionValue {
             _ => None,
         }
     }
+    /// The word as the producing execution value presents it at a program
+    /// boundary. Imported arguments can retain their own carrier and spelling.
+    pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        if let Self::Shared(root) = self {
+            if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
+                let crate::kernel::integer_c_value!(word) = value else {
+                    return None;
+                };
+                return Some((
+                    MachineIntegerType::from_program_type(value.program_type())?,
+                    MachineOperandView::Old(word),
+                ));
+            }
+            if let KernelTermNode::ImportedScalar(input) = root.node() {
+                return Some((
+                    MachineIntegerType::from_program_type(input.carrier())?,
+                    MachineOperandView::Old(input.value()),
+                ));
+            }
+        }
+        self.machine()
+    }
+
+    pub(in crate::kernel) fn same_written_value(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Native(left), Self::Native(right)) => left == right,
+            (Self::Shared(left), Self::Shared(right)) if left == right => true,
+            _ => ProgramStorageKey::for_value(self) == ProgramStorageKey::for_value(other),
+        }
+    }
+
+    /// Whether this execution result has the exact integer spelling named by
+    /// the frontend, including the numeric part of a pointer-sized integer.
+    pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
+        match self {
+            Self::Native(value) => matches!(
+                value.numeric_value(),
+                ProgramValue::Bool(word) | crate::kernel::integer_c_value!(word) if word == term
+            ),
+            Self::Shared(_) if self.program_type() == ProgramType::Bool => {
+                ProgramStorageKey::for_value(self)
+                    == ProgramStorageKey::Boolean(storage_keys::BooleanStorageKey::native(term))
+            }
+            Self::Shared(_)
+                if MachineIntegerType::from_program_type(self.program_type()).is_some() =>
+            {
+                matches!(ProgramStorageKey::for_value(self), ProgramStorageKey::Scalar(_, key)
+                    if key == storage_keys::ScalarStorageKey::native(term))
+            }
+            Self::Shared(_) => false,
+        }
+    }
+
     pub fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
     }
@@ -504,6 +557,17 @@ impl std::hash::Hash for StoredMemoryValue {
         {
             return std::hash::Hash::hash(value, state);
         }
+        // Historical memory IDs include the complete C pointer word's raw hash.
+        let complete_word = match self.value() {
+            ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root) => match root.written_argument() {
+                Some(PureFunctionArgument::Value(value)) => Some(value),
+                _ => None,
+            },
+        };
+        if let Some(value @ ProgramValue::PointerInteger(_)) = complete_word {
+            return std::hash::Hash::hash(value, state);
+        }
         self.identity().hash_memory(state);
     }
 }
@@ -614,13 +678,7 @@ impl StoredExecutionValue {
     /// Storage equality can identify different machine spellings of one word;
     /// an outcome refresh must retain the earlier, stricter payload contract.
     pub(crate) fn same_native_value(&self, other: &Self) -> bool {
-        if let (ExecutionValue::Native(left), ExecutionValue::Native(right)) =
-            (&self.0.value, &other.0.value)
-        {
-            return left == right;
-        }
-        self.same_retained_root(other)
-            || ProgramStorageKey::for_value(self) == ProgramStorageKey::for_value(other)
+        self.same_retained_root(other) || self.0.value.same_written_value(&other.0.value)
     }
 
     pub fn matches_native(&self, value: &ProgramValue) -> bool {

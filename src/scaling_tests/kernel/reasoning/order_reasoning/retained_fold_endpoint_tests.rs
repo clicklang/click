@@ -200,3 +200,61 @@ fn selected_endpoint_equality_looks_up_one_pair_in_growing_source_stars() {
         );
     }
 }
+
+#[test]
+fn count_fold_split_visits_shared_contributions_by_node() {
+    use crate::kernel::{KernelFold, KernelFoldIndex};
+    let mut samples = Vec::new();
+    for depth in [4, 16, 64] {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let accumulator = Variable(999271);
+        let item = Variable(999272);
+        let variable = |v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v);
+        let mut contribution = variable(item);
+        for _ in 0..depth {
+            contribution = KernelTerm::machine_binary_shared(
+                format,
+                Op::Add,
+                [contribution.clone(), contribution],
+            );
+        }
+        let body = KernelTerm::machine_binary_shared(
+            format,
+            Op::Add,
+            [variable(accumulator), contribution],
+        );
+        let fold = |start, end| {
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                accumulator,
+                item,
+                [
+                    KernelTerm::int32_literal(start),
+                    KernelTerm::int32_literal(end),
+                    KernelTerm::int32_literal(0),
+                    body.clone(),
+                ],
+            )
+            .unwrap()
+            .into_term()
+        };
+        let whole = fold(0, 2);
+        let split = KernelTerm::machine_binary_shared(format, Op::Add, [fold(0, 1), fold(1, 2)]);
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let (matches, work) = crate::instrumentation::measure_deterministic_work(|| {
+            count_fold_split_matches(
+                MachineOperandView::Shared(&whole),
+                MachineOperandView::Shared(&split),
+                &facts,
+            )
+        });
+        assert!(matches);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}

@@ -1392,7 +1392,7 @@ struct ProofDiagnosticProofState(
     Vec<(Variable, ProgramType)>,
     // The value the goal's `result` denotes, when the goal is about a
     // function outcome.
-    Option<ProgramValue>,
+    Option<crate::kernel::StoredExecutionValue>,
     Vec<crate::kernel::ReadResolutionDiagnostic>,
     // The instance a refused `fold` proposed, when it keeps a hidden record,
     // so the refusal shows the record its failed body fact reads.
@@ -1612,6 +1612,32 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
     }
 }
 
+fn diagnostic_result_variable(value: &crate::kernel::StoredExecutionValue) -> Option<Variable> {
+    use crate::kernel::{BooleanOperandView, KernelTermNode, MachineIntegerType};
+    if let Some(root) = value.shared()
+        && MachineIntegerType::from_program_type(value.program_type()).is_some()
+    {
+        if let Some(word) = root
+            .written_machine_input()
+            .or_else(|| root.retained_machine_input())
+        {
+            return match word {
+                OldMachineTerm::Variable(variable) => Some(*variable),
+                OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
+                _ => None,
+            };
+        }
+        return match root.node() {
+            KernelTermNode::Variable(variable) => Some(*variable),
+            KernelTermNode::BoolCast { operand, .. } => {
+                BooleanOperandView::Shared(operand).variable().copied()
+            }
+            _ => None,
+        };
+    }
+    diagnostic_value_variable(&value.native())
+}
+
 /// How many recorded states a failure report consults for names.
 const NAMED_STATE_LIMIT: usize = 32;
 
@@ -1644,30 +1670,63 @@ pub(in crate::surface::proof) fn register_recorded_state_names(
     }
 }
 
+/// Source names can designate a scalar variable, a read at its written point,
+/// or a pointer. Inspecting a compound machine word needs only its root.
+enum DiagnosticSourceValue {
+    Variable(Variable, ProgramType),
+    Read(OldMachineTerm),
+    Pointer(crate::kernel::Pointer),
+}
+
+impl DiagnosticSourceValue {
+    fn of(value: &crate::kernel::ExecutionValue) -> Option<Self> {
+        if let Some((format, word)) = value.written_machine() {
+            if let Some(variable) = word.variable() {
+                return Some(Self::Variable(*variable, format.program_type()));
+            }
+            let (point, address, kind) = word.written_read_point()?;
+            return Some(Self::Read(OldMachineTerm::read_named(
+                point.clone(),
+                address,
+                kind,
+            )));
+        }
+        match value.native().numeric_value() {
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(v)) => {
+                Some(Self::Variable(*v, value.program_type()))
+            }
+            crate::kernel::arithmetic_c_value!(read @ OldMachineTerm::MemoryLoad(..)) => {
+                Some(Self::Read(read.clone()))
+            }
+            ProgramValue::Pointer(pointer) => Some(Self::Pointer(pointer.clone())),
+            _ => None,
+        }
+    }
+}
+
 /// A call's result is spelled by its call, `<call>.result`.
 fn register_call_result_name(
     labels: &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
     spelling: String,
-    value: &ProgramValue,
+    value: &crate::kernel::ExecutionValue,
 ) {
-    match value.numeric_value() {
-        crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
-            labels.fallback_source_name(*variable, spelling, value.program_type());
+    match DiagnosticSourceValue::of(value) {
+        Some(DiagnosticSourceValue::Variable(variable, ty)) => {
+            labels.fallback_source_name(variable, spelling, ty);
         }
-        crate::kernel::arithmetic_c_value!(read @ OldMachineTerm::MemoryLoad(..)) => {
-            labels.fallback_read_name(read, spelling);
+        Some(DiagnosticSourceValue::Read(read)) => {
+            labels.fallback_read_name(&read, spelling);
         }
-        // A slice result's data pointer is `<call>.result.as_ptr()`.
-        ProgramValue::Pointer(pointer) if pointer.is_wide() => {
-            labels.fallback_pointer_name(pointer.address(), format!("{spelling}.as_ptr()"));
-            labels.fallback_slice_name(pointer, None, spelling.clone());
-            labels.fallback_value_name(spelling, value.clone());
+        Some(DiagnosticSourceValue::Pointer(pointer)) => {
+            if pointer.is_wide() {
+                labels.fallback_pointer_name(pointer.address(), format!("{spelling}.as_ptr()"));
+                labels.fallback_slice_name(&pointer, None, spelling.clone());
+            } else {
+                labels.fallback_pointer_name(pointer.address(), spelling.clone());
+            }
+            labels.fallback_value_name(spelling, ProgramValue::Pointer(pointer));
         }
-        ProgramValue::Pointer(pointer) => {
-            labels.fallback_pointer_name(pointer.address(), spelling.clone());
-            labels.fallback_value_name(spelling, value.clone());
-        }
-        _ => {}
+        None => {}
     }
 }
 
@@ -1727,12 +1786,10 @@ fn register_state_names(
                 register_call_result_name(
                     labels,
                     crate::surface::diagnostics::describe_contract_expression(&result),
-                    stored.native().as_ref(),
+                    stored,
                 );
                 continue;
             }
-            let value = stored.native();
-            let value = value.as_ref();
             // A pointer's offset variable is not the pointer; a scalar
             // local's value, or a pointer local's whole address, is exactly
             // the local.
@@ -1753,23 +1810,21 @@ fn register_state_names(
                 .unwrap_or_else(|| name.to_string());
             // A `usize` or `uintptr_t` local is a pointer integer; its
             // numeric value is the scalar the local held.
-            match value.numeric_value() {
-                crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
+            match DiagnosticSourceValue::of(stored) {
+                Some(DiagnosticSourceValue::Variable(variable, ty)) => {
                     // A read of a memory a recorded point names is spelled as
                     // that read, `old(g[0])`, which says where the value came
                     // from.
-                    if crate::kernel::registered_load_for_variable(variable)
+                    if crate::kernel::registered_load_for_variable(&variable)
                         .is_some_and(|(memory, _)| labels.names_memory(memory.memory()))
                     {
                         continue;
                     }
-                    labels.fallback_source_name(
-                        *variable,
-                        format!("at({point}, {name})"),
-                        value.program_type(),
-                    );
+                    labels.fallback_source_name(variable, format!("at({point}, {name})"), ty);
                 }
-                crate::kernel::arithmetic_c_value!(read @ OldMachineTerm::MemoryLoad(memory, _, _)) => {
+                Some(DiagnosticSourceValue::Read(
+                    ref read @ OldMachineTerm::MemoryLoad(ref memory, _, _),
+                )) => {
                     if !labels.names_memory(memory.memory()) {
                         labels.fallback_read_name(read, format!("at({point}, {name})"));
                     }
@@ -1778,14 +1833,14 @@ fn register_state_names(
                 // allocation, is the pointer local that held it.
                 // A slice local's data pointer is its `as_ptr()`, not the
                 // slice (`design/rust-slice-values.md`, step 3c-i).
-                ProgramValue::Pointer(pointer) if pointer.is_wide() => {
+                Some(DiagnosticSourceValue::Pointer(pointer)) if pointer.is_wide() => {
                     labels.fallback_pointer_name(
                         pointer.address(),
                         format!("at({point}, {name}.as_ptr())"),
                     );
-                    labels.fallback_slice_name(pointer, Some(point.to_string()), name.clone());
+                    labels.fallback_slice_name(&pointer, Some(point.to_string()), name.clone());
                 }
-                ProgramValue::Pointer(pointer) => {
+                Some(DiagnosticSourceValue::Pointer(pointer)) => {
                     labels.fallback_pointer_name(pointer.address(), format!("at({point}, {name})"));
                 }
                 _ => {}
@@ -1848,7 +1903,7 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
             labels.register_current_state(state);
         }
         if let Some(result) = &self.9 {
-            labels.source_result(result);
+            labels.source_retained_result(result);
         }
         for (variable, interface_type) in &self.8 {
             labels.source_type(*variable, *interface_type);
@@ -2454,13 +2509,14 @@ impl Proof<'_> {
             _ => Vec::new(),
         };
         let result = match self.context.as_ref() {
-            ProofContext::FixedState(context) => context.fixed_state.native_result(),
+            ProofContext::FixedState(context) => context.fixed_state.result,
             _ => self
                 .outcome_fixed_state_view()
-                .and_then(|view| view.fixed_state.native_result()),
-        };
-        source_types.extend(result.as_deref().and_then(|value| {
-            diagnostic_value_variable(value).map(|variable| (variable, value.program_type()))
+                .and_then(|view| view.fixed_state.result),
+        }
+        .map(crate::surface::FixedStateResult::to_stored);
+        source_types.extend(result.as_ref().and_then(|value| {
+            diagnostic_result_variable(value).map(|variable| (variable, value.program_type()))
         }));
         let source_names = match self.context.as_ref() {
             ProofContext::Pure(context) => {
@@ -2564,7 +2620,7 @@ impl Proof<'_> {
             history,
             None,
             source_types,
-            result.map(std::borrow::Cow::into_owned),
+            result,
             Vec::new(),
             None,
             self.proof_context_description(),

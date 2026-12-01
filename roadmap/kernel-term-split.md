@@ -969,12 +969,30 @@ assembly. A pure word call can retain its ordered operands when their own
 formats are known. A bare word without a signature has no argument format to
 recover. A mixed machine result takes individually typed call slots. An
 imported `SharedPureApplication` must supply its exact written machine
-output in constant time, including the first borrow. For Step 18, the count arm of `substitute_bitvector_variable` in
+output in constant time, including the first borrow. For Step 18, the count
+arm of `substitute_bitvector_variable` in
 `reasoning/substitution.rs` passes `SharedPureApplication::native_call()` to
 the word rewriter, then `OldMachineTerm::pure_application_count_of_call`
 requires a `ClickFunctionApplication` result. Moving this round trip to the
 count's application descriptor removes one mandatory old call builder.
 `MachineLeaf::Application` also borrows the native call for machine output.
+
+### Step 19 remaining machine export
+
+Symbolic int32 range folds lower to `KernelFold`. Checking and scoped
+rewriting keep the start, end and seed outside both callback binders. Surface
+raising enters those binders only for the body.
+
+The shared machine export still requires the boxed variant.
+`ExecutionValue::into_native` requests a program-valued argument from
+`KernelTermExport::argument`. Its machine case calls
+`KernelTermExport::machine`, whose `Node::Fold` arm calls
+`KernelFold::export_machine` to build `OldMachineTerm::RangeFold`.
+Native callers that return the rewritten word also need this output:
+`TermRewrite::bits`, `substitute_bitvector_variable` and Surface
+`normalize_bitvector`. The old range-fold builder has been removed.
+Fold reduction and variable substitution both operate on `KernelFold`.
+Retire those return paths before deleting the variant.
 
 ## Validation for closure
 

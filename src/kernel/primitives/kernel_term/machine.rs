@@ -745,7 +745,7 @@ impl KernelTermImport {
             }
             Old::RangeFold { .. } => {
                 return Some(
-                    KernelFold::import_machine(self, term)?
+                    KernelFold::import_machine_in(self, term)?
                         .into_term()
                         .with_machine_observation_type(result),
                 );
@@ -912,7 +912,7 @@ impl KernelTermImport {
                     .into_term();
             }
             Old::RangeFold { .. } => {
-                return KernelFold::import_machine(self, term)
+                return KernelFold::import_machine_in(self, term)
                     .expect("machine fold")
                     .into_term()
                     .with_machine_observation_type(result);

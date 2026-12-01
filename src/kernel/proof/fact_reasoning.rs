@@ -3455,7 +3455,7 @@ mod tests {
     #[test]
     fn quantified_check_key_canonicalizes_range_fold_binders() {
         let universal = |index: Variable, accumulator: Variable, item: Variable| {
-            let fold = OldMachineTerm::range_fold(
+            let fold = crate::kernel::KernelFold::checked_machine_word(
                 OldMachineTerm::Variable(index),
                 OldMachineTerm::add(OldMachineTerm::Variable(index), OldMachineTerm::constant(4)),
                 OldMachineTerm::constant(0),

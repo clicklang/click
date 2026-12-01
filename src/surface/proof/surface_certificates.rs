@@ -2183,26 +2183,26 @@ pub(super) fn viewability_restriction_requirements(
     Some(requirements)
 }
 
+fn signed_order<T>(
+    (format, relation, [left, right]): (MachineIntegerType, CompareRelation, [T; 2]),
+) -> Option<(T, T, bool)> {
+    if format != MachineIntegerType::Int32 {
+        return None;
+    }
+    match relation {
+        CompareRelation::LessThan => Some((left, right, true)),
+        CompareRelation::GreaterThan => Some((right, left, true)),
+        CompareRelation::LessEqual => Some((left, right, false)),
+        CompareRelation::GreaterEqual => Some((right, left, false)),
+        CompareRelation::Equal => None,
+    }
+}
+
 fn signed_order_parts(
     condition: &StoredConditionTerm,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
-    let (MachineIntegerType::Int32, relation, _) = condition.producer_view().comparison()? else {
-        return None;
-    };
-    let (reversed, strict) = match relation {
-        CompareRelation::LessThan => (false, true),
-        CompareRelation::GreaterThan => (true, true),
-        CompareRelation::LessEqual => (false, false),
-        CompareRelation::GreaterEqual => (true, false),
-        CompareRelation::Equal => return None,
-    };
-    let (_, _, [left, right]) = condition.written_comparison_operands()?;
-    let (lower, upper) = if reversed {
-        (right, left)
-    } else {
-        (left, right)
-    };
-    Some((lower, upper, strict))
+    signed_order(condition.producer_view().comparison()?)?;
+    signed_order(condition.written_comparison_operands()?)
 }
 
 pub(super) fn signed_strict_parts(
@@ -2256,33 +2256,38 @@ pub(super) fn spell_signed_goal(
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<SyntaxProposition> {
     use crate::kernel::{MachineBinaryOp, MachineOperandView, SignedDefinedWidth};
-    let mut operands: Vec<(&OldMachineTerm, SyntaxTerm)> = Vec::new();
+    let mut operands = Vec::new();
     for (kernel, surface) in premise_pairs {
-        let parts = signed_strict_parts(kernel)
-            .zip(surface_strict_parts(surface))
-            .or_else(|| signed_nonstrict_parts(kernel).zip(surface_nonstrict_parts(surface)));
-        // A negated order, `not (x < 2)`, names its operands as an order
-        // does.
-        let parts = parts.or_else(|| {
-            let (left, right, strict) = negated_signed_order_parts(kernel)?;
-            let SyntaxProposition::Not(inner) = surface else {
-                return None;
-            };
-            let surface_parts = if strict {
-                surface_strict_parts(inner)
-            } else {
-                surface_nonstrict_parts(inner)
-            };
-            Some((left, right)).zip(surface_parts)
-        });
-        if let Some(((left, right), (surface_left, surface_right))) = parts {
+        let (condition, surface) = match (kernel, surface) {
+            (Proposition::ConditionIs(condition, true), surface) => (condition, surface),
+            (kernel, SyntaxProposition::Not(inner)) => {
+                let Some(condition) = negated_condition(kernel) else {
+                    continue;
+                };
+                (condition, inner.as_ref())
+            }
+            _ => continue,
+        };
+        let Some((left, right, strict)) = condition
+            .producer_view()
+            .comparison()
+            .and_then(signed_order)
+        else {
+            continue;
+        };
+        let surface_parts = if strict {
+            surface_strict_parts(surface)
+        } else {
+            surface_nonstrict_parts(surface)
+        };
+        if let Some((surface_left, surface_right)) = surface_parts {
             operands.push((left, surface_left));
             operands.push((right, surface_right));
         }
     }
     fn spell(
         term: MachineOperandView<'_>,
-        operands: &[(&OldMachineTerm, SyntaxTerm)],
+        operands: &[(MachineOperandView<'_>, SyntaxTerm)],
     ) -> Option<SyntaxTerm> {
         if let Some(value) = term.word32_constant() {
             return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
@@ -2291,7 +2296,7 @@ pub(super) fn spell_signed_goal(
         }
         if let Some((_, surface)) = operands
             .iter()
-            .find(|(operand, _)| same_written_int32_operand(term, operand))
+            .find(|(operand, _)| term.same_predicate_operand(*operand))
         {
             return Some(surface.clone());
         }
@@ -4498,6 +4503,21 @@ mod shared_goal_spelling_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+        let written = SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramBinding("selected".into()),
+            operator: ComparisonOperator::GreaterThan,
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+        };
+        let premise = (
+            Proposition::condition_is(goal.clone(), false),
+            SyntaxProposition::Not(Box::new(written.clone())),
+        );
+        assert_eq!(spell_signed_goal(&proposition, &[premise]), Some(written));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert!(!goal.root().unwrap().has_cached_machine_leaf());
         assert!(goal_exact_less_than_parts(&proposition).is_none());
         assert_eq!(signed_strict_parts(&proposition).unwrap().0, &bound);
         let negated = Proposition::Not(Box::new(proposition));

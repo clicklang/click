@@ -99,7 +99,13 @@ fn signedness_producer_leaves_other_cast_boundaries_unchanged() {
     let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
         995423,
     ))));
-    assert!(shared_machine::cast_signedness(&native, ProgramType::UInt32).is_none());
+    let converted = shared_machine::cast_signedness(&native, ProgramType::UInt32).unwrap();
+    let expected = crate::kernel::machine_integer::conversion::convert_value(
+        native.into_native(),
+        MachineIntegerType::UInt32,
+    )
+    .unwrap();
+    assert_eq!(SpecValue::Shared(converted).into_native(), expected);
     let general_call = SpecValue::Shared(KernelTermImport::default().machine(
         MachineIntegerType::Int32,
         &OldMachineTerm::opaque_conversion(

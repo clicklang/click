@@ -1822,6 +1822,7 @@ pub(crate) fn integer_fold_alpha_key(term: &SharedIntegerTerm) -> Option<Integer
 /// fragment (an opaque Click function application, an algebraic match), or
 /// one whose key exhausts the work budget, gets `None` and keeps its ordinary
 /// proof path rather than treating a partial key as authority.
+#[cfg(test)]
 pub(crate) fn bitvector_folds_alpha_equivalent(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
@@ -1864,6 +1865,7 @@ pub(crate) fn machine_fold_bodies_alpha_equivalent(
 
 /// Build the state-aware alpha identity of one int32 range fold, with the
 /// work its construction charged. Mirrors [`integer_fold_alpha_key`].
+#[cfg(test)]
 fn bitvector_fold_alpha_key(term: &OldMachineTerm) -> Option<(AlphaBitvectorKey, usize)> {
     if !matches!(term, OldMachineTerm::RangeFold { .. }) {
         return None;

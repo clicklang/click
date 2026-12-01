@@ -334,13 +334,7 @@ fn struct_owners(
         });
     }
     for (name, value) in state.locals().object_values() {
-        if value.pointer().is_none() {
-            continue;
-        }
-        let native = value.native();
-        if let (Some(layout), ProgramValue::Pointer(base)) =
-            (owners.locals.get(name), native.as_ref())
-        {
+        if let (Some(layout), Some(base)) = (owners.locals.get(name), value.pointer()) {
             found.push(StructOwner {
                 base: ProgramExpression::Variable(surface_local_name(name)),
                 pointer: base.clone(),
@@ -2366,14 +2360,7 @@ fn named_pointer_bases<'a>(
             state
                 .locals()
                 .object_values()
-                .filter_map(move |(name, value)| {
-                    value.pointer()?;
-                    let native = value.native();
-                    let ProgramValue::Pointer(base) = native.as_ref() else {
-                        return None;
-                    };
-                    named(surface_local_name(name), base)
-                })
+                .filter_map(move |(name, value)| named(surface_local_name(name), value.pointer()?))
         }))
 }
 
@@ -5329,12 +5316,10 @@ fn synthesize_saved_result_range_base(
         let points = slot.borrow();
         let points = points.as_ref()?;
         points.get(&selector)?;
-        let ProgramValue::Pointer(pointer) = points
+        let value = points
             .region_result_value_at(region, Some(&selector))
-            .ok()?
-        else {
-            return None;
-        };
+            .ok()?;
+        let pointer = value.value().pointer()?;
         if pointer.address() != range.base()
             || matches!(
                 pointer.object_class(),
@@ -6416,10 +6401,7 @@ fn synthesize_surface_bitvector(
     {
         return Some(SyntaxTerm::RegionResult(region));
     }
-    if let Some(result) = state_call_result(
-        state,
-        |value| matches!(value.numeric_value(), ProgramValue::Bool(held) | crate::kernel::integer_c_value!(held) if held == term),
-    ) {
+    if let Some(result) = state_call_result(state, |value| value.matches_written_integer(term)) {
         return Some(result);
     }
     if let Some(region) = SYNTHESIS_RECORDED_POINTS
@@ -7906,10 +7888,11 @@ fn call_result_pointer_expression(
 ) -> Option<SyntaxTerm> {
     // A slice result names its data pointer only as `R.as_ptr()`
     // (`slices::slice_data_pointer`).
-    if let Some(expression) = state_call_result(
-        state,
-        |value| matches!(value, ProgramValue::Pointer(held) if held.address() == pointer && !held.is_wide()),
-    ) {
+    if let Some(expression) = state_call_result(state, |value| {
+        value
+            .pointer()
+            .is_some_and(|held| held.address() == pointer && !held.is_wide())
+    }) {
         return Some(expression);
     }
     if let Some(expression) = SYNTHESIS_RECORDED_POINTS.with(|points| {
@@ -7933,9 +7916,8 @@ fn call_result_pointer_expression(
         let points = points.borrow();
         let points = points.as_ref()?;
         let region = points.call_result_naming_pointer(&base)?;
-        let ProgramValue::Pointer(result) = points.region_result_value(&region).ok()? else {
-            return None;
-        };
+        let value = points.region_result_value(&region).ok()?;
+        let result = value.value().pointer()?;
         // A record pointer's stride comes from its layout, not its scalar
         // carrier. This path raises indices over ordinary scalar pointees.
         if matches!(
@@ -8516,11 +8498,11 @@ fn synthesize_surface_pointer(
 /// steps that `matches`: the state holds only that statement's calls.
 fn state_call_result(
     state: &ExecutionState,
-    matches: impl Fn(&ProgramValue) -> bool,
+    matches: impl Fn(&crate::kernel::ExecutionValue) -> bool,
 ) -> Option<SyntaxTerm> {
     let (step, _) = state.step_results.as_ref()?.iter().find(|(_, value)| {
         crate::instrumentation::record_deterministic_work(1);
-        matches(&value.native())
+        matches(value)
     })?;
     crate::surface::diagnostics::step_result_expression(*step)
 }
@@ -9504,10 +9486,10 @@ fn synthesize_surface_algebraic(
                 )));
             }
             // A value a call returned is spelled by its call.
-            if let Some(result) = state_call_result(
-                state,
-                |value| matches!(value, ProgramValue::Parameter(held) if held.as_ref() == term),
-            ) {
+            if let Some(result) = state_call_result(state, |value| {
+                matches!(value.program_type(), ProgramType::Parameter(_))
+                    && matches!(value.native().as_ref(), ProgramValue::Parameter(held) if held.as_ref() == term)
+            }) {
                 return Some(result);
             }
             if let Some(region) = SYNTHESIS_RECORDED_POINTS

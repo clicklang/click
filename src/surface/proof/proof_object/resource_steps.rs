@@ -84,7 +84,7 @@ impl<'a> Proof<'a> {
         };
         let (state, result) = match self.focused_obligation() {
             Some(Obligation::FunctionOutcome(goal)) => {
-                (&*goal.data.core.state, Some(goal.data.core.result.native()))
+                (&*goal.data.core.state, Some(&goal.data.core.result))
             }
             _ => (&*execution.core.state, None),
         };
@@ -93,7 +93,7 @@ impl<'a> Proof<'a> {
                 resource,
                 context.parameter_binding(),
                 state,
-                &result,
+                result,
             )
         } else {
             lower_resource_clause_at_state(resource, context.parameter_binding(), state)
@@ -492,9 +492,7 @@ impl<'a> Proof<'a> {
                 context.parameter_binding(),
                 pre_state,
                 before,
-                outcome
-                    .map(|goal| goal.data.core.result.native())
-                    .as_deref(),
+                outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result)),
                 self.facts().assumptions(),
             )?;
             let ResourceFact::Own(Resource::Composite { name, arguments }, _) = lowered else {
@@ -2497,7 +2495,7 @@ impl<'a> Proof<'a> {
             view.parameter_binding,
             view.fixed_state.pre_state,
             view.fixed_state.state,
-            view.fixed_state.native_result().as_deref(),
+            view.fixed_state.result,
             self.facts().assumptions(),
         )?;
         let range = required
@@ -3492,20 +3490,20 @@ impl<'a> Proof<'a> {
             .execution
             .as_deref()
             .ok_or_else(|| self.step_error("abstract token `fold` lost its execution state"))?;
-        let value = goal.data.core.result.native();
+        let value = &goal.data.core.result;
         let state = (*goal.data.core.state).clone();
         let fact = lower_resource_clause_at_state_with_result(
             resource,
             context.parameter_binding(),
             &state,
-            &value,
+            value,
         )?;
         let assumptions = self.facts().assumptions();
         let state = crate::kernel::construct_program_function_resource(
             &state,
             context.function,
             context.arguments,
-            &value,
+            value,
             &fact,
             assumptions,
         )
