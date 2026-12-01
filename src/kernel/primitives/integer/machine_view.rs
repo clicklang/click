@@ -894,8 +894,8 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn accepts_cast_operand(mut self, mut ty: MachineIntegerType) -> bool {
         loop {
-            if let Some(value) = self.literal() {
-                return ty.constant_from_term(&value).is_some();
+            if let Some(value) = self.written_literal() {
+                return value.constant_at(ty).is_some();
             }
             if self.variable().is_some() {
                 return true;
@@ -1226,6 +1226,9 @@ impl<'a> MachineOperandView<'a> {
     }
 
     pub(crate) fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
+        if let Some(literal) = self.written_literal() {
+            return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
+        }
         if let Self::Shared(term) = self
             && !term.has_opaque_observation_boundary()
             && matches!(
@@ -1265,9 +1268,6 @@ impl<'a> MachineOperandView<'a> {
             && let Some(value) = term.machine_conversion_leaf()
         {
             return Self::Old(value).observe(ty);
-        }
-        if let Some(literal) = self.literal() {
-            return IntegerTerm::from_machine(ty, literal);
         }
         match self {
             Self::Shared(term)
@@ -1373,6 +1373,14 @@ mod tests {
                         || destination.format().bits() == 32 && source.format().bits() == 32)
                         .then_some(bits);
                     assert_eq!(literal.constant_at(destination).map(|v| v.bits()), expected);
+                    assert_eq!(view.accepts_cast_operand(destination), expected.is_some());
+                    assert_eq!(
+                        view.observe(destination),
+                        expected.map(|bits| IntegerTerm::constant(
+                            MachineIntegerConstant::from_term_bits(destination.format(), bits)
+                                .to_integer(),
+                        )),
+                    );
                 }
             }
             assert_eq!(KernelTermExport::machine_export_count(), before);
