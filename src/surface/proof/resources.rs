@@ -3543,8 +3543,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // exposed cell at this one rewrite's input state. Caching a read is
     // not a new program write or a new load-naming epoch.
     let naming_point = state.program_point();
-    for contained in contained_clauses {
-        let contained = instantiate_resource_clause(contained, &substitutions).map_err(|message| {
+    for contained_source in contained_clauses {
+        let contained = instantiate_resource_clause(contained_source, &substitutions).map_err(|message| {
             ClickError::new(format!(
                 "`{claim_label}` tactic {tactic_index}: could not instantiate `unfold({})`: {message}",
                 describe_resource_clause(resource)
@@ -3587,11 +3587,16 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             .memory_view_range()
             .or_else(|| lowered.memory_own_range())
         {
-            available_pure_facts.insert(memory_range_loadable_prop(
-                state.memory(),
-                state.memory_point(),
-                range,
-            ));
+            let loadable = memory_range_loadable_prop(state.memory(), state.memory_point(), range);
+            // Preserve the child's written range for a later checked observe.
+            // The planner may try it again after the frontier has moved.
+            if let Ok(ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) =
+                instantiate_resource_clause(contained_source, &spelling_substitutions)
+            {
+                surface_propositions
+                    .record_lowering(&SyntaxProposition::Loadable { segment }, &loadable)?;
+            }
+            available_pure_facts.insert(loadable);
         }
     }
 
@@ -4059,7 +4064,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(value)),
                 pure_facts.assumptions(),
             )?;
             let quantity = population
@@ -4150,7 +4155,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(value)),
                 pure_facts.assumptions(),
             )?;
             let assumptions = pure_facts.assumptions();
@@ -4253,7 +4258,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &contained,
                 parameter_binding,
                 &guard_state,
-                Some(&guard_result.native()),
+                Some(FixedStateResult::Retained(&guard_result)),
                 pure_facts.assumptions(),
             )?;
             if lowered.is_view()
@@ -4553,7 +4558,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 &contained,
                 parameter_binding,
                 &post_state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             // The constructor's owned-child slots determine witness height,
@@ -4707,7 +4712,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             // Move only the selected principal views. A whole group can reuse
@@ -4836,7 +4841,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             let assumptions = pure_facts.assumptions();
@@ -4885,7 +4890,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 resource,
                 parameter_binding,
                 &post_state,
-                Some(&value.native()),
+                Some(FixedStateResult::Retained(&value)),
                 pure_facts.assumptions(),
             )?;
             let resources = post_state
@@ -4914,7 +4919,7 @@ fn fold_composite_resources_on_outcome_with_facts(
             resource,
             parameter_binding,
             &post_state,
-            Some(&value.native()),
+            Some(FixedStateResult::Retained(&value)),
             pure_facts.assumptions(),
         )?);
         outcome = FunctionOutcome::Return {
@@ -5273,7 +5278,7 @@ fn extend_substitutions_with_witnesses(
         resource,
         parameter_binding,
         state,
-        result,
+        result.map(FixedStateResult::Native),
         assumptions,
     )?;
     let owned_definitions;

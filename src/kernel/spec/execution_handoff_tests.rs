@@ -753,6 +753,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             pointer.clone(),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::Value(int32(7))),
+        SpecPureFunctionArgument::ArrayRef {
+            point: Some(SpecPoint::Current),
+            pointer: SpecExpression::Value(int32(42)),
+            element_type: ProgramType::UInt8,
+        },
     ];
     for result_type in [ProgramType::Bool, ProgramType::Int32, ProgramType::UInt64] {
         let expression = SpecExpression::PureFunctionApplication {
@@ -785,7 +790,15 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let KernelTermNode::Call { arguments, .. } = actual.value.shared().unwrap().node() else {
             panic!("common call")
         };
-        assert_eq!(arguments.len(), 8);
+        assert_eq!(arguments.len(), 9);
+        assert!(matches!(
+            arguments[8].written_argument(),
+            Some(PureFunctionArgument::ArrayRef {
+                point: Some(_),
+                pointer: ProgramValue::Int32(_),
+                element_type: ProgramType::UInt8,
+            })
+        ));
         assert!(matches!(
             arguments[1].node(),
             KernelTermNode::FloatBinary { .. }
@@ -832,7 +845,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),
         ))];
-        assert!(common_call_arguments(&arguments).is_none());
+        let operands = SpecCallArgument::call_operands(arguments.clone());
+        assert_eq!(
+            KernelTermExport::default().argument(&operands[0]).unwrap(),
+            PureFunctionArgument::Value(value.clone())
+        );
         assert_eq!(
             call_arguments(arguments),
             vec![PureFunctionArgument::Value(value)]

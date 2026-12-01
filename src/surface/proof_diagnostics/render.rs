@@ -161,6 +161,30 @@ impl MemoryStateLabels {
         }
     }
 
+    pub(crate) fn source_retained_result(&mut self, value: &crate::kernel::StoredExecutionValue) {
+        if let Some((format, word)) = value.written_machine() {
+            let widened = word
+                .narrow_widening32_operand()
+                .map_or(word, |(_, child)| child);
+            if let Some(variable) = widened.variable() {
+                self.source_type(*variable, format.program_type());
+            }
+            if let Some(variable) = word.variable() {
+                self.name_result_variable(*variable);
+            }
+        } else {
+            self.source_result(&value.native());
+        }
+    }
+
+    fn name_result_variable(&mut self, variable: Variable) {
+        if crate::kernel::registered_load_for_variable(&variable).is_none()
+            && crate::kernel::model_fields::model_field_surface(variable).is_none()
+        {
+            self.source_name(variable, "result".into());
+        }
+    }
+
     /// Names the value a function outcome returns `result`, the one spelling
     /// an `ensures` clause has for it, where nothing else spells it: a name
     /// already registered, a read (`old(g[0])`), a model field, or an
@@ -169,11 +193,8 @@ impl MemoryStateLabels {
     pub(crate) fn source_result(&mut self, value: &crate::kernel::ProgramValue) {
         self.source_value_type(value);
         match value {
-            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable))
-                if crate::kernel::registered_load_for_variable(variable).is_none()
-                    && crate::kernel::model_fields::model_field_surface(*variable).is_none() =>
-            {
-                self.source_name(*variable, "result".into());
+            crate::kernel::arithmetic_c_value!(OldMachineTerm::Variable(variable)) => {
+                self.name_result_variable(*variable);
             }
             crate::kernel::ProgramValue::Pointer(pointer) => {
                 // A reference result's carrier is the address of `result`.

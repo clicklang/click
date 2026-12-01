@@ -277,7 +277,17 @@ pub(in crate::kernel) enum ProgramStorageKey {
     Boolean(BooleanStorageKey),
     Pointer(PointerStorageKey),
     Algebraic(AlgebraicStorageKey),
-    Native(ProgramValue),
+    Void,
+    PointerInteger(Arc<PointerIntegerStorageKey>),
+}
+
+/// The complete word keeps the C numeric carrier, pointer identity, and tag.
+/// The pointer's written declaration belongs to its producer.
+#[derive(Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct PointerIntegerStorageKey {
+    numeric: ProgramStorageKey,
+    pointer: PointerStorageKey,
+    kind: PointerIntegerKind,
 }
 
 impl ProgramStorageKey {
@@ -308,7 +318,14 @@ impl ProgramStorageKey {
             ProgramValue::Bool(word) => Self::Boolean(BooleanStorageKey::native(word)),
             ProgramValue::Pointer(pointer) => Self::Pointer(PointerStorageKey::native(pointer)),
             ProgramValue::Parameter(value) => Self::Algebraic(AlgebraicStorageKey::native(value)),
-            ProgramValue::PointerInteger(_) | ProgramValue::Void => Self::Native(value.clone()),
+            ProgramValue::Void => Self::Void,
+            ProgramValue::PointerInteger(word) => {
+                Self::PointerInteger(Arc::new(PointerIntegerStorageKey {
+                    numeric: Self::native(&word.numeric),
+                    pointer: PointerStorageKey::native(&word.pointer),
+                    kind: word.kind.clone(),
+                }))
+            }
         }
     }
 
@@ -346,7 +363,7 @@ impl ProgramStorageKey {
 
     pub(super) fn hash_memory<H: Hasher>(&self, state: &mut H) {
         match self {
-            Self::Native(value) => value.hash(state),
+            Self::Void => isize::from(self.rank()).hash(state),
             Self::Scalar(ty, key)
                 if MachineIntegerType::from_program_type(*ty).is_some()
                     && let Some(atom) = key.atom() =>
@@ -380,7 +397,8 @@ impl ProgramStorageKey {
                 ProgramType::Float64 => 14,
                 _ => unreachable!("scalar program carrier"),
             },
-            Self::Native(value) => native_rank(value),
+            Self::PointerInteger(_) => 0,
+            Self::Void => 1,
         }
     }
 }
@@ -393,7 +411,8 @@ impl Hash for ProgramStorageKey {
             Self::Boolean(key) => key.hash(state),
             Self::Pointer(key) => key.hash(state),
             Self::Algebraic(key) => key.hash(state),
-            Self::Native(value) => value.hash(state),
+            Self::PointerInteger(word) => word.hash(state),
+            Self::Void => (),
         }
     }
 }
@@ -413,35 +432,13 @@ impl Ord for ProgramStorageKey {
                 (Self::Boolean(a), Self::Boolean(b)) => a.cmp(b),
                 (Self::Pointer(a), Self::Pointer(b)) => a.cmp(b),
                 (Self::Algebraic(a), Self::Algebraic(b)) => a.cmp(b),
-                (Self::Native(a), Self::Native(b)) => a.cmp(b),
+                (Self::PointerInteger(a), Self::PointerInteger(b)) => a.cmp(b),
+                (Self::Void, Self::Void) => Ordering::Equal,
                 _ => unreachable!("same program value rank"),
             })
     }
 }
 
-/// Native ProgramValue variant order. Numeric local keys live in the separate
-/// machine-observation family; numeric memory cells keep native structural keys.
-fn native_rank(value: &ProgramValue) -> u8 {
-    match value {
-        ProgramValue::PointerInteger(_) => 0,
-        ProgramValue::Void => 1,
-        ProgramValue::Bool(_) => 2,
-        ProgramValue::Int8(_) => 3,
-        ProgramValue::Int16(_) => 4,
-        ProgramValue::Int32(_) => 5,
-        ProgramValue::UInt8(_) => 6,
-        ProgramValue::UInt16(_) => 7,
-        ProgramValue::UInt32(_) => 8,
-        ProgramValue::Int64(_) => 9,
-        ProgramValue::UInt64(_) => 10,
-        ProgramValue::Int128(_) => 11,
-        ProgramValue::UInt128(_) => 12,
-        ProgramValue::Float32(_) => 13,
-        ProgramValue::Float64(_) => 14,
-        ProgramValue::Pointer(_) => 15,
-        ProgramValue::Parameter(_) => 16,
-    }
-}
 impl Drop for ConditionStorageKey {
     fn drop(&mut self) {
         fn take(key: &mut ConditionStorageKey, pending: &mut Vec<ConditionStorageKey>) {

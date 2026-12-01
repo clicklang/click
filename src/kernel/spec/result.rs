@@ -499,6 +499,19 @@ impl SpecCallArgument {
         }
     }
 
+    /// The evaluator owns each written argument. Building the result call can
+    /// move an existing root even when a sibling needs a descriptor.
+    pub(super) fn call_operands(arguments: Vec<Self>) -> Vec<KernelTerm> {
+        let mut import = KernelTermImport::default();
+        arguments
+            .into_iter()
+            .map(|argument| match argument {
+                Self::Shared(root) => root,
+                Self::Native(value) => import.boolean_call_operand(value),
+            })
+            .collect()
+    }
+
     fn into_payload(self) -> PureFunctionArgument {
         match self {
             Self::Native(value) => value,
@@ -538,29 +551,6 @@ impl SpecCallArgument {
             }
         }
     }
-}
-
-/// Assemble supported typed arguments without a native call payload. Exact
-/// opaque descriptors keep the existing application-owned compatibility path.
-pub(super) fn common_call_arguments(arguments: &[SpecCallArgument]) -> Option<Vec<KernelTerm>> {
-    let mut importer = KernelTermImport::default();
-    arguments
-        .iter()
-        .map(|argument| match argument {
-            SpecCallArgument::Shared(root) => Some(root.clone()),
-            SpecCallArgument::Native(PureFunctionArgument::Value(
-                ProgramValue::Pointer(_) | ProgramValue::PointerInteger(_) | ProgramValue::Void,
-            ))
-            | SpecCallArgument::Native(PureFunctionArgument::ArrayRef { .. }) => None,
-            SpecCallArgument::Native(PureFunctionArgument::Value(
-                crate::kernel::integer_c_value!(term),
-            )) if matches!(term, OldMachineTerm::IntegerAddress(..)) => None,
-            SpecCallArgument::Native(value) => {
-                let root = importer.argument(value);
-                (!root.requires_native_argument_input()).then_some(root)
-            }
-        })
-        .collect()
 }
 
 /// Call payloads retain word expressions and preserve opaque descriptors.
