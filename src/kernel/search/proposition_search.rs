@@ -624,7 +624,7 @@ impl super::ProofSearch<PureFactContext> {
         crate::kernel::search::record_discovery("atomic_derivation_premises");
         if !exclude_exact_goal
             && let Some(premise) = context
-                .consult_address_equality_premise(proposition)
+                .consult_pointer_equality_premise(proposition)
                 .or_else(|| {
                     context
                         .proves_exact(proposition)

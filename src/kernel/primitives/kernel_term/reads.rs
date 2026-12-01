@@ -142,6 +142,7 @@ impl KernelTerm {
             point,
             address,
             kind,
+            ..
         } = self.node()
         else {
             return None;
@@ -193,6 +194,7 @@ impl KernelTerm {
             KernelTermNode::MemoryLoad {
                 point: point.clone(),
                 address: address.clone(),
+                block_payload: address.atom().block_payload(),
                 kind,
             },
         )
@@ -329,7 +331,7 @@ mod tests {
             );
             let term = KernelTermImport::default().machine(format, &native);
             assert!(
-                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k } if m.shared_memory() == &memory && p == address.shared() && *k == kind)
+                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.shared_memory() == &memory && p == address.shared() && *k == kind)
             );
             assert!(term.is_shared_machine_operand());
             crate::kernel::eval::clear_load_variable_registry();

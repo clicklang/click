@@ -6289,7 +6289,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
             read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.into_legacy_read();
+            return identity.written_at(descriptor.address());
         }
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
@@ -6299,7 +6299,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
             || recorded_load_access_width(descriptor.memory(), descriptor.address()).is_none()
         {
             read_observations::produced(identity.as_legacy_read(), bits);
-            return identity.into_legacy_read();
+            return identity.written_at(descriptor.address());
         }
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
@@ -6312,7 +6312,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
         }
         cache.insert(bits.clone(), (identity.clone(), observed_bytes.is_some()));
     });
-    identity.into_legacy_read()
+    identity.written_at(descriptor.address())
 }
 
 pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<OldMachineTerm> {
@@ -6705,7 +6705,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
                 LoadKind::Int32,
             );
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
-                let read = cache.borrow().get(&load)?.0.as_legacy_read().clone();
+                let read = cache.borrow().get(&load)?.0.clone().written_at(pointer);
                 Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
@@ -6721,7 +6721,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
         .with(|cache| cache.borrow().get(&load).cloned())
-        .map(|(identity, _)| wrap(identity.into_legacy_read()))
+        .map(|(identity, _)| wrap(identity.written_at(pointer)))
 }
 
 /// `site`, when the caller has one, is where the read is made; the read

@@ -8649,13 +8649,22 @@ fn synthesize_pointer_equality_operand(
             bound_variables,
         );
     }
-    synthesize_pointer_equality_address(
+    let mut expression = synthesize_pointer_equality_address(
         value.address(),
         value.program_type(),
         parameter_binding,
         state,
         bound_variables,
-    )
+    )?;
+    // A literal can carry the complete admitted pointer. Rebuilding it from
+    // the address alone discards its declaration's qualifiers and domain.
+    if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(p))) =
+        &mut expression
+        && p.address() == value.address()
+    {
+        *p = value.clone();
+    }
+    Some(expression)
 }
 
 fn synthesize_pointer_equality_address(

@@ -993,6 +993,7 @@ impl KernelTermExport {
                 point,
                 address,
                 kind,
+                ..
             } => {
                 if let Some(MachineLeaf::Old(value)) = term.0.machine_leaf.0.get() {
                     value.clone()
