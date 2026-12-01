@@ -3236,10 +3236,7 @@ pub(crate) fn restore_load_variable_registry(state: &LoadRegistryState) {
 
 pub(crate) fn clear_load_variable_registry() {
     crate::kernel::proof::fact_keys::clear_state_operand_keys();
-    crate::kernel::proof::term_rewrite::clear_arithmetic_comparison_cache();
-    COMPARISON_FORMS.with(|cache| cache.borrow_mut().clear());
-    STORED_POINTER_BLOCKS.with(|cache| cache.borrow_mut().clear());
-    MEMORY_SHOWN_CELLS.with(|cache| cache.borrow_mut().clear());
+    clear_load_canonicalization_caches();
     POINTER_READ_OBSERVATIONS.with(|registry| registry.borrow_mut().clear());
     WIDE_LOAD_OBSERVATIONS.with(|registry| registry.borrow_mut().clear());
     crate::kernel::equality_graph::clear_logical_pointer_reads();
@@ -6161,8 +6158,19 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
         let mut registry = registry.borrow_mut();
         let key = (epoch, variable);
-        // The latest producer can have the same load key with a different
-        // read selection or written address. Replace the complete observation.
+        // Reuse only the same selection and written address. Equal load keys
+        // can name different producing sites or indexed-write derivations.
+        if registry
+            .get(&key)
+            .is_some_and(|(known_point, known_address)| {
+                known_point.written_read_point() == point.written_read_point()
+                    && known_address
+                        .shared()
+                        .same_handle(pointer.address().shared())
+            })
+        {
+            return;
+        }
         crate::instrumentation::record_deterministic_work(1);
         registry.insert(key, (point, pointer.as_ref().clone()));
     });
