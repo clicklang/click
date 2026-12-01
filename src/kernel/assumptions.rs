@@ -15163,6 +15163,8 @@ mod shared_load_atom_comparison_tests {
         let source = Proposition::condition_is(stated.clone(), false);
         let facts = PureFactContext::new().assume_proposition(source.clone());
         let reversed = add([&b, &a]);
+        let root = reversed.root().expect("stored overflow");
+        assert!(root.cached_condition_output().is_none());
         let (known, premises) = collect_consulted_premises(|| {
             capture_implicit_consulted_premises(|| {
                 facts.has_condition_fact(reversed.clone(), false)
@@ -15170,10 +15172,11 @@ mod shared_load_atom_comparison_tests {
         });
         assert!(known);
         assert_eq!(premises, [source]);
+        assert!(root.cached_condition_output().is_none(), "fact lookup");
         assert!(!facts.contains_known(&Proposition::condition_is(reversed.clone(), false)));
         assert!(facts.has_matching_stored_condition_fact_for_memory_resolution(&stated, false));
         assert!(!facts.has_matching_stored_condition_fact_for_memory_resolution(&reversed, false));
-        assert!(reversed.root().unwrap().cached_condition_output().is_none());
+        assert!(root.cached_condition_output().is_none(), "memory lookup");
 
         let with_alias = facts.assume_condition_field(
             StoredConditionTerm::int32_equal(

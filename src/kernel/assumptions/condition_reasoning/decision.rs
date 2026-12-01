@@ -2834,13 +2834,25 @@ impl PureFactContext {
 /// `condition` with each read of a stored cell replaced by its stored value
 /// (`eval::comparison_form`).
 fn read_over_write_condition(condition: &OldConditionTerm) -> Option<StoredConditionTerm> {
-    match crate::kernel::eval::comparison_form(&Proposition::condition_is(condition.clone(), true))?
-    {
-        Proposition::ConditionIs(resolved, true) if resolved.try_old_form() != Some(condition) => {
-            Some(resolved)
-        }
-        _ => None,
-    }
+    let overflow = BooleanOperandView::Native(condition).overflow().is_some();
+    let input = if overflow {
+        // The fallback checks a temporary spelling of a stored predicate.
+        // Keep that spelling on this input instead of caching it on its root.
+        StoredConditionTerm::from_native_input(condition.clone())
+    } else {
+        condition.clone().into()
+    };
+    let Proposition::ConditionIs(resolved, true) =
+        crate::kernel::eval::comparison_form(&Proposition::condition_is(input, true))?
+    else {
+        return None;
+    };
+    let changed = if overflow {
+        !resolved.matches_written_condition(condition)
+    } else {
+        resolved.try_old_form() != Some(condition)
+    };
+    changed.then_some(resolved)
 }
 
 #[test]
