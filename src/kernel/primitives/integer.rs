@@ -894,12 +894,7 @@ impl SharedMachineIntegerTerm {
         };
         if let Some(term) = KernelTermImport::default().machine_arithmetic(ty, value) {
             let shared =
-                if term.has_opaque_observation_boundary() && term.has_machine_control_terms() {
-                    Self::observe_shared(ty, term)
-                } else {
-                    Self::from_shared(ty, term)
-                }
-                .expect("arithmetic storage fragment");
+                Self::arithmetic_observation(ty, term).expect("arithmetic storage fragment");
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!()
             };
@@ -959,11 +954,7 @@ impl SharedMachineIntegerTerm {
         // Scoped machine forms can retain opaque calls in their bodies.
         // Use the same numeric observation as `intern`, while preserving
         // the exact imported root at its producer boundary.
-        let shared = if root.has_opaque_observation_boundary() && root.has_machine_control_terms() {
-            Self::observe_shared(ty, root)
-        } else {
-            Self::from_shared(ty, root)
-        }?;
+        let shared = Self::arithmetic_observation(ty, root)?;
         shared.remember_explicit_import(MachineIntegerKey::native(ty, value.clone()));
         Some(shared)
     }
@@ -995,6 +986,19 @@ impl SharedMachineIntegerTerm {
     /// identities are mapped once to their existing numeric observation keys.
     pub(crate) fn observe_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         Self::from_shared(ty, observation_identity::normalize(&term))
+    }
+
+    /// A numeric word observes a read's cell and version, including when the
+    /// read occurs inside arithmetic or a conditional. The exact read root
+    /// is still available to producers such as a written address index.
+    pub(crate) fn arithmetic_observation(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
+        if term.has_machine_reads()
+            || (term.has_opaque_observation_boundary() && term.has_machine_control_terms())
+        {
+            Self::observe_shared(ty, term)
+        } else {
+            Self::from_shared(ty, term)
+        }
     }
 
     /// Retain exact operand identity, including producer and read metadata.

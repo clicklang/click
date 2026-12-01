@@ -798,9 +798,10 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn try_retain(self, ty: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
         match self {
             Self::Old(value) => Some(SharedMachineIntegerTerm::intern(ty, value.clone())),
-            Self::Shared(term) => {
-                SharedMachineIntegerTerm::from_shared(ty, term.with_machine_observation_type(ty))
-            }
+            Self::Shared(term) => SharedMachineIntegerTerm::arithmetic_observation(
+                ty,
+                term.with_machine_observation_type(ty),
+            ),
         }
     }
 
