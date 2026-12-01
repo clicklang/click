@@ -3872,8 +3872,8 @@ pub(super) fn visit_checked_condition_inputs(
                 crate::kernel::machine_integer::comparison::integer_comparison_field(root)
         {
             visit(ConditionInput::IntegerOperands(operands.each_ref()));
-        } else if let (BooleanOperandView::Shared(_), Some((_, _, operands))) =
-            (leaf, leaf.overflow())
+        } else if let (BooleanOperandView::Shared(_), Some((_, operands))) =
+            (leaf, leaf.machine_arguments())
         {
             visit(ConditionInput::MachineOperands(operands));
         } else {
@@ -7533,28 +7533,37 @@ mod shared_read_walker_tests {
     use super::*;
 
     #[test]
-    fn checked_walk_visits_stored_overflow_operands_in_written_order() {
+    fn checked_walk_visits_stored_machine_predicates_in_written_order() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let operands = [Variable(994125), Variable(994126)].map(|variable| {
             KernelTerm::variable(KernelType::Program(format.program_type()), variable)
         });
-        let condition = StoredConditionTerm::written_overflow(
-            format,
-            crate::kernel::OverflowOperation::Subtract,
-            operands.each_ref().map(MachineOperandView::Shared),
-        );
-        let mut visited = Vec::new();
-        assert!(visit_checked_condition_inputs(
-            condition.operand_view(),
-            |input| {
-                let ConditionInput::MachineOperands(sides) = input else {
-                    panic!("expected two stored overflow operands");
-                };
-                visited.extend(sides.map(|side| *side.variable().unwrap()));
-            }
-        ));
-        assert_eq!(visited, [Variable(994125), Variable(994126)]);
+        let roots = [
+            KernelTerm::boolean_comparison_raw(
+                format,
+                crate::kernel::CompareRelation::GreaterEqual,
+                operands.clone(),
+            ),
+            KernelTerm::boolean_overflow_raw(
+                format,
+                crate::kernel::OverflowOperation::Subtract,
+                operands,
+            ),
+        ];
+        for root in &roots {
+            let mut visited = Vec::new();
+            assert!(visit_checked_condition_inputs(
+                BooleanOperandView::Shared(root),
+                |input| {
+                    let ConditionInput::MachineOperands(sides) = input else {
+                        panic!("expected two stored machine operands");
+                    };
+                    visited.extend(sides.map(|side| *side.variable().unwrap()));
+                }
+            ));
+            assert_eq!(visited, [Variable(994125), Variable(994126)]);
+        }
     }
 
     #[test]
