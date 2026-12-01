@@ -1,10 +1,8 @@
 # A proof `if` inside a `branch` arm rejoins at the join
 
-A proof `if` that ends a `branch` arm splits that arm's path in two. Its cases
-rejoin where they end, keeping what both establish, and the `branch` join
-checks its interface on the rejoined arm; neither case runs to the function
-exit. A proof `if` earlier in the arm rejoins before the rest of the arm, as at
-the top level.
+Each proof `if` declares an `ensuring` interface. The first ends its
+`branch` arm, so the enclosing `branch` checks its own interface on the
+joined state. The second rejoins before another tactic in its arm.
 
 ```c filename=branch.c
 int32 pick(int32 a, int32 c) {
@@ -25,7 +23,7 @@ int32 pick(int32 a, int32 c) {
  } {
      true => {
       step();
-      if c == 0 {
+      if c == 0 ensuring { fact 0 <= x; fact x <= 1; } then {
        have 0 <= x;
        have x <= 1;
       } else {
@@ -34,7 +32,7 @@ int32 pick(int32 a, int32 c) {
       }
      }
      false => {
-      if c == 0 {
+      if c == 0 ensuring { fact 0 <= x; } then {
        have 0 <= x;
       } else {
        have 0 <= x;

@@ -332,8 +332,8 @@ fn returned_unfold_witnesses_replay_in_their_written_scope() {
         (open_and_restore.to_owned(), "close();"),
         (
             format!(
-                "if result == 0 {{ {open_and_restore} }} else {{ }}
-                 if result == 0 {{ {open_and_restore} }} else {{ }}"
+                "if result == 0 ensuring {{ }} then {{ {open_and_restore} }} else {{ }}
+                 if result == 0 ensuring {{ }} then {{ {open_and_restore} }} else {{ }}"
             ),
             "close();",
         ),
@@ -20136,7 +20136,7 @@ fn loop_preservation_case_after_step_expands_in_place() {
                 initialize by close();
                 maintain by {
                     step();
-                    if flag == i {
+                    if flag == i ensuring {} then {
                         have flag == i by { close(); }
                     } else {
                         have not (flag == i) by { close(); }
@@ -29231,7 +29231,7 @@ fn instantiate_can_refute_an_execution_arm() {
             requires forall (k: int32) { r.model != Tag::A };
             ensures result == x;
         } by {
-            if r.model == Tag::A {
+            if r.model == Tag::A ensuring {} then {
                 instantiate(forall (k: int32) { r.model != Tag::A }, 0);
                 close();
             } else { }
@@ -29287,7 +29287,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     }"#;
     let sources = [("id.c", "int32 id(int32 x) { return x; }")];
     for split in [
-        format!("if r.model == Tag::A {refutation} else {{ }}"),
+        format!("if r.model == Tag::A ensuring {{}} then {refutation} else {{ }}"),
         format!("cases {{ r.model == Tag::A => {refutation}, not (r.model == Tag::A) => {{ }}, }}"),
     ] {
         let source = source.replace("SPLIT", &split);

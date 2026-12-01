@@ -935,7 +935,7 @@ fn explicit_call_partition_if_stays_on_one_proof_after_scoped_open() {
                 }
                 step();
                 step();
-                if at(region(1).exit, owner->data) == old(owner->data) {
+                if at(region(1).exit, owner->data) == old(owner->data) ensuring {} then {
                     step();
                 } else {
                     step();
@@ -1035,11 +1035,12 @@ pub(super) fn result_case_split_sources() -> (&'static str, &'static str, &'stat
                 if program::replaced == 0 {
                     step();
                     step();
+                    close();
                 } else {
                     step();
                     step();
+                    close();
                 }
-                close();
             }
         "#;
 
@@ -1053,7 +1054,7 @@ fn explicit_proof_if_does_not_capture_shared_following_c_if() {
     let (replace_source, caller_source, click_source) = result_case_split_sources();
     let click_source = click_source.replace(
         "                if program::replaced == 0 {",
-        "                if at(region(1).exit, owner->data) == old(owner->data) {\n                } else {\n                }\n                if program::replaced == 0 {",
+        "                if at(region(1).exit, owner->data) == old(owner->data) ensuring {} then {\n                } else {\n                }\n                if program::replaced == 0 {",
     );
     assert!(
         click_source.contains("if at(region(1).exit, owner->data)"),
@@ -1142,11 +1143,12 @@ fn proof_if_splits_one_frontier_after_execution_has_started() {
                 if x >= 0 {
                     step();
                     step();
+                    close();
                 } else {
                     step();
                     step();
+                    close();
                 }
-                close();
             }
     "#;
     let sources = &[("identity_after_prefix.c", c_source)];

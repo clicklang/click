@@ -1,11 +1,8 @@
-# A proof `if` after execution that would fork the proof is refused
+# A bare proof `if` at function exit cannot have a shared continuation
 
-After `step_until(function.exit)`, `n < 5` is not decided on the function's one outcome path,
-so each arm would be a separate path. What follows a proof `if` is checked
-once: the `close()` after this one would instead run once per arm, and a run of
-such `if`s would check the rest of the proof once per combination of arms.
-The `if` is refused, as an execution-frontier `if` whose arms do not rejoin
-is (`proof_if_arms_must_rejoin.md`).
+The proof has reached function exit, but `close()` is still written after
+the bare proof `if`. The same rule applies here as at a live execution
+frontier. Each arm is responsible for closing its proof.
 
 ```c filename=a_proof_if_after_execution_that_would_fork_is_refused.c
 int32 f(int32 n) {
@@ -33,5 +30,5 @@ int32 f(int32 n) {
 ```
 
 ```expect
-fail: the arms of this proof `if` after execution do not rejoin
+fail: a proof `if` without `ensuring` finishes its proof in each arm
 ```

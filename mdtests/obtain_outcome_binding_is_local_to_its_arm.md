@@ -12,7 +12,7 @@ int32 reuse_name(int32 n) {
     ensures exists (k: int32) { k < result };
 } by {
     step_until(function.exit);
-    if result == n {
+    if result == n ensuring {} then {
         let k = obtain(exists (k: int32) { k < n });
         have k < n by close();
     } else {

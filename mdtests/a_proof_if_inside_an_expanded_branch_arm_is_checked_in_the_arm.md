@@ -49,17 +49,19 @@ int32 nested(int32 x, int32 y) {
                 step();
                 step();
             }
+            close();
         } else {
             step();
             step();
             step();
+            close();
         }
     } else {
         step();
         step();
         step();
+        close();
     }
-    close();
 }
 ```
 
