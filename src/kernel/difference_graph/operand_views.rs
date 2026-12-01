@@ -670,7 +670,7 @@ impl<'a> Query<'a> {
             let decision = condition.constant().or_else(|| {
                 if condition.is_bool_value_form() {
                     None
-                } else if condition.is_integer_comparison() {
+                } else if condition.is_integer_comparison() || condition.overflow().is_some() {
                     self.graph.decide_stored(&condition.stored_field())
                 } else {
                     self.graph.decide(&condition.native())
@@ -1077,6 +1077,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn graph_interval_selects_the_arm_of_a_stored_overflow_guard() {
+        use crate::kernel::KernelTerm;
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int32;
+        let x = OldMachineTerm::Variable(Variable(997803));
+        let product = OldMachineTerm::multiply(x, OldMachineTerm::constant(2));
+        let mut import = KernelTermImport::default();
+        let guard = KernelTerm::boolean_overflow_raw(
+            ty,
+            OverflowOperation::Add,
+            [
+                import.machine_arithmetic(ty, &product).unwrap(),
+                KernelTerm::int32_literal(2),
+            ],
+        );
+        let conditional = KernelTerm::machine_if_shared(
+            ty,
+            [
+                guard.clone(),
+                KernelTerm::int32_literal(3),
+                KernelTerm::int32_literal(9),
+            ],
+        );
+        let before = KernelTermExport::machine_export_count();
+        let mut graph = DifferenceGraph::new();
+        let view = V::Shared(&conditional);
+        assert_eq!(Query::new(&graph).interval(Domain::Int32, view), (3, 9));
+        graph.assume_stored_condition(
+            &StoredConditionTerm::from_root(guard.clone()).unwrap(),
+            false,
+        );
+        assert_eq!(Query::new(&graph).interval(Domain::Int32, view), (9, 9));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert!(guard.cached_condition_output().is_none());
     }
 
     #[test]

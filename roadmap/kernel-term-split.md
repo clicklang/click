@@ -750,6 +750,11 @@ predicates. Boolean store lookup reads typed comparison operands and
 resolves a stored Boolean at the exact selected point.
 [PR 4859](https://github.com/clicklang/click/pull/4859)
 
+Proof dependency and current-memory read collectors now visit stored machine
+predicate operands. Memory resolution compares those operands in written
+order, preserving comparison format and truth.
+[PR 4860](https://github.com/clicklang/click/pull/4860)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
