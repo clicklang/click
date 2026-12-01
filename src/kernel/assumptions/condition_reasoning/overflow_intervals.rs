@@ -83,8 +83,14 @@ impl PureFactContext {
         if let Some(value) = self.exact_condition_value(condition) {
             return Some(value);
         }
-        let view = BooleanOperandView::Native(condition);
-        let base = crate::kernel::machine_integer::comparison::positive_decrement_base(view)?;
+        self.decide_positive_decrement(BooleanOperandView::Native(condition))
+    }
+
+    pub(super) fn decide_positive_decrement(
+        &self,
+        condition: BooleanOperandView<'_>,
+    ) -> Option<bool> {
+        let base = crate::kernel::machine_integer::comparison::positive_decrement_base(condition)?;
         let zero = OldMachineTerm::constant(0);
         let zero = MachineOperandView::Old(&zero);
         (self.has_written_operand_comparison(

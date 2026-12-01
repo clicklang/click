@@ -689,11 +689,8 @@ impl PureFactContext {
                 | crate::kernel::machine_integer::Relation::LessEqual
         ) && let (native, truth) = view.retained_condition()
             && (native.producer_view().constant().is_some()
-                || matches!(
-                    native.try_old_form(),
-                    Some(OldConditionTerm::Compare { .. })
-                ))
-            && native.try_old_form() != Some(condition)
+                || native.producer_view().comparison().is_some())
+            && !native.matches_written_condition(condition)
             && let Some(value) = self.decide_boolean_operand(native.producer_view())
         {
             return Some(value == truth);
@@ -800,15 +797,25 @@ impl PureFactContext {
                 if let Some(literal) = simplified.operand_view().constant() {
                     return Some(literal);
                 }
-                if !simplified.matches_written_condition(condition)
-                    && let Some(simplified) = simplified.try_old_form()
-                {
-                    return simplified
-                        .reflexive_value()
-                        .or_else(|| self.condition_facts.get(condition).copied())
-                        .or_else(|| self.condition_facts.get(simplified).copied())
-                        .or_else(|| self.decide_from_overflow_facts(simplified))
-                        .or_else(|| self.decide_from_order_facts(simplified));
+                if !simplified.matches_written_condition(condition) {
+                    let view = simplified.producer_view();
+                    if let Some((format, relation, operands)) = view.comparison() {
+                        return self.decide_simplified_machine_comparison(
+                            condition,
+                            &simplified,
+                            format,
+                            relation,
+                            operands,
+                        );
+                    }
+                    if let Some(simplified) = simplified.try_old_form() {
+                        return simplified
+                            .reflexive_value()
+                            .or_else(|| self.condition_facts.get(condition).copied())
+                            .or_else(|| self.condition_facts.get(simplified).copied())
+                            .or_else(|| self.decide_from_overflow_facts(simplified))
+                            .or_else(|| self.decide_from_order_facts(simplified));
+                    }
                 }
 
                 self.condition_facts
@@ -827,6 +834,28 @@ impl PureFactContext {
                     })
             }
         }
+    }
+
+    fn decide_simplified_machine_comparison(
+        &self,
+        original: &OldConditionTerm,
+        simplified: &StoredConditionTerm,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        let view = simplified.producer_view();
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
+        (left == right)
+            .then(|| relation.holds(0, 0))
+            .or_else(|| self.condition_facts.get(original).copied())
+            .or_else(|| self.condition_facts.stored_value(simplified))
+            .or_else(|| self.exact_machine_comparison_value(view, format, relation, [left, right]))
+            .or_else(|| self.decide_positive_decrement(view))
+            .or_else(|| {
+                self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
+            })
     }
 
     /// Decides a pointer comparison false from what the context already
@@ -3215,6 +3244,46 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     );
     assert_eq!(context.decide(&native), Some(true));
     assert!(root.cached_condition_output().is_none());
+}
+
+#[test]
+fn simplified_machine_order_checks_written_endpoints_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let context = PureFactContext::new();
+    let word = OldMachineTerm::Variable(Variable(997_628));
+    for (format, bits) in [
+        (MachineIntegerType::Int32, i32::MAX as u32),
+        (MachineIntegerType::UInt32, u32::MAX),
+    ] {
+        let upper = OldMachineTerm::constant(bits);
+        for (relation, left, right, expected) in [
+            (CompareRelation::GreaterThan, &word, &upper, false),
+            (CompareRelation::LessThan, &upper, &word, false),
+            (CompareRelation::LessEqual, &word, &upper, true),
+            (CompareRelation::GreaterEqual, &upper, &word, true),
+        ] {
+            let original = OldConditionTerm::Compare {
+                format,
+                relation,
+                left: Box::new(OldMachineTerm::Variable(Variable(997_629))),
+                right: Box::new(OldMachineTerm::Variable(Variable(997_630))),
+            };
+            let field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::Old),
+            );
+            let (_, _, operands) = field.producer_view().comparison().unwrap();
+            assert_eq!(
+                context.decide_simplified_machine_comparison(
+                    &original, &field, format, relation, operands
+                ),
+                Some(expected),
+                "{format:?} {relation:?}",
+            );
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
+    }
 }
 
 #[test]

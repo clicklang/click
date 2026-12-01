@@ -31,7 +31,9 @@ fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> 
     })
 }
 
-fn word64_alignment([left, right]: [MachineOperandView<'_>; 2]) -> Option<(&Address, u64)> {
+pub(in crate::kernel) fn word64_alignment(
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> Option<(&Address, u64)> {
     let zero = |word: MachineOperandView<'_>| {
         word.uint64_constant() == Some(0) || word.int64_constant() == Some(0)
     };
