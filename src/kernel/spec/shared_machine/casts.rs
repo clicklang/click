@@ -2,15 +2,36 @@
 use super::*;
 use crate::kernel::MachineCastSpelling as E;
 
-pub(in crate::kernel::spec) fn cast(value: &SpecValue, target: ProgramType) -> Option<KernelTerm> {
+pub(in crate::kernel::spec) fn cast(
+    value: &SpecValue,
+    target: ProgramType,
+    retain_other_results: bool,
+) -> Option<KernelTerm> {
+    if value.program_type() == ProgramType::Bool
+        && let Some(destination) = MachineIntegerType::from_program_type(target)
+    {
+        let guard = if let SpecValue::Shared(root) = value
+            && root.ty() == &KernelType::Bool
+        {
+            root.clone()
+        } else {
+            let native = value.native();
+            let ProgramValue::Bool(word) = native.as_ref() else {
+                return None;
+            };
+            if retain_other_results && matches!(value, SpecValue::Native(_)) {
+                KernelTermImport::default().truth_of_bool_word(word)
+            } else {
+                StoredConditionTerm::truth_of_bool_word(word).kernel_operand()
+            }
+        };
+        return Some(KernelTerm::boolean_cast(destination, guard));
+    }
+    if !retain_other_results {
+        return None;
+    }
     if let Some(result) = float_producing_cast(value, target) {
         return Some(result);
-    }
-    if let Some(boolean) = value.boolean() {
-        return Some(KernelTerm::boolean_cast(
-            MachineIntegerType::from_program_type(target)?,
-            boolean,
-        ));
     }
     cast_signedness(value, target)
         .or_else(|| cast_widening(value, target))

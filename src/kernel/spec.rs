@@ -6685,22 +6685,6 @@ fn apply_spec_cast(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    // Rule C1: a specification `Bool`'s integer value at the
-    // target's format, `b as F`.
-    if let ProgramValue::Bool(term) = &value
-        && term.bool_cast_operand().is_some()
-        && let Some(format) = MachineIntegerType::from_program_type(target_type)
-        && let Some(cast) = program_value_from_bitvector_term(
-            target_type,
-            OldMachineTerm::bool_word_as(format, term),
-        )
-    {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(cast),
-            facts,
-            obligations,
-        }];
-    }
     // A specification's cast is C's conversion, modulo 2^N,
     // as the same cast in C source is; `to_T(...)` is the
     // checked conversion.
@@ -6748,9 +6732,11 @@ fn evaluate_spec_add_chain_paths_in(
                             .get_or_insert(RuntimeError::TypeMismatch);
                         continue;
                     }
-                    if !budget.machine_result_production_disabled
-                        && let Some(value) = shared_machine::cast(&path.value, *target)
-                    {
+                    if let Some(value) = shared_machine::cast(
+                        &path.value,
+                        *target,
+                        !budget.machine_result_production_disabled,
+                    ) {
                         path.value = value.into();
                         next.push(path);
                         continue;
@@ -9617,9 +9603,12 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
                 .get_or_insert(RuntimeError::TypeMismatch);
             continue;
         }
-        if !budget.machine_result_production_disabled
-            && let Some(target) = retained_type
-            && let Some(value) = shared_machine::cast(&path.value, target)
+        if let Some(target) = retained_type
+            && let Some(value) = shared_machine::cast(
+                &path.value,
+                target,
+                !budget.machine_result_production_disabled,
+            )
         {
             path.value = value.into();
             paths.push(path);

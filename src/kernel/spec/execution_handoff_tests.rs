@@ -181,6 +181,36 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
 }
 
 #[test]
+fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let guard = KernelTerm::checked_call(KernelType::Bool, "bool_cast_input".into(), vec![]);
+    let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+    let boolean = SpecExpression::Value(ProgramValue::of_stored_bool(condition));
+    let expression = SpecExpression::Cast(Box::new(boolean), ProgramType::UInt64);
+    for disabled in [false, true] {
+        let mut budget = ExecutionBudget::new();
+        let mut evaluation = SpecEvaluation::logical(&mut budget);
+        evaluation.machine_result_production_disabled = disabled;
+        let path = evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut evaluation,
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        let root = path.value.shared().expect("retained Boolean cast");
+        assert!(
+            matches!(root.node(), KernelTermNode::BoolCast { destination: MachineIntegerType::UInt64, operand } if operand == &guard)
+        );
+        assert!(path.obligations.is_empty());
+        assert!(path.facts.is_empty());
+    }
+}
+
+#[test]
 fn specification_machine_expression_handoff_keeps_the_execution_root() {
     let _session = crate::kernel::VerificationSession::enter();
     for format in [
