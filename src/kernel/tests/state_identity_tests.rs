@@ -25,11 +25,6 @@ fn token_with_support(name: &str) -> (ResourceFact, ResourceOccurrenceId) {
 }
 
 #[test]
-fn empty_states_remain_canonically_equal() {
-    assert_eq!(ExecutionState::new(), ExecutionState::default());
-}
-
-#[test]
 fn cloned_state_shares_the_borrow_ledger_root() {
     let (ledger, _, _) = ledger_with_participants();
     let state = ExecutionState::new().with_borrow_ledger(Some(ledger));

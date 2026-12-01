@@ -23173,7 +23173,14 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
+                let Some(bytes) = state
+                    .at
+                    .as_ref()
+                    .expect("a returning state has memory")
+                    .memory
+                    .block_size(block)
+                    .cloned()
+                else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(
@@ -23253,7 +23260,14 @@ pub(super) fn function_outcome_from_body(
                 caller_state.instance_field_scope = state.instance_field_scope;
             }
             for block in &retired_local_blocks {
-                let Some(bytes) = state.at.memory.block_size(block).cloned() else {
+                let Some(bytes) = state
+                    .at
+                    .as_ref()
+                    .expect("a returning state has memory")
+                    .memory
+                    .block_size(block)
+                    .cloned()
+                else {
                     continue;
                 };
                 crate::kernel::eval::retire_automatic_storage_owner(
