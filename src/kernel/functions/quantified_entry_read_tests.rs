@@ -225,10 +225,34 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
     };
 
     let before = quantity(&entry);
+    let bound = resource_quantity_nonnegativity(before.operand_view());
+    let Proposition::ConditionIs(condition, true) = &bound else {
+        panic!("expected a positive resource quantity bound");
+    };
+    assert!(
+        condition
+            .root()
+            .unwrap()
+            .cached_condition_output()
+            .is_none()
+    );
+    assert_eq!(
+        bound.machine_comparison_kind(),
+        Some((
+            MachineIntegerType::Int32,
+            CompareRelation::GreaterEqual,
+            true
+        ))
+    );
+    let (_, [left, right]) = condition.written_machine_predicate_operands().unwrap();
+    assert_eq!(left, before.old_form());
+    assert_eq!(right.as_const(), Some(0));
     assert!(matches!(
-        before.old_form(),
+        left,
         OldMachineTerm::MemoryLoad(read, address, LoadKind::Int32)
             if read.read_version_id() == point.id() && address.as_ref() == &capacity
     ));
-    assert_eq!(before, quantity(&named));
+    let after = quantity(&named);
+    assert_eq!(before, after);
+    assert_eq!(bound, resource_quantity_nonnegativity(after.operand_view()));
 }
