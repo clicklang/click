@@ -807,7 +807,7 @@ impl PointerEquality<'_> {
     }
 }
 impl<'a> MachineOperandView<'a> {
-    /// The exact operand spelling for consumers that print a machine predicate.
+    /// The exact operand spelling for a consumer of a written machine predicate.
     pub(crate) fn written_predicate_operand(self) -> std::borrow::Cow<'a, OldMachineTerm> {
         match self {
             Self::Old(value) => std::borrow::Cow::Borrowed(value),
