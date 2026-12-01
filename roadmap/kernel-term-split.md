@@ -671,6 +671,12 @@ order premises. The unsimplified boxed ring-overflow constructor is now used
 only by the test oracle.
 [PR 4834](https://github.com/clicklang/click/pull/4834)
 
+Machine comparison readers now recover Integer interpretations and signed
+literal bounds from stored operands. Bound selection cites the original
+equality. Written fact keys and proof matching share the width and cast rules
+while preserving their distinct treatment of closed arithmetic.
+[PR 4837](https://github.com/clicklang/click/pull/4837)
+
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
