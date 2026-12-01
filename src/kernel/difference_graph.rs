@@ -2972,13 +2972,13 @@ fn condition_orders(
     value: bool,
 ) -> Vec<(Domain, &OldMachineTerm, &OldMachineTerm, bool)> {
     use crate::kernel::BitvectorComparisonOp;
-    use CompareRelation::*;
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
     let Some((BitvectorComparisonOp::Compare(format, relation), left, right)) =
         condition.as_bitvector_comparison()
     else {
         return Vec::new();
     };
-    if relation == Equal {
+    if relation == CompareRelation::Equal {
         let domains = match (format, value) {
             (
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
@@ -2994,14 +2994,8 @@ fn condition_orders(
     let Some(domain) = order_domain(format) else {
         return Vec::new();
     };
-    let (left, right, strict) = match (relation, value) {
-        (LessThan, true) | (GreaterEqual, false) => (left, right, true),
-        (LessEqual, true) | (GreaterThan, false) => (left, right, false),
-        (GreaterThan, true) | (LessEqual, false) => (right, left, true),
-        (GreaterEqual, true) | (LessThan, false) => (right, left, false),
-        (Equal, _) => unreachable!("equality handled above"),
-    };
-    vec![(domain, left, right, strict)]
+    let (relation, [left, right]) = directed_machine_comparison(relation, [left, right], value);
+    vec![(domain, left, right, relation == Relation::Less)]
 }
 
 #[cfg(test)]
