@@ -408,6 +408,11 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
+    pub(crate) fn is_value_predicate(self) -> bool {
+        matches!(self, Self::Shared(root) if matches!(root.node(),
+            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
+    }
+
     pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AlgebraicEqual { arguments } = root.node()

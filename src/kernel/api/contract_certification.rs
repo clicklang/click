@@ -3158,8 +3158,7 @@ pub(crate) fn propositions_alpha_equivalent(left: &Proposition, right: &Proposit
             if left_value != right_value {
                 return false;
             }
-            if let Some(equal) =
-                left_condition.logical_syntax_match(right_condition.producer_view())
+            if let Some(equal) = left_condition.exact_syntax_match(right_condition.producer_view())
             {
                 return equal;
             }

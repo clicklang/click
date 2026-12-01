@@ -1474,13 +1474,16 @@ impl StoredConditionTerm {
 
     /// Logical calls and connectives match only their written syntax. Other
     /// pairs may have additional matches through arithmetic or memory facts.
-    pub(in crate::kernel) fn logical_syntax_match(
+    pub(in crate::kernel) fn exact_syntax_match(
         &self,
         target: BooleanOperandView<'_>,
     ) -> Option<bool> {
         let view = self.producer_view();
         if view.constant().is_some() || target.constant().is_some() {
             return Some(view.constant() == target.constant());
+        }
+        if view.is_value_predicate() || target.is_value_predicate() {
+            return Some(view.syntax_equal(target));
         }
         match (view.is_bool_value_form(), target.is_bool_value_form()) {
             (true, true) => Some(view.syntax_equal(target)),
