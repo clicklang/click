@@ -382,24 +382,28 @@ impl ProgramStorageKey {
             Self::Boolean(_) => 2,
             Self::Pointer(_) => 15,
             Self::Algebraic(_) => 16,
-            Self::Scalar(ty, _) => match ty {
-                ProgramType::Int8 => 3,
-                ProgramType::Int16 => 4,
-                ProgramType::Int32 => 5,
-                ProgramType::UInt8 => 6,
-                ProgramType::UInt16 => 7,
-                ProgramType::UInt32 => 8,
-                ProgramType::Int64 => 9,
-                ProgramType::UInt64 => 10,
-                ProgramType::Int128 => 11,
-                ProgramType::UInt128 => 12,
-                ProgramType::Float32 => 13,
-                ProgramType::Float64 => 14,
-                _ => unreachable!("scalar program carrier"),
-            },
+            Self::Scalar(ty, _) => scalar_carrier_rank(*ty),
             Self::PointerInteger(_) => 0,
             Self::Void => 1,
         }
+    }
+}
+
+pub(super) fn scalar_carrier_rank(ty: ProgramType) -> u8 {
+    match ty {
+        ProgramType::Int8 => 3,
+        ProgramType::Int16 => 4,
+        ProgramType::Int32 => 5,
+        ProgramType::UInt8 => 6,
+        ProgramType::UInt16 => 7,
+        ProgramType::UInt32 => 8,
+        ProgramType::Int64 => 9,
+        ProgramType::UInt64 => 10,
+        ProgramType::Int128 => 11,
+        ProgramType::UInt128 => 12,
+        ProgramType::Float32 => 13,
+        ProgramType::Float64 => 14,
+        _ => unreachable!("scalar program carrier"),
     }
 }
 
@@ -470,7 +474,7 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(in crate::kernel) use scalar::ScalarStorageKey;
+pub(in crate::kernel) use scalar::{ScalarAtom, ScalarStorageKey};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must

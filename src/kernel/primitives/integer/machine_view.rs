@@ -54,6 +54,7 @@ pub(crate) fn shared_machine_syntax_variables(
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::IntegerAddress { .. }
                 | KernelTermNode::MemoryLoad { .. }
@@ -127,6 +128,7 @@ pub(crate) fn shared_machine_conversion_leaves(
                     | KernelTermNode::FloatConvert { .. }
                     | KernelTermNode::BoolCast { .. }
                     | KernelTermNode::MachineObservationInput { .. }
+                    | KernelTermNode::ApplicationCount(_)
                     | KernelTermNode::WrittenMachine(_)
                     | KernelTermNode::IntegerAddress { .. }
                     | KernelTermNode::Call { .. }
@@ -509,6 +511,12 @@ impl SharedMachineIntegerTerm {
 
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match &self.0.operand {
+            MachineIntegerOperand::ExactShared { producer, .. } => MachineOperandView::Shared(
+                producer
+                    .shared_operand()
+                    .expect("typed observation producer"),
+            ),
+
             MachineIntegerOperand::Shared { term, .. }
                 if matches!(term.node(), KernelTermNode::Call { .. }) =>
             {
