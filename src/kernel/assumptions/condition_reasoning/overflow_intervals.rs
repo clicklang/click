@@ -879,7 +879,7 @@ impl PureFactContext {
         width: SignedDefinedWidth,
         term: &OldMachineTerm,
     ) -> Vec<Proposition> {
-        use crate::kernel::proof::arithmetic_special::signed_width_constant;
+        use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
         let mut facts = Vec::new();
         let index = match width {
             SignedDefinedWidth::Int32 => &self.signed_order_bounds,
@@ -906,35 +906,9 @@ impl PureFactContext {
         if let Some(equalities) = self.equality_graph.exact_literal_sources(term) {
             crate::instrumentation::record_deterministic_work(equalities.len().max(1));
             for condition in equalities.keys() {
-                let Some(written) = condition.available_written() else {
-                    continue;
-                };
-                let sides = match (width, written) {
-                    (
-                        SignedDefinedWidth::Int32,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            relation: CompareRelation::Equal,
-                            left,
-                            right,
-                        },
-                    )
-                    | (
-                        SignedDefinedWidth::Int64,
-                        OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int64,
-                            relation: CompareRelation::Equal,
-                            left,
-                            right,
-                        },
-                    ) => Some((left, right)),
-                    _ => None,
-                };
-                if let Some((left, right)) = sides
-                    && (left.as_ref() == term && signed_width_constant(width, right).is_some()
-                        || right.as_ref() == term && signed_width_constant(width, left).is_some())
-                {
-                    facts.push(Proposition::condition_is(condition.clone(), true));
+                let fact = Proposition::condition_is(condition.clone(), true);
+                if exact_signed_equality_constant(width, &fact, term).is_some() {
+                    facts.push(fact);
                 }
             }
         }

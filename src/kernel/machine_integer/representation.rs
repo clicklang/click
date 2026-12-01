@@ -7,8 +7,7 @@
 //! operation, comparison or overflow test at a format, or for the format
 //! and operation a node spells, and never match on a width themselves.
 //!
-//! Conditions carry their format (`OldConditionTerm::Compare` and
-//! `OldConditionTerm::Overflows`), so a comparison or overflow test exists at
+//! Machine comparisons and overflow predicates carry their format, so both exist at
 //! every format. Where a format has no operator node the answer is `None`,
 //! and the rule is unavailable there: there are no 128-bit operators. That
 //! is the representation gap `design/machine-integers.md` Stage 3 removes;
@@ -16,8 +15,10 @@
 
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
+use crate::kernel::OldConditionTerm;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
-use crate::kernel::{MachineIntegerType, OldConditionTerm, OldMachineTerm};
+use crate::kernel::{MachineIntegerType, OldMachineTerm};
 
 /// The word a format's values ride in, which decides its nodes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,30 +255,14 @@ pub(crate) fn spells_comparison_natively(ty: MachineIntegerType) -> bool {
     word(ty) != Word::Bits128
 }
 
-/// The operands of a native comparison and the formats whose exact reading
-/// it may be, most specific first. A narrow value reads through the `int32`
-/// reading, which `IntegerTerm::from_machine` normalizes to the narrow
-/// observation. An equality reads no sign, so it reads at both formats of
-/// its width.
+/// Formats whose exact Integer observations can spell a machine comparison,
+/// most specific first. Word equality has both signed and unsigned readings.
 pub(crate) fn comparison_readings(
-    condition: &OldConditionTerm,
-) -> Option<(
-    &OldMachineTerm,
-    &OldMachineTerm,
-    &'static [MachineIntegerType],
-)> {
+    format: MachineIntegerType,
+    relation: CompareRelation,
+) -> &'static [MachineIntegerType] {
     use MachineIntegerType as Ty;
-    let OldConditionTerm::Compare {
-        format,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
-        return None;
-    };
-    let equality = *relation == CompareRelation::Equal;
-    let types: &'static [MachineIntegerType] = match (format, equality) {
+    match (format, relation == CompareRelation::Equal) {
         (Ty::Int32, false) => &[Ty::Int32],
         (Ty::Int32 | Ty::UInt32, true) => &[Ty::Int32, Ty::UInt32],
         (Ty::UInt32, false) => &[Ty::UInt32],
@@ -292,9 +277,8 @@ pub(crate) fn comparison_readings(
         (Ty::UInt8, _) => &[Ty::UInt8],
         (Ty::Int16, _) => &[Ty::Int16],
         (Ty::UInt16, _) => &[Ty::UInt16],
-        _ => return None,
-    };
-    Some((left, right, types))
+        _ => &[],
+    }
 }
 
 /// Whether `ty` has an overflow test for `+`, `-` and `*`

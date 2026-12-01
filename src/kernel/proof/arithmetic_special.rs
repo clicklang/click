@@ -738,10 +738,7 @@ pub(crate) fn signed_width_constant(
     width: SignedDefinedWidth,
     term: &OldMachineTerm,
 ) -> Option<i64> {
-    match width {
-        SignedDefinedWidth::Int32 => term.as_const().map(|bits| i64::from(bits as i32)),
-        SignedDefinedWidth::Int64 => term.int64_as_const(),
-    }
+    signed_width_constant_view(width, crate::kernel::MachineOperandView::Old(term))
 }
 
 fn signed_width_constant_view(
@@ -751,6 +748,39 @@ fn signed_width_constant_view(
     match width {
         SignedDefinedWidth::Int32 => term.word32_constant().map(|bits| i64::from(bits as i32)),
         SignedDefinedWidth::Int64 => term.int64_constant(),
+    }
+}
+
+/// A constant fixed by a true machine equality of the requested width.
+pub(crate) fn exact_signed_equality_constant(
+    width: SignedDefinedWidth,
+    fact: &Proposition,
+    term: &OldMachineTerm,
+) -> Option<i64> {
+    use crate::kernel::{CompareRelation, MachineOperandView, machine_operand_syntax_cmp};
+    let Proposition::ConditionIs(condition, true) = fact else {
+        return None;
+    };
+    let (format, CompareRelation::Equal, [left, right]) = condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    if !matches!(
+        (width, format),
+        (
+            SignedDefinedWidth::Int32,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ) | (SignedDefinedWidth::Int64, MachineIntegerType::Int64)
+    ) {
+        return None;
+    }
+    let term = MachineOperandView::Old(term);
+    if machine_operand_syntax_cmp(term, left).is_eq() {
+        signed_width_constant_view(width, right)
+    } else if machine_operand_syntax_cmp(term, right).is_eq() {
+        signed_width_constant_view(width, left)
+    } else {
+        None
     }
 }
 

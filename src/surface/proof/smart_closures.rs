@@ -5377,7 +5377,7 @@ fn swapped_bitvector_equality(fact: &Proposition) -> Option<Proposition> {
     };
     Some(Proposition::condition_is(
         OldConditionTerm::Compare {
-            format: OldConditionTerm::fact_format(*format, CompareRelation::Equal),
+            format: CompareRelation::Equal.fact_format(*format),
             relation: CompareRelation::Equal,
             left: right.clone(),
             right: left.clone(),

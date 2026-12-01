@@ -4,6 +4,7 @@
 //! have the same truth.
 
 mod fact_identity;
+pub(in crate::kernel) use fact_identity::fact_operand_identity_with;
 pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 
 use super::{Relation, identity, range, representation};
@@ -1531,15 +1532,21 @@ pub(crate) fn comparison_view_through_integer_operations(
 /// has that comparison's readings.
 pub(crate) fn integer_readings_with_promotions(proposition: &Proposition) -> Vec<Proposition> {
     if let Proposition::ConditionIs(condition, value) = proposition {
-        if condition.producer_view().comparison().is_none() {
+        let view = condition.producer_view();
+        let Some((format, _, _)) = view.comparison() else {
             return Vec::new();
-        }
-        let promoted = narrow_comparison_as_int32(condition.old_form());
-        if let Some(written) = promoted.as_ref().unwrap_or(condition).try_old_form() {
-            let widened = integer_comparisons_of_widenings(written, *value);
-            if !widened.is_empty() {
-                return widened;
-            }
+        };
+        let promoted = if format.format().bits() < 32 {
+            narrow_comparison_as_int32(condition.old_form())
+        } else {
+            None
+        };
+        let view = promoted
+            .as_ref()
+            .map_or(view, StoredConditionTerm::producer_view);
+        let widened = integer_comparisons_of_widenings(view, *value);
+        if !widened.is_empty() {
+            return widened;
         }
     }
     integer_observations_of_native_comparison(proposition)
@@ -1660,26 +1667,28 @@ pub(crate) fn narrow_proposition_as_int32(proposition: &Proposition) -> Option<P
 /// engines read as `0 <= to_integer(x)` (rule W: a widening's observation is
 /// built as written and read through to its operand's), so there is one
 /// reading. One match on the two sides.
-fn integer_comparisons_of_widenings(condition: &OldConditionTerm, value: bool) -> Vec<Proposition> {
-    use crate::kernel::CompareRelation as R;
-    let OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation,
-        left,
-        right,
-    } = condition
-    else {
+fn integer_comparisons_of_widenings(
+    condition: BooleanOperandView<'_>,
+    value: bool,
+) -> Vec<Proposition> {
+    use crate::kernel::{CompareRelation as R, MachineOperandView};
+    let Some((MachineIntegerType::Int32, relation, [left, right])) = condition.comparison() else {
         return Vec::new();
     };
-    let widening = |side: &OldMachineTerm| side.narrow_widening32_operand().is_some();
+    let widening = |side: MachineOperandView<'_>| side.narrow_widening32_operand().is_some();
     if !widening(left) && !widening(right) {
         return Vec::new();
     }
-    let side = |term: &OldMachineTerm| -> Option<SharedIntegerTerm> {
-        if !widening(term) && term.constant32().is_none() {
+    let side = |term: MachineOperandView<'_>| -> Option<SharedIntegerTerm> {
+        if !widening(term)
+            && term
+                .literal()
+                .and_then(|literal| literal.constant32())
+                .is_none()
+        {
             return None;
         }
-        IntegerTerm::from_machine(MachineIntegerType::Int32, term.clone()).map(Into::into)
+        term.observe(MachineIntegerType::Int32).map(Into::into)
     };
     let (Some(l), Some(r)) = (side(left), side(right)) else {
         return Vec::new();
@@ -1715,11 +1724,8 @@ pub(crate) fn integer_observations_of_native_comparison(
     let Proposition::ConditionIs(condition, value) = proposition else {
         return Vec::new();
     };
-    let Some((_, written_relation, _)) = condition.producer_view().comparison() else {
-        return Vec::new();
-    };
-    let written = condition.written_for_condition_match();
-    let Some((left, right, types)) = representation::comparison_readings(&written) else {
+    let Some((format, written_relation, [left, right])) = condition.producer_view().comparison()
+    else {
         return Vec::new();
     };
     // A native order has four spellings (`a >= 1` is `1 <= a`, and a false
@@ -1727,11 +1733,8 @@ pub(crate) fn integer_observations_of_native_comparison(
     // one, so compare against all of them.
     let spellings = std::cell::OnceCell::new();
     let mut lifted = Vec::new();
-    for &ty in types {
-        let (Some(left), Some(right)) = (
-            IntegerTerm::from_machine(ty, left.clone()),
-            IntegerTerm::from_machine(ty, right.clone()),
-        ) else {
+    for &ty in representation::comparison_readings(format, written_relation) {
+        let (Some(left), Some(right)) = (left.observe(ty), right.observe(ty)) else {
             continue;
         };
         let (left, right): (SharedIntegerTerm, SharedIntegerTerm) = (left.into(), right.into());
@@ -1765,7 +1768,7 @@ pub(crate) fn integer_observations_of_native_comparison(
                 b.boxed_value().clone(),
             )
             .is_some_and(|(native, native_truth)| {
-                (native_truth == *value && native.matches_written_condition(&written))
+                (native_truth == *value && native.matches_written_field(condition))
                     || spellings
                         .get_or_init(|| {
                             crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
