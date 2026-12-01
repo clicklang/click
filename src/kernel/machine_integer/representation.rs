@@ -7,8 +7,7 @@
 //! operation, comparison or overflow test at a format, or for the format
 //! and operation a node spells, and never match on a width themselves.
 //!
-//! Conditions carry their format (`OldConditionTerm::Compare` and
-//! `OldConditionTerm::Overflows`), so a comparison or overflow test exists at
+//! Machine comparisons and overflow predicates carry their format, so both exist at
 //! every format. Where a format has no operator node the answer is `None`,
 //! and the rule is unavailable there: there are no 128-bit operators. That
 //! is the representation gap `design/machine-integers.md` Stage 3 removes;
@@ -16,8 +15,10 @@
 
 use super::{Operation, Relation};
 use crate::kernel::MachineBinaryOp;
+#[cfg(test)]
+use crate::kernel::OldConditionTerm;
 use crate::kernel::{BooleanOperandView, CompareRelation, MachineOperandView};
-use crate::kernel::{MachineIntegerType, OldConditionTerm, OldMachineTerm};
+use crate::kernel::{MachineIntegerType, OldMachineTerm};
 
 /// The word a format's values ride in, which decides its nodes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
