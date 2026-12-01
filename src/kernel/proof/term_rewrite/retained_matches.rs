@@ -163,12 +163,26 @@ impl TermRewrite<'_> {
         let bindings = matched.arms[index]
             .export_bindings(&mut self.fold_integer_bridge)
             .ok()?;
+        self.substitute_match_fields(&bindings, fields, &schema.fields, |rewrite| {
+            rewrite.rewrite_retained_match_child(&matched.arguments[index + 1])
+        })
+    }
+
+    /// The selected arm sees all constructor fields simultaneously. Propagate
+    /// refusals before exposing a result to either machine representation.
+    pub(super) fn substitute_match_fields<T>(
+        &mut self,
+        bindings: &[AlgebraicValue],
+        fields: &[AlgebraicValue],
+        types: &[AlgebraicValueType],
+        body: impl FnOnce(&mut TermRewrite<'_>) -> Option<T>,
+    ) -> Option<T> {
         if bindings.len() != fields.len() {
             return None;
         }
-        let (c, integer, algebraic) = match_field_replacements(&bindings, fields, &schema.fields)?;
+        let (c, integer, algebraic) = match_field_replacements(bindings, fields, types)?;
         let mut rewrite = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
-        let value = rewrite.rewrite_retained_match_child(&matched.arguments[index + 1]);
+        let value = body(&mut rewrite);
         self.changed |= rewrite.changed;
         rewrite.refusal_observed.set(true);
         self.unsupported_integer_scope |= rewrite.unsupported_integer_scope;
