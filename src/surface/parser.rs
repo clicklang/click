@@ -13463,7 +13463,15 @@ impl Parser {
         if dereference {
             self.position += 1;
         }
-        let (mut surface_base, mut base) = if self.at_typed_load() {
+        let (mut surface_base, mut base) = if dereference && self.peek() == Some(&Token::Star) {
+            // `**b`, the object a pointer read through `b` points at: its
+            // base is the read `*b`, as in `*(*b)`.
+            let expression = self.parse_contract_unary()?;
+            let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
+                self.error("memory segment base must be a current C pointer expression")
+            })?;
+            (expression, base)
+        } else if self.at_typed_load() {
             let expression = self.parse_contract_primary()?;
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")

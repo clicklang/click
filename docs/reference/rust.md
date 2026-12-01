@@ -1947,7 +1947,9 @@ its type resource as for a box of a struct, `Box<u64>(b)`, the library's
 `type Box<T>` at `u64`, and prints it back that way.
 [`design/charon-trial/scalar-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/scalar-boxes/scalar.click)
 verifies making, reading and writing one, passing and returning a
-`Box<u64>` by value, and matching on an `Option<Box<u32>>`.
+`Box<u64>` by value, matching on an `Option<Box<u32>>`, and lending one: a
+reference to a box of a scalar, `&mut Box<u32>`, is a `uint32**`, whose `*b`
+is the box's address and `**b` the value, `owns **b;`.
 
 An `Option<Box<R>>` is the box's address, or null for `None`. `Some(b)` and
 `None` make one, a `match` tests it for null and moves the box out of `Some`,

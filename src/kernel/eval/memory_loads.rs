@@ -3281,6 +3281,13 @@ pub(crate) fn clear_load_variable_registry() {
 /// and its proof cost would depend on what was verified before it.
 pub(crate) fn begin_load_origin_epoch() {
     LOAD_ORIGIN_EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
+    // The C type at an address is fixed within one function, not across
+    // functions: an earlier function's symbolic address can name a cell of
+    // another type here, `uint64` there and `uint32` in this one, and a
+    // state interned there can recur here. Each function records the widths
+    // its own loads read.
+    LOAD_ACCESS_WIDTH.with(|widths| widths.borrow_mut().clear());
+    LOAD_ACCESS_WIDTH_AT_ADDRESS.with(|widths| widths.borrow_mut().clear());
     clear_load_canonicalization_caches();
 }
 
@@ -4264,10 +4271,12 @@ thread_local! {
         std::collections::HashMap<(SharedMemory, Address), u32>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 
-    /// `address` -> the widest C load seen at it, in any state.
+    /// `address` -> the widest C load seen at it, in any state of the
+    /// function being verified.
     ///
     /// How wide the access at an address is comes from the C type being
-    /// loaded, which does not vary with the state. The exact key above is
+    /// loaded, which does not vary with the state. It does vary across
+    /// functions, so both tables start empty in each load-origin epoch. The exact key above is
     /// still preferred, because it answers for one particular load; this one
     /// answers for a walk that reached the address through a state no
     /// typed load was ever performed at, which is every framing walk that

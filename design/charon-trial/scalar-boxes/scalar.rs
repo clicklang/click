@@ -29,3 +29,17 @@ pub fn maybe(x: u32, make: bool) -> u32 {
     }
 }
 
+
+pub fn bump(b: &mut Box<u32>) {
+    **b = **b + 1;
+}
+
+pub fn read(b: &Box<u32>) -> u32 {
+    **b
+}
+
+pub fn lent(x: u32) -> u32 {
+    let mut b = Box::new(x);
+    bump(&mut b);
+    read(&b)
+}
