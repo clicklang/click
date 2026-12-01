@@ -344,6 +344,22 @@ impl ProgramStorageKey {
         }
     }
 
+    pub(super) fn hash_memory<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Native(value) => value.hash(state),
+            Self::Scalar(ty, key)
+                if MachineIntegerType::from_program_type(*ty).is_some()
+                    && let Some(atom) = key.atom() =>
+            {
+                // Match the native ProgramValue discriminant and word fields
+                // consumed by the cold memory-cell hash path.
+                isize::from(self.rank()).hash(state);
+                atom.hash(state);
+            }
+            key => key.hash(state),
+        }
+    }
+
     fn rank(&self) -> u8 {
         match self {
             Self::Boolean(_) => 2,

@@ -53,6 +53,61 @@ fn memory_matrix(values: &[ProgramValue]) {
 }
 
 #[test]
+fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
+    use std::collections::{BTreeMap, HashMap};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let mut words = vec![
+        OldMachineTerm::constant(7),
+        OldMachineTerm::uint32_constant(7),
+        OldMachineTerm::int64_constant(-1),
+        OldMachineTerm::uint64_constant(u64::MAX),
+        OldMachineTerm::Constant {
+            format: MachineIntegerType::UInt128,
+            bits: 1 << 100,
+        },
+        OldMachineTerm::uint64_constant(7),
+        OldMachineTerm::uint64_constant(8),
+        OldMachineTerm::Variable(Variable(998801)),
+        OldMachineTerm::Variable(Variable(998802)),
+        OldMachineTerm::ThreadHandle(ThreadHandleId(7)),
+        OldMachineTerm::ThreadHandle(ThreadHandleId(8)),
+    ];
+    let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+    for kind in [LoadKind::Int32, LoadKind::Bits64] {
+        words.push(OldMachineTerm::read_named(
+            point.clone(),
+            Box::new(Address::symbolic(Variable(998803))),
+            kind,
+        ));
+    }
+    let native = words
+        .iter()
+        .cloned()
+        .map(|v| StoredMemoryValue::from(ProgramValue::UInt64(v)))
+        .collect::<Vec<_>>();
+    let typed = words
+        .iter()
+        .map(|v| {
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, v);
+            StoredMemoryValue::from(ExecutionValue::Shared(root))
+        })
+        .collect::<Vec<_>>();
+    for (insert, lookup) in [(&native, &typed), (&typed, &native)] {
+        let ordered = insert.iter().cloned().zip(0..).collect::<BTreeMap<_, _>>();
+        let hashed = insert.iter().cloned().zip(0..).collect::<HashMap<_, _>>();
+        for (i, key) in lookup.iter().enumerate() {
+            assert_eq!(ordered.get(key), Some(&i));
+            assert_eq!(hashed.get(key), Some(&i));
+            assert_eq!(hash(key), hash(&ProgramValue::UInt64(words[i].clone())));
+            for (j, other) in insert.iter().enumerate() {
+                assert_eq!(key.cmp(other), words[i].cmp(&words[j]));
+            }
+        }
+    }
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];
