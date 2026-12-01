@@ -217,15 +217,15 @@ fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let condition = SpecProposition::Comparison {
         left: x(),
         operator: ComparisonOperator::GreaterThan,
-        right: SpecExpression::Value(int32(0)),
+        right: SpecExpression::value(int32(0)),
     };
     let expression = SpecExpression::If {
         condition: Box::new(condition),
         then_branch: Box::new(SpecExpression::Add(
             Box::new(x()),
-            Box::new(SpecExpression::Value(int32(1))),
+            Box::new(SpecExpression::value(int32(1))),
         )),
-        else_branch: Box::new(SpecExpression::Value(int32(0))),
+        else_branch: Box::new(SpecExpression::value(int32(0))),
     };
     let evaluate = |facts: &PureFactContext, disabled| {
         let mut execution = ExecutionBudget::new();
@@ -380,12 +380,12 @@ fn pointer_conditional_handoffs_keep_selected_roots_metadata_and_refusals() {
     for truth in [false, true] {
         let expression = SpecExpression::If {
             condition: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::Value(int32(0)),
+                left: SpecExpression::value(int32(0)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::Value(int32(if truth { 0 } else { 1 })),
+                right: SpecExpression::value(int32(if truth { 0 } else { 1 })),
             }),
-            then_branch: Box::new(SpecExpression::Value(native.clone().into_native())),
-            else_branch: Box::new(SpecExpression::Value(distinct.clone().into_native())),
+            then_branch: Box::new(SpecExpression::value(native.clone().into_native())),
+            else_branch: Box::new(SpecExpression::value(distinct.clone().into_native())),
         };
         let mut execution = ExecutionBudget::new();
         let paths = evaluate_spec_expression_paths_with_algebraic_bindings_in(
@@ -440,9 +440,9 @@ fn closed_comparison_if(
     };
     SpecExpression::If {
         condition: Box::new(SpecProposition::Comparison {
-            left: SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(9))),
+            left: SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(9))),
             operator,
-            right: SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
+            right: SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(
                 bound,
             ))),
         }),
@@ -483,7 +483,7 @@ fn lower_closed_order_if(
 #[test]
 fn closed_order_guard_stays_in_the_lowered_machine_value() {
     let _session = VerificationSession::enter();
-    let value = |n| SpecExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
+    let value = |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
     for truth in [true, false] {
         let path = lower_closed_order_if(
             &closed_order_if(value(9), value(3), truth),

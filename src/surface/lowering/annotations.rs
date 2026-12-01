@@ -292,7 +292,11 @@ impl SpecElaborationContext {
         name: &Q,
     ) -> Option<ProgramType> {
         match self.values.get(name)? {
-            SpecExpression::Value(value @ ProgramValue::Parameter(_)) => Some(value.program_type()),
+            SpecExpression::Value(value)
+                if matches!(value.program_type(), ProgramType::Parameter(_)) =>
+            {
+                Some(value.program_type())
+            }
             _ => None,
         }
     }
@@ -313,9 +317,7 @@ impl SpecElaborationContext {
         name: &Q,
     ) -> Option<ProgramType> {
         self.values.get(name).and_then(|value| match value {
-            SpecExpression::Value(ProgramValue::Pointer(pointer)) => {
-                pointer.program_type().pointee_type()
-            }
+            SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
             _ => None,
         })
     }
@@ -2561,8 +2563,8 @@ fn fixed_state_elaboration<'a>(
     // proof reads it.
     let mut context = SpecElaborationContext {
         values: current_values
-            .into_iter()
-            .map(|(name, value)| (name, SpecExpression::Value(value)))
+            .into_retained()
+            .map(|(name, value)| (name, SpecExpression::value(value)))
             .collect(),
         // A bound array name reads in the memory its binding names. Without
         // this an argument that names another state (`old(a)`, `at(mark, a)`)
@@ -2843,7 +2845,7 @@ impl ReferencedBinding for QuantifierCapture {
     fn captured_value(value: &ProgramValue, names: &mut BTreeSet<Self>) {
         crate::instrumentation::record_deterministic_work(1);
         let captured = crate::kernel::SpecIntegerExpression::FromMachine(Box::new(
-            SpecExpression::Value(value.clone()),
+            SpecExpression::value(value.clone()),
         ));
         // The capturing lowering's producer is not known here; each
         // producer's highest variable is recorded, and the lowering keeps
@@ -4303,7 +4305,7 @@ fn spec_argument_to_pure_term(
         ),
         crate::kernel::SpecPureFunctionArgument::Value(crate::kernel::SpecExpression::Value(
             value,
-        )) => Some(crate::kernel::PureFunctionArgument::Value(value.clone())),
+        )) => Some(crate::kernel::PureFunctionArgument::Value(value.old_form().clone())),
         _ => None,
     }
 }
@@ -5353,7 +5355,7 @@ impl AnnotationLowerer<'_> {
                 };
                 body_environment
                     .values
-                    .insert(name.clone(), SpecExpression::Value(value.clone()));
+                    .insert(name.clone(), SpecExpression::value(value.clone()));
                 let previous = self.quantified_values.insert(name.clone(), value);
                 #[cfg(test)]
                 typing_environment::check_declared_binder(name, click_type, &body_environment);
@@ -5514,7 +5516,7 @@ impl AnnotationLowerer<'_> {
                 };
                 body_environment
                     .values
-                    .insert(name.clone(), SpecExpression::Value(value.clone()));
+                    .insert(name.clone(), SpecExpression::value(value.clone()));
                 let previous = self.quantified_values.insert(name.clone(), value);
                 #[cfg(test)]
                 typing_environment::check_declared_binder(name, click_type, &body_environment);
@@ -5595,7 +5597,7 @@ impl AnnotationLowerer<'_> {
                 } else {
                     ProgramValue::Int32(OldMachineTerm::Variable(variable))
                 };
-                let item_value = SpecExpression::Value(item_carrier.clone());
+                let item_value = SpecExpression::value(item_carrier.clone());
                 let mut body_environment = environment.clone();
                 body_environment
                     .values
@@ -5675,7 +5677,7 @@ impl AnnotationLowerer<'_> {
                 } else {
                     ProgramValue::Int32(OldMachineTerm::Variable(variable))
                 };
-                let item_value = SpecExpression::Value(item_carrier.clone());
+                let item_value = SpecExpression::value(item_carrier.clone());
                 let mut body_environment = environment.clone();
                 body_environment
                     .values
@@ -6551,11 +6553,13 @@ impl AnnotationLowerer<'_> {
                         )
                 };
                 let as_uint64 = |expression: SpecExpression| match &expression {
-                    SpecExpression::Value(ProgramValue::Int32(bits32_constant!(value)))
-                        if constant_u32(*value) <= i32::MAX as u32 =>
+                    SpecExpression::Value(value)
+                        if let Some(bits) =
+                            value.int32_word().and_then(|word| word.word32_constant())
+                            && bits <= i32::MAX as u32 =>
                     {
-                        SpecExpression::Value(ProgramValue::UInt64(
-                            OldMachineTerm::uint64_constant(u64::from(constant_u32(*value))),
+                        SpecExpression::value(ProgramValue::UInt64(
+                            OldMachineTerm::uint64_constant(u64::from(bits)),
                         ))
                     }
                     _ => expression,
@@ -6570,7 +6574,7 @@ impl AnnotationLowerer<'_> {
                 let item_term = OldMachineTerm::Variable(item_variable);
                 body_environment.values.insert(
                     item.clone(),
-                    SpecExpression::Value(if unsigned64 {
+                    SpecExpression::value(if unsigned64 {
                         ProgramValue::UInt64(item_term)
                     } else {
                         ProgramValue::Int32(item_term)
@@ -6948,7 +6952,7 @@ impl AnnotationLowerer<'_> {
                 } else {
                     ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
                 };
-                Ok(SpecExpression::Value(value))
+                Ok(SpecExpression::value(value))
             }
             SyntaxTerm::ResourceField(access) => {
                 let Some(ClickType::Program(interface_type)) = &access.click_type else {
@@ -6958,7 +6962,7 @@ impl AnnotationLowerer<'_> {
                     let AlgebraicValue::Program(value) = value else {
                         return Err("resource field type mismatch".into());
                     };
-                    return Ok(SpecExpression::Value(value));
+                    return Ok(SpecExpression::value(value));
                 }
                 Ok(SpecExpression::ResourceField {
                     projection: crate::kernel::ResourceFieldProjection {
@@ -7067,7 +7071,7 @@ impl AnnotationLowerer<'_> {
                     if stride != 1 {
                         term = SpecExpression::Multiply(
                             Box::new(term),
-                            Box::new(SpecExpression::Value(int32(stride))),
+                            Box::new(SpecExpression::value(int32(stride))),
                         );
                     }
                     offset = Some(match offset {
@@ -7215,7 +7219,7 @@ impl AnnotationLowerer<'_> {
                             "`count(...)` at a recorded state must not owe obligations".to_string()
                         );
                     }
-                    return Ok(SpecExpression::Value(value));
+                    return Ok(SpecExpression::value(value));
                 }
                 // A count named at the function entry is the entry's
                 // population, which the kernel evaluates at the entry state.
@@ -7232,7 +7236,7 @@ impl AnnotationLowerer<'_> {
                 let retained_states = self
                     .retained_states
                     .ok_or("`.allocation` requires a function execution")?;
-                Ok(SpecExpression::Value(
+                Ok(SpecExpression::value(
                     retained_states.region_allocation(region)?,
                 ))
             }
@@ -7240,10 +7244,9 @@ impl AnnotationLowerer<'_> {
                 let retained_states = self
                     .retained_states
                     .ok_or("`.result` names a region of a function body being executed")?;
-                Ok(SpecExpression::Value(
+                Ok(SpecExpression::value(
                     retained_states
-                        .region_result_value_at(region, environment.call_result_point.as_ref())?
-                        .into_native_compat(),
+                        .region_result_value_at(region, environment.call_result_point.as_ref())?,
                 ))
             }
             SyntaxTerm::RegionParameter { region, name } => {
@@ -7272,7 +7275,7 @@ impl AnnotationLowerer<'_> {
                     && let Ok(value) = value.parse::<u64>()
                     && value <= (i32::MAX as u64) + 1
                 {
-                    return Ok(SpecExpression::Value(ProgramValue::Int32(
+                    return Ok(SpecExpression::value(ProgramValue::Int32(
                         OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                     )));
                 }
@@ -7357,7 +7360,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_contract_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::Value(int32(0))),
+                            Box::new(SpecExpression::value(int32(0))),
                             Box::new(self.lower_contract_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -7620,12 +7623,15 @@ impl AnnotationLowerer<'_> {
         let value = typed_let_program_value(value, click_type);
         if let (Some(ClickType::Program(interface_type)), SpecExpression::Value(fixed)) =
             (click_type, &value)
-            && !program_value_matches_click_type(fixed, *interface_type)
+            && !crate::surface::lowering::contract_environment::retained_value_matches_click_type(
+                fixed.value(),
+                *interface_type,
+            )
         {
             return Err(format!(
                 "let binding `{name}` evaluated to `{}` of type `{}`, which does not match the declared type `{}`",
                 crate::surface::diagnostics::describe_program_value(
-                    fixed,
+                    fixed.old_form(),
                     ParameterBinding::default()
                 ),
                 crate::kernel::program_type_spelling(fixed.program_type()),
@@ -7987,7 +7993,7 @@ impl AnnotationLowerer<'_> {
                 }
                 // A recorded point fixes the whole value, including
                 // constructor payloads and their original pointers.
-                _ => SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::Value(
+                _ => SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::value(
                     ProgramValue::Parameter(Box::new(value)),
                 ))),
             },
@@ -8052,7 +8058,7 @@ impl AnnotationLowerer<'_> {
                         SyntaxTerm::IntegerLiteral(text) if text == "0"
                     ) =>
             {
-                Ok(SpecAlgebraicValue::Program(SpecExpression::Value(
+                Ok(SpecAlgebraicValue::Program(SpecExpression::value(
                     crate::kernel::ProgramValue::typed_pointer(
                         crate::kernel::Address::null(),
                         *interface_type,
@@ -8078,7 +8084,7 @@ impl AnnotationLowerer<'_> {
                     .expect("the guard matched an integer type");
                 crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
                     .and_then(|value| ty.constant_value(value))
-                    .map(|value| SpecAlgebraicValue::Program(SpecExpression::Value(value)))
+                    .map(|value| SpecAlgebraicValue::Program(SpecExpression::value(value)))
                     .ok_or_else(|| {
                         format!(
                             "the literal `{text}` is not a value of field type `{}` of `{variant}`",
@@ -8345,7 +8351,7 @@ impl AnnotationLowerer<'_> {
             .spec_definitions
             .functions
             .is_memory_independent(definition.name());
-        let pointer = SpecExpression::Value(ProgramValue::typed_pointer(
+        let pointer = SpecExpression::value(ProgramValue::typed_pointer(
             crate::kernel::Address::null(),
             interface_type.to_kernel_type(),
         ));
@@ -8731,7 +8737,7 @@ impl AnnotationLowerer<'_> {
         match expression {
             ProgramExpression::Value(ProgramValue::Pointer(pointer)) => Some(pointer),
             ProgramExpression::Variable(name) => match name.named_in(&environment.values) {
-                Some(SpecExpression::Value(ProgramValue::Pointer(pointer))) => Some(pointer),
+                Some(SpecExpression::Value(value)) => value.value().pointer(),
                 _ => None,
             },
             _ => None,
@@ -9401,7 +9407,7 @@ impl AnnotationLowerer<'_> {
                         .and_then(ProgramType::pointer_to)
                         .ok_or_else(|| format!("static array `{id}` has no element pointer type"))?
                 };
-                return Ok(SpecExpression::Value(ProgramValue::typed_pointer(
+                return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer,
                     pointer_type,
                 )));
@@ -9417,7 +9423,7 @@ impl AnnotationLowerer<'_> {
             let pointer_type = ProgramType::UInt8Pointer;
             return Ok(SpecExpression::MemoryLoad {
                 point: environment.current_point.clone(),
-                pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+                pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer,
                     pointer_type,
                 ))),
@@ -9434,16 +9440,16 @@ impl AnnotationLowerer<'_> {
             && let Some(value) = state
                 .locals()
                 .get(&name)
-                .map(|value| value.clone().into_native())
-                .or_else(|| state.held_local_value(&name))
+                .map(|value| value.clone().into_value())
+                .or_else(|| state.held_local_value(&name).map(Into::into))
                 .or_else(|| {
                     state
                         .locals()
                         .array_object_value(&name)
-                        .map(|(value, _)| value)
+                        .map(|(value, _)| value.into())
                 })
         {
-            return Ok(SpecExpression::Value(value));
+            return Ok(SpecExpression::value(value));
         }
         // Reference carriers are program bindings, outside the lexical binder
         // namespace. Their pointer is fixed when the reference is initialized;
@@ -9458,15 +9464,15 @@ impl AnnotationLowerer<'_> {
             });
             if let Some(value) = state
                 .and_then(|state| state.locals().get(&name))
-                .map(|value| value.clone().into_native())
+                .map(|value| value.clone().into_value())
                 .or_else(|| {
                     referent
                         .named()
-                        .and_then(|name| self.entry_values.get(name))
-                        .cloned()
+                        .and_then(|name| self.entry_values.get_retained(name))
+                        .map(|value| value.value().clone())
                 })
             {
-                return Ok(SpecExpression::Value(value));
+                return Ok(SpecExpression::value(value));
             }
             if environment.function_contract {
                 return Ok(SpecExpression::ProgramExpression(
@@ -9477,7 +9483,7 @@ impl AnnotationLowerer<'_> {
         if name == crate::kernel::CONTRACT_RESULT
             && let Some(value) = &environment.contract_result
         {
-            return Ok(SpecExpression::Value(value.clone().into_native_compat()));
+            return Ok(SpecExpression::value(value.clone()));
         }
         // `program::name` is the binding the program resolves at the point
         // read: a live local that hides a parameter of that spelling, such
@@ -9528,7 +9534,7 @@ impl AnnotationLowerer<'_> {
                 {
                     return Ok(SpecExpression::MemoryLoad {
                         point: environment.current_point.clone(),
-                        pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+                        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                             pointer.clone(),
                             ProgramType::ParameterPointer(parameter),
                         ))),
@@ -9536,7 +9542,7 @@ impl AnnotationLowerer<'_> {
                         exact: false,
                     });
                 }
-                Ok(SpecExpression::Value(ProgramValue::typed_pointer(
+                Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer.clone(),
                     ProgramType::UInt8Pointer,
                 )))
@@ -9559,7 +9565,7 @@ impl AnnotationLowerer<'_> {
                     .locals()
                     .aggregate_object_pointer(&name)
                     .expect("checked storage aggregate binding");
-                Ok(SpecExpression::Value(ProgramValue::typed_pointer(
+                Ok(SpecExpression::value(ProgramValue::typed_pointer(
                     pointer.clone(),
                     ProgramType::UInt8Pointer,
                 )))
@@ -9608,7 +9614,7 @@ impl AnnotationLowerer<'_> {
                 .locals()
                 .aggregate_object_pointer(crate::kernel::CONTRACT_RESULT)
         {
-            return Ok(SpecExpression::Value(ProgramValue::typed_pointer(
+            return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                 destination.clone(),
                 ProgramType::UInt8Pointer,
             )));
@@ -9640,7 +9646,7 @@ impl AnnotationLowerer<'_> {
                     .pointer_to()
                     .ok_or_else(|| format!("static object `{id}` has no address type"))?
             };
-            return Ok(SpecExpression::Value(ProgramValue::typed_pointer(
+            return Ok(SpecExpression::value(ProgramValue::typed_pointer(
                 crate::kernel::SymbolicMemory::global_pointer(name),
                 pointer_type,
             )));
@@ -9733,7 +9739,7 @@ impl AnnotationLowerer<'_> {
             )));
         }
         match expression {
-            ProgramExpression::Value(value) => Ok(SpecExpression::Value(value.clone())),
+            ProgramExpression::Value(value) => Ok(SpecExpression::value(value.clone())),
             ProgramExpression::Variable(name) => self.lower_program_binding_to_spec(
                 if name.is_named("result") && environment.contract_result_in_scope {
                     crate::kernel::CONTRACT_RESULT
@@ -9826,7 +9832,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_program_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::Value(int32(0))),
+                            Box::new(SpecExpression::value(int32(0))),
                             Box::new(self.lower_program_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -10313,7 +10319,7 @@ impl AnnotationLowerer<'_> {
                 if let Ok(array_ref) = self.lower_array_ref_to_spec(left, environment) {
                     let offset = self.lower_contract_expression_to_spec(right, environment)?;
                     let negative_offset = SpecExpression::Subtract(
-                        Box::new(SpecExpression::Value(ProgramValue::Int32(
+                        Box::new(SpecExpression::value(ProgramValue::Int32(
                             OldMachineTerm::constant(0),
                         ))),
                         Box::new(offset),
@@ -10457,7 +10463,7 @@ impl AnnotationLowerer<'_> {
                 let elements = self.lower_surface_native(elements, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::Value(ProgramValue::Int32(
+                        Box::new(SpecExpression::value(ProgramValue::Int32(
                             OldMachineTerm::constant(0),
                         ))),
                         Box::new(elements),
@@ -10752,7 +10758,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
     let program_type = match expression {
         SpecExpression::ResourceField { program_type, .. } => *program_type,
         SpecExpression::Value(value) => {
-            return Some(generics::click_type_from_program_value(value));
+            return Some(generics::click_type_from_retained_value(value.value()));
         }
         SpecExpression::PureFunctionApplication {
             result_type,
@@ -11030,14 +11036,14 @@ mod integer_source_quantifier_tests {
                 point: Some(SpecPoint::At(crate::kernel::ProgramPoint::of_memory(
                     &memory,
                 ))),
-                pointer: SpecExpression::Value(ProgramValue::pointer(Address::null())),
+                pointer: SpecExpression::value(ProgramValue::pointer(Address::null())),
                 element_type: ProgramType::Int32,
             }],
         };
         let captured_from_machine_load =
             SpecIntegerExpression::FromMachine(Box::new(SpecExpression::MemoryLoad {
                 point: SpecPoint::At(crate::kernel::ProgramPoint::of_memory(&memory)),
-                pointer: Box::new(SpecExpression::Value(
+                pointer: Box::new(SpecExpression::value(
                     ProgramValue::pointer(Address::null()),
                 )),
                 value_type: ProgramType::Int32,
@@ -11120,10 +11126,10 @@ mod integer_source_quantifier_tests {
                 let SpecProposition::Comparison { left, right, .. } = *body else {
                     panic!("expected native comparison")
                 };
-                assert_eq!(left, SpecExpression::Value(captured.clone()));
+                assert_eq!(left, SpecExpression::value(captured.clone()));
                 assert_eq!(
                     right,
-                    SpecExpression::Value(ProgramValue::UInt64(
+                    SpecExpression::value(ProgramValue::UInt64(
                         crate::kernel::OldMachineTerm::Variable(variable)
                     ))
                 );
@@ -11376,8 +11382,8 @@ fn saved_memory_resource(
                 elements: Box::new(start),
                 byte_width: element_width,
             },
-            start: SpecExpression::Value(int32(0)),
-            end: SpecExpression::Value(int32(1)),
+            start: SpecExpression::value(int32(0)),
+            end: SpecExpression::value(int32(1)),
             element_width,
         },
     }
@@ -11478,7 +11484,13 @@ pub(super) fn machine_value_to_integer(
             value.program_type(),
         )
         .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
-        let (crate::kernel::integer_c_value!(bits)) = value.numeric_value() else {
+        if let Some((_, operand)) = value.value().written_machine() {
+            return operand
+                .observe(destination)
+                .map(SpecIntegerExpression::Term)
+                .ok_or_else(|| "invalid machine integer representation".to_string());
+        }
+        let (crate::kernel::integer_c_value!(bits)) = value.old_form().numeric_value() else {
             return Err("to_integer expects a signed or unsigned machine integer".into());
         };
         // An already evaluated value carries no evaluation effects. Keep its
@@ -11572,9 +11584,9 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 /// symbolic layout's 64-bit `offsetof` term.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
-        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::Value(int32(bytes)),
+        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::value(int32(bytes)),
         crate::kernel::LayoutOffset::Field(..) => {
-            SpecExpression::Value(ProgramValue::UInt64(bytes.term()))
+            SpecExpression::value(ProgramValue::UInt64(bytes.term()))
         }
     }
 }
@@ -11677,8 +11689,8 @@ fn point_environment(
     // mark taken before a reassignment used to read the value after it.
     values.extend(
         entry_values
-            .iter()
-            .map(|(name, value)| (name.clone(), SpecExpression::Value(value.clone()))),
+            .iter_retained()
+            .map(|(name, value)| (name.clone(), SpecExpression::value(value.clone()))),
     );
     if let Some(names) = &capture_referenced_names {
         for name in names.iter() {
@@ -11686,8 +11698,8 @@ fn point_environment(
             if let Some(value) = state
                 .locals()
                 .get(name)
-                .map(|value| value.clone().into_native())
-                .or_else(|| state.held_local_value(name))
+                .map(|value| value.clone().into_value())
+                .or_else(|| state.held_local_value(name).map(Into::into))
                 .or_else(|| {
                     // Aggregates are address-backed places, not entries in
                     // object_values. A recorded private parameter must
@@ -11697,20 +11709,23 @@ fn point_environment(
                     if matches!(layout.value_type(), Some(ProgramType::Parameter(_))) {
                         return None;
                     }
-                    Some(ProgramValue::typed_pointer(
-                        state.locals().aggregate_object_pointer(name)?.clone(),
-                        ProgramType::UInt8Pointer,
-                    ))
+                    Some(
+                        ProgramValue::typed_pointer(
+                            state.locals().aggregate_object_pointer(name)?.clone(),
+                            ProgramType::UInt8Pointer,
+                        )
+                        .into(),
+                    )
                 })
             {
-                values.insert(name.clone(), SpecExpression::Value(value));
+                values.insert(name.clone(), SpecExpression::value(value));
             }
         }
     } else {
         values.extend(state.locals().object_values().filter_map(|(name, value)| {
             Some((
                 state.locals().active_source_name(name)?.to_owned(),
-                SpecExpression::Value(value.clone().into_native()),
+                SpecExpression::value(value.clone().into_value()),
             ))
         }));
         // A local that keeps its value in memory is named by the read of
@@ -11722,7 +11737,7 @@ fn point_environment(
                 .filter_map(|(name, _, _)| {
                     Some((
                         state.locals().active_source_name(name)?.to_owned(),
-                        SpecExpression::Value(state.held_local_value(name)?),
+                        SpecExpression::value(state.held_local_value(name)?),
                     ))
                 }),
         );
@@ -11749,7 +11764,7 @@ fn point_environment(
                     name.clone().into(),
                     SpecArrayRef {
                         point: SpecPoint::At(state.program_point()),
-                        pointer: SpecExpression::Value(value),
+                        pointer: SpecExpression::value(value),
                         element_type,
                     },
                 );
@@ -11762,7 +11777,7 @@ fn point_environment(
                     SurfaceBinder::from(state.locals().active_source_name(name)?),
                     SpecArrayRef {
                         point: SpecPoint::At(state.program_point()),
-                        pointer: SpecExpression::Value(value),
+                        pointer: SpecExpression::value(value),
                         element_type,
                     },
                 ))

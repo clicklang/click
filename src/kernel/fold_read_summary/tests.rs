@@ -19,11 +19,11 @@ fn name(text: &str) -> SpecExpression {
 }
 
 fn int(value: u32) -> SpecExpression {
-    SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(value)))
+    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value)))
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(ITEM)))
+    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(ITEM)))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {

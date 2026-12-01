@@ -69,7 +69,7 @@ fn logical_enum_read_uses_the_recorded_local_store() {
 
     let read = SpecExpression::MemoryLoad {
         point: SpecPoint::Current,
-        pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
             slot,
             ProgramType::ParameterPointer(parameter),
         ))),
@@ -263,7 +263,7 @@ fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
                 variant: "None".to_string(),
                 bindings: Vec::new(),
                 binding_types: Vec::new(),
-                body: SpecExpression::Value(int32(9)),
+                body: SpecExpression::value(int32(9)),
             },
             SpecAlgebraicMatchArm {
                 variant: "Some".to_string(),
@@ -484,7 +484,7 @@ fn cached_pointer_read_equations_do_not_escape_symbolic_match_arms() {
             variant: "Box".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::MemoryLoad {
                 point: SpecPoint::At(ProgramPoint::of_memory(&memory)),
-                pointer: Box::new(SpecExpression::Value(ProgramValue::typed_pointer(
+                pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
                     address.clone(),
                     ProgramType::Int64PointerPointer,
                 ))),
@@ -678,7 +678,7 @@ fn nested_match_binder_remains_symbolic_inside_its_arm() {
                 variant: "Missing".to_string(),
                 bindings: Vec::new(),
                 binding_types: Vec::new(),
-                body: SpecExpression::Value(int32(9)),
+                body: SpecExpression::value(int32(9)),
             },
             SpecAlgebraicMatchArm {
                 variant: "Present".to_string(),
@@ -790,7 +790,7 @@ fn match_on_known_constructor_reduces_to_selected_arm() {
         algebraic_type: algebraic_type.clone(),
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "Some".to_string(),
-            fields: vec![SpecAlgebraicValue::Program(SpecExpression::Value(int32(7)))],
+            fields: vec![SpecAlgebraicValue::Program(SpecExpression::value(int32(7)))],
         },
     });
     let paths = evaluate_spec_expression_paths_with_loop_entry_in(
@@ -867,7 +867,7 @@ fn pure_pointer_result_preserves_type_and_unsupported_results_are_explicit() {
 fn pure_function_application_is_not_eagerly_evaluated() {
     let expression = SpecExpression::PureFunctionApplication {
         name: "increment".to_string(),
-        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::Value(
+        arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
             int32(41),
         ))],
         result_type: ProgramType::Int32,
@@ -1006,7 +1006,7 @@ fn nominal_pointer_constructor_matches_preserve_the_checked_payload() {
             algebraic_type: ty.clone(),
             node: SpecAlgebraicExpressionNode::Constructor {
                 variant: "At".to_string(),
-                fields: vec![SpecAlgebraicValue::Program(SpecExpression::Value(
+                fields: vec![SpecAlgebraicValue::Program(SpecExpression::value(
                     payload.clone(),
                 ))],
             },
@@ -1117,10 +1117,10 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "Some".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::Subtract(
-                Box::new(SpecExpression::Value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(ProgramValue::Int32(
                     OldMachineTerm::Variable(Variable(90_001)),
                 ))),
-                Box::new(SpecExpression::Value(int32(1))),
+                Box::new(SpecExpression::value(int32(1))),
             ))],
         },
     };
@@ -1152,7 +1152,7 @@ fn signed_value_or_match(variable: Variable) -> SpecExpression {
         unreachable!()
     };
     arms[1].body = SpecExpression::Subtract(
-        Box::new(SpecExpression::Value(int32(0))),
+        Box::new(SpecExpression::value(int32(0))),
         Box::new(arms[1].body.clone()),
     );
     expression
@@ -1246,7 +1246,7 @@ fn algebraic_read_result_preserves_native_state_and_type() {
     };
     let expression = SpecAlgebraicExpression {
         algebraic_type: ty,
-        node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::Value(
+        node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::value(
             ProgramValue::Parameter(Box::new(native.clone())),
         ))),
     };

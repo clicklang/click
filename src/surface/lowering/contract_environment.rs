@@ -208,41 +208,47 @@ pub(in crate::surface) fn contract_array_ref_element_type(
     }
 }
 
+pub(in crate::surface) fn retained_value_matches_click_type(
+    value: &crate::kernel::ExecutionValue,
+    interface_type: InterfaceType,
+) -> bool {
+    if let Some(native) = value.native_payload() {
+        return program_value_matches_click_type(native, interface_type);
+    }
+    fixed_value_type_matches(
+        value.program_type(),
+        value.pointer().is_some(),
+        interface_type,
+    )
+}
+
 pub(in crate::surface) fn program_value_matches_click_type(
     value: &ProgramValue,
     interface_type: InterfaceType,
 ) -> bool {
-    match (value.numeric_value(), interface_type) {
-        (ProgramValue::Bool(_), InterfaceType::Bool) => true,
-        (
-            ProgramValue::Int8(_),
-            InterfaceType::Int8
-            | InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed),
-        ) => true,
-        (ProgramValue::Int16(_), InterfaceType::Int16)
-        | (ProgramValue::Int32(_), InterfaceType::Int32)
-        | (
-            ProgramValue::UInt8(_),
-            InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
-            | InterfaceType::UInt8,
-        )
-        | (ProgramValue::UInt16(_), InterfaceType::UInt16)
-        | (ProgramValue::UInt32(_), InterfaceType::UInt32)
-        | (ProgramValue::Int64(_), InterfaceType::Int64(_))
-        | (ProgramValue::UInt64(_), InterfaceType::UInt64(_))
-        | (ProgramValue::Int128(_), InterfaceType::Int128)
-        | (ProgramValue::UInt128(_), InterfaceType::UInt128)
-        | (ProgramValue::Float32(_), InterfaceType::Float32)
-        | (ProgramValue::Float64(_), InterfaceType::Float64) => true,
-        // A pointer to a value of an abstract type, `*mut T`.
-        (ProgramValue::Pointer(pointer), InterfaceType::ParameterPointer(_)) => {
-            pointer.program_type() == interface_type.to_kernel_type()
-        }
-        (ProgramValue::Pointer(pointer), interface_type) if interface_type.is_pointer() => pointer
-            .program_type()
-            .pointer_types_compatible(interface_type.to_kernel_type()),
-        _ => false,
+    let value = value.numeric_value();
+    fixed_value_type_matches(
+        value.program_type(),
+        matches!(value, ProgramValue::Pointer(_)),
+        interface_type,
+    )
+}
+
+fn fixed_value_type_matches(ty: ProgramType, pointer: bool, interface_type: InterfaceType) -> bool {
+    let target = interface_type.to_kernel_type();
+    if pointer {
+        return if matches!(interface_type, InterfaceType::ParameterPointer(_)) {
+            ty == target
+        } else {
+            interface_type.is_pointer() && ty.pointer_types_compatible(target)
+        };
     }
+    ty == target
+        && (crate::kernel::MachineIntegerType::from_program_type(ty).is_some()
+            || matches!(
+                ty,
+                ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
+            ))
 }
 
 /// The built-in allocation authority is byte-addressed independently of the

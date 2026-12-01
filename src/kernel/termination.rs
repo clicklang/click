@@ -311,7 +311,7 @@ fn instantiate_structural_guard(
         return None;
     };
     let instantiate = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => Some(SpecExpression::Value(value.clone())),
+        SpecExpression::Value(value) => Some(SpecExpression::value(value.clone())),
         SpecExpression::ProgramExpression(expression) => Some(SpecExpression::ProgramExpression(
             substitute_program_expression_variables(expression, substitutions),
         )),
@@ -373,7 +373,7 @@ fn structural_guard_expression(proposition: &SpecProposition) -> Option<ProgramE
         return None;
     };
     let expression = |expression: &SpecExpression| match expression {
-        SpecExpression::Value(value) => Some(ProgramExpression::Value(value.clone())),
+        SpecExpression::Value(value) => Some(ProgramExpression::Value(value.old_form().clone())),
         SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
         _ => None,
     };
@@ -5561,7 +5561,7 @@ mod ranking_member_tests {
     fn current_load(cell: &Address) -> SpecExpression {
         SpecExpression::MemoryLoad {
             point: SpecPoint::Current,
-            pointer: Box::new(SpecExpression::Value(ProgramValue::Pointer(Pointer::new(
+            pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
                 cell.clone(),
                 ProgramType::Int32Pointer,
             )))),
@@ -5983,7 +5983,7 @@ mod ranking_member_tests {
             None,
             &[RankingComponent::Pure {
                 source: "x".to_string(),
-                expression: SpecExpression::Value(ProgramValue::UInt32(value.clone())),
+                expression: SpecExpression::value(ProgramValue::UInt32(value.clone())),
             }],
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),

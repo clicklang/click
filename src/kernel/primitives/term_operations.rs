@@ -3190,18 +3190,39 @@ impl StoredConditionTerm {
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
-        let b = right.uint64_as_const();
-        if relation.proved_by_unsigned_word64_mask(MachineOperandView::Old(&left), b) {
+        Self::unsigned_word64_order_views(
+            relation,
+            MachineOperandView::Old(&left),
+            MachineOperandView::Old(&right),
+        )
+    }
+
+    pub(crate) fn unsigned_word64_order_views(
+        relation: CompareRelation,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> Self {
+        let b = right.written_input_view().uint64_constant();
+        if relation.proved_by_unsigned_word64_mask(left.written_input_view(), b) {
             return Self::constant(true);
         }
-        let a = left.uint64_as_const();
+        let a = left.written_input_view().uint64_constant();
         if let (Some(a), Some(b)) = (a, b) {
             return Self::constant(relation.holds(a, b));
         }
         if let Some(truth) = relation.unsigned_word64_endpoint(a, b) {
             return Self::constant(truth);
         }
-        Self::written_word_comparison(MachineIntegerType::UInt64, relation, &left, &right)
+        match (left, right) {
+            (MachineOperandView::Old(a), MachineOperandView::Old(b)) => {
+                Self::written_word_comparison(MachineIntegerType::UInt64, relation, a, b)
+            }
+            _ => Self::written_machine_comparison(
+                MachineIntegerType::UInt64,
+                relation,
+                [left, right],
+            ),
+        }
     }
 
     pub(crate) fn uint64_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {

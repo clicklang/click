@@ -17,7 +17,7 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
         let state = ExecutionState::new();
         let context = PureFactContext::new();
         let spec = SpecExpression::PointerCoercion(
-            Box::new(SpecExpression::Value(ProgramValue::Pointer(source.clone()))),
+            Box::new(SpecExpression::value(ProgramValue::Pointer(source.clone()))),
             ProgramType::VoidPointer,
         );
         let paths = evaluate_spec_expression_paths_with_bindings(
@@ -66,7 +66,7 @@ fn implicit_void_pointer_coercions_preserve_complete_views_in_both_evaluators() 
             ExpressionOutcome::Value(ProgramValue::Pointer(expected))
         );
         let explicit = SpecExpression::Cast(
-            Box::new(SpecExpression::Value(ProgramValue::Pointer(source))),
+            Box::new(SpecExpression::value(ProgramValue::Pointer(source))),
             ProgramType::VoidPointer,
         );
         let paths = evaluate_spec_expression_paths_with_bindings(
@@ -97,7 +97,7 @@ fn implicit_void_pointer_coercion_rejects_function_pointers() {
         ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
     );
     let spec = SpecExpression::PointerCoercion(
-        Box::new(SpecExpression::Value(source.clone())),
+        Box::new(SpecExpression::value(source.clone())),
         ProgramType::VoidPointer,
     );
     let state = ExecutionState::new();

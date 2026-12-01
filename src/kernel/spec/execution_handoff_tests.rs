@@ -14,10 +14,10 @@ fn adapter(expression: &SpecExpression) -> Vec<ExpressionPath<SpecValue>> {
 
 fn sum(format: MachineIntegerType) -> SpecExpression {
     SpecExpression::Add(
-        Box::new(SpecExpression::Value(
+        Box::new(SpecExpression::value(
             format.value_from_term(OldMachineTerm::Variable(Variable(998252))),
         )),
-        Box::new(SpecExpression::Value(format.value_from_term(
+        Box::new(SpecExpression::value(format.value_from_term(
             match format {
                 MachineIntegerType::Int32 => OldMachineTerm::constant(1),
                 MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant(1),
@@ -53,6 +53,16 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
         assert_eq!(actual.len(), expected.len());
         for (actual, expected) in actual.into_iter().zip(expected) {
             assert!(matches!(expected.value, SpecValue::Shared(_)));
+            let captured = adapter(&SpecExpression::value(expected.value.clone()));
+            let [captured] = captured.as_slice() else {
+                panic!("one captured value")
+            };
+            let ExpressionOutcome::Value(value) = &captured.outcome else {
+                panic!("captured result")
+            };
+            assert_eq!(value.shared(), expected.value.shared());
+            assert!(captured.facts.is_empty());
+            assert!(captured.obligations.is_empty());
             assert_eq!(actual.outcome, ExpressionOutcome::Value(expected.value));
             assert_eq!(actual.facts, expected.facts);
             assert_eq!(actual.obligations, expected.obligations);
@@ -292,7 +302,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
                 }
         );
         let value = ProgramValue::Bool(word);
-        let mut expressions = vec![SpecExpression::Value(value.clone())];
+        let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
             expressions.push(SpecExpression::ProgramExpression(ProgramExpression::Value(
                 value.clone(),
@@ -546,7 +556,7 @@ fn explicit_pointer_cast_lowering_keeps_native_bounds_rules() {
             ),
         ));
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::Value(ProgramValue::Pointer(pointer))),
+            Box::new(SpecExpression::value(ProgramValue::Pointer(pointer))),
             target,
         );
         let evaluate = |disabled| {
@@ -645,7 +655,7 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
             },
         });
         for value in values {
-            let operand = SpecExpression::Value(format.value(value));
+            let operand = SpecExpression::value(format.value(value));
             let source = evaluate(&operand, false);
             let expression = SpecExpression::Cast(Box::new(operand), target);
             let exports = KernelTermExport::float_export_count();
@@ -726,14 +736,14 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Float32(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
             OldMachineTerm::Float32Binary {
                 operator: FloatBinaryOperator::Add,
                 left: Box::new(OldMachineTerm::Variable(Variable(999962))),
                 right: Box::new(OldMachineTerm::constant(0x3f80_0000)),
             },
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Parameter(Box::new(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Parameter(Box::new(
             algebraic,
         )))),
         SpecPureFunctionArgument::Algebraic(SpecAlgebraicExpression {
@@ -743,19 +753,19 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(IntegerTerm::Variable(
             Variable(999964),
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Bool(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Bool(
             OldMachineTerm::Constant {
                 format: MachineIntegerType::UInt8,
                 bits: 1,
             },
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Pointer(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
             pointer.clone(),
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::Value(int32(7))),
+        SpecPureFunctionArgument::Value(SpecExpression::value(int32(7))),
         SpecPureFunctionArgument::ArrayRef {
             point: Some(SpecPoint::Current),
-            pointer: SpecExpression::Value(int32(42)),
+            pointer: SpecExpression::value(int32(42)),
             element_type: ProgramType::UInt8,
         },
     ];
@@ -905,7 +915,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
                 SpecPureFunctionArgument::Value(inner.clone()),
                 SpecPureFunctionArgument::ArrayRef {
                     point: Some(SpecPoint::Current),
-                    pointer: SpecExpression::Value(pointer),
+                    pointer: SpecExpression::value(pointer),
                     element_type: ProgramType::UInt8,
                 },
             ],

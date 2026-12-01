@@ -1751,7 +1751,7 @@ fn nullable_owner_contract(
         Some(SpecProposition::Comparison {
             left: pointer_expression.clone(),
             operator: ComparisonOperator::NotEqual,
-            right: SpecExpression::Value(ProgramValue::pointer(Address::null())),
+            right: SpecExpression::value(ProgramValue::pointer(Address::null())),
         }),
         false,
         vec![
@@ -1818,7 +1818,7 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
             "item",
         )),
         operator: ComparisonOperator::NotEqual,
-        right: SpecExpression::Value(ProgramValue::pointer(Address::null())),
+        right: SpecExpression::value(ProgramValue::pointer(Address::null())),
     };
     std::sync::Arc::make_mut(&mut function.contract_interface).contract_mutable = vec![
         MemorySegment::new(

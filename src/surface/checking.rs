@@ -381,7 +381,7 @@ pub(super) fn evaluate_witness_tactic_value(
     contract_environment: ContractEnvironment<'_>,
     pre_state: &ExecutionState,
     post_state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
     recorded_states: &RecordedStates,
