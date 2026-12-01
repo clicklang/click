@@ -1647,6 +1647,11 @@ fn solve_fact_reasoning_guard_refuses_reentry_and_keeps_the_outer_proof() {
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum ConditionDecisionKey {
     Written(OldConditionTerm),
+    Overflow(
+        MachineIntegerType,
+        OverflowOperation,
+        std::sync::Arc<[OldMachineTerm; 2]>,
+    ),
     SharedBoolean(u64),
 }
 
