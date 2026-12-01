@@ -4847,11 +4847,12 @@ pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> boo
                     pending.push(Node::Term(right, depth + 1));
                     pending.push(Node::Term(left, depth + 1));
                 }
-                OldMachineTerm::Float32Binary { left, right, .. }
-                | OldMachineTerm::Float64Binary { left, right, .. } => {
-                    pending.push(Node::Term(right, depth + 1));
-                    pending.push(Node::Term(left, depth + 1));
-                }
+                OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                    operation
+                        .written_operands()
+                        .rev()
+                        .map(|operand| Node::Term(operand, depth + 1)),
+                ),
                 crate::kernel::unary_machine_term!(value) => {
                     pending.push(Node::Term(value, depth + 1));
                 }
@@ -6990,32 +6991,20 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         left,
                         right,
                     ),
-                    OldMachineTerm::Float32Negate(value) => {
-                        push_unary(&mut tasks, BitvectorUnaryOp::Float32Negate, value)
+                    OldMachineTerm::FloatArithmetic(operation) => {
+                        if let Some((op, left, right)) = operation.binary_spelling() {
+                            push_binary(
+                                &mut tasks,
+                                op,
+                                Box::new(left.clone()),
+                                Box::new(right.clone()),
+                            )
+                        } else {
+                            let (op, value) = operation.unary_spelling().expect("float negation");
+                            push_unary(&mut tasks, op, Box::new(value.clone()))
+                        }
                     }
-                    OldMachineTerm::Float64Negate(value) => {
-                        push_unary(&mut tasks, BitvectorUnaryOp::Float64Negate, value)
-                    }
-                    OldMachineTerm::Float32Binary {
-                        operator,
-                        left,
-                        right,
-                    } => push_binary(
-                        &mut tasks,
-                        BitvectorBinaryOp::Float32(operator),
-                        left,
-                        right,
-                    ),
-                    OldMachineTerm::Float64Binary {
-                        operator,
-                        left,
-                        right,
-                    } => push_binary(
-                        &mut tasks,
-                        BitvectorBinaryOp::Float64(operator),
-                        left,
-                        right,
-                    ),
+
                     cast_term!(Int64From32, value) => push_unary(
                         &mut tasks,
                         BitvectorUnaryOp::legacy_cast(MachineCastSpelling::Int64From32),

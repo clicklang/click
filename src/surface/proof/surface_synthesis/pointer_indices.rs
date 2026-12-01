@@ -120,10 +120,8 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                     pending.push(V::Old(left));
                     pending.push(V::Old(right));
                 }
-                OldMachineTerm::Float32Binary { left, right, .. }
-                | OldMachineTerm::Float64Binary { left, right, .. } => {
-                    pending.push(V::Old(left));
-                    pending.push(V::Old(right));
+                OldMachineTerm::FloatArithmetic(operation) => {
+                    pending.extend(operation.written_operands().map(V::Old))
                 }
                 crate::kernel::unary_machine_term!(value) => pending.push(V::Old(value)),
                 OldMachineTerm::If {

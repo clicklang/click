@@ -2753,16 +2753,19 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
                 next_binder,
             )?),
         ),
-        OldMachineTerm::Float32Negate(body) => {
-            AlphaBitvectorKey::Float32Negate(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(body, bindings, next_binder)?))
+        OldMachineTerm::FloatArithmetic(operation) => {
+            let (_, value) = operation.unary_spelling()?;
+            let key = Box::new(alpha_bitvector_key_with_bindings::<ALLOW_LOADS>(
+                value,
+                bindings,
+                next_binder,
+            )?);
+            match operation.format() {
+                crate::kernel::KernelFloatType::Float32 => AlphaBitvectorKey::Float32Negate(key),
+                crate::kernel::KernelFloatType::Float64 => AlphaBitvectorKey::Float64Negate(key),
+            }
         }
-        OldMachineTerm::Float64Negate(body) => {
-            AlphaBitvectorKey::Float64Negate(Box::new(alpha_bitvector_key_with_bindings::<
-                ALLOW_LOADS,
-            >(body, bindings, next_binder)?))
-        }
+
         OldMachineTerm::If {
             condition,
             then_term,
@@ -5539,8 +5542,10 @@ mod float_condition_tests {
                 OldMachineTerm::narrow_constant(format, 1u128 << (format.format().bits() - 1));
             let variable = OldMachineTerm::Variable(Variable(998654));
             let compound = match format {
-                MachineIntegerType::UInt32 => OldMachineTerm::Float32Negate(Box::new(variable)),
-                _ => OldMachineTerm::Float64Negate(Box::new(variable)),
+                MachineIntegerType::UInt32 => {
+                    crate::kernel::KernelFloatType::Float32.written_negate(&variable)
+                }
+                _ => crate::kernel::KernelFloatType::Float64.written_negate(&variable),
             };
             for predicate in [
                 FloatCondition::Comparison {

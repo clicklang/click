@@ -3535,11 +3535,13 @@ mod tests {
             crate::kernel::KernelFloatType::Float32.written_predicate(
                 &crate::kernel::FloatCondition::Comparison {
                     operator: crate::kernel::ComparisonOperator::LessThan,
-                    left: Box::new(OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(8))),
-                        right: Box::new(OldMachineTerm::constant(1.5_f32.to_bits())),
-                    }),
+                    left: Box::new(crate::kernel::KernelFloatType::Float32.written_binary(
+                        crate::kernel::FloatBinaryOperator::Add,
+                        [
+                            &OldMachineTerm::Variable(Variable(8)),
+                            &OldMachineTerm::constant(1.5_f32.to_bits()),
+                        ],
+                    )),
                     right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
                 },
             ),
@@ -3553,11 +3555,13 @@ mod tests {
             crate::kernel::KernelFloatType::Float64.comparison(
                 OldMachineTerm::PureFunctionApplication {
                     name: "c_float32_to_float64".into(),
-                    arguments: vec![OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Multiply,
-                        left: Box::new(OldMachineTerm::Variable(Variable(8))),
-                        right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
-                    }],
+                    arguments: vec![crate::kernel::KernelFloatType::Float32.written_binary(
+                        crate::kernel::FloatBinaryOperator::Multiply,
+                        [
+                            &OldMachineTerm::Variable(Variable(8)),
+                            &OldMachineTerm::constant(2.0_f32.to_bits()),
+                        ],
+                    )],
                 },
                 OldMachineTerm::uint64_constant(16.0_f64.to_bits()),
                 crate::kernel::ComparisonOperator::LessThan,

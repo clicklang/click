@@ -1689,9 +1689,12 @@ fn collect_memory_load_work_with<'a>(
                     OldMachineTerm::IntegerAddress(pointer, _) => {
                         work.push(MemoryLoadFootprintWork::Offset(&pointer.offset, depth + 1));
                     }
-                    crate::kernel::binary_machine_term!(left, right)
-                    | OldMachineTerm::Float32Binary { left, right, .. }
-                    | OldMachineTerm::Float64Binary { left, right, .. } => {
+                    OldMachineTerm::FloatArithmetic(operation) => work.extend(
+                        operation
+                            .written_operands()
+                            .map(|operand| MemoryLoadFootprintWork::Term(operand, depth + 1)),
+                    ),
+                    crate::kernel::binary_machine_term!(left, right) => {
                         work.push(MemoryLoadFootprintWork::Term(left, depth + 1));
                         work.push(MemoryLoadFootprintWork::Term(right, depth + 1));
                     }

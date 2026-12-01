@@ -1557,13 +1557,13 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
         OldMachineTerm::IntegerToMachine { value, .. } => {
             collect_integer_shared_carriers(value, variables, &mut BTreeSet::new());
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_bitvector_carriers(left, variables);
-            if variables.exhausted() {
-                return;
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                if variables.exhausted() {
+                    return;
+                }
+                collect_bitvector_carriers(operand, variables);
             }
-            collect_bitvector_carriers(right, variables);
         }
     }
 }

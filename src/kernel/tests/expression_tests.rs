@@ -993,7 +993,14 @@ fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
     let ProgramValue::Float32(term) = stored_outcome_value.old_form() else {
         panic!("symbolic float addition should produce a float value");
     };
-    assert!(matches!(term, OldMachineTerm::Float32Binary { .. }));
+    assert!(matches!(
+        term.as_binary(),
+        Some((
+            crate::kernel::BitvectorBinaryOp::Float32(FloatBinaryOperator::Add),
+            _,
+            _
+        ))
+    ));
 }
 
 #[test]
@@ -1127,13 +1134,15 @@ fn symbolic_float_cast_bounds_retain_the_operand_and_refute_nan() {
     for (format, source, lower, upper) in [
         (
             KernelFloatType::Float32,
-            OldMachineTerm::float32_negate(OldMachineTerm::Variable(variable)),
+            crate::kernel::KernelFloatType::Float32
+                .evaluated_machine_negate(OldMachineTerm::Variable(variable)),
             0xbf80_0000,
             0x4f80_0000,
         ),
         (
             KernelFloatType::Float64,
-            OldMachineTerm::float64_negate(OldMachineTerm::Variable(variable)),
+            crate::kernel::KernelFloatType::Float64
+                .evaluated_machine_negate(OldMachineTerm::Variable(variable)),
             0xbff0_0000_0000_0000,
             0x41f0_0000_0000_0000,
         ),

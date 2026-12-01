@@ -680,21 +680,19 @@ fn float_lowering_conversions_preserve_bits_roots_and_path_context() {
         };
         let mut values = literals.into_iter().map(literal).collect::<Vec<_>>();
         values.push(OldMachineTerm::Variable(Variable(999970)));
+        values.push({ format.written_negate(&literal(0)) });
         values.push(match format {
-            KernelFloatType::Float32 => OldMachineTerm::Float32Negate(Box::new(literal(0))),
-            KernelFloatType::Float64 => OldMachineTerm::Float64Negate(Box::new(literal(0))),
-        });
-        values.push(match format {
-            KernelFloatType::Float32 => OldMachineTerm::Float32Binary {
-                operator: FloatBinaryOperator::Add,
-                left: Box::new(literal(0x3f80_0000)),
-                right: Box::new(literal(0x3f80_0000)),
-            },
-            KernelFloatType::Float64 => OldMachineTerm::Float64Binary {
-                operator: FloatBinaryOperator::Add,
-                left: Box::new(literal(0x3ff0_0000_0000_0000)),
-                right: Box::new(literal(0x3ff0_0000_0000_0000)),
-            },
+            KernelFloatType::Float32 => crate::kernel::KernelFloatType::Float32.written_binary(
+                FloatBinaryOperator::Add,
+                [&literal(0x3f80_0000), &literal(0x3f80_0000)],
+            ),
+            KernelFloatType::Float64 => crate::kernel::KernelFloatType::Float64.written_binary(
+                FloatBinaryOperator::Add,
+                [
+                    &literal(0x3ff0_0000_0000_0000),
+                    &literal(0x3ff0_0000_0000_0000),
+                ],
+            ),
         });
         for value in values {
             let operand = SpecExpression::Value(format.value(value));
@@ -779,11 +777,13 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
         SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Float32(
-            OldMachineTerm::Float32Binary {
-                operator: FloatBinaryOperator::Add,
-                left: Box::new(OldMachineTerm::Variable(Variable(999962))),
-                right: Box::new(OldMachineTerm::constant(0x3f80_0000)),
-            },
+            crate::kernel::KernelFloatType::Float32.written_binary(
+                FloatBinaryOperator::Add,
+                [
+                    &OldMachineTerm::Variable(Variable(999962)),
+                    &OldMachineTerm::constant(0x3f80_0000),
+                ],
+            ),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::Value(ProgramValue::Parameter(Box::new(
             algebraic,

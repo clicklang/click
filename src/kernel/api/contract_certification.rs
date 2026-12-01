@@ -761,14 +761,12 @@ fn collect_shallow_term_variables(term: &OldMachineTerm, variables: &mut BTreeSe
             collect_shallow_term_variables(left, variables);
             collect_shallow_term_variables(right, variables);
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_shallow_term_variables(left, variables);
-            collect_shallow_term_variables(right, variables);
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_shallow_term_variables(operand, variables);
+            }
         }
-        unary_term!(Bits32, BitwiseNot, inner)
-        | OldMachineTerm::Float32Negate(inner)
-        | OldMachineTerm::Float64Negate(inner) => {
+        unary_term!(Bits32, BitwiseNot, inner) => {
             collect_shallow_term_variables(inner, variables);
         }
         OldMachineTerm::If {

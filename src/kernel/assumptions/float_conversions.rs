@@ -311,11 +311,13 @@ mod tests {
         ] {
             let native = OldMachineTerm::opaque_conversion(
                 "c_float32_to_int32",
-                OldMachineTerm::Float32Binary {
+                crate::kernel::KernelFloatType::Float32.written_binary(
                     operator,
-                    left: Box::new(OldMachineTerm::Variable(Variable(999990))),
-                    right: Box::new(OldMachineTerm::Variable(Variable(999991))),
-                },
+                    [
+                        &OldMachineTerm::Variable(Variable(999990)),
+                        &OldMachineTerm::Variable(Variable(999991)),
+                    ],
+                ),
             );
             let root = crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int32, &native);
@@ -477,15 +479,17 @@ mod tests {
             SymbolicMemory::new(),
             SymbolicMemory::new().with_block("different", 4),
         ] {
-            let source = OldMachineTerm::Float32Binary {
-                operator: crate::kernel::FloatBinaryOperator::Add,
-                left: Box::new(OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
-                    Box::new(pointer.clone()),
-                    LoadKind::Float32,
-                )),
-                right: Box::new(OldMachineTerm::Variable(Variable(999980))),
-            };
+            let source = crate::kernel::KernelFloatType::Float32.written_binary(
+                crate::kernel::FloatBinaryOperator::Add,
+                [
+                    &OldMachineTerm::read_named(
+                        ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                        Box::new(pointer.clone()),
+                        LoadKind::Float32,
+                    ),
+                    &OldMachineTerm::Variable(Variable(999980)),
+                ],
+            );
             let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", source);
             let root = crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int32, &native);
@@ -567,11 +571,13 @@ mod float_call_identity_tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "float_identity".into(),
                     arguments: vec![PureFunctionArgument::Value(ProgramValue::Float32(
-                        OldMachineTerm::Float32Binary {
+                        crate::kernel::KernelFloatType::Float32.written_binary(
                             operator,
-                            left: Box::new(OldMachineTerm::Variable(Variable(1008213))),
-                            right: Box::new(OldMachineTerm::Variable(Variable(1008214))),
-                        },
+                            [
+                                &OldMachineTerm::Variable(Variable(1008213)),
+                                &OldMachineTerm::Variable(Variable(1008214)),
+                            ],
+                        ),
                     ))],
                 },
             )

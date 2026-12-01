@@ -90,14 +90,12 @@ fn collect_offset_load_variables_from_term(
             collect_offset_load_variables_from_term(left, load_variables);
             collect_offset_load_variables_from_term(right, load_variables);
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_offset_load_variables_from_term(left, load_variables);
-            collect_offset_load_variables_from_term(right, load_variables);
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_offset_load_variables_from_term(operand, load_variables);
+            }
         }
-        OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
-            collect_offset_load_variables_from_term(value, load_variables);
-        }
+
         cast_term!(Int64From32, value)
         | OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
@@ -194,14 +192,12 @@ fn assert_scaled_index_free_of_raw_loads(
             assert_scaled_index_free_of_raw_loads(left, load_variables);
             assert_scaled_index_free_of_raw_loads(right, load_variables);
         }
-        OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
-            assert_scaled_index_free_of_raw_loads(value, load_variables)
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                assert_scaled_index_free_of_raw_loads(operand, load_variables);
+            }
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            assert_scaled_index_free_of_raw_loads(left, load_variables);
-            assert_scaled_index_free_of_raw_loads(right, load_variables);
-        }
+
         OldMachineTerm::If {
             condition: _,
             then_term,

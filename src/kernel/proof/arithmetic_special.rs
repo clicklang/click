@@ -141,6 +141,9 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
             // Integer operands are already interned by shallow identity.
             OldMachineTerm::IntegerToMachine { .. } => {}
+            OldMachineTerm::FloatArithmetic(operation) => {
+                pending.extend(operation.written_operands())
+            }
             OldMachineTerm::Binary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
@@ -150,8 +153,6 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             | binary_term!(Int32, BitwiseXor, left, right)
             | binary_term!(Int32, Add, left, right)
             | binary_term!(Int32, Subtract, left, right)
-            | OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. }
             | OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,
                 op:
@@ -172,9 +173,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             }
             cast_term!(Int64FromUInt32, value)
             | cast_term!(UInt64From32, value)
-            | cast_term!(UInt32From64, value)
-            | OldMachineTerm::Float32Negate(value)
-            | OldMachineTerm::Float64Negate(value) => pending.push(value),
+            | cast_term!(UInt32From64, value) => pending.push(value),
             OldMachineTerm::Cast {
                 spelling: MachineCastSpelling::Generic,
                 value,

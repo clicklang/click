@@ -8584,7 +8584,8 @@ pub(super) fn describe_bitvector_with_context(
                 describe_bitvector_with_context(value, parameter_binding)
             )
         }
-        OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
+        OldMachineTerm::FloatArithmetic(operation) if operation.operator().is_none() => {
+            let (_, value) = operation.unary_spelling().expect("float negation");
             format!(
                 "-{}",
                 describe_bitvector_with_context(value, parameter_binding)

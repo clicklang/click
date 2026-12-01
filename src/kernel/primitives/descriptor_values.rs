@@ -2114,7 +2114,8 @@ mod protocol_value_tests {
         assert!(!right.root().unwrap().has_cached_native_argument());
 
         let floats = [0x3f800000, 0x40000000].map(|bits| {
-            OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::uint32_constant(bits)))
+            crate::kernel::KernelFloatType::Float32
+                .written_negate(&OldMachineTerm::uint32_constant(bits))
         });
         let [left, right] = floats.each_ref().map(|term| {
             let root = KernelTermImport::default().float(KernelFloatType::Float32, term);

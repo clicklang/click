@@ -939,14 +939,13 @@ impl KernelTermImport {
             // read/address descriptors not admitted above keep exact payloads.
             // A slice application's count is an opaque `usize` leaf keyed by
             // its application, so it keeps its exact payload too.
+            Old::FloatArithmetic(_) => {
+                return KernelTerm::imported_scalar(result.program_type(), term);
+            }
             Old::PureFunctionApplication { .. }
             | Old::PureApplicationCount(_)
             | Old::MemoryLoad(..)
-            | Old::IntegerAddress(..)
-            | Old::Float32Negate(_)
-            | Old::Float32Binary { .. }
-            | Old::Float64Negate(_)
-            | Old::Float64Binary { .. } => {
+            | Old::IntegerAddress(..) => {
                 return KernelTerm::imported_scalar(result.program_type(), term);
             }
         };
