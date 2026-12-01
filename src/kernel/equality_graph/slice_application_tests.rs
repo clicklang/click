@@ -31,7 +31,7 @@ pub(super) fn slice_of(name: &str, id: u64) -> Pointer {
 }
 
 pub(super) fn count_of(name: &str, id: u64) -> OldMachineTerm {
-    OldMachineTerm::pure_application_count(application(name, id))
+    OldMachineTerm::PureApplicationCount(application(name, id))
 }
 
 #[test]

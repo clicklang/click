@@ -396,35 +396,11 @@ impl Printer<'_> {
     /// free variable already spells it; then a fresh name as [`Self::binder`]
     /// chooses one, so the printed proposition never captures.
     fn written_binder(&mut self, variable: Variable, written: Option<&str>) -> String {
-        match written {
-            Some(name)
-                if !self.bound.iter().any(|(_, bound)| bound == name)
-                    && !self.labels.names_a_variable(name) =>
-            {
-                self.bound.push((variable, name.to_owned()));
-                name.to_owned()
-            }
-            _ => self.binder(variable),
-        }
+        self.labels.push_binder(&mut self.bound, variable, written)
     }
 
     fn binder(&mut self, variable: Variable) -> String {
-        let mut index = self.bound.len();
-        let name = loop {
-            let name = if index == 0 {
-                "k".to_string()
-            } else {
-                format!("k{index}")
-            };
-            if !self.bound.iter().any(|(_, bound)| *bound == name)
-                && !self.labels.names_a_variable(&name)
-            {
-                break name;
-            }
-            index += 1;
-        };
-        self.bound.push((variable, name.clone()));
-        name
+        self.written_binder(variable, None)
     }
 
     /// A match arm's pattern, `Up(u)`, binding each field the arm's body
@@ -1556,6 +1532,23 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let Some((accumulator, item, [start, end, initial, body])) = view.fold() {
+            let start = self.bitvector_operand(start, None, depth)?;
+            let end = self.bitvector_operand(end, None, depth)?;
+            let initial = self.bitvector_operand(initial, hint, depth)?;
+            let accumulator = self.written_binder(accumulator, Some("acc"));
+            let item = self.written_binder(item, Some("k"));
+            let body = self.bitvector_operand(body, hint, depth);
+            self.bound.pop();
+            self.bound.pop();
+            return Some(atom(format!(
+                "({}..{}).fold({}, |{accumulator}, {item}| {{ {} }})",
+                operand(start, ADD),
+                operand(end, ADD),
+                initial.text,
+                body?.text,
+            )));
+        }
         if let Some((spelling, from, to, child)) = view.cast() {
             use MachineCastSpelling as C;
             if !self.source_mode() && spelling != C::UInt32From64 {
@@ -1799,29 +1792,8 @@ impl Printer<'_> {
                     0,
                 ))
             }
-            B::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let start = self.bitvector(start, None, depth)?;
-                let end = self.bitvector(end, None, depth)?;
-                let initial = self.bitvector(initial, hint, depth)?;
-                self.bound.push((*accumulator, "acc".into()));
-                self.bound.push((*item, "k".into()));
-                let body = self.bitvector(body, hint, depth);
-                self.bound.pop();
-                self.bound.pop();
-                Some(atom(format!(
-                    "({}..{}).fold({}, |acc, k| {{ {} }})",
-                    operand(start, ADD),
-                    operand(end, ADD),
-                    initial.text,
-                    body?.text
-                )))
+            B::RangeFold { .. } => {
+                self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
             B::PureFunctionApplication { name, arguments }
                 if name == "c_float32_to_float64" && arguments.len() == 1 =>
@@ -2830,13 +2802,23 @@ impl Printer<'_> {
     ) -> Option<(Spelled, bool)> {
         let string = slice.program_type()
             == crate::kernel::ProgramType::SlicePointer(crate::kernel::SliceElement::Str);
-        let count = slice.len()?;
         // A parameter's own slice is its name.
         if let Some(naming) = self.labels.naming.clone()
             && let Some(name) = self.exact_pointer_value(slice, &naming)
         {
             return Some((atom(name), string));
         }
+        if let Some(application) = slice.whole_slice_application() {
+            let named = crate::surface::diagnostics::slice_result_element(application.name())
+                .map_or(string, |element| {
+                    element == crate::kernel::SliceElement::Str
+                });
+            return Some((
+                self.call(application.name(), application.arguments(), depth + 1)?,
+                named,
+            ));
+        }
+        let count = slice.len()?;
         let thin = slice.as_ptr();
         let address = thin.address();
         if matches!(address.offset.view(), OffsetView::Constant(0)) {
@@ -2854,20 +2836,6 @@ impl Printer<'_> {
                         return Some((atom(name), named));
                     }
                     return Some((self.pointer(address, depth)?, named));
-                }
-                (
-                    crate::kernel::AddressBase::PureFunctionApplication(application),
-                    OldMachineTerm::PureApplicationCount(counted),
-                ) if application == counted => {
-                    let named =
-                        crate::surface::diagnostics::slice_result_element(application.name())
-                            .map_or(string, |element| {
-                                element == crate::kernel::SliceElement::Str
-                            });
-                    return Some((
-                        self.call(application.name(), application.arguments(), depth + 1)?,
-                        named,
-                    ));
                 }
                 (
                     crate::kernel::AddressBase::SliceData(load),
@@ -3233,7 +3201,13 @@ impl Printer<'_> {
             _ if !self.source_mode() => None,
             IntegerTerm::Machine(value) => {
                 let hint = Hint::of_machine(value.ty());
-                let value = self.operand_as(value.value(), hint, depth)?;
+                let value = if let Some(root) = value.shared_operand()
+                    && matches!(root.node(), crate::kernel::KernelTermNode::Fold(_))
+                {
+                    self.bitvector_operand(MachineOperandView::Shared(root), hint, depth)?
+                } else {
+                    self.operand_as(value.value(), hint, depth)?
+                };
                 Some(atom(format!("to_integer({})", value.text)))
             }
             IntegerTerm::TruncatingQuotient(a, b) | IntegerTerm::TruncatingRemainder(a, b) => {

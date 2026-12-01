@@ -328,6 +328,10 @@ impl TermRewrite<'_> {
                     KernelTerm::checked_call(term.ty().clone(), name.clone(), rewritten)
                 }
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => term.clone(),
+                KernelTermNode::ApplicationCount(count) => {
+                    KernelTerm::application_count(&self.rewrite_application(&count.application)?)
+                        .with_machine_observation_type(format)
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::IntegerAddress { .. } => {

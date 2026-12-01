@@ -989,13 +989,24 @@ assembly. A pure word call can retain its ordered operands when their own
 formats are known. A bare word without a signature has no argument format to
 recover. A mixed machine result takes individually typed call slots. An
 imported `SharedPureApplication` must supply its exact written machine
-output in constant time, including the first borrow. For Step 18, the count
-arm of `substitute_bitvector_variable` in
-`reasoning/substitution.rs` passes `SharedPureApplication::native_call()` to
-the word rewriter, then `OldMachineTerm::pure_application_count_of_call`
-requires a `ClickFunctionApplication` result. Moving this round trip to the
-count's application descriptor removes one mandatory old call builder.
+output in constant time, including the first borrow. Step 18 now substitutes
+the application slots directly. Its bound-variable collector in `reasoning/substitution.rs` and its alpha key
+in `proof/fact_keys.rs` still call `SharedPureApplication::native_call()` for
+`OldMachineTerm::PureApplicationCount`. Both need the written argument slots.
 `MachineLeaf::Application` also borrows the native call for machine output.
+
+### Step 18 remaining written count reader
+
+The slice data and count retain the same written application through checking
+and substitution. Length projection, resource sizes and Surface raising read
+the typed count. The old count builder and reconstructed-call helper are gone.
+[PR 4956](https://github.com/clicklang/click/pull/4956)
+
+Step 18 still has a written count reader. `Pointer::len` returns
+`Option<&OldMachineTerm>`. For a pure slice application it reaches
+`PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
+`KernelTermExport::machine`. That exporter must currently construct
+`OldMachineTerm::PureApplicationCount` for the typed count.
 
 ### Step 19 remaining machine export
 
@@ -1012,7 +1023,19 @@ Native callers that return the rewritten word also need this output:
 `TermRewrite::bits`, `substitute_bitvector_variable` and Surface
 `normalize_bitvector`. The old range-fold builder has been removed.
 Fold reduction and variable substitution both operate on `KernelFold`.
-Retire those return paths before deleting the variant.
+The program evaluator's native path, `evaluate_program_expression_paths`,
+maps each retained result through `ExecutionValue::into_native`. Returning
+a stored word works for resource substitution through `StoredMachineTerm::from_root`.
+The native evaluator and rewrite signatures still require the boxed output.
+[PR 4933](https://github.com/clicklang/click/pull/4933)
+
+After the Step 11 handoff, disabling only the machine exporter's fold arm
+still breaks `pure_short_int32_range_folds_keep_structure.md`.
+`retained_integer_comparison` calls `stored_machine_spelling`, which asks
+`NativeComparisonView::boxed_condition` for the canonical native comparison.
+Its `ComparisonOperand::boxed_value` exports the observed fold, including one
+beneath arithmetic. Replacing that comparison must preserve its written
+format, polarity and smart-constructor reductions.
 
 ## Validation for closure
 

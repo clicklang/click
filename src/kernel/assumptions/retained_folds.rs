@@ -220,7 +220,7 @@ pub(super) fn collect_common_memory_loads(
             KernelTermNode::FloatConvert { .. } => {
                 return Err("opaque pure function may hide a current memory load".into());
             }
-            KernelTermNode::Call { .. } => {
+            KernelTermNode::ApplicationCount(_) | KernelTermNode::Call { .. } => {
                 return Err(if term.ty() == &KernelType::Integer {
                     "opaque integer function may hide a current memory load"
                 } else {

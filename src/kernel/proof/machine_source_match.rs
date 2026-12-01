@@ -162,6 +162,7 @@ impl<'a> MachineSourceMatcher<'a> {
                 ),
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
                 KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::BoolCast { .. } => {
                     let value = term

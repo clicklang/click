@@ -4590,6 +4590,12 @@ fn raise_kernel_term_dispatch(
         return Some(named);
     }
     Some(match term.node() {
+        Node::ApplicationCount(count) => slices::raise_application_count(
+            &count.application,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
         Node::Fold(fold) => folds::raise_fold(fold, parameter_binding, state, bound_variables)?,
         Node::Match(matched) => {
             matches::raise_match(matched, parameter_binding, state, bound_variables)?

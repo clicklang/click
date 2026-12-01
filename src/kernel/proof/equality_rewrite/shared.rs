@@ -901,6 +901,7 @@ fn static_syntax(root: &KernelTerm) -> Option<bool> {
                 | KernelTermNode::BoolCast { .. }
                 | KernelTermNode::MemoryLoad { .. }
                 | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::IntegerAddress { .. }
                 | KernelTermNode::Fold(_)

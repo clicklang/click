@@ -132,6 +132,9 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 }
                 .into_term()
                 .with_machine_observation_type(format),
+                KernelTermNode::ApplicationCount(count) => {
+                    KernelTerm::count_for_observation(format, &count.application, true)
+                }
                 KernelTermNode::CallArgument(_)
                 | KernelTermNode::ImportedScalar(_)
                 | KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
@@ -140,11 +143,13 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                     if machine_payload(&term).is_some() =>
                 {
                     let value = machine_payload(&term).expect("retained machine leaf");
-                    let identity = SharedMachineIntegerTerm::intern_key(MachineIntegerKey::native(
-                        format,
-                        value.clone(),
-                    ));
-                    KernelTerm::machine_observation_leaf(format, identity)
+                    match value {
+                        OldMachineTerm::PureApplicationCount(application) => KernelTerm::count_for_observation(format, application, true),
+                        _ => {
+                            let identity = SharedMachineIntegerTerm::intern_key(MachineIntegerKey::native(format, value.clone()));
+                            KernelTerm::machine_observation_leaf(format, identity)
+                        }
+                    }
                 }
                 KernelTermNode::ImportedScalar(input) => term.observe_imported_scalar(input),
                 KernelTermNode::NativeDescriptor(_) | KernelTermNode::CallArgument(_) => {

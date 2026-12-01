@@ -70,6 +70,8 @@ pub enum KernelIntegerOperator {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum KernelTermNode {
     ThreadHandle(ThreadHandleId),
+    /// The usize length of the slice returned by this exact application.
+    ApplicationCount(KernelApplicationCount),
     /// Scoped range iteration. Only the body is under its two binders.
     Fold(KernelFold),
     Match(KernelMatch),
@@ -265,6 +267,37 @@ pub enum KernelTermNode {
     NativeDescriptor(KernelNativeDescriptor),
     /// Semantic identity of a selected exact call or descriptor input.
     ObservedArgument(KernelObservedArgument),
+}
+
+/// The written application owns its argument descriptors. Distinct producers
+/// can share a logical application ID while retaining different descriptors.
+#[derive(Clone, Debug)]
+pub struct KernelApplicationCount {
+    pub(crate) application: SharedPureApplication,
+    observed: bool,
+}
+
+impl KernelApplicationCount {
+    fn key(&self) -> (bool, u64) {
+        let identity = if self.observed {
+            self.application.id()
+        } else {
+            self.application.payload_id() as u64
+        };
+        (self.observed, identity)
+    }
+}
+
+impl PartialEq for KernelApplicationCount {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+impl Eq for KernelApplicationCount {}
+impl Hash for KernelApplicationCount {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
 }
 
 /// A supplied scalar with its original carrier and producer identity.
@@ -694,6 +727,7 @@ impl NodeKey {
             | KernelTermNode::AlgebraicRead(_)
             | KernelTermNode::FloatRead(_) => true,
             KernelTermNode::MachineObservationInput { exact, .. } => *exact,
+            KernelTermNode::ApplicationCount(count) => !count.observed,
             KernelTermNode::WrittenMachine(_) | KernelTermNode::CallArgument(_) => true,
             KernelTermNode::ImportedScalar(input) => input.is_exact(),
             KernelTermNode::NativeDescriptor(_) => true,
@@ -777,9 +811,9 @@ impl NodeKey {
             }
             KernelTermNode::BoolCast { .. } => true,
             KernelTermNode::IntegerToMachine { .. } => !opaque_observation_boundary,
-            KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-                true
-            }
+            KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_) => true,
             KernelTermNode::Variable(_) => {
                 matches!(&ty, KernelType::Program(c) if MachineIntegerType::from_program_type(*c).is_some())
             }
@@ -803,9 +837,9 @@ impl NodeKey {
             KernelTermNode::MachineIf { .. } => true,
             KernelTermNode::FloatConvert { .. } => shared_machine_operand,
             KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. } => true,
-            KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-                true
-            }
+            KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_) => true,
             KernelTermNode::MachineBinary { arguments, .. } => {
                 arguments.iter().any(KernelTerm::has_machine_conversions)
             }
@@ -855,9 +889,9 @@ impl NodeKey {
             // Opaque domain leaves can contain conditions (If, folds, calls).
             // Their native walker owns those payloads; do not skip it merely
             // because the surrounding arithmetic now has shared parents.
-            KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
-                true
-            }
+            KernelTermNode::ApplicationCount(_)
+            | KernelTermNode::MachineObservationInput { .. }
+            | KernelTermNode::WrittenMachine(_) => true,
             _ => false,
         };
         let machine_conditionals = match &node {
